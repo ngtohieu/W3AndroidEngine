@@ -21,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAb
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityReviveHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.upgrade.CAbilityUpgrade;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 /**
@@ -85,7 +86,7 @@ final class AIProduction {
 					}
 					else if (types[i] == QueueItemType.HERO_REVIVE) {
 						final CUnit hero = ai.simulation.getUnit(queue[i].getValue());
-						if ((hero != null) && id.equals(hero.getTypeId())) {
+						if ((hero != null) && id.equals(hero.getRevivedTypeId())) {
 							count++;
 						}
 					}
@@ -231,7 +232,7 @@ final class AIProduction {
 			}
 			if (unit.isDead()) {
 				final CAbilityHero heroData = unit.getHeroData();
-				if ((heroData != null) && unit.getTypeId().equals(type.getTypeId()) && heroData.isAwaitingRevive()
+				if ((heroData != null) && unit.getRevivedTypeId().equals(type.getTypeId()) && heroData.isAwaitingRevive()
 						&& !heroData.isReviving()) {
 					deadHero = unit;
 				}
@@ -253,7 +254,7 @@ final class AIProduction {
 			if (altar == null) {
 				return false;
 			}
-			if (altar.order(ai.simulation, deadHero.getHandleId(), null)) {
+			if (altar.order(ai.simulation, OrderIds.revive, deadHero)) {
 				ai.countCache.clear();
 			}
 			return true;

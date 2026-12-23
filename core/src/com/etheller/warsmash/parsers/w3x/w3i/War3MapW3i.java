@@ -1,13 +1,12 @@
 package com.etheller.warsmash.parsers.w3x.w3i;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
-import com.google.common.io.ByteStreams;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -67,19 +66,16 @@ public class War3MapW3i {
 	private final List<TechAvailabilityChange> techAvailabilityChanges = new ArrayList<>();
 	private final List<RandomUnitTable> randomUnitTables = new ArrayList<>();
 	private final List<RandomItemTable> randomItemTables = new ArrayList<>();
+	private String problem;
 
-	public War3MapW3i(final LittleEndianDataInputStream stream) throws IOException {
+	public War3MapW3i(final InputStream stream) throws IOException {
 		if (stream != null) {
-			load(stream);
+			load(new MapFileInput("war3map.w3i", stream));
 		}
 	}
 
-	private void load(final LittleEndianDataInputStream source) throws IOException {
-		// The tables at the end are optional; what is left of the file tells whether one follows, which a stream
-		// does not tell exactly.
-		final ByteArrayInputStream bytes = new ByteArrayInputStream(ByteStreams.toByteArray(source));
-		final LittleEndianDataInputStream stream = new LittleEndianDataInputStream(bytes);
-		this.version = stream.readInt();
+	private void load(final MapFileInput stream) throws IOException {
+		this.version = stream.readVersion();
 		this.saves = stream.readInt();
 		this.editorVersion = stream.readInt();
 
@@ -90,60 +86,60 @@ public class War3MapW3i {
 			this.gameVersionBuild = stream.readInt();
 		}
 
-		this.name = ParseUtils.readUntilNull(stream);
-		this.author = ParseUtils.readUntilNull(stream);
-		this.description = ParseUtils.readUntilNull(stream);
-		this.recommendedPlayers = ParseUtils.readUntilNull(stream);
-		ParseUtils.readFloatArray(stream, this.cameraBounds);
-		ParseUtils.readInt32Array(stream, this.cameraBoundsComplements);
-		ParseUtils.readInt32Array(stream, this.playableSize);
-		this.flags = ParseUtils.readUInt32(stream);
-		this.tileset = (char) stream.read();
+		this.name = stream.readString();
+		this.author = stream.readString();
+		this.description = stream.readString();
+		this.recommendedPlayers = stream.readString();
+		stream.readFloats(this.cameraBounds);
+		stream.readInts(this.cameraBoundsComplements);
+		stream.readInts(this.playableSize);
+		this.flags = stream.readUInt32();
+		this.tileset = (char) stream.readUInt8();
 		this.campaignBackground = stream.readInt();
 		if (this.version >= 39) {
 			this.raceHud = stream.readInt();
 		}
 
 		if (this.version > 24) {
-			this.loadingScreenModel = ParseUtils.readUntilNull(stream);
+			this.loadingScreenModel = stream.readString();
 		}
 
-		this.loadingScreenText = ParseUtils.readUntilNull(stream);
-		this.loadingScreenTitle = ParseUtils.readUntilNull(stream);
-		this.loadingScreenSubtitle = ParseUtils.readUntilNull(stream);
+		this.loadingScreenText = stream.readString();
+		this.loadingScreenTitle = stream.readString();
+		this.loadingScreenSubtitle = stream.readString();
 		this.gameDataSet = stream.readInt();
 
 		if (this.version > 24) {
-			this.prologueScreenModel = ParseUtils.readUntilNull(stream);
+			this.prologueScreenModel = stream.readString();
 		}
 
-		this.prologueScreenText = ParseUtils.readUntilNull(stream);
-		this.prologueScreenTitle = ParseUtils.readUntilNull(stream);
-		this.prologueScreenSubtitle = ParseUtils.readUntilNull(stream);
+		this.prologueScreenText = stream.readString();
+		this.prologueScreenTitle = stream.readString();
+		this.prologueScreenSubtitle = stream.readString();
 
 		if (this.version > 24) {
 			this.useTerrainFog = stream.readInt();
-			ParseUtils.readFloatArray(stream, this.fogHeight);
+			stream.readFloats(this.fogHeight);
 			this.fogDensity = stream.readFloat();
-			ParseUtils.readUInt8Array(stream, this.fogColor);
+			stream.readUInt8s(this.fogColor);
 			if (this.version >= 39) {
-				ParseUtils.readFloatArray(stream, this.fogHeightRange);
-				ParseUtils.readFloatArray(stream, this.fogLinearRange);
+				stream.readFloats(this.fogHeightRange);
+				stream.readFloats(this.fogLinearRange);
 				this.fogMaxOpacity = stream.readFloat();
 				this.fogDrawOverSky = stream.readInt();
 			}
 			this.globalWeather = stream.readInt(); // TODO probably war3id, right?
-			this.soundEnvironment = ParseUtils.readUntilNull(stream);
-			this.lightEnvironmentTileset = (char) stream.read();
-			ParseUtils.readUInt8Array(stream, this.waterVertexColor);
+			this.soundEnvironment = stream.readString();
+			this.lightEnvironmentTileset = (char) stream.readUInt8();
+			stream.readUInt8s(this.waterVertexColor);
 		}
 
 		if (this.version > 27) {
-			ParseUtils.readUInt8Array(stream, this.unknown2ProbablyLua);
+			stream.readUInt8s(this.unknown2ProbablyLua);
 		}
 		if (this.version > 30) {
-			this.supportedModes = ParseUtils.readUInt32(stream);
-			this.gameDataVersion = ParseUtils.readUInt32(stream);
+			this.supportedModes = stream.readUInt32();
+			this.gameDataVersion = stream.readUInt32();
 		}
 		else {
 			this.gameDataVersion = -1; // indicate to the outside that this was unspecified
@@ -156,18 +152,32 @@ public class War3MapW3i {
 			this.cameraZoom[2] = stream.readInt();
 		}
 		if (this.version >= 39) {
-			ParseUtils.readInt32Array(stream, this.hdWater);
-			ParseUtils.readUInt8Array(stream, this.hdWaterOverrideColor);
+			stream.readInts(this.hdWater);
+			stream.readUInt8s(this.hdWaterOverrideColor);
 			this.hdWaterEnvmapReflectivity = stream.readInt();
-			ParseUtils.readUInt8Array(stream, this.alphaTileMinimapColor);
+			stream.readUInt8s(this.alphaTileMinimapColor);
 		}
 
 		// Format 39 player records of the 2.0 campaign maps (editor 6117, 6127) have no race HUD; later editors (6140
 		// melee maps, 7003 campaign maps) write it.
 		final boolean playerRaceHud = (this.version >= 39) && (this.editorVersion > 6127);
+		try {
+			readTables(stream, playerRaceHud);
+		}
+		catch (final MapFileInput.DamagedException e) {
+			if (this.players.isEmpty()) {
+				throw e;
+			}
+			this.problem = e.getMessage();
+		}
+	}
+
+	/** The players, the forces and the optional tables; with a player there, the game starts with those that read. */
+	private void readTables(final MapFileInput stream, final boolean playerRaceHud) throws IOException {
 		for (int i = 0, l = stream.readInt(); i < l; i++) {
 			final Player player = new Player();
 
+			stream.at("player", i);
 			player.load(stream, this.version, playerRaceHud);
 
 			this.players.add(player);
@@ -176,6 +186,7 @@ public class War3MapW3i {
 		for (int i = 0, l = stream.readInt(); i < l; i++) {
 			final Force force = new Force();
 
+			stream.at("force", i);
 			force.load(stream);
 
 			this.forces.add(force);
@@ -183,30 +194,33 @@ public class War3MapW3i {
 
 		// The optional tables may end the file early; what is left of a file is either a table count or a lone byte that
 		// protected maps put there (the editor writes 0xFF).
-		if (bytes.available() >= 4) {
+		if (stream.remaining() >= 4) {
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
 				final UpgradeAvailabilityChange upgradeAvailabilityChange = new UpgradeAvailabilityChange();
 
+				stream.at("upgrade change", i);
 				upgradeAvailabilityChange.load(stream);
 
 				this.upgradeAvailabilityChanges.add(upgradeAvailabilityChange);
 			}
 		}
 
-		if (bytes.available() >= 4) {
+		if (stream.remaining() >= 4) {
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
 				final TechAvailabilityChange techAvailabilityChange = new TechAvailabilityChange();
 
+				stream.at("tech change", i);
 				techAvailabilityChange.load(stream);
 
 				this.techAvailabilityChanges.add(techAvailabilityChange);
 			}
 		}
 
-		if (bytes.available() >= 4) {
+		if (stream.remaining() >= 4) {
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
 				final RandomUnitTable randomUnitTable = new RandomUnitTable();
 
+				stream.at("random unit table", i);
 				randomUnitTable.load(stream);
 
 				this.randomUnitTables.add(randomUnitTable);
@@ -214,16 +228,22 @@ public class War3MapW3i {
 		}
 
 		if (this.version > 24) {
-			if (bytes.available() >= 4) {
+			if (stream.remaining() >= 4) {
 				for (int i = 0, l = stream.readInt(); i < l; i++) {
 					final RandomItemTable randomItemTable = new RandomItemTable();
 
+					stream.at("random item table", i);
 					randomItemTable.load(stream);
 
 					this.randomItemTables.add(randomItemTable);
 				}
 			}
 		}
+	}
+
+	/** What is wrong with the file, or null: a part of it that does not read is left out from there on. */
+	public String getProblem() {
+		return this.problem;
 	}
 
 	public void save(final LittleEndianDataOutputStream stream) throws IOException {

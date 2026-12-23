@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
@@ -58,5 +59,34 @@ public class FlyerHeightMapTest {
 		assertTrue(before >= 0 && before < edge, "climbs before the rise: " + before + " " + edge);
 		assertTrue(edge > 0 && edge <= 256, "already up at the edge: " + edge);
 		assertEquals(256f, after, 0.001f);
+	}
+
+	@Test
+	public void eachCellTakesTheHighestOfItsNeighbourhood() {
+		final Random random = new Random(5);
+		for (int run = 0; run < 300; run++) {
+			final int width = 1 + random.nextInt(40);
+			final int height = 1 + random.nextInt(40);
+			final int radius = random.nextInt(9);
+			final float[] cells = new float[width * height];
+			for (int i = 0; i < cells.length; i++) {
+				cells[i] = random.nextInt(2000) - 1000.5f;
+			}
+			final float[] expected = new float[cells.length];
+			for (int i = 0; i < cells.length; i++) {
+				float highest = Float.NEGATIVE_INFINITY;
+				for (int y = Math.max(0, (i / width) - radius); y <= Math.min(height - 1, (i / width) + radius); y++) {
+					for (int x = Math.max(0, (i % width) - radius); x <= Math.min(width - 1,
+							(i % width) + radius); x++) {
+						highest = Math.max(highest, cells[(y * width) + x]);
+					}
+				}
+				expected[i] = highest;
+			}
+			final FlyerHeightMap map = FlyerHeightMap.build(cells, width, height, 1, 0, 0, radius, 0);
+			for (int i = 0; i < expected.length; i++) {
+				assertEquals(expected[i], map.getHeight((i % width) + 0.5f, (i / width) + 0.5f));
+			}
+		}
 	}
 }

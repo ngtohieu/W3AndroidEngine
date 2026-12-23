@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.sho
 import java.util.Arrays;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -28,6 +29,7 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 		private final CSimulation game;
 		private final CUnit unit;
 		private boolean updated = false;
+		private int pickedPlayers;
 
 		private CUnitEnumFunctionImplementation(final int maxMapPlayers, final CSimulation game, final CUnit unit) {
 			this.maxMapPlayers = maxMapPlayers;
@@ -42,13 +44,14 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 				final CUnit selected = CAbilityNeutralBuilding.this.selectedPlayerUnit[playerIndex];
 				// Measured on 1.29: a unit that can carry items is picked before units that cannot (a hero beside a
 				// building or a worker), whoever is nearer.
-				if ((selected == null) || (!canCarryItems(this.game, selected) && canCarryItems(this.game, enumUnit))) {
+				if ((selected == null) || (!isKept(this.game, playerIndex) && canCarryItems(this.game, enumUnit))) {
 					if (canSelectUnit(this.game, this.unit, enumUnit)) {
 						if (selected != null) {
 							unselectUnit(playerIndex);
 						}
 						selectUnit(this.game, enumUnit, playerIndex);
 						this.updated = true;
+						this.pickedPlayers |= 1 << playerIndex;
 					}
 				}
 			}
@@ -73,6 +76,10 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 	private int nextUpdateTick = 0;
 	// Sized by the game's player count on first use: the ability is created without a game at hand.
 	private CUnit[] selectedPlayerUnit = new CUnit[0];
+	/** Whose the unit was when it was picked; null in a game saved before this was kept. */
+	private int[] selectedPlayerUnitOwner;
+	/** The players who picked their unit themselves, one bit each. */
+	private int playersWhoPicked;
 	private SimulationRenderComponent[] selectedPlayerUnitFx = new SimulationRenderComponent[0];
 	private final Rectangle recycleRect = new Rectangle();
 
@@ -101,8 +108,12 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		// TODO Auto-generated method stub
+		unselectAllUnits();
+	}
 
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		unselectAllUnits();
 	}
 
 	@Override
@@ -114,11 +125,12 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 			final int maxMapPlayers = game.getGameData().getMaxPlayers() - 4;
 			for (int i = 0; i < maxMapPlayers; i++) {
 				final CUnit selectedUnit = this.selectedPlayerUnit[i];
-				if (!canSelectUnit(game, unit, selectedUnit)) {
+				if (!canSelectUnit(game, unit, selectedUnit)
+						|| (selectedUnit.getPlayerIndex() != this.selectedPlayerUnitOwner[i])) {
 					unselectUnit(i);
 					searchUnits = true;
 				}
-				else if (!canCarryItems(game, selectedUnit)) {
+				else if (!isKept(game, i)) {
 					searchUnits = true;
 				}
 			}
@@ -129,8 +141,21 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 						unit.getY() - this.activationRadius, this.activationRadius * 2, this.activationRadius * 2),
 						perUnitCallback);
 				unit.notifyOrdersChanged();
+				for (int i = 0; i < maxMapPlayers; i++) {
+					if ((perUnitCallback.pickedPlayers & (1 << i)) != 0) {
+						tellComputerPlayer(game, unit, i);
+					}
+				}
 			}
 			this.nextUpdateTick = gameTurnTick + pollPeriodTicks(game);
+		}
+	}
+
+	private void tellComputerPlayer(final CSimulation game, final CUnit shop, final int playerIndex) {
+		final JassAIEnvironment script = game.getPlayer(playerIndex).getAiScript();
+		final CUnit buyer = getPatron(playerIndex);
+		if ((script != null) && (buyer != null) && (buyer.getHeroData() != null) && !buyer.isIllusion()) {
+			script.getController().heroAtShop(shop);
 		}
 	}
 
@@ -140,12 +165,26 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 			this.selectedPlayerUnit = Arrays.copyOf(this.selectedPlayerUnit, maxPlayers);
 			this.selectedPlayerUnitFx = Arrays.copyOf(this.selectedPlayerUnitFx, maxPlayers);
 		}
+		if (this.selectedPlayerUnitOwner == null) {
+			this.selectedPlayerUnitOwner = new int[maxPlayers];
+			for (int i = 0; i < maxPlayers; i++) {
+				final CUnit selected = this.selectedPlayerUnit[i];
+				this.selectedPlayerUnitOwner[i] = selected == null ? i : selected.getPlayerIndex();
+			}
+		}
+	}
+
+	private void unselectAllUnits() {
+		for (int i = 0; i < this.selectedPlayerUnit.length; i++) {
+			unselectUnit(i);
+		}
 	}
 
 	private void unselectUnit(final int i) {
 		if (i >= this.selectedPlayerUnit.length) {
 			return;
 		}
+		this.playersWhoPicked &= ~(1 << i);
 		if (this.selectedPlayerUnit[i] != null) {
 			this.selectedPlayerUnit[i].notifyOrdersChanged();
 			this.selectedPlayerUnit[i] = null;
@@ -154,6 +193,12 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 			this.selectedPlayerUnitFx[i].remove();
 			this.selectedPlayerUnitFx[i] = null;
 		}
+	}
+
+	/** Whether the shop does not look for a better buyer: the player picked this one, or it can carry items. */
+	private boolean isKept(final CSimulation game, final int playerIndex) {
+		final CUnit selected = this.selectedPlayerUnit[playerIndex];
+		return ((this.playersWhoPicked & (1 << playerIndex)) != 0) || canCarryItems(game, selected);
 	}
 
 	private boolean canSelectUnit(final CSimulation game, final CUnit shop, final CUnit unit) {
@@ -175,8 +220,7 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit cUnit) {
-		// TODO Auto-generated method stub
-
+		unselectAllUnits();
 	}
 
 	@Override
@@ -193,6 +237,7 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 				&& canSelectUnit(game, caster, targetUnit)) {
 			unselectUnit(playerIndex);
 			selectUnit(game, targetUnit, playerIndex);
+			this.playersWhoPicked |= 1 << playerIndex;
 		}
 		return caster.pollNextOrderBehavior(game);
 	}
@@ -279,8 +324,16 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 		this.showUnitIndicator = showUnitIndicator;
 	}
 
+	/**
+	 * The unit the shop picked for the player; none while that unit is dead, hidden or removed, though the shop lets go
+	 * of it only when it looks for patrons again.
+	 */
 	public CUnit getSelectedPlayerUnit(final int playerIndex) {
-		return (playerIndex < this.selectedPlayerUnit.length) ? this.selectedPlayerUnit[playerIndex] : null;
+		if (playerIndex >= this.selectedPlayerUnit.length) {
+			return null;
+		}
+		final CUnit selected = this.selectedPlayerUnit[playerIndex];
+		return ((selected != null) && isUsablePatron(selected)) ? selected : null;
 	}
 
 	/**
@@ -288,8 +341,7 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 	 * until the shop looks for patrons again.
 	 */
 	public CUnit getPatron(final int playerIndex) {
-		final CUnit selected = getSelectedPlayerUnit(playerIndex);
-		return ((selected != null) && isUsablePatron(selected)) ? selected : null;
+		return getSelectedPlayerUnit(playerIndex);
 	}
 
 	private static boolean isUsablePatron(final CUnit unit) {
@@ -320,6 +372,7 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 	private void selectUnit(final CSimulation game, final CUnit enumUnit, final int playerIndex) {
 		ensurePlayerSlots(game);
 		this.selectedPlayerUnit[playerIndex] = enumUnit;
+		this.selectedPlayerUnitOwner[playerIndex] = enumUnit.getPlayerIndex();
 		if (this.showUnitIndicator) {
 			this.selectedPlayerUnitFx[playerIndex] = game.createPersistentSpellEffectOnUnit(enumUnit, getAlias(),
 					CEffectType.TARGET, 0);

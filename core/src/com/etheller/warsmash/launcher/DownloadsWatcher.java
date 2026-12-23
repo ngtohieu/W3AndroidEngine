@@ -1,7 +1,9 @@
 package com.etheller.warsmash.launcher;
 
 import java.io.File;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -10,13 +12,15 @@ import java.util.Map;
 /**
  * Watches a folder the player's own browser saves to (the Downloads folder), only for new map files: a file counts
  * when its name is a map's, campaign's or archive's, it appeared after the watch began and its size has not changed
- * between two looks, so that a download still going is never taken. Nothing else in the folder is read or listed.
+ * between two looks, so that a download still going is never taken. An archive of a kind the launcher cannot open
+ * counts too, so that the player is told. Nothing else in the folder is read or listed.
  */
 public final class DownloadsWatcher {
 	private final File folder;
 	private final long since;
 	private final Map<String, Long> sizes = new HashMap<>();
 	private final Map<String, Long> done = new HashMap<>();
+	private final Deque<File> waiting = new ArrayDeque<>();
 
 	public DownloadsWatcher(final File folder, final long sinceMillis) {
 		this.folder = folder;
@@ -34,6 +38,29 @@ public final class DownloadsWatcher {
 		return folder.isDirectory() ? folder : null;
 	}
 
+	private static boolean isWatched(final String name) {
+		return MapDownloads.isInstallable(name) || MapDownloads.isUnsupportedArchive(name);
+	}
+
+	/** Looks once and lines up what became ready, the archives that cannot be opened after what can be installed. */
+	public void look() {
+		final List<File> unsupported = new ArrayList<>();
+		for (final File file : poll()) {
+			if (MapDownloads.isUnsupportedArchive(file.getName())) {
+				unsupported.add(file);
+			}
+			else {
+				this.waiting.add(file);
+			}
+		}
+		this.waiting.addAll(unsupported);
+	}
+
+	/** Takes the next file of the line; null when there is none. */
+	public File next() {
+		return this.waiting.poll();
+	}
+
 	/** The files that became ready since the last look; each one only once. */
 	public List<File> poll() {
 		final List<File> ready = new ArrayList<>();
@@ -43,7 +70,7 @@ public final class DownloadsWatcher {
 		}
 		for (final File file : files) {
 			final String name = file.getName();
-			if (!file.isFile() || (file.lastModified() < this.since) || !MapDownloads.isInstallable(name)
+			if (!file.isFile() || (file.lastModified() < this.since) || !isWatched(name)
 					|| name.toLowerCase(Locale.ROOT).endsWith(".part")) {
 				continue;
 			}

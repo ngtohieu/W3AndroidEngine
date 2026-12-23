@@ -3,12 +3,11 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
-import com.etheller.warsmash.input.touch.OnscreenKeyboard;
+import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -51,10 +50,9 @@ public final class MeleeChat {
 		}
 	}
 
-	/** The usual text colors of the player colors. */
-	private static final String[] PLAYER_TEXT_COLORS = { "ff0303", "0042ff", "1ce6b9", "540081", "fffc01", "feba0e",
-			"20c000", "e55bb0", "959697", "7ebff1", "106246", "4e2a04", "9b0000", "0000c3", "00eaff", "be00fe", "ebcd87",
-			"f8a48b", "bfff80", "dcb9eb", "504f55", "ebf0ff", "00781e", "a46f33" };
+	private static final int YELLOW = 4;
+	private static final int ORANGE = 5;
+	private static final int NO_PLAYER_TEXT_COLOR = 0x959697;
 
 	interface Host {
 		void showChatMessage(String line);
@@ -64,6 +62,9 @@ public final class MeleeChat {
 		void dialogClosed();
 
 		void sendChatMessage(int recipient, int recipientPlayerIndex, String message);
+
+		/** Whether a line said here comes back with the game's turns ({@link #showReceived}), as it does if it was let through. */
+		boolean isChatReturned();
 
 		/** A single player game that is not a replay, where the chat line takes the release cheats. */
 		boolean isCheatGame();
@@ -89,7 +90,6 @@ public final class MeleeChat {
 	private final StringFrame entryLabel;
 	private final EditBoxFrame entryBox;
 	private Recipient entryRecipient;
-	private boolean openingLineBreak;
 	private float entryBottom;
 
 	private final SimpleFrame dialogHolder;
@@ -108,6 +108,8 @@ public final class MeleeChat {
 	private Recipient shownPreference;
 	private CPlayer shownPrivatePlayer;
 	private final List<String> history = new ArrayList<>();
+	/** What this player said and no turn has brought back yet, oldest first. */
+	private final List<String> underway = new ArrayList<>();
 	/** The name a LAN referee or observer speaks under (it has no player of its own), or null for a player. */
 	private String watcherName;
 	private boolean watcherMaySpeakToAll;
@@ -177,6 +179,7 @@ public final class MeleeChat {
 		this.playerMenu.setMenuClickListener((button, index) -> {
 			if ((index >= 0) && (index < this.menuPlayers.size())) {
 				this.shownPrivatePlayer = this.menuPlayers.get(index);
+				showMenuTitle();
 				choose(Recipient.PLAYER);
 			}
 		});
@@ -197,6 +200,10 @@ public final class MeleeChat {
 
 	boolean isEntryOpen() {
 		return this.entryHolder.isVisible();
+	}
+
+	EditBoxFrame getEntryBox() {
+		return this.entryBox;
 	}
 
 	UIFrame getDialogFrame() {
@@ -226,9 +233,10 @@ public final class MeleeChat {
 		if ((this.entryRecipient == Recipient.PLAYER) && (this.privatePlayer == null)) {
 			this.entryRecipient = Recipient.ALLIES;
 		}
-		this.rootFrame.setText(this.entryLabel, alone
+		// Half of the line at least is for what is typed.
+		FrameTextFit.line(this.rootFrame, this.entryLabel, alone
 				? this.rootFrame.getTemplates().getDecoratedString("COLON_MESSAGE_SINGLEPLAYER")
-				: prompt(this.entryRecipient, this.privatePlayer));
+				: prompt(this.entryRecipient, this.privatePlayer), this.entryHolder.getAssignedWidth() / 2);
 		this.entryBox.setText("", this.rootFrame, this.uiViewport);
 		this.entryHolder.setVisible(true);
 		this.entryHolder.positionBounds(this.rootFrame, this.uiViewport);
@@ -240,13 +248,8 @@ public final class MeleeChat {
 		if (!isEntryOpen()) {
 			return;
 		}
-		float bottom = GameUI.convertY(this.uiViewport, ENTRY_BOTTOM);
-		final int covered = OnscreenKeyboard.getCoveredHeightPixels();
-		final int screenHeight = Gdx.graphics.getHeight();
-		if ((covered > 0) && (screenHeight > 0)) {
-			bottom = Math.max(bottom, ((this.uiViewport.getWorldHeight() * covered) / screenHeight)
-					+ GameUI.convertY(this.uiViewport, 0.01f));
-		}
+		final float bottom = Math.max(GameUI.convertY(this.uiViewport, ENTRY_BOTTOM),
+				HudScreen.keyboardTop(this.uiViewport));
 		if (bottom != this.entryBottom) {
 			this.entryBottom = bottom;
 			this.entryHolder.addAnchor(
@@ -266,7 +269,6 @@ public final class MeleeChat {
 
 	void closeEntry() {
 		this.entryHolder.setVisible(false);
-		this.openingLineBreak = false;
 		this.host.focusOn(null);
 	}
 
@@ -280,19 +282,8 @@ public final class MeleeChat {
 		return true;
 	}
 
-	/** The Enter that opened the line also comes as a typed line break, which must not send it at once. */
-	void openEntryFromEnterKey(final Recipient override) {
-		openEntry(override);
-		this.openingLineBreak = true;
-	}
-
 	boolean entryKeyTyped(final char character) {
-		final boolean opening = this.openingLineBreak;
-		this.openingLineBreak = false;
 		if ((character == '\n') || (character == '\r')) {
-			if (opening) {
-				return true;
-			}
 			// The on-screen keyboard sends its Enter as a typed line break.
 			send();
 		}
@@ -316,19 +307,48 @@ public final class MeleeChat {
 		return this.watcherName != null ? "|cff959697" + this.watcherName + "|r" : coloredName(this.localPlayer);
 	}
 
+	/** Lays the dialog out before it is opened, so that lines are broken as they come and not all at its opening. */
+	void prepare() {
+		this.dialogHolder.positionBounds(this.rootFrame, this.uiViewport);
+	}
+
+	private void addToHistory(final String line) {
+		this.history.add(line);
+		this.historyDisplay.prepareText(historyText(), this.rootFrame);
+	}
+
+	private String historyText() {
+		final StringBuilder text = new StringBuilder();
+		for (final String line : this.history) {
+			text.append(line).append('\n');
+		}
+		return text.toString();
+	}
+
 	/** A line a LAN referee or observer said, shown to whoever it was meant for. */
 	void showWatcherLine(final String name, final Recipient recipient, final String message) {
 		final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " |cff959697" + name
 				+ "|r: " + message;
-		this.history.add(line);
+		addToHistory(line);
 		this.host.showChatMessage(line);
 	}
 
-	/** A line another player sent, as it reaches this one: in the history and on the screen. */
+	/** Whether this line of the player's own was said on this screen and comes for the first time; it may be cut short. */
+	boolean comesBack(final String message) {
+		for (int i = 0; i < this.underway.size(); i++) {
+			if (this.underway.get(i).startsWith(message)) {
+				this.underway.remove(i);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** A line a player sent, as it reaches this one: in the history and on the screen. */
 	void showReceived(final CPlayer sender, final Recipient recipient, final String message) {
 		final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " "
 				+ coloredName(sender) + ": " + message;
-		this.history.add(line);
+		addToHistory(line);
 		this.host.showChatMessage(line);
 	}
 
@@ -339,10 +359,15 @@ public final class MeleeChat {
 		if (message.trim().isEmpty() || sendCheat(message)) {
 			return;
 		}
-		final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " "
-				+ speakerName() + ": " + message;
-		this.history.add(line);
-		this.host.showChatMessage(line);
+		if ((this.watcherName != null) || !this.host.isChatReturned()) {
+			final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " "
+					+ speakerName() + ": " + message;
+			addToHistory(line);
+			this.host.showChatMessage(line);
+		}
+		else {
+			this.underway.add(message);
+		}
 		this.host.sendChatMessage(recipient.ordinal(),
 				(recipient == Recipient.PLAYER) && (this.privatePlayer != null) ? this.privatePlayer.getId() : -1,
 				message);
@@ -369,7 +394,7 @@ public final class MeleeChat {
 		if (result.getMessageKey() != null) {
 			final String line = coloredName(this.localPlayer) + ": "
 					+ this.rootFrame.getTemplates().getDecoratedString(result.getMessageKey());
-			this.history.add(line);
+			addToHistory(line);
 			this.host.showChatMessage(line);
 		}
 		if (result != CReleaseCheats.Result.IGNORED) {
@@ -389,21 +414,31 @@ public final class MeleeChat {
 		return recipient == Recipient.PLAYER ? text.replace("%s", player.getName()) : text;
 	}
 
+	/** The text color of a player color as RGB: the player color itself but for two, which text has in tones of its own. */
+	private static int playerTextColor(final int color) {
+		switch (color) {
+		case YELLOW:
+			return 0xfffc01;
+		case ORANGE:
+			return 0xfeba0e;
+		default:
+			return (color >= 0) && (color < CustomGame.PLAYER_COLORS.length) ? CustomGame.PLAYER_COLORS[color] & 0xffffff
+					: NO_PLAYER_TEXT_COLOR;
+		}
+	}
+
 	/** The text color of a player color as RGBA. */
 	static int playerTextColorRgba(final int color) {
-		final String hex = (color >= 0) && (color < PLAYER_TEXT_COLORS.length) ? PLAYER_TEXT_COLORS[color] : "959697";
-		return (Integer.parseInt(hex, 16) << 8) | 0xFF;
+		return (playerTextColor(color) << 8) | 0xFF;
 	}
 
 	/** The hex RRGGBB a player's name is written in, for |c color codes. */
 	public static String playerTextHex(final int color) {
-		return (color >= 0) && (color < PLAYER_TEXT_COLORS.length) ? PLAYER_TEXT_COLORS[color] : "959697";
+		return Integer.toHexString(0x1000000 | playerTextColor(color)).substring(1);
 	}
 
 	private static String coloredName(final CPlayer player) {
-		final int color = player.getColor();
-		final String hex = (color >= 0) && (color < PLAYER_TEXT_COLORS.length) ? PLAYER_TEXT_COLORS[color] : "959697";
-		return "|cff" + hex + player.getName() + "|r";
+		return "|cff" + playerTextHex(player.getColor()) + player.getName() + "|r";
 	}
 
 	void showDialog() {
@@ -442,20 +477,35 @@ public final class MeleeChat {
 				this.shownPreference = Recipient.OBSERVERS;
 			}
 		}
-		this.rootFrame.setText((StringFrame) ((GlueTextButtonFrame) this.playerMenu.getPopupTitleFrame()).getButtonText(),
-				this.shownPrivatePlayer == null ? (otherHumans ? this.menuPlayers.get(0).getName() : "")
-						: this.shownPrivatePlayer.getName());
 		updateRadios();
-		final StringBuilder text = new StringBuilder();
-		for (final String line : this.history) {
-			text.append(line).append('\n');
-		}
-		this.historyDisplay.setText(text.toString(), this.rootFrame, this.uiViewport);
+		this.historyDisplay.setText(historyText(), this.rootFrame, this.uiViewport);
 		if (this.historyDisplay.getScrollBarFrame() != null) {
 			this.historyDisplay.getScrollBarFrame().setValue(this.rootFrame, this.uiViewport, 0);
 		}
 		this.dialogHolder.setVisible(true);
 		this.dialogHolder.positionBounds(this.rootFrame, this.uiViewport);
+		showMenuTitle();
+		final List<String> names = new ArrayList<>();
+		for (final CPlayer other : this.menuPlayers) {
+			names.add(other.getName());
+		}
+		fitNames(this.rootFrame, menu, names);
+	}
+
+	static void fitNames(final GameUI rootFrame, final MenuFrame menu, final List<String> names) {
+		for (int i = 0; i < names.size(); i++) {
+			FrameTextFit.line(rootFrame, menu.getItemText(i), names.get(i),
+					menu.getRenderBounds().width - (2 * menu.getBorder()));
+		}
+	}
+
+	/** The name on the closed menu; its room is known once the dialog has its place. */
+	private void showMenuTitle() {
+		final GlueTextButtonFrame title = (GlueTextButtonFrame) this.playerMenu.getPopupTitleFrame();
+		final CPlayer named = this.shownPrivatePlayer != null ? this.shownPrivatePlayer
+				: this.menuPlayers.isEmpty() ? null : this.menuPlayers.get(0);
+		FrameTextFit.line(this.rootFrame, (StringFrame) title.getButtonText(), named == null ? "" : named.getName(),
+				title.getRenderBounds().width);
 	}
 
 	void hideDialog() {

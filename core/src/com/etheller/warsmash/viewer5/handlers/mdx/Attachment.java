@@ -65,6 +65,16 @@ public class Attachment extends GenericObject {
 		return this.getScalarValue(out, AnimationMap.KATV.getWar3id(), sequence, frame, counter, 1);
 	}
 
+	@Override
+	boolean isVisibilityVariant(final int sequence) {
+		return this.isVariant(AnimationMap.KATV.getWar3id(), sequence);
+	}
+
+	@Override
+	boolean hasNodeObject() {
+		return this.internalModel != null;
+	}
+
 	public String getName() {
 		return this.name;
 	}

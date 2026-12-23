@@ -95,6 +95,10 @@ public class TextureFrame extends AbstractRenderableFrame {
 		}
 	}
 
+	public boolean hasTexture() {
+		return this.texture != null;
+	}
+
 	public void setTexCoord(final float x, final float y, final float z, final float w) {
 		this.texCoord.set(x, y, z, w);
 		if (this.texture != null) {

@@ -246,8 +246,10 @@ public class WorldScene extends Scene {
 				}
 				// Still updated, so that an effect hidden in the fog plays out and ends as it would in sight.
 				if (isHiddenFromViewer(instance) || isOnHiddenNode(instance)) {
+					instance.unseen = true;
 					return;
 				}
+				instance.seen();
 
 				if (instance.isBatched()) {
 					if (currentBatchedInstance < batchedInstances.size()) {

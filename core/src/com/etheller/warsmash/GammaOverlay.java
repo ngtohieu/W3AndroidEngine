@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.GLOnlyTextureData;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
+import com.etheller.warsmash.parsers.fdf.frames.FadingSpriteBatch;
 import com.etheller.warsmash.util.GraphicsContext;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
@@ -35,7 +36,8 @@ final class GammaOverlay {
 	private static final String FRAGMENT = "#ifdef GL_ES\n" //
 			+ "precision mediump float;\n" //
 			+ "#endif\n" //
-			+ "varying vec2 v_texCoords;\n" //
+			+ FadingSpriteBatch.COORDS //
+			+ "varying COORDS vec2 v_texCoords;\n" //
 			+ "uniform sampler2D u_texture;\n" //
 			+ "uniform float u_power;\n" //
 			+ "void main() {\n" //

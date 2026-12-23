@@ -15,11 +15,20 @@ import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemAttackBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemDefenseBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemStatBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.blight.CAbilityBlight;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityDrop;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityLoad;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityRoot;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityRally;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
@@ -29,7 +38,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass.CAbilityJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemHeal;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaRegain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass.CBuffJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.bloodmage.phoenix.CAbilityPhoenixFire;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
@@ -249,16 +262,24 @@ final class AbilityNatives extends CommonNatives {
 
 					final CAbility abil = findAbility(whichUnit, rawcode);
 					if (abil != null) {
-						whichUnit.remove(this.simulation, abil);
+						if (abil instanceof CBuff) {
+							whichUnit.removeByScript(this.simulation, (CBuff) abil);
+						}
+						else {
+							removeAbility(whichUnit, abil);
+						}
 						return BooleanJassValue.TRUE;
 					}
 					return BooleanJassValue.FALSE;
 				});
 		final JassFunction createAbilityFxn = (arguments, globalScope, triggerScope) -> {
 			final int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-			final CAbility ability = this.simulation.getAbilityData().getAbilityType(new War3ID(rawcode))
-					.createAbility(this.simulation.getHandleIdAllocator().createId());
-			return new HandleJassValue(abilityType, ability);
+			final CAbilityType<?> type = this.simulation.getAbilityData().getAbilityType(new War3ID(rawcode));
+			if (type == null) {
+				return abilityType.getNullValue();
+			}
+			return new HandleJassValue(abilityType,
+					type.createAbility(this.simulation.getHandleIdAllocator().createId()));
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("CreateAbility", createAbilityFxn);
 		final JassFunction createJassAbilityFxn = (arguments, globalScope, triggerScope) -> {
@@ -287,7 +308,7 @@ final class AbilityNatives extends CommonNatives {
 
 			final List<CAbility> abilities = whichUnit.getAbilities();
 			return new HandleJassValue(abilityType,
-					(whichAbilityIndex < abilities.size()) ? abilities.get(whichAbilityIndex) : null);
+					((whichAbilityIndex >= 0) && (whichAbilityIndex < abilities.size())) ? abilities.get(whichAbilityIndex) : null);
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitAbilityByIndex", getUnitAbilityByIndex);
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGetUnitAbilityByIndex", getUnitAbilityByIndex);
@@ -309,7 +330,9 @@ final class AbilityNatives extends CommonNatives {
 						return null;
 					}
 					final CAbility ability = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
-					unit.add(this.simulation, ability);
+					if (ability != null) {
+						unit.add(this.simulation, ability);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveUnitAbility",
@@ -323,10 +346,10 @@ final class AbilityNatives extends CommonNatives {
 						// NOTE: Retera writing this native, but I was not author of
 						// the remove(CBuff) function being independent from remove(CAbility).
 						// The difference is probably dumb.
-						unit.remove(this.simulation, (CBuff) ability);
+						unit.removeByScript(this.simulation, (CBuff) ability);
 					}
-					else {
-						unit.remove(this.simulation, ability);
+					else if (ability != null) {
+						removeAbility(unit, ability);
 					}
 					return null;
 				});
@@ -335,7 +358,9 @@ final class AbilityNatives extends CommonNatives {
 			if (ability == null) {
 				return IntegerJassValue.ZERO;
 			}
-			return IntegerJassValue.of(ability.getAlias().getValue());
+			// a buff an ability builder made without an id has none
+			final War3ID alias = ability.getAlias();
+			return (alias == null) ? IntegerJassValue.ZERO : IntegerJassValue.of(alias.getValue());
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityAliasId", getAbilityAliasId);
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGetAbilityId", getAbilityAliasId);
@@ -345,7 +370,8 @@ final class AbilityNatives extends CommonNatives {
 					if (ability == null) {
 						return IntegerJassValue.ZERO;
 					}
-					return IntegerJassValue.of(ability.getCode().getValue());
+					final War3ID code = ability.getCode();
+					return (code == null) ? IntegerJassValue.ZERO : IntegerJassValue.of(code.getValue());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityLevel",
 				(arguments, globalScope, triggerScope) -> {
@@ -541,6 +567,17 @@ final class AbilityNatives extends CommonNatives {
 				});
 	}
 
+	/** A hero skill taken away is no longer learned either: it neither comes back with a form nor gives its points back. */
+	private void removeAbility(final CUnit unit, final CAbility ability) {
+		final CAbilityHero hero = unit.getHeroData();
+		if (hero != null) {
+			hero.deleteAbility(this.simulation, unit, ability);
+		}
+		else {
+			unit.remove(this.simulation, ability);
+		}
+	}
+
 	/** The unit's ability by rawcode; a unit inventory (alias Aihn) answers to the plain inventory code too. */
 	private static CAbility findAbility(final CUnit unit, final War3ID rawcode) {
 		if (unit == null) {
@@ -557,12 +594,23 @@ final class AbilityNatives extends CommonNatives {
 	static void applyLevel(final CSimulation simulation, final CUnit unit, final War3ID id,
 			final CLevelingAbility ability, final int level) {
 		ability.setLevel(simulation, unit, level);
-		if ((ability instanceof CAbilitySpell) || (ability instanceof AbilityBuilderAbility)) {
+		if ((ability instanceof CAbilitySpell) || (ability instanceof AbilityBuilderAbility)
+				|| isFilledByType(ability)) {
 			final CAbilityType<?> type = simulation.getAbilityData().getAbilityType(id);
 			if (type != null) {
 				type.setLevel(simulation, unit, ability, level);
 			}
 		}
+	}
+
+	/** Those that hold the numbers of their level without being a spell; the life bonus of items is not among them. */
+	private static boolean isFilledByType(final CLevelingAbility ability) {
+		return (ability instanceof CAbilityImmolation) || (ability instanceof CAbilityPhoenixFire)
+				|| (ability instanceof CAbilityBlight) || (ability instanceof CAbilityCargoHold)
+				|| (ability instanceof CAbilityLoad) || (ability instanceof CAbilityDrop)
+				|| (ability instanceof CAbilityRoot) || (ability instanceof CAbilityItemAttackBonus)
+				|| (ability instanceof CAbilityItemDefenseBonus) || (ability instanceof CAbilityItemStatBonus)
+				|| (ability instanceof CAbilityItemHeal) || (ability instanceof CAbilityItemManaRegain);
 	}
 
 	// A leveling ability's own level, or the one past its data that IncUnitAbilityLevel can report.
@@ -583,6 +631,9 @@ final class AbilityNatives extends CommonNatives {
 				return null;
 			}
 			final int aliasId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+			if (beginItemCooldown(this.simulation, theUnit, new War3ID(aliasId), 0)) {
+				return null;
+			}
 			final AbilityBuilderAbility abil = theUnit
 					.getAbility(GetABAbilityByRawcodeVisitor.getInstance().reset(new War3ID(aliasId)));
 			if (abil != null) {
@@ -591,7 +642,7 @@ final class AbilityNatives extends CommonNatives {
 			else {
 				final War3ID alias = new War3ID(aliasId);
 				theUnit.beginCooldown(this.simulation, alias, 0);
-				theUnit.beginCooldown(this.simulation, runningKey(theUnit, alias), 0);
+				theUnit.beginCooldown(this.simulation, cooldownKey(theUnit, alias), 0);
 			}
 			return null;
 		};
@@ -605,7 +656,9 @@ final class AbilityNatives extends CommonNatives {
 					if (ability == null) {
 						return null;
 					}
-					ability.resetCooldown(this.simulation, unit);
+					if (!beginItemCooldown(this.simulation, unit, ability, 0)) {
+						ability.resetCooldown(this.simulation, unit);
+					}
 					return null;
 				});
 		final JassFunction startUnitAbilityCooldown = (arguments, globalScope, triggerScope) -> {
@@ -616,7 +669,9 @@ final class AbilityNatives extends CommonNatives {
 			final int aliasIdRawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 			final float cooldown = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 			final War3ID aliasId = new War3ID(aliasIdRawcode);
-			theUnit.beginCooldown(this.simulation, runningKey(theUnit, aliasId), cooldown);
+			if (!beginItemCooldown(this.simulation, theUnit, aliasId, cooldown)) {
+				theUnit.beginCooldown(this.simulation, cooldownKey(theUnit, aliasId), cooldown);
+			}
 			return null;
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("StartUnitAbilityCooldown",
@@ -633,7 +688,7 @@ final class AbilityNatives extends CommonNatives {
 					final War3ID aliasId = new War3ID(aliasIdRawcode);
 					final AbilityBuilderAbility abil = theUnit
 							.getAbility(GetABAbilityByRawcodeVisitor.getInstance().reset(aliasId));
-					if (abil != null) {
+					if ((abil != null) && !beginItemCooldown(this.simulation, theUnit, abil, abil.getCooldown())) {
 						abil.startCooldown(this.simulation, theUnit);
 					}
 					return null;
@@ -644,7 +699,9 @@ final class AbilityNatives extends CommonNatives {
 					final CAbility ability = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					if (ability instanceof AbilityBuilderAbility) {
 						final AbilityBuilderAbility abilityBuilderAbility = (AbilityBuilderAbility) ability;
-						abilityBuilderAbility.startCooldown(this.simulation, unit);
+						if (!beginItemCooldown(this.simulation, unit, ability, abilityBuilderAbility.getCooldown())) {
+							abilityBuilderAbility.startCooldown(this.simulation, unit);
+						}
 					}
 					return null;
 				});
@@ -659,6 +716,12 @@ final class AbilityNatives extends CommonNatives {
 			// from, such as the cooldown group of an item, both find it).
 			if (!hasAbilityFor(theUnit, aliasId)) {
 				return RealJassValue.ZERO;
+			}
+			final CAbility itemAbility = itemAbilityWithCooldown(theUnit, aliasId);
+			if (itemAbility != null) {
+				return RealJassValue.of(theUnit.getCooldownRemainingTicks(this.simulation, itemAbility,
+						CAbilityInventory.cooldownKey(itemAbility.getItem(), itemAbility))
+						* WarsmashConstants.SIMULATION_STEP_TIME);
 			}
 			return RealJassValue.of(Math.max(theUnit.getCooldownRemainingTicks(this.simulation, aliasId),
 					theUnit.getCooldownRemainingTicks(this.simulation, cooldownKey(theUnit, aliasId)))
@@ -679,10 +742,55 @@ final class AbilityNatives extends CommonNatives {
 					if (!hasAbilityFor(theUnit, aliasId)) {
 						return RealJassValue.ZERO;
 					}
+					final CAbility itemAbility = itemAbilityWithCooldown(theUnit, aliasId);
+					if (itemAbility != null) {
+						return RealJassValue.of(theUnit.getCooldownLengthDisplayTicks(this.simulation, itemAbility,
+								CAbilityInventory.cooldownKey(itemAbility.getItem(), itemAbility))
+								* WarsmashConstants.SIMULATION_STEP_TIME);
+					}
 					return RealJassValue.of(Math.max(theUnit.getCooldownLengthDisplayTicks(this.simulation, aliasId),
 							theUnit.getCooldownLengthDisplayTicks(this.simulation, cooldownKey(theUnit, aliasId)))
 							* WarsmashConstants.SIMULATION_STEP_TIME);
 				});
+	}
+
+	/**
+	 * The ability of a held item that a script means by this code: the one with that id, else the first made from it.
+	 * Null when the unit's own ability is meant or the item runs no cooldown.
+	 */
+	static CAbility itemAbilityWithCooldown(final CUnit unit, final War3ID rawcode) {
+		CAbility found = unit.getAbilityByRawcode(rawcode);
+		if (found == null) {
+			for (final CAbility ability : unit.getAbilities()) {
+				if (rawcode.equals(ability.getCode())) {
+					found = ability;
+					break;
+				}
+			}
+		}
+		return ((found != null) && (found.getItem() != null)
+				&& (CAbilityInventory.cooldownKey(found.getItem(), found) != null)) ? found : null;
+	}
+
+	/**
+	 * Measured on 1.29: using an item starts the cooldown of its whole group, but a script ends or starts only that of
+	 * the one ability it names; the other items of the group keep theirs.
+	 */
+	static boolean beginItemCooldown(final CSimulation simulation, final CUnit unit, final War3ID rawcode,
+			final float cooldown) {
+		final CAbility ability = itemAbilityWithCooldown(unit, rawcode);
+		return (ability != null) && beginItemCooldown(simulation, unit, ability, cooldown);
+	}
+
+	private static boolean beginItemCooldown(final CSimulation simulation, final CUnit unit, final CAbility ability,
+			final float cooldown) {
+		final CItem item = ability.getItem();
+		final War3ID key = (item == null) ? null : CAbilityInventory.cooldownKey(item, ability);
+		if (key == null) {
+			return false;
+		}
+		unit.beginOwnCooldown(simulation, ability, key, cooldown);
+		return true;
 	}
 
 	private static boolean hasAbilityFor(final CUnit unit, final War3ID rawcode) {
@@ -697,22 +805,21 @@ final class AbilityNatives extends CommonNatives {
 		return false;
 	}
 
-	// An item's ability runs its cooldown under the group of its item, which every item of the group shares; any other
-	// ability under its own code.
-	private static War3ID runningKey(final CUnit unit, final War3ID alias) {
-		final CAbility ability = unit.getAbilityByRawcode(alias);
-		return ((ability != null) && (ability.getItem() != null)) ? cooldownKey(unit, alias) : alias;
-	}
-
-	// Abilities run their cooldown under the code of the ability they are made from (a potion's 'AIh1' under 'AIhe'); an
-	// item's ability under the cooldown group of its item.
 	static War3ID cooldownKey(final CUnit unit, final War3ID rawcode) {
 		final CAbility ability = unit.getAbilityByRawcode(rawcode);
-		if (ability == null) {
-			return rawcode;
-		}
+		return (ability == null) ? rawcode : cooldownKey(ability);
+	}
+
+	// An ability runs its cooldown under its own id, so one made from another's code does not share it; an item's
+	// ability under the cooldown group of its item, or else the code it is made from (a potion's 'AIh1' under 'AIhe').
+	static War3ID cooldownKey(final CAbility ability) {
 		final CItem item = ability.getItem();
-		final War3ID itemKey = (item == null) ? null : CAbilityInventory.cooldownKey(item, ability);
+		if (item == null) {
+			// These two run it under their code on a unit that has them of its own as well.
+			return (ability instanceof CAbilityItemHeal) || (ability instanceof CAbilityItemManaRegain)
+					? ability.getCode() : ability.getAlias();
+		}
+		final War3ID itemKey = CAbilityInventory.cooldownKey(item, ability);
 		return (itemKey != null) ? itemKey : ability.getCode();
 	}
 

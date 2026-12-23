@@ -17,13 +17,19 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.module }}
+    name: ${{ matrix.module }}${{ matrix.part && format(' {0}/4', matrix.part) || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        module: [core, shared, lua, desktop]
+        module: [shared, lua, desktop]
+        # The tests of core take longer than one job may, so four jobs share its classes.
+        include:
+          - {module: core, part: 1}
+          - {module: core, part: 2}
+          - {module: core, part: 3}
+          - {module: core, part: 4}
     env:
       # settings.gradle adds the android module when it finds an SDK, and the runner image has one.
       # These tests need neither the SDK nor any game files.
@@ -43,13 +49,26 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run the JVM tests
-        run: ./gradlew --console=plain ${{ matrix.module }}:test
+        env:
+          TEST_PART: ${{ matrix.part }}
+        run: |
+          cat > "$RUNNER_TEMP/part.gradle" <<'EOF'
+          def part = System.getenv('TEST_PART')
+          if (part) {
+            allprojects {
+              tasks.withType(Test).configureEach {
+                exclude { f -> !f.directory && Math.floorMod(f.path.split('[$.]')[0].hashCode(), 4) != (part as int) - 1 }
+              }
+            }
+          }
+          EOF
+          ./gradlew --console=plain -I "$RUNNER_TEMP/part.gradle" ${{ matrix.module }}:test
 
       - name: Upload the test reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-${{ matrix.module }}
+          name: test-reports-${{ matrix.module }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
           path: ${{ matrix.module }}/build/reports/tests/test/
           if-no-files-found: ignore
           retention-days: 7

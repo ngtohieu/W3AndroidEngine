@@ -36,7 +36,7 @@ public class CBuffTimedLife extends CBuffTimed {
 		if (this.summon) {
 			final CPlayer player = game.getPlayer(unit.getPlayerIndex());
 			player.setUnitFoodMade(unit, 0);
-			player.setUnitFoodUsed(unit, 0);
+			game.getPlayer(unit.getPlayerIndex()).setUnitFoodUsed(unit, 0);
 		}
 	}
 

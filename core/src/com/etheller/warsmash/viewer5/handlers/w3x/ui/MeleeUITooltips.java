@@ -83,6 +83,8 @@ final class MeleeUITooltips {
 	private final java.util.List<HeroBar> heroBars = new java.util.ArrayList<>();
 	private final BitmapFont[][] levelFonts = new BitmapFont[2][LEVEL_CACHED + 1];
 	private WorldBarLayer worldBarLayer;
+	/** Where in the interface the bars of the unit last asked about hang. */
+	private final Vector2 barsPlace = new Vector2();
 	private final Rectangle barsTemp = new Rectangle();
 	private ArenaLockMarker lockMarker;
 	private com.badlogic.gdx.graphics.Texture lockCursor;
@@ -108,8 +110,8 @@ final class MeleeUITooltips {
 	private static final float CLOCK_WIDTH = 0.047f;
 	private static final float CLOCK_HEIGHT = 0.045f;
 	/*
-	 * The console tool tip as 1.29 draws it: a box of fixed width over the command card's right edge whose name,
-	 * never wrapped, widens it when longer; the costs follow the name, each after the number before it. The
+	 * The console tool tip as 1.29 draws it: a box of fixed width over the command card's right edge whose name
+	 * widens it when longer; the costs follow the name, each after the number before it. The
 	 * border is drawn inside the frame, so the frame is a little larger than the box seen.
 	 */
 	private static final float TOOLTIP_WIDTH = 0.2204f;
@@ -145,7 +147,7 @@ final class MeleeUITooltips {
 		this.ui.tooltipFrame = this.ui.rootFrame.createFrame("SmashToolTip", this.ui.rootFrame, 0, 0);
 		this.ui.tooltipFrame.setWidth(GameUI.convertX(this.ui.uiViewport, TOOLTIP_WIDTH));
 		this.tooltipText = (StringFrame) this.ui.rootFrame.getFrameByName("SmashToolTipText", 0);
-		// The name never wraps: a longer one widens the box instead.
+		// The name wraps only where the screen ends: a longer one widens the box instead.
 		this.tooltipText.addAnchor(new AnchorDefinition(FramePoint.TOPLEFT,
 				GameUI.convertX(this.ui.uiViewport, TOOLTIP_INSET), GameUI.convertY(this.ui.uiViewport, -TEXT_TOP)));
 		this.ui.tooltipFrame.setVisible(false);
@@ -215,13 +217,15 @@ final class MeleeUITooltips {
 	 */
 	void showStatusBars(final boolean all) {
 		final UnitFrameView view = this.ui.unitView;
-		final int width = Gdx.graphics.getWidth();
-		final int height = Gdx.graphics.getHeight();
+		final Camera camera = this.ui.war3MapViewer.worldScene.camera;
+		final int screenHeight = Gdx.graphics.getHeight();
 		final boolean newHeroBars = newHeroBars();
 		final RenderUnit arenaLocked = this.ui.arenaLockedUnit();
 		// Every unit of the map passes here each frame, most of them off the screen, so the cheap tests come first and
 		// the one that reads the fog (selectable by the local player) last.
-		for (final RenderUnit unit : this.ui.war3MapViewer.units) {
+		final List<RenderUnit> units = this.ui.war3MapViewer.units;
+		for (int i = 0, n = units.size(); i < n; i++) {
+			final RenderUnit unit = units.get(i);
 			if (!view.unit(unit) || view.isDead() || view.isInvulnerable()) {
 				continue;
 			}
@@ -232,11 +236,9 @@ final class MeleeUITooltips {
 				continue;
 			}
 			MeleeUI.clickLocationTemp.set(unit.getX(), unit.getY(), unit.getZ());
-			this.ui.war3MapViewer.worldScene.camera.worldToScreen(MeleeUI.screenCoordsVector,
-					MeleeUI.clickLocationTemp);
-			if ((MeleeUI.screenCoordsVector.x < 0) || (MeleeUI.screenCoordsVector.x > width)
-					|| (MeleeUI.screenCoordsVector.y < 0) || (MeleeUI.screenCoordsVector.y > height)
-					|| !view.isSelectableByLocal()) {
+			camera.worldToScreen(MeleeUI.screenCoordsVector, MeleeUI.clickLocationTemp);
+			if (!WorldViewRect.contains(camera.rect, screenHeight, MeleeUI.screenCoordsVector.x,
+					MeleeUI.screenCoordsVector.y) || !view.isSelectableByLocal()) {
 				continue;
 			}
 			positionUnitBars(unit);
@@ -382,24 +384,37 @@ final class MeleeUITooltips {
 		if (mana) {
 			positionManaBar(bar.mana, unit, 1.0f);
 		}
-		bar.back.setWidth(side);
-		bar.back.setHeight(side);
-		bar.back.clearFramePointAssignments();
-		bar.back.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, bar.health, FramePoint.TOPLEFT, 0, 0));
-		bar.gold.clearFramePointAssignments();
-		bar.gold.addSetPoint(new SetPoint(FramePoint.TOPLEFT, bar.health, FramePoint.TOPLEFT, -side - HERO_FRAME_PAD,
-				HERO_FRAME_PAD));
-		bar.gold.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, bar.health, FramePoint.BOTTOMRIGHT, HERO_FRAME_PAD,
-				-(mana ? BAR_HEIGHT : 0) - HERO_FRAME_PAD));
-		bar.text.setFont(levelFont(mana, heroLevel));
-		bar.text.setText(Integer.toString(heroLevel));
-		bar.frame.positionBounds(root, this.ui.uiViewport);
+		final boolean otherSize = (bar.level < 0) || (bar.withMana != mana);
+		if (otherSize) {
+			bar.withMana = mana;
+			bar.back.setWidth(side);
+			bar.back.setHeight(side);
+			bar.goldTopLeft.moveTo(-side - HERO_FRAME_PAD, HERO_FRAME_PAD);
+			bar.goldBottomRight.moveTo(HERO_FRAME_PAD, -(mana ? BAR_HEIGHT : 0) - HERO_FRAME_PAD);
+		}
+		if (otherSize || (bar.level != heroLevel)) {
+			bar.level = heroLevel;
+			bar.text.setFont(levelFont(mana, heroLevel));
+			bar.text.setText(Integer.toString(heroLevel));
+		}
+		if (otherSize || !bar.placedBy.equals(bar.health.getRenderBounds())) {
+			bar.placedBy.set(bar.health.getRenderBounds());
+			bar.frame.positionBounds(root, this.ui.uiViewport);
+		}
 		if (this.ui.worldBarUnderTopHud(bar.gold.getRenderBounds())) {
 			bar.frame.setVisible(false);
 			return bar.health;
 		}
 		markArenaLock(unit, bar.gold, bar.gold, bar.frame);
 		return bar.health;
+	}
+
+	/** Makes the fonts of the level numbers a hero can have, several of which are tried until one fits its box. */
+	void prepareLevelFonts(final int maxHeroLevel) {
+		for (int level = 1; level <= Math.min(LEVEL_CACHED, maxHeroLevel); level++) {
+			levelFont(false, level);
+			levelFont(true, level);
+		}
 	}
 
 	/**
@@ -476,6 +491,13 @@ final class MeleeUITooltips {
 		final SimpleStatusBarFrame health;
 		final SimpleStatusBarFrame mana;
 		final SingleStringFrame text;
+		/** What the frames round the bars were last placed for; no level before the first time. */
+		final Rectangle placedBy = new Rectangle();
+		boolean withMana;
+		/** The gold frame's corners from the health bar's; how far depends on whether there is a mana bar. */
+		final SetPoint goldTopLeft;
+		final SetPoint goldBottomRight;
+		int level = -1;
 
 		HeroBar(final int n) {
 			final GameUI root = MeleeUITooltips.this.ui.rootFrame;
@@ -490,6 +512,13 @@ final class MeleeUITooltips {
 					TextJustify.MIDDLE, levelFont(false, 1));
 			this.text.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.back, FramePoint.TOPLEFT, 0, 0));
 			this.text.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, this.back, FramePoint.BOTTOMRIGHT, 0, 0));
+			this.back.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, this.health, FramePoint.TOPLEFT, 0, 0));
+			this.goldTopLeft = new SetPoint(FramePoint.TOPLEFT, this.health, FramePoint.TOPLEFT, 0, 0);
+			this.goldBottomRight = new SetPoint(FramePoint.BOTTOMRIGHT, this.health, FramePoint.BOTTOMRIGHT, 0, 0);
+			this.gold.addSetPoint(this.goldTopLeft);
+			this.gold.addSetPoint(this.goldBottomRight);
+			setBarTextures(this.health);
+			setBarTextures(this.mana);
 			this.frame.add(this.gold);
 			this.frame.add(this.back);
 			this.frame.add(this.health);
@@ -552,6 +581,11 @@ final class MeleeUITooltips {
 		return this.worldBarLayer;
 	}
 
+	private void setBarTextures(final SimpleStatusBarFrame bar) {
+		bar.getBarFrame().setTexture("SimpleHpBarConsole", this.ui.rootFrame);
+		bar.getBorderFrame().setTexture("Textures\\Black32.blp", this.ui.rootFrame);
+	}
+
 	void positionHealthBar(final SimpleStatusBarFrame simpleStatusBarFrame, final RenderWidget unit,
 			final float alpha) {
 		if (!this.ui.unitView.widget(unit)) {
@@ -559,10 +593,12 @@ final class MeleeUITooltips {
 			return;
 		}
 		final float lifeRatioRemaining = this.ui.unitView.lifeRatio();
+		placeBarsOf(unit);
 		positionStatusBar(simpleStatusBarFrame, unit, alpha, lifeRatioRemaining,
 				Math.min(1.0f, 2.0f - (lifeRatioRemaining * 2)), Math.min(1.0f, lifeRatioRemaining * 2), 0, 0);
 	}
 
+	/** Under the health bar, which is placed just before for the same unit. */
 	void positionManaBar(final SimpleStatusBarFrame simpleStatusBarFrame, final RenderUnit unit,
 			final float alpha) {
 		if (!this.ui.unitView.unit(unit)) {
@@ -573,40 +609,39 @@ final class MeleeUITooltips {
 				olderHeroBar(unit) ? 0 : 0.68f, 1, BAR_HEIGHT);
 	}
 
+	/**
+	 * Works out where the bars of a unit hang: above the middle of the unit, over the top of the model on the screen.
+	 * Perspective leans the top of a tall building away from the screen's centre, so only the height is taken from the
+	 * top.
+	 */
+	private void placeBarsOf(final RenderWidget unit) {
+		MeleeUI.clickLocationTemp.set(unit.getX(), unit.getY(), unit.getZ());
+		this.ui.war3MapViewer.worldScene.camera.worldToScreen(MeleeUI.screenCoordsVector, MeleeUI.clickLocationTemp);
+		MeleeUI.screenCoordsVector.y = screenTop(unit);
+		this.barsPlace.set(this.ui.uiViewport.unproject(MeleeUI.screenCoordsVector));
+	}
+
 	private void positionStatusBar(final SimpleStatusBarFrame simpleStatusBarFrame, final RenderWidget unit,
 			final float alpha, final float ratio, final float red, final float green, final float blue,
 			final float offsetY) {
 		simpleStatusBarFrame.setVisible(true);
-		MeleeUI.clickLocationTemp.x = unit.getX();
-		MeleeUI.clickLocationTemp.y = unit.getY();
-		MeleeUI.clickLocationTemp.z = unit.getZ();
-		this.ui.war3MapViewer.worldScene.camera.worldToScreen(MeleeUI.screenCoordsVector, MeleeUI.clickLocationTemp);
 		final boolean older = olderHeroBar(unit);
-		// The bar hangs above the middle of the unit, over the top of the model on the screen. Perspective leans the top
-		// of a tall building away from the screen's centre, so only the height is taken from the top.
-		MeleeUI.screenCoordsVector.y = screenTop(unit);
-		simpleStatusBarFrame.getBarFrame().setTexture("SimpleHpBarConsole", this.ui.rootFrame);
-		simpleStatusBarFrame.getBorderFrame().setTexture("Textures\\Black32.blp", this.ui.rootFrame);
 		simpleStatusBarFrame.getBorderFrame().setColor(0f, 0f, 0f, alpha);
 		simpleStatusBarFrame.getBarFrame().setColor(red, green, blue, alpha);
-		final Vector2 unprojected = this.ui.uiViewport.unproject(MeleeUI.screenCoordsVector);
 		// A building's bar is as wide as its selection circle; a unit's is wider than its circle.
 		final UnitFrameView view = this.ui.unitView;
 		final boolean isUnit = (unit instanceof RenderUnit) && view.unit((RenderUnit) unit);
 		final boolean building = isUnit && view.isBuilding();
 		final float widthPerSelectionScale = building ? 1.2f : 1.5f;
 		final boolean heroBar = isUnit && view.isHeroForBar() && !older;
-		simpleStatusBarFrame.setWidth(heroBar ? heroBarWidth() : older ? olderHeroBarWidth()
-				: (unit.getSelectionScale() * widthPerSelectionScale * Gdx.graphics.getWidth()) / 2560);
-		simpleStatusBarFrame.setHeight(BAR_HEIGHT);
+		final float width = heroBar ? heroBarWidth() : older ? olderHeroBarWidth()
+				: (unit.getSelectionScale() * widthPerSelectionScale * Gdx.graphics.getWidth()) / 2560;
 		// The bars stand on the top of the model with a small gap, the mana bar under the health bar; a hero's gold
 		// frame reaches a pad further down.
 		final boolean mana = isUnit && view.hasMana();
 		final float lift = BAR_GAP + (BAR_HEIGHT / 2) + (heroBar ? HERO_FRAME_PAD : 0) + (mana ? BAR_HEIGHT : 0);
-		simpleStatusBarFrame.addSetPoint(new SetPoint(FramePoint.CENTER, this.ui.rootFrame, FramePoint.BOTTOMLEFT,
-				unprojected.x, unprojected.y - offsetY + lift));
-		simpleStatusBarFrame.setValue(ratio);
-		simpleStatusBarFrame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+		simpleStatusBarFrame.place(this.ui.rootFrame, this.barsPlace.x, this.barsPlace.y - offsetY + lift, width,
+				BAR_HEIGHT, ratio, this.ui.rootFrame, this.ui.uiViewport);
 	}
 
 	/** With the new hero bars off, a hero gets the plain health and mana bars, as wide as a Footman's, above its model. */
@@ -681,6 +716,7 @@ final class MeleeUITooltips {
 		if (this.ui.hpBarFrameIndex >= this.ui.hpBarFrames.size()) {
 			simpleStatusBarFrame = new SimpleStatusBarFrame("SmashHpBar" + this.ui.hpBarFrameIndex, worldBarLayer(),
 					true, true, 3.0f);
+			setBarTextures(simpleStatusBarFrame);
 			worldBarLayer().add(simpleStatusBarFrame);
 			this.ui.hpBarFrames.add(simpleStatusBarFrame);
 		}
@@ -705,6 +741,18 @@ final class MeleeUITooltips {
 		showTooltip(mousedUIFrame.getToolTip(), mousedUIFrame.getInfoTip(), mousedUIFrame.getUberTip(),
 				mousedUIFrame.getToolTipGoldCost(), mousedUIFrame.getToolTipLumberCost(),
 				mousedUIFrame.getToolTipFoodCost(), mousedUIFrame.getToolTipManaCost(), mousedUIFrame);
+	}
+
+	/** The button under a resting mouse shows something else now, or is gone. */
+	void reloadHoveredTooltip() {
+		if (this.ui.mouseOverUIFrame instanceof ClickableActionFrame) {
+			if (this.ui.mouseOverUIFrame.isVisibleOnScreen()) {
+				loadTooltip((ClickableActionFrame) this.ui.mouseOverUIFrame);
+			}
+			else {
+				this.ui.tooltipFrame.setVisible(false);
+			}
+		}
 	}
 
 	void loadFrameTooltip(final UIFrame frame) {
@@ -883,13 +931,19 @@ final class MeleeUITooltips {
 			gapsHeight = hasUberTip ? GAP_BELOW_NAME : 0;
 		}
 		// A touch screen has no keyboard: the gold key marks of the names go.
+		this.tooltipText.setWidth(0);
 		this.ui.rootFrame.setText(this.tooltipText,
 				TouchInputRouter.isActive() ? HOTKEY_MARK.matcher(toolTip).replaceAll("") : toolTip);
+		final float insets = 2 * GameUI.convertX(this.ui.uiViewport, TOOLTIP_INSET);
+		final float widestName = roomBesideConsole() - insets;
+		if (this.tooltipText.getPredictedViewportWidth() > widestName) {
+			this.tooltipText.setWidth(widestName);
+			this.tooltipText.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+		}
 		this.ui.tooltipFrame.setHeight(this.tooltipText.getPredictedViewportHeight()
 				+ (hasInfo ? this.tooltipInfoText.getPredictedViewportHeight() : 0)
 				+ (hasUberTip ? this.tooltipUberTipText.getPredictedViewportHeight() : 0)
 				+ GameUI.convertY(this.ui.uiViewport, TEXT_TOP + gapsHeight + TEXT_BOTTOM));
-		final float insets = 2 * GameUI.convertX(this.ui.uiViewport, TOOLTIP_INSET);
 		float width = this.tooltipText.getPredictedViewportWidth() + insets;
 		if (enhanced) {
 			width = Math.max(width, GameUI.convertX(this.ui.uiViewport, TOOLTIP_WIDTH));
@@ -906,7 +960,7 @@ final class MeleeUITooltips {
 		box.setWidth(width);
 		box.clearFramePointAssignments();
 		box.addAnchor(new AnchorDefinition(FramePoint.BOTTOMRIGHT, GameUI.convertX(this.ui.uiViewport, TOOLTIP_RIGHT),
-				GameUI.convertY(this.ui.uiViewport, TOOLTIP_BOTTOM)));
+				bottomFor(box.getAssignedHeight(), GameUI.convertY(this.ui.uiViewport, TOOLTIP_BOTTOM))));
 		box.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		if (!enhanced) {
 			if (resourceIndex != 0) {
@@ -919,11 +973,28 @@ final class MeleeUITooltips {
 			final float left = Math.min(this.pointerX + GameUI.convertX(this.ui.uiViewport, SIMPLE_TIP_RIGHT_OF_POINTER),
 					(console.x + console.width) - width);
 			box.clearFramePointAssignments();
+			final float bottom = (over.y + over.height + GameUI.convertY(this.ui.uiViewport, SIMPLE_TIP_OVER_FRAME))
+					- console.y;
 			box.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT, left - console.x,
-					(over.y + over.height + GameUI.convertY(this.ui.uiViewport, SIMPLE_TIP_OVER_FRAME)) - console.y));
+					bottomFor(box.getAssignedHeight(), bottom)));
 			box.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		}
 		this.ui.tooltipFrame.setVisible(true);
+	}
+
+	/** From the left edge of the screen to the right end of the console, where the box ends. */
+	private float roomBesideConsole() {
+		final Rectangle console = this.ui.rootFrame.getRenderBounds();
+		final float screenLeft = (this.ui.uiViewport.getMinWorldWidth() - this.ui.uiViewport.getWorldWidth()) / 2;
+		return (console.x + console.width) - screenLeft;
+	}
+
+	/** The box stands at its usual height, and one too high for the room above it goes lower. */
+	private float bottomFor(final float height, final float usual) {
+		final float world = this.ui.uiViewport.getWorldHeight();
+		// A screen narrower than the design shows some more over and under it.
+		final float top = (Math.min(this.ui.uiViewport.getMinWorldHeight(), world) + world) / 2;
+		return Math.max(0, Math.min(usual, top - height));
 	}
 
 	/** The requirement lines the command card puts before a description; they stay without the enhanced tool tips. */

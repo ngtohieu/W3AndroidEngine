@@ -9,7 +9,6 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.GetAbilityByRawcodeVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
@@ -23,7 +22,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /**
  * Healing Spray: a bottle flies to the target point and sprays waves of healing mist there. Measured (1.29): the first
@@ -128,8 +126,7 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 					public boolean call(final CUnit possibleTarget) {
 						if (possibleTarget.canReach(point, CAbilityHealingSpray.this.areaOfEffect)
 								&& possibleTarget.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
-										getTargetsAllowed(),
-										new BooleanAbilityTargetCheckReceiver<CWidget>())) {
+										getTargetsAllowed())) {
 							healed.add(possibleTarget);
 						}
 						return false;

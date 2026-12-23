@@ -26,4 +26,9 @@ public class CUnitDefaultEtherealDamageModListener implements CUnitAttackDamageT
 
 		return previousDamage;
 	}
+
+	@Override
+	public int getPhase() {
+		return CDamageTakenPhase.ETHEREAL;
+	}
 }

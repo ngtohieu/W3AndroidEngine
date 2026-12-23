@@ -57,14 +57,16 @@ class MapIssueTest {
 	@Test
 	void aMapAboutToStartIsToldByItsScript() throws Exception {
 		final FolderDataSource data = new FolderDataSource(Files.createDirectories(new File(this.temp, "data").toPath()));
-		final String jass = mapFolder("Jass.w3x", "war3map.j").getAbsolutePath();
-		final String scripted = mapFolder("Folder.w3x", "Scripts/war3map.j").getAbsolutePath();
-		final String lua = mapFolder("Lua.w3x", "war3map.lua").getAbsolutePath();
+		final String jass = mapFolder("Jass.w3x", "war3map.j", "war3map.w3e").getAbsolutePath();
+		final String scripted = mapFolder("Folder.w3x", "Scripts/war3map.j", "war3map.w3e").getAbsolutePath();
+		final String lua = mapFolder("Lua.w3x", "war3map.lua", "war3map.w3e").getAbsolutePath();
+		final String flat = mapFolder("Flat.w3x", "war3map.j").getAbsolutePath();
 		final String bare = mapFolder("Bare.w3x", "war3map.w3i").getAbsolutePath();
 		assertEquals(MapIssue.NONE, MapIssue.ofFile(data, jass));
 		assertEquals(MapIssue.NONE, MapIssue.ofFile(data, scripted));
 		assertEquals(MapIssue.NONE, MapIssue.ofFile(data, lua));
 		assertEquals(MapIssue.NO_SCRIPT, MapIssue.ofFile(data, bare));
+		assertEquals(MapIssue.NO_TERRAIN, MapIssue.ofFile(data, flat));
 	}
 
 	@Test
@@ -142,8 +144,8 @@ class MapIssueTest {
 		final FolderDataSource data = new FolderDataSource(Files.createDirectories(new File(this.temp, "data").toPath()));
 		Files.createDirectories(new File(this.temp, "data/Maps").toPath());
 		Files.write(new File(this.temp, "data/Maps/Kept.w3x").toPath(), new byte[] { 1 });
-		final String lua = mapFolder("Lua.w3x", "war3map.lua").getAbsolutePath();
-		final String jass = mapFolder("Jass.w3x", "war3map.j").getAbsolutePath();
+		final String lua = mapFolder("Lua.w3x", "war3map.lua", "war3map.w3e").getAbsolutePath();
+		final String jass = mapFolder("Jass.w3x", "war3map.j", "war3map.w3e").getAbsolutePath();
 		assertEquals(MapIssue.MISSING, MapIssue.ofRecordedMap(data, "Maps\\Gone.w3x"));
 		assertEquals(MapIssue.MISSING, MapIssue.ofRecordedMap(data, new File(this.temp, "Gone.w3x").getAbsolutePath()));
 		assertEquals(MapIssue.NONE, MapIssue.ofRecordedMap(data, lua));

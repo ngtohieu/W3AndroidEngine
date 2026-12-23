@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.players;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
@@ -127,7 +128,7 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 				walkers.add(unit);
 			}
 		}
-		CGroupMove.linkMoving(walkers);
+		CGroupMove.linkMoving(walkers, true);
 	}
 
 	@Override
@@ -143,15 +144,18 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 				if (unit.isChannelOrdersLocked() && ((orderId == OrderIds.stop) || (orderId == OrderIds.holdposition))) {
 					return;
 				}
-				if (orderId == OrderIds.stop) {
+				if (queue && ((orderId == OrderIds.stop) || (orderId == OrderIds.holdposition))) {
+					unit.order(this.game, new COrderNoTarget(this.playerIndex, 0, orderId, true), true);
+				}
+				else if (orderId == OrderIds.stop) {
 					// Measured on 1.29: a stop fires the order events like any other order.
 					if (!unit.isDead()) {
-						unit.fireOrderEvents(this.game, new COrderNoTarget(this.playerIndex, 0, orderId, queue));
+						unit.fireOrderEvents(this.game, new COrderNoTarget(this.playerIndex, 0, orderId, false));
 					}
-					unit.order(this.game, null, queue);
+					unit.order(this.game, null, false);
 				}
 				else if (orderId == OrderIds.holdposition) {
-					unit.order(this.game, null, queue);
+					unit.order(this.game, null, false);
 					final CBehaviorHoldPosition holdPositionBehavior = unit.getHoldPositionBehavior();
 					if (holdPositionBehavior != null) {
 						unit.setDefaultBehavior(holdPositionBehavior);
@@ -175,11 +179,12 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 		}
 	}
 
+	/** Only the events a player's own keys are come from a player, not its defeat or what its units do. */
 	@Override
 	public void issueGuiPlayerEvent(final int eventId) {
 		final CPlayer player = this.game.getPlayer(this.playerIndex);
 		final JassGameEventsWar3 eventType = JassGameEventsWar3.getByEventId(eventId);
-		if (eventType != null) {
+		if (CPlayerCommandCheck.isGuiPlayerEvent(eventType)) {
 			player.firePlayerEvents(CommonTriggerExecutionScope::guiPlayerEventTriggerScope, eventType);
 		}
 	}
@@ -219,6 +224,13 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 	}
 
 	@Override
+	public void setAlliedVictory(final boolean value) {
+		if (!this.game.isAllianceChangesLocked()) {
+			this.game.getPlayer(this.playerIndex).setPlayerState(this.game, CPlayerState.ALLIED_VICTORY, value ? 1 : 0);
+		}
+	}
+
+	@Override
 	public void transferResources(final int otherPlayerIndex, final int gold, final int lumber) {
 		if (!isOtherPlayer(otherPlayerIndex) || this.game.isResourceTradingLocked()) {
 			return;
@@ -229,9 +241,10 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 			return;
 		}
 		final int goldToSend = Math.max(0, Math.min(gold, player.getGold()));
-		final int lumberToSend = Math.max(0, Math.min(lumber, player.getLumber()));
 		player.setGold(player.getGold() - goldToSend);
 		other.setGold(other.getGold() + goldToSend);
+		// after the gold: a script that waits for it may have spent the lumber
+		final int lumberToSend = Math.max(0, Math.min(lumber, player.getLumber()));
 		player.setLumber(player.getLumber() - lumberToSend);
 		other.setLumber(other.getLumber() + lumberToSend);
 		player.addScore(CPlayerScore.GOLD_GIVEN, goldToSend);
@@ -249,8 +262,7 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 	@Override
 	public void fireGameEvent(final int eventId) {
 		final JassGameEventsWar3 eventType = JassGameEventsWar3.getByEventId(eventId);
-		if ((eventType == JassGameEventsWar3.EVENT_GAME_SHOW_SKILL)
-				|| (eventType == JassGameEventsWar3.EVENT_GAME_BUILD_SUBMENU)) {
+		if (CPlayerCommandCheck.isMenuGameEvent(eventType)) {
 			this.game.fireGameEvent(eventType);
 		}
 	}
@@ -283,6 +295,7 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 						JassGameEventsWar3.EVENT_PLAYER_LEAVE);
 			}
 		}
+		this.game.getPlatformData().playerAway(this.playerIndex);
 	}
 
 	@Override
@@ -318,9 +331,7 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 	@Override
 	public void mouseEvent(final int eventId, final float x, final float y, final int button) {
 		final JassGameEventsWar3 eventType = JassGameEventsWar3.getByEventId(eventId);
-		if ((eventType != JassGameEventsWar3.EVENT_PLAYER_MOUSE_DOWN)
-				&& (eventType != JassGameEventsWar3.EVENT_PLAYER_MOUSE_UP)
-				&& (eventType != JassGameEventsWar3.EVENT_PLAYER_MOUSE_MOVE)) {
+		if (!CPlayerCommandCheck.isMouseEvent(eventType)) {
 			return;
 		}
 		this.game.getPlayer(this.playerIndex).firePlayerEvents(
@@ -331,11 +342,31 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 
 	@Override
 	public void syncData(final String prefix, final String data) {
+		this.game.getPlatformData().dataArrived(prefix, data);
 		if (CGameCacheSync.isCacheSync(prefix)) {
-			this.syncedValues.accept(data);
+			if (this.game.getPlatformData().noteArrived(this.playerIndex, data)) {
+				return;
+			}
+			final String[] sent = this.syncedValues.accept(data);
+			if (sent != null) {
+				firePlatformSync(sent[0], sent[1]);
+			}
 			return;
 		}
 		this.game.getPlayer(this.playerIndex).fireSyncEvents(prefix, data);
+	}
+
+	/** DzSyncData: the handlers of the prefix, whoever sent it, in the order they were registered in. */
+	private void firePlatformSync(final String prefix, final String data) {
+		final List<Trigger> triggers = this.game.getPlatformData().getSyncTriggers(prefix);
+		if (triggers == null) {
+			return;
+		}
+		for (final Trigger trigger : new ArrayList<>(triggers)) {
+			final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.playerSyncScope(trigger,
+					this.game.getPlayer(this.playerIndex), prefix, data);
+			this.game.getGlobalScope().queueTrigger(null, null, trigger, scope, scope);
+		}
 	}
 
 	@Override

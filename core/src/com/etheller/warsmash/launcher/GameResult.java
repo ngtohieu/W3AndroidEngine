@@ -80,6 +80,8 @@ public final class GameResult {
 	public boolean cheat;
 	/** The game was continued from a save the player loaded. */
 	public boolean saveLoaded;
+	/** What tells the game apart from every other one, also after it was saved and loaded; empty when not told. */
+	public String game = "";
 	/** The local player watched the game rather than played it. */
 	public boolean observer;
 	/** The replay file the game was recorded to, as a path; empty when none was kept. */
@@ -169,6 +171,32 @@ public final class GameResult {
 		}
 	}
 
+	/**
+	 * Whether this game counts although the engine goes straight on to another map: it was won, lost or tied, or the player
+	 * began the same map again. A map that hands over to the next one without a result (a zone, a scene) is not left.
+	 */
+	public boolean leftFor(final String nextMap) {
+		return decided() || sameMap(this.map, nextMap);
+	}
+
+	/**
+	 * Whether this game counts although a save is loaded in it. An earlier save of the same game goes on with it, and a
+	 * script's load is the way from one zone to another; neither leaves an undecided game.
+	 */
+	public boolean leftForSave(final boolean ofThisGame, final boolean byScript) {
+		return decided() || (!byScript && !ofThisGame);
+	}
+
+	private boolean decided() {
+		return "victory".equals(this.result) || "defeat".equals(this.result) || "tie".equals(this.result);
+	}
+
+	/** Whether two paths of the game's files name the same map. */
+	public static boolean sameMap(final String map, final String other) {
+		return (map != null) && (other != null)
+				&& map.replace('\\', '/').equalsIgnoreCase(other.replace('\\', '/'));
+	}
+
 	/** The game did not start, or the map ended it at once because it cannot be played alone: it is not a game played. */
 	public boolean failed() {
 		return "error".equals(this.result) || (this.loadFailure != null) || (this.issue == MapIssue.NO_SINGLE_PLAYER);
@@ -180,9 +208,28 @@ public final class GameResult {
 		return (this.reason == null) || this.reason.isEmpty() ? shown : shown + "\n" + this.reason;
 	}
 
-	/** Whether the reason says that a file of the game data could not be found or opened at the place set. */
+	/**
+	 * Whether the reason says that a file of the game data could not be found or opened at the place set. The map of a
+	 * LAN game is the copy this device has of the host's, and a start without the lobby's game or map is told as a
+	 * missing map too: neither is cured by choosing the game folder again.
+	 */
 	public boolean dataFilesProblem() {
+		if (isLan()) {
+			return (this.issue != MapIssue.MISSING) && (this.reason != null) && !namesTheMap(this.reason)
+					&& dataFilesProblem(this.reason);
+		}
 		return (this.issue == MapIssue.MISSING) || ((this.reason != null) && dataFilesProblem(this.reason));
+	}
+
+	private boolean isLan() {
+		return LaunchRequest.SOURCE_LAN.equals(this.source) || KIND_LAN.equals(this.kind);
+	}
+
+	private boolean namesTheMap(final String reason) {
+		final String path = this.map == null ? "" : this.map.replace('\\', '/');
+		final String file = path.substring(path.lastIndexOf('/') + 1);
+		return reason.toLowerCase(Locale.ROOT).contains("no such map file")
+				|| (!file.isEmpty() && reason.contains(file));
 	}
 
 	static boolean dataFilesProblem(final String reason) {
@@ -202,7 +249,8 @@ public final class GameResult {
 		}
 		final String message = cause.getMessage();
 		// A map start refused for a known cause says it in a sentence of its own.
-		final String text = (cause instanceof MapIssueException) && (message != null) ? message
+		final String text = cause instanceof MapScriptException ? ((MapScriptException) cause).shown()
+				: (cause instanceof MapIssueException) && (message != null) ? message
 				: cause.getClass().getSimpleName() + ((message == null) || message.isEmpty() ? "" : ": " + message);
 		return text.length() > MAX_REASON ? text.substring(0, MAX_REASON - 3) + "..." : text;
 	}
@@ -299,6 +347,9 @@ public final class GameResult {
 		if (this.saveLoaded) {
 			json.addChild("saveLoaded", new JsonValue(true));
 		}
+		if (!this.game.isEmpty()) {
+			json.addChild("game", new JsonValue(this.game));
+		}
 		if (this.observer) {
 			json.addChild("observer", new JsonValue(true));
 		}
@@ -374,6 +425,7 @@ public final class GameResult {
 		result.color = json.getInt("color", -1);
 		result.cheat = json.getBoolean("cheat", false);
 		result.saveLoaded = json.getBoolean("saveLoaded", false);
+		result.game = json.getString("game", "");
 		result.observer = json.getBoolean("observer", false);
 		result.replay = json.getString("replay", "");
 		final JsonValue numbers = json.get("score");

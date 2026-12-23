@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -69,5 +70,36 @@ public class CEventListsTest {
 			}
 		}
 		assertEquals(Arrays.asList("d", "c"), fired);
+	}
+
+	private static final class Counted {
+		private static int compared;
+
+		@Override
+		public boolean equals(final Object other) {
+			compared++;
+			return this == other;
+		}
+
+		@Override
+		public int hashCode() {
+			return 0;
+		}
+	}
+
+	@Test
+	void aLongListIsNotSearchedForEachRegistration() {
+		final List<Counted> registered = new ArrayList<>();
+		for (int i = 0; i < 2000; i++) {
+			registered.add(new Counted());
+		}
+		Counted.compared = 0;
+		int ran = 0;
+		for (final Counted event : CEventLists.firingNewestFirst(registered)) {
+			assertSame(registered.get(registered.size() - 1 - ran), event);
+			ran++;
+		}
+		assertEquals(2000, ran);
+		assertEquals(0, Counted.compared);
 	}
 }

@@ -25,6 +25,11 @@ public final class SoundLoops {
 		return id <= FIRST_ID;
 	}
 
+	/** Whether the id is that of a loop heard from a place and not one of the device. */
+	public static boolean isPlaced(final long id) {
+		return isLoopId(id);
+	}
+
 	static synchronized long register(final PositionalLoop loop) {
 		final long id = nextId--;
 		PLACED.put(id, loop);

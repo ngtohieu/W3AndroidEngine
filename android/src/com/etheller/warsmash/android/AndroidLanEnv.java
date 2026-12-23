@@ -136,6 +136,28 @@ final class AndroidLanEnv implements LanLauncherModel.Env {
 	}
 
 	@Override
+	public void mapSeats(final File map, final java.util.function.Consumer<net.warsmash.lan.maps.MapSeats> done) {
+		final LauncherActivity activity = LauncherActivity.current();
+		if ((map == null) || (activity == null) || (activity.catalog == null)) {
+			done.accept(null);
+			return;
+		}
+		activity.catalog.mapSeats(map.getAbsolutePath(), done);
+	}
+
+	@Override
+	public void hostedMap(final File map,
+			final java.util.function.Consumer<com.etheller.warsmash.launcher.lan.LanLauncherModel.CreateSettings> done) {
+		final LauncherActivity activity = LauncherActivity.current();
+		if ((map == null) || (activity == null) || (activity.catalog == null)) {
+			done.accept(null);
+			return;
+		}
+		activity.catalog.lanMap(map.getAbsolutePath(), mapIndex(),
+				shared -> done.accept(com.etheller.warsmash.launcher.GameCatalog.LanMap.settings(shared)));
+	}
+
+	@Override
 	public boolean hasMapNamed(final String name) {
 		final LauncherActivity activity = LauncherActivity.current();
 		return (activity == null) || activity.lanPage.hasMapNamed(name);

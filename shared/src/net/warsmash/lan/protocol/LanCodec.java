@@ -249,7 +249,7 @@ public final class LanCodec {
 				LanProtocol.LAG, LanProtocol.LAG_END, LanProtocol.PRESENCE, LanProtocol.DESYNC,
 				LanProtocol.HOST_CHANGED, LanProtocol.GAME_END, LanProtocol.RESYNC, LanProtocol.REJOIN, LanProtocol.CAUGHT_UP,
 				LanProtocol.TURN_BLOCK,
-				LanProtocol.MIGRATE_HELLO, LanProtocol.MIGRATE_WELCOME, LanProtocol.REDIRECT,
+				LanProtocol.MIGRATE_HELLO, LanProtocol.MIGRATE_WELCOME, LanProtocol.CMD_LEFT_OUT, LanProtocol.REDIRECT,
 				LanProtocol.TURN_FILL_REQUEST, LanProtocol.TURN_FILL };
 		final List<Integer> list = new ArrayList<Integer>();
 		for (final int i : t) {

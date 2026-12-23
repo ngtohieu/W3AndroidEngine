@@ -7,6 +7,7 @@ import com.etheller.warsmash.parsers.jass.JassTextGenerator;
 import com.etheller.warsmash.parsers.jass.JassTextGeneratorType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.integercallbacks.ABIntegerCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCallback;
@@ -22,15 +23,16 @@ public class ABActionFor implements ABAction {
 	@Override
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
-		final int max = this.times.callback(game, caster, localStore, castId);
+		final int max = Math.min(AbilityFields.MOST_AT_ONCE,
+				this.times.callback(game, caster, localStore, castId));
+		if (max <= 0) {
+			return;
+		}
+		final String key = ABLocalStoreKeys.combineKey(this.unique == null ? ABLocalStoreKeys.ITERATORCOUNT
+				: ABLocalStoreKeys.ITERATORCOUNT + "$" + this.unique.callback(game, caster, localStore, castId), castId);
+		final Object outerCount = localStore.get(key);
 		for (int i = 0; i < max; i++) {
-			if (this.unique != null) {
-				localStore.put(ABLocalStoreKeys.combineKey(
-						ABLocalStoreKeys.ITERATORCOUNT + "$" + this.unique.callback(game, caster, localStore, castId),
-						castId), i);
-			} else {
-				localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ITERATORCOUNT, castId), i);
-			}
+			localStore.put(key, i);
 			for (final ABAction iterationAction : this.actions) {
 				iterationAction.runAction(game, caster, localStore, castId);
 			}
@@ -38,6 +40,12 @@ public class ABActionFor implements ABAction {
 			if ((brk != null) && brk) {
 				break;
 			}
+		}
+		if (outerCount == null) {
+			localStore.remove(key);
+		}
+		else {
+			localStore.put(key, outerCount);
 		}
 	}
 

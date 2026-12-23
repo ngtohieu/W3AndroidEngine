@@ -16,9 +16,9 @@ final class MapViewerVision {
 	}
 
 	/**
-	 * The shade a fog state is drawn with, measured on 1.29 against the same view without fog: fog leaves 34 % of the
-	 * brightness. Melee maps set "masked areas are partially visible": the black mask then leaves 16 %, half of fog;
-	 * campaign maps do not, and their mask stays black.
+	 * The shade a fog state is drawn with. Measured: fog takes 170 of 255. On a map with "masked areas are partially
+	 * visible", as melee maps have it, the black mask takes 230 and leaves a tenth of the brightness; on every other map
+	 * the mask is black. FogEnable and FogMaskEnable have no part in that choice.
 	 */
 	static byte getFogShade(final War3MapViewer viewer, final byte fogState) {
 		if (fogState == CFogState.FOGGED.getMask()) {

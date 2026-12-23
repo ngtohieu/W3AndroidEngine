@@ -167,7 +167,10 @@ final class QuestNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DialogDestroy",
 				(arguments, globalScope, triggerScope) -> {
-					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					final CScriptDialog dialog = live(arguments, 0);
+					if (dialog == null) {
+						return null;
+					}
 					this.link.onRender("DialogDestroy", () -> {
 						meleeUI.destroyDialog(dialog);
 						return null;
@@ -177,13 +180,19 @@ final class QuestNatives extends CommonNatives {
 				});
 		createRenderNative("DialogClear",
 				(arguments, globalScope, triggerScope) -> {
-					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					final CScriptDialog dialog = live(arguments, 0);
+					if (dialog == null) {
+						return null;
+					}
 					meleeUI.clearDialog(dialog);
 					return null;
 				});
 		createRenderNative("DialogSetMessage",
 				(arguments, globalScope, triggerScope) -> {
-					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					final CScriptDialog dialog = live(arguments, 0);
+					if (dialog == null) {
+						return null;
+					}
 					final String messageText = this.gameUI
 							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					meleeUI.setScriptDialogTitle(dialog, messageText);
@@ -191,7 +200,10 @@ final class QuestNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DialogAddButton",
 				(arguments, globalScope, triggerScope) -> {
-					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					final CScriptDialog dialog = live(arguments, 0);
+					if (dialog == null) {
+						return buttonType.getNullValue();
+					}
 					final String buttonText = this.gameUI
 							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					final int hotkeyInt = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
@@ -201,7 +213,10 @@ final class QuestNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DialogAddQuitButton",
 				(arguments, globalScope, triggerScope) -> {
-					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					final CScriptDialog dialog = live(arguments, 0);
+					if (dialog == null) {
+						return buttonType.getNullValue();
+					}
 					final boolean doScoreScreen = arguments.get(1)
 							.visit(BooleanJassValueVisitor.getInstance());
 					final String buttonText = this.gameUI
@@ -219,7 +234,7 @@ final class QuestNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("DialogDisplay",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayerJass player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					final CScriptDialog whichDialog = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					final CScriptDialog whichDialog = live(arguments, 1);
 					final boolean flag = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					if ((player != null) && (whichDialog != null)
 							&& (player.getId() == war3MapViewer.getLocalPlayerIndex())) {
@@ -239,54 +254,65 @@ final class QuestNatives extends CommonNatives {
 				});
 	}
 
+	/**
+	 * Changes the frames of a timer window where they are drawn; the script does not wait for it. A script can look those
+	 * frames up and read them, so the change goes as a frame native's does.
+	 */
+	private void onTimerDialogFrames(final Runnable change) {
+		this.link.commands().sendFrame(change);
+	}
+
 	private void registerTimerDialogsAndLeaderboards() {
 		final HandleJassType timerdialogType = type("timerdialog");
 
 		jassProgramVisitor.getJassNativeManager().createNative("CreateTimerDialog",
 				(arguments, globalScope, triggerScope) -> {
 					final CTimer timer = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final CTimerDialog created = this.link.onRender("CreateTimerDialog", () -> meleeUI.createTimerDialog(timer));
+					final CTimerDialog created = this.link.commands().call("CreateTimerDialog",
+							() -> meleeUI.createTimerDialog(timer));
 					return newHandle(timerdialogType, created);
 				});
-		createRenderNative("TimerDialogSetTitle",
+		jassProgramVisitor.getJassNativeManager().createNative("TimerDialogSetTitle",
 				(arguments, globalScope, triggerScope) -> {
-					final CTimerDialog dialog = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CTimerDialog dialog = live(arguments, 0);
 					if (dialog != null) {
 						dialog.setTitle(this.gameUI
-								.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance())));
+								.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance())),
+								this::onTimerDialogFrames);
 					}
 					return null;
 				});
-		createRenderNative("TimerDialogDisplay",
+		jassProgramVisitor.getJassNativeManager().createNative("TimerDialogDisplay",
 				(arguments, globalScope, triggerScope) -> {
-					final CTimerDialog dialog = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CTimerDialog dialog = live(arguments, 0);
 					if (dialog != null) {
-						dialog.setVisible(arguments.get(1).visit(BooleanJassValueVisitor.getInstance()));
+						dialog.setVisible(arguments.get(1).visit(BooleanJassValueVisitor.getInstance()),
+								this::onTimerDialogFrames);
 					}
 					return null;
 				});
-		createRenderNative("TimerDialogSetRealTimeRemaining",
+		jassProgramVisitor.getJassNativeManager().createNative("TimerDialogSetRealTimeRemaining",
 				(arguments, globalScope, triggerScope) -> {
-					final CTimerDialog dialog = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CTimerDialog dialog = live(arguments, 0);
 					if (dialog != null) {
 						dialog.setRealTimeRemaining(this.simulation,
 								arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue());
 					}
 					return null;
 				});
-		createRenderNative("TimerDialogSetSpeed",
+		jassProgramVisitor.getJassNativeManager().createNative("TimerDialogSetSpeed",
 				(arguments, globalScope, triggerScope) -> {
-					final CTimerDialog dialog = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CTimerDialog dialog = live(arguments, 0);
 					if (dialog != null) {
 						dialog.setSpeed(this.simulation,
 								arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue());
 					}
 					return null;
 				});
-		createRenderNative("IsTimerDialogDisplayed",
+		jassProgramVisitor.getJassNativeManager().createNative("IsTimerDialogDisplayed",
 				(arguments, globalScope, triggerScope) -> {
-					final CTimerDialog dialog = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					return BooleanJassValue.of((dialog != null) && dialog.isVisible());
+					final CTimerDialog dialog = live(arguments, 0);
+					return BooleanJassValue.of((dialog != null) && dialog.isDisplayed());
 				});
 	}
 

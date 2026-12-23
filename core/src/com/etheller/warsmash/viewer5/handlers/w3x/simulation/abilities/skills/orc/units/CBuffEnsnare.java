@@ -16,7 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffTy
  */
 public class CBuffEnsnare extends CBuffTimed {
 	private final StateModBuff snareBuff;
-	private final boolean flying;
+	private boolean flying;
 	private final float airUnitHeight;
 	private final float airUnitLowerDuration;
 	private float lowerStepPerTick;
@@ -44,6 +44,8 @@ public class CBuffEnsnare extends CBuffTimed {
 		final float flyHeightBefore = unit.getFlyHeight();
 		unit.addStateModBuff(this.snareBuff);
 		unit.computeUnitState(game, StateModBuffType.SNARED);
+		// A spell can move the buff to a unit of the other kind.
+		this.flying = unit.isUnitType(CUnitTypeJass.FLYING);
 		if (this.flying) {
 			final float startHeight = flyHeightBefore;
 			this.scriptFlyHeight = startHeight;
@@ -80,7 +82,7 @@ public class CBuffEnsnare extends CBuffTimed {
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		if (this.lowerStepPerTick > 0) {
-			final float targetHeight = Math.min(this.airUnitHeight, unit.getUnitType().getDefaultFlyingHeight());
+			final float targetHeight = Math.min(this.airUnitHeight, this.scriptFlyHeight);
 			final float height = unit.getFlyHeight() - this.lowerStepPerTick;
 			if (height <= targetHeight) {
 				unit.setFlyHeight(targetHeight);

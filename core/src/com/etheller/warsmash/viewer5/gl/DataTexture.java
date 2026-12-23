@@ -24,6 +24,7 @@ public class DataTexture {
 		this.format = (channels == 3 ? GL20.GL_RGB : GL20.GL_RGBA);
 		this.internalFormat = (channels == 3 ? GL20.GL_RGB : GL30.GL_RGBA32F);
 
+		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.texture);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_WRAP_S, GL20.GL_CLAMP_TO_EDGE);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_WRAP_T, GL20.GL_CLAMP_TO_EDGE);
@@ -41,6 +42,7 @@ public class DataTexture {
 			this.height = Math.max(this.height, height);
 
 			this.lastCount = -1;
+			DrawState.forgetTextures();
 			gl.glBindTexture(GL20.GL_TEXTURE_2D, this.texture);
 			// The uploads fill only the rows in use, and a texture made without data holds whatever the driver's
 			// memory held (zeros on a desktop, often not on a phone); the rest is made zero, which reads as no light.
@@ -48,6 +50,12 @@ public class DataTexture {
 					GL20.GL_FLOAT, zeros(this.width * this.height * (this.format == GL20.GL_RGB ? 3 : 4)));
 		}
 
+	}
+
+	/** Gives it exactly this height; what was in it is gone. */
+	void setHeight(final int height) {
+		this.height = 0;
+		reserve(this.width, height);
 	}
 
 	private static FloatBuffer zeros(final int floats) {
@@ -65,8 +73,18 @@ public class DataTexture {
 	public void bindAndUpdate(final Buffer buffer, final int width, final int height) {
 		final GL20 gl = this.gl;
 
+		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.texture);
 		gl.glTexSubImage2D(GL20.GL_TEXTURE_2D, 0, 0, 0, width, height, this.format, GL20.GL_FLOAT, buffer);
+	}
+
+	/** Uploads whole rows in the middle of the texture. */
+	void bindAndUpdateRows(final Buffer buffer, final int firstRow, final int rows) {
+		final GL20 gl = this.gl;
+
+		DrawState.forgetTextures();
+		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.texture);
+		gl.glTexSubImage2D(GL20.GL_TEXTURE_2D, 0, 0, firstRow, this.width, rows, this.format, GL20.GL_FLOAT, buffer);
 	}
 
 	private float[] lastData = new float[0];
@@ -114,8 +132,12 @@ public class DataTexture {
 	public void bind(final int unit) {
 		final GL20 gl = this.gl;
 
-		gl.glActiveTexture(GL20.GL_TEXTURE0 + unit);
+		if (DrawState.holdsTexture(unit, this)) {
+			return;
+		}
+		DrawState.activateUnit(gl, unit);
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.texture);
+		DrawState.textureBound(unit, this);
 	}
 
 	public int getWidth() {

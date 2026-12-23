@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.destructable;
 
 import java.util.Map;
+import java.util.Objects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -19,7 +20,7 @@ public class ABConditionDoesDestructableHaveBuff extends ABCondition {
 		CDestructable theDestructable = dest.callback(game, caster, localStore, castId);
 		if ((theDestructable != null) && (theDestructable.getBuffs() != null)) {
 			for (CDestructableBuff ability : theDestructable.getBuffs()) {
-					if ((ability).getAlias() == id.callback(game, caster, localStore, castId)) {
+					if (Objects.equals(ability.getAlias(), id.callback(game, caster, localStore, castId))) {
 						return true;
 				}
 			}

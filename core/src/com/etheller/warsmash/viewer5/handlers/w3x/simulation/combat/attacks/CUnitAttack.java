@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks;
 
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -8,6 +7,7 @@ import java.util.Map;
 import java.util.Random;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CListenerWalk;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -40,6 +40,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigT
  * these attacks as best as possible.
  */
 public abstract class CUnitAttack {
+	private static final float MIN_ATTACK_SPEED = 0.2f;
+	private static final float MAX_ATTACK_SPEED = 5.0f;
+
+	/** The shortest times of a swing, before the attack speed; a backswing too long for the cooldown is cut to fit. */
+	private static final float MIN_SWING_POINT = 0.01f;
+	private static final float MIN_COOLDOWN = 0.1f;
+	private static final float MIN_COOLDOWN_AFTER_DAMAGE_POINT = 0.02f;
+	private static final float MIN_COOLDOWN_AFTER_BACKSWING = 0.01f;
+
 	private float animationBackswingPointBase;
 	private float animationBackswingPoint;
 	private float animationDamagePoint;
@@ -139,17 +148,16 @@ public abstract class CUnitAttack {
 
 		int totalNSAtkBuff = 0;
 		for (final Map.Entry<String, List<NonStackingStatBuff>> entry : this.nonStackingFlatBuffs.entrySet()) {
-			final Float buffForKey = NonStackingStatBuffs.valueForKey(entry.getKey(), entry.getValue());
-			if (buffForKey != null) {
-				totalNSAtkBuff += buffForKey;
+			if (!entry.getValue().isEmpty()) {
+				totalNSAtkBuff += NonStackingStatBuffs.valueForKey(entry.getKey(), entry.getValue());
 			}
 		}
 		int totalNSAtkPctBuff = 0;
 		for (final Map.Entry<String, List<NonStackingStatBuff>> entry : this.nonStackingPctBuffs.entrySet()) {
-			final Float buffForKey = NonStackingStatBuffs.valueForKey(entry.getKey(), entry.getValue());
-			if (buffForKey == null) {
+			if (entry.getValue().isEmpty()) {
 				continue;
 			}
+			final float buffForKey = NonStackingStatBuffs.valueForKey(entry.getKey(), entry.getValue());
 			int otherAtkBonus = (int) (this.totalBaseDamage * buffForKey)
 					+ (int) Math.ceil(((this.totalDamageDice * (1 + this.damageSidesPerDie)) / 2) * buffForKey);
 			if (otherAtkBonus == 0) {
@@ -171,16 +179,19 @@ public abstract class CUnitAttack {
 		this.totalTemporaryDamageBonus = this.primaryAttributeTemporaryDamageBonus + this.temporaryDamageBonus
 				+ totalNSAtkBuff + totalNSAtkPctBuff;
 		final float totalAttackSpeedBonus = this.agiAttackSpeedBonus + this.attackSpeedBonus + this.attackSpeedModifier;
-		float totalAttackSpeedPercent = 1.0f + Math.max(Math.min(totalAttackSpeedBonus, 4), -0.9f);
-		// TODO there might be a gameplay constants value for this instead of 0.0001,
-		// didn't look
-		if (totalAttackSpeedPercent <= 0.0001f) {
-			totalAttackSpeedPercent = 0.0001f;
+		final float totalAttackSpeedPercent = Math.max(Math.min(1.0f + totalAttackSpeedBonus, MAX_ATTACK_SPEED),
+				MIN_ATTACK_SPEED);
+		final float damagePoint = Math.max(this.animationDamagePointBase, MIN_SWING_POINT);
+		final float cooldown = Math.max(Math.max(this.cooldownTimeBase, MIN_COOLDOWN),
+				damagePoint + MIN_COOLDOWN_AFTER_DAMAGE_POINT);
+		float backswing = Math.max(this.animationBackswingPointBase, MIN_SWING_POINT);
+		if ((damagePoint + backswing + MIN_COOLDOWN_AFTER_BACKSWING) > cooldown) {
+			backswing = Math.max(cooldown - damagePoint - MIN_COOLDOWN_AFTER_BACKSWING, MIN_SWING_POINT);
 		}
-		this.cooldownTime = this.cooldownTimeBase / totalAttackSpeedPercent;
+		this.cooldownTime = cooldown / totalAttackSpeedPercent;
 		this.totalAttackSpeedPercent = totalAttackSpeedPercent;
-		this.animationBackswingPoint = this.animationBackswingPointBase / totalAttackSpeedPercent;
-		this.animationDamagePoint = this.animationDamagePointBase / totalAttackSpeedPercent;
+		this.animationBackswingPoint = backswing / totalAttackSpeedPercent;
+		this.animationDamagePoint = damagePoint / totalAttackSpeedPercent;
 	}
 
 	public float getAnimationBackswingPoint() {
@@ -254,10 +265,12 @@ public abstract class CUnitAttack {
 
 	public void setAnimationBackswingPoint(final float animationBackswingPoint) {
 		this.animationBackswingPointBase = animationBackswingPoint;
+		computeDerivedFields();
 	}
 
 	public void setAnimationDamagePoint(final float animationDamagePoint) {
 		this.animationDamagePointBase = animationDamagePoint;
+		computeDerivedFields();
 	}
 
 	public void setAttackType(final CAttackType attackType) {
@@ -404,25 +417,16 @@ public abstract class CUnitAttack {
 				damage);
 		CUnitAttackEffectListenerStacking allowContinue = new CUnitAttackEffectListenerStacking();
 
-		for (final CUnitAttackPreDamageListenerPriority priority : CUnitAttackPreDamageListenerPriority.values()) {
+		for (final CUnitAttackPreDamageListenerPriority priority : CUnitAttackPreDamageListenerPriority.VALUES) {
 			if (allowContinue.isAllowStacking()) {
 				if (priority == CUnitAttackPreDamageListenerPriority.ATTACKREPLACEMENT && settings != null
 						&& settings.getPreDamageListeners() != null) {
-					for (final CUnitAttackPreDamageListener listener : new ArrayList<>(settings.getPreDamageListeners())) {
-						if (allowContinue.isAllowSamePriorityStacking()) {
-							allowContinue = listener.onAttack(simulation, attacker, target, attackImpactLocation, this,
-									settings, result);
-						}
-					}
+					allowContinue = runPreDamageLevel(settings.getPreDamageListeners(), allowContinue, simulation,
+							attacker, target, attackImpactLocation, settings, result);
 				}
-				else {
-					for (final CUnitAttackPreDamageListener listener : new ArrayList<>(attacker
-							.getPreDamageListenersForPriority(priority))) {
-						if (allowContinue.isAllowSamePriorityStacking()) {
-							allowContinue = listener.onAttack(simulation, attacker, target, attackImpactLocation, this,
-									settings, result);
-						}
-					}
+				else if (!attacker.getPreDamageListenersForPriority(priority).isEmpty()) {
+					allowContinue = runPreDamageLevel(attacker.getPreDamageListenersForPriority(priority), allowContinue,
+							simulation, attacker, target, attackImpactLocation, settings, result);
 				}
 			}
 			allowContinue.setAllowSamePriorityStacking(true);
@@ -459,6 +463,27 @@ public abstract class CUnitAttack {
 		return result;
 	}
 
+	private CUnitAttackEffectListenerStacking runPreDamageLevel(final List<CUnitAttackPreDamageListener> listeners,
+			final CUnitAttackEffectListenerStacking stackingBefore, final CSimulation simulation, final CUnit attacker,
+			final AbilityTarget target, final AbilityPointTarget attackImpactLocation,
+			final CUnitAttackSettings settings, final CUnitAttackPreDamageListenerDamageModResult result) {
+		CUnitAttackEffectListenerStacking stacking = stackingBefore;
+		final CListenerWalk walk = simulation.getListenerWalk();
+		final int first = walk.start(listeners);
+		try {
+			for (int i = first, end = walk.end(); i < end; i++) {
+				if (stacking.isAllowSamePriorityStacking()) {
+					stacking = walk.<CUnitAttackPreDamageListener>get(i).onAttack(simulation, attacker, target,
+							attackImpactLocation, this, settings, result);
+				}
+			}
+		}
+		finally {
+			walk.finish(first);
+		}
+		return stacking;
+	}
+
 	public void runPostDamageListeners(final CSimulation simulation, final CUnit attacker, final AbilityTarget target,
 			final float actualDamage, final CUnitAttackSettings settings) {
 		int maxPriority = 0;
@@ -469,32 +494,42 @@ public abstract class CUnitAttack {
 			postListenerLoop.startLoop(i);
 
 			if ((settings != null) && (settings.getPostDamageListeners() != null)) {
-				for (int j = settings.getPostDamageListeners().size() - 1; j >= 0; j--) {
-					CUnitAttackPostDamageListener listener = settings.getPostDamageListeners().get(j);
-					int prio = listener.getPriority(simulation, attacker, target, this);
-					if (prio > maxPriority) {
-						maxPriority = prio;
-					}
-					if (prio == i && !postListenerLoop.skipCurrentLevel()) {
-						listener.onHit(simulation, attacker, target, this, actualDamage, postListenerLoop);
-					}
-				}
+				maxPriority = Math.max(maxPriority, runPostDamageLevel(settings.getPostDamageListeners(), i, simulation,
+						attacker, target, actualDamage, postListenerLoop));
 			}
-			for (int j = attacker.getPostDamageListeners().size() - 1; j >= 0; j--) {
-				CUnitAttackPostDamageListener listener = attacker.getPostDamageListeners().get(j);
-				int prio = listener.getPriority(simulation, attacker, target, this);
-				if (prio > maxPriority) {
-					maxPriority = prio;
-				}
-				if (prio == i && !postListenerLoop.skipCurrentLevel()) {
-					listener.onHit(simulation, attacker, target, this, actualDamage, postListenerLoop);
-				}
-			}
+			maxPriority = Math.max(maxPriority, runPostDamageLevel(attacker.getPostDamageListeners(), i, simulation,
+					attacker, target, actualDamage, postListenerLoop));
 			if (postListenerLoop.end()) {
 				break;
 			}
 			i++;
 		}
+	}
+
+	/** Calls the listeners of one priority, the oldest first, and returns the highest priority in the list. */
+	private int runPostDamageLevel(final List<CUnitAttackPostDamageListener> listeners, final int level,
+			final CSimulation simulation, final CUnit attacker, final AbilityTarget target, final float actualDamage,
+			final CUnitPriorityLoopData postListenerLoop) {
+		int maxPriority = 0;
+		final CListenerWalk walk = simulation.getListenerWalk();
+		final int first = walk.start(listeners);
+		try {
+			for (int i = walk.end() - 1; i >= first; i--) {
+				if (!walk.isStillIn(listeners, first, i)) {
+					continue;
+				}
+				final CUnitAttackPostDamageListener listener = walk.get(i);
+				final int prio = listener.getPriority(simulation, attacker, target, this);
+				maxPriority = Math.max(maxPriority, prio);
+				if ((prio == level) && !postListenerLoop.skipCurrentLevel()) {
+					listener.onHit(simulation, attacker, target, this, actualDamage, postListenerLoop);
+				}
+			}
+		}
+		finally {
+			walk.finish(first);
+		}
+		return maxPriority;
 	}
 
 	public CUnitAttackSettings initialSettings() {

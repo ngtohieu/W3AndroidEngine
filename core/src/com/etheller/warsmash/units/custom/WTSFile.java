@@ -8,8 +8,15 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Hashtable;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+
+import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.util.DataErrors;
 
 /**
  *
@@ -20,6 +27,25 @@ public class WTSFile implements WTS {
 	private final InputStream source;
 	private static final String HEADER = "STRING";
 	private final Map<Integer, String> trigStrings = new Hashtable<>();
+	private int unclosed;
+
+	/**
+	 * The string table of that name; the keys themselves where there is none or it does not read: the map or campaign is
+	 * then one without it.
+	 */
+	public static WTS read(final DataSource dataSource, final String name) throws IOException {
+		final InputStream strings = dataSource.has(name) ? dataSource.getResourceAsStream(name) : null;
+		if (strings == null) {
+			return DO_NOTHING;
+		}
+		final WTSFile file = new WTSFile(strings);
+		if (file.unclosed >= 0) {
+			DataErrors.record(DataErrors.BAD_ENTRY, name);
+			dataSource.leaveOut(name, "its last text is left out", new IOException(
+					"the text of string " + file.unclosed + " has no closing brace before the file ends"));
+		}
+		return file;
+	}
 
 	private static enum ParseState {
 		NEXT_TRIGSTR,
@@ -28,8 +54,13 @@ public class WTSFile implements WTS {
 	}
 
 	private void parse() throws IOException {
-		final BufferedReader sourceReader = new BufferedReader(
-				new InputStreamReader(this.source, Charset.forName("utf-8")));
+		try (BufferedReader sourceReader = new BufferedReader(
+				new InputStreamReader(this.source, Charset.forName("utf-8")))) {
+			parse(sourceReader);
+		}
+	}
+
+	private void parse(final BufferedReader sourceReader) throws IOException {
 		ParseState state = ParseState.NEXT_TRIGSTR;
 
 		// WTS files may start with a Byte Order Mark, which we will have to skip.
@@ -97,7 +128,7 @@ public class WTSFile implements WTS {
 			}
 			currentLine = sourceReader.readLine();
 		}
-		sourceReader.close();
+		this.unclosed = state == ParseState.END_OF_DATA ? id : -1;
 	}
 
 	private static int firstNonBlank(final String line) {
@@ -161,6 +192,24 @@ public class WTSFile implements WTS {
 	@Override
 	public String get(final int index) {
 		return this.trigStrings.get(index);
+	}
+
+	@Override
+	public String foreignLetters() {
+		final Map<Character, Integer> counts = new TreeMap<>();
+		for (final String text : this.trigStrings.values()) {
+			for (int i = 0; i < text.length(); i++) {
+				final char c = text.charAt(i);
+				if ((c > '~') && !Character.isSurrogate(c) && !Character.isISOControl(c)) {
+					counts.merge(c, 1, Integer::sum);
+				}
+			}
+		}
+		final List<Character> letters = new ArrayList<>(counts.keySet());
+		letters.sort(Comparator.comparing(counts::get, Comparator.reverseOrder()));
+		final StringBuilder out = new StringBuilder();
+		letters.forEach(out::append);
+		return out.toString();
 	}
 
 }

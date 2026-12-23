@@ -1,20 +1,16 @@
 package com.etheller.warsmash.launcher;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import com.etheller.warsmash.datasources.GameLanguage;
@@ -25,6 +21,12 @@ import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.input.touch.TouchSettings;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.KeptFile;
+import com.etheller.warsmash.util.ProgramLock;
+import com.etheller.warsmash.util.StringBundle;
 
 /**
  * The engine's own settings as the launcher's Options page changes them, kept where the engine reads them: the Options
@@ -33,14 +35,21 @@ import com.etheller.warsmash.input.touch.TouchSettings;
  * language in [Language] and the player's content folder in [CustomContent].
  */
 public class EngineSettings {
+	private static final String PART = ".part";
 	private static final String TOUCH = "Touch";
+	/** Every byte is a character of this set, so a text read and written with it stays as it was. */
+	private static final Charset BYTES = StandardCharsets.ISO_8859_1;
+	private static final String BYTE_ORDER_MARK = new String("\uFEFF".getBytes(StandardCharsets.UTF_8), BYTES);
 	/** The sections the launcher writes, which a new configuration for other game data keeps. */
 	private static final String[] OWN_SECTIONS = { TOUCH, GraphicsSettings.SECTION, CustomContent.SECTION,
 			GameLanguage.SECTION };
 
 	private final File options;
 	private final File ini;
-	private final Map<String, Integer> values = new LinkedHashMap<>();
+	private final OptionsFile optionsFile;
+	private final Map<String, Integer> values;
+	/** The configuration as last read; null after a change. */
+	private DataTable table;
 
 	/**
 	 * @param saves   the engine's Save folder
@@ -50,23 +59,8 @@ public class EngineSettings {
 	public EngineSettings(final File saves, final String profile, final File ini) {
 		this.options = new File(Profiles.folder(saves, profile), "Options.dat");
 		this.ini = ini;
-		read();
-	}
-
-	private void read() {
-		if (!this.options.isFile()) {
-			return;
-		}
-		try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(this.options)))) {
-			final int count = in.readInt();
-			for (int i = 0; i < count; i++) {
-				final String key = in.readUTF();
-				this.values.put(key, in.readInt());
-			}
-		}
-		catch (final IOException e) {
-			LauncherLog.w("Unable to read " + this.options, e);
-		}
+		this.optionsFile = new OptionsFile(this.options);
+		this.values = this.optionsFile.read();
 	}
 
 	/** Whether the engine runs on a phone or tablet, where some defaults spare the GPU. */
@@ -94,24 +88,13 @@ public class EngineSettings {
 		setNumber(key, value ? 1 : 0);
 	}
 
-	/** Written beside the file first, as the engine does, so that a full disk cannot take the old settings. */
 	private void save() {
-		final File partial = partialOf(this.options);
 		try {
-			this.options.getParentFile().mkdirs();
-			try (DataOutputStream out = new DataOutputStream(
-					new BufferedOutputStream(new FileOutputStream(partial)))) {
-				out.writeInt(this.values.size());
-				for (final Map.Entry<String, Integer> entry : this.values.entrySet()) {
-					out.writeUTF(entry.getKey());
-					out.writeInt(entry.getValue());
-				}
-			}
-			replace(partial, this.options);
+			AtomicFileWrite.sweep(this.options, PART);
+			this.optionsFile.save(this.values);
 		}
 		catch (final IOException e) {
 			LauncherLog.e("Unable to write " + this.options, e);
-			partial.delete();
 		}
 	}
 
@@ -186,23 +169,12 @@ public class EngineSettings {
 
 	/** How long a finger rests before moving it draws a selection box, in milliseconds. */
 	public long boxHoldMs() {
-		try {
-			return Long.parseLong(touch("BoxHoldMs", "").trim());
-		}
-		catch (final NumberFormatException e) {
-			return TouchSettings.DEFAULT_BOX_HOLD_MS;
-		}
+		return TouchSettings.milliseconds(touch("BoxHoldMs", ""), TouchSettings.DEFAULT_BOX_HOLD_MS);
 	}
 
 	/** The game interface's size in percent, from 100 to the most the engine draws; steps of {@link TouchSettings#HUD_STEP_PERCENT}. */
 	public int hudScalePercent() {
-		int percent;
-		try {
-			percent = Math.round(Float.parseFloat(touch("HudScale", "1").trim()) * 100);
-		}
-		catch (final NumberFormatException e) {
-			percent = TouchSettings.MIN_HUD_PERCENT;
-		}
+		final int percent = Math.round(TouchSettings.number(touch("HudScale", ""), 1) * 100);
 		return Math.max(TouchSettings.MIN_HUD_PERCENT, Math.min(Math.round(TouchSettings.MAX_HUD_SCALE * 100), percent));
 	}
 
@@ -223,13 +195,7 @@ public class EngineSettings {
 
 	/** How far from a unit a tap still takes it, in dp; 0 turns the tap magnet off. */
 	public int magnetTapDp() {
-		int dp;
-		try {
-			dp = Math.round(Float.parseFloat(touch("MagnetTapDp", "").trim()));
-		}
-		catch (final NumberFormatException e) {
-			dp = Math.round(TouchSettings.DEFAULT_MAGNET_TAP_DP);
-		}
+		final int dp = Math.round(TouchSettings.number(touch("MagnetTapDp", ""), TouchSettings.DEFAULT_MAGNET_TAP_DP));
 		return Math.max(0, Math.min(TouchSettings.MAX_MAGNET_TAP_DP, dp));
 	}
 
@@ -265,128 +231,178 @@ public class EngineSettings {
 		setIniValue(CustomContent.SECTION, CustomContent.KEY_FOLDER, folder == null ? "" : folder.getAbsolutePath());
 	}
 
+	/** The value as the game reads it, comments, letter case and repeated lines included. */
 	private String iniValue(final String name, final String key, final String fallback) {
-		String section = null;
-		for (final String line : iniLines()) {
-			final String trimmed = line.trim();
-			if (trimmed.startsWith("[")) {
-				section = trimmed;
-			}
-			else if (isSection(section, name) && trimmed.startsWith(key + "=")) {
-				return trimmed.substring(key.length() + 1).trim();
-			}
+		if (this.table == null) {
+			this.table = readTable();
 		}
-		return fallback;
+		final Element section = this.table.get(name);
+		if (section == null) {
+			return fallback;
+		}
+		return section.hasField(key) || section.isBlankField(key) ? section.getField(key).trim() : fallback;
 	}
 
-	private void setIniValue(final String name, final String key, final String value) {
-		final List<String> lines = iniLines();
-		int section = -1;
-		int end = lines.size();
-		for (int i = 0; i < lines.size(); i++) {
-			final String trimmed = lines.get(i).trim();
-			if (trimmed.startsWith("[")) {
-				if (section >= 0) {
-					end = i;
-					break;
-				}
-				if (isSection(trimmed, name)) {
-					section = i;
-				}
+	private DataTable readTable() {
+		final DataTable read = new DataTable(StringBundle.EMPTY);
+		try {
+			final byte[] bytes = KeptFile.readEditedText(this.ini);
+			if (bytes != null) {
+				read.readTXT(new ByteArrayInputStream(bytes), true);
 			}
 		}
-		final String entry = key + "=" + value;
-		if (section < 0) {
+		catch (final IOException e) {
+			LauncherLog.w("Unable to read " + this.ini, e);
+		}
+		return read;
+	}
+
+	/**
+	 * The rest of the file is kept byte for byte, whatever character set it was saved in: a file edited by hand can have
+	 * notes that are no UTF-8.
+	 */
+	private void setIniValue(final String name, final String key, final String value) {
+		this.table = null;
+		try (ProgramLock lock = KeptFile.lock(this.ini)) {
+			final byte[] before = KeptFile.readEditedText(this.ini);
+			final List<String> lines = iniLines(before);
+			final String end = lineEnd(before);
+			setValue(lines, name, key, value);
+			AtomicFileWrite.sweep(this.ini, PART);
+			KeptFile.writeEditedText(this.ini, (String.join(end, lines) + end).getBytes(BYTES));
+		}
+		catch (final IOException e) {
+			// Written without being read, the file would have lost the game data's place and every other setting.
+			LauncherLog.e("Unable to change " + this.ini, e);
+		}
+	}
+
+	private static void setValue(final List<String> lines, final String name, final String key, final String value) {
+		final String entry = new String((key + "=" + value).getBytes(StandardCharsets.UTF_8), BYTES);
+		boolean inside = false;
+		boolean replaced = false;
+		int end = -1;
+		for (int i = 0; i < lines.size(); i++) {
+			final String line = i == 0 ? withoutMark(lines.get(i)) : lines.get(i);
+			final String header = header(line);
+			if (header != null) {
+				inside = header.equalsIgnoreCase(name);
+			}
+			else if (inside && isEntry(line, key)) {
+				lines.set(i, entry);
+				replaced = true;
+			}
+			if (inside) {
+				end = i + 1;
+			}
+		}
+		if (end < 0) {
 			lines.add("");
 			lines.add("[" + name + "]");
 			lines.add(entry);
 		}
-		else {
-			boolean replaced = false;
-			for (int i = section + 1; i < end; i++) {
-				if (lines.get(i).trim().startsWith(key + "=")) {
-					lines.set(i, entry);
-					replaced = true;
-				}
+		else if (!replaced) {
+			while (lines.get(end - 1).trim().isEmpty()) {
+				end--;
 			}
-			if (!replaced) {
-				int at = end;
-				while ((at > (section + 1)) && lines.get(at - 1).trim().isEmpty()) {
-					at--;
-				}
-				lines.add(at, entry);
-			}
-		}
-		final File partial = partialOf(this.ini);
-		try {
-			Files.write(partial.toPath(), lines, StandardCharsets.UTF_8);
-			replace(partial, this.ini);
-		}
-		catch (final IOException e) {
-			LauncherLog.e("Unable to write " + this.ini, e);
-			partial.delete();
+			lines.add(end, entry);
 		}
 	}
 
-	/**
-	 * A name of its own for every write: the engine and other launcher pages write beside the same files, and a shared
-	 * temporary name lets two writers overwrite each other's half-written data before the rename.
-	 */
-	static File partialOf(final File target) {
-		return new File(target.getAbsoluteFile().getParentFile(),
-				target.getName() + "." + Thread.currentThread().getId() + "." + System.nanoTime() + ".part");
+	/** The first line without the byte order mark some editors put before it. */
+	private static String withoutMark(final String line) {
+		return line.startsWith(BYTE_ORDER_MARK) ? line.substring(BYTE_ORDER_MARK.length()) : line;
 	}
 
-	/** File.renameTo does not replace an existing file on Windows, which would lose every change after the first. */
-	private static void replace(final File partial, final File target) throws IOException {
-		Files.move(partial.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+	/** The name of the section a line opens, by the rule the game reads it with; null for any other line. */
+	private static String header(final String line) {
+		final int end = line.indexOf(']');
+		return line.startsWith("[") && (end > 0) ? line.substring(1, end) : null;
 	}
 
-	private static boolean isSection(final String header, final String name) {
-		return (header != null) && header.toLowerCase(Locale.ROOT).equals("[" + name.toLowerCase(Locale.ROOT) + "]");
+	private static boolean isEntry(final String line, final String key) {
+		final int equals = line.indexOf('=');
+		return (equals > 0) && line.substring(0, equals).trim().equalsIgnoreCase(key);
 	}
 
 	private static boolean isOwnSection(final String header) {
 		for (final String name : OWN_SECTIONS) {
-			if (isSection(header, name)) {
+			if (name.equalsIgnoreCase(header)) {
 				return true;
 			}
 		}
 		return false;
 	}
 
-	private List<String> iniLines() {
-		try {
-			return new ArrayList<>(Files.readAllLines(this.ini.toPath(), StandardCharsets.UTF_8));
+	/** The line end the file has; a new file gets the platform's. */
+	private static String lineEnd(final byte[] bytes) {
+		for (int i = 0; (bytes != null) && (i < bytes.length); i++) {
+			if (bytes[i] == '\n') {
+				return (i > 0) && (bytes[i - 1] == '\r') ? "\r\n" : "\n";
+			}
 		}
-		catch (final IOException e) {
-			LauncherLog.w("Unable to read " + this.ini, e);
+		return System.lineSeparator();
+	}
+
+	/** One character for each byte: a path another program wrote in its own character set stays as it is. */
+	private static List<String> iniLines(final byte[] bytes) throws IOException {
+		if (bytes == null) {
 			return new ArrayList<>();
+		}
+		final List<String> lines = new ArrayList<>();
+		final BufferedReader reader = new BufferedReader(
+				new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.ISO_8859_1));
+		String line;
+		while ((line = reader.readLine()) != null) {
+			lines.add(line);
+		}
+		return lines;
+	}
+
+	/** An engine configuration to read, or its copy when it is damaged. */
+	public static InputStream open(final File ini) throws IOException {
+		final byte[] bytes = KeptFile.readEditedText(ini);
+		if (bytes == null) {
+			throw new FileNotFoundException(ini.getPath());
+		}
+		return new ByteArrayInputStream(bytes);
+	}
+
+	/** Replaces an engine configuration by one for other game data, which keeps the sections the launcher writes. */
+	public static void replaceConfiguration(final File ini, final String configuration) throws IOException {
+		replaceConfiguration(ini, ini, configuration);
+	}
+
+	/** The same with the sections of the configuration in use, which can be the one the launcher comes with. */
+	public static void replaceConfiguration(final File ini, final File used, final String configuration)
+			throws IOException {
+		try (ProgramLock lock = KeptFile.lock(ini)) {
+			final String own = ownSections(used);
+			KeptFile.writeEditedText(ini,
+					(own.isEmpty() ? configuration : configuration + "\n" + own).getBytes(StandardCharsets.UTF_8));
 		}
 	}
 
 	/** The [Touch] and [Graphics] sections of an engine configuration, so that a new configuration can keep them. */
-	public static String ownSections(final File ini) {
-		if (!ini.isFile()) {
+	public static String ownSections(final File ini) throws IOException {
+		final byte[] bytes = KeptFile.readEditedText(ini);
+		if (bytes == null) {
 			return "";
 		}
 		final StringBuilder section = new StringBuilder();
 		boolean inside = false;
-		try {
-			for (final String line : Files.readAllLines(ini.toPath(), StandardCharsets.UTF_8)) {
-				final String trimmed = line.trim();
-				if (trimmed.startsWith("[")) {
-					inside = isOwnSection(trimmed);
-				}
-				if (inside && !trimmed.isEmpty()) {
-					section.append(line).append('\n');
-				}
+		boolean first = true;
+		for (final String read : new String(bytes, BYTES).split("\r\n|\r|\n")) {
+			final String line = first ? withoutMark(read) : read;
+			first = false;
+			final String header = header(line);
+			if (header != null) {
+				inside = isOwnSection(header);
+			}
+			if (inside && !line.trim().isEmpty()) {
+				section.append(line).append('\n');
 			}
 		}
-		catch (final IOException e) {
-			LauncherLog.w("Unable to read " + ini, e);
-			return "";
-		}
-		return section.toString();
+		return new String(section.toString().getBytes(BYTES), StandardCharsets.UTF_8);
 	}
 }

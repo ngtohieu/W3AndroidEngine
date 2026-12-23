@@ -15,7 +15,7 @@ public class CAbilityTypeAbilityBuilderLevelData extends CAbilityTypeLevelData {
 	private final float cooldown;
 	private final float durationHero;
 	private final float durationNormal;
-	private final List<War3ID> buffs;
+	private List<War3ID> buffs;
 	private final List<War3ID> effects;
 	private final int manaCost;
 	private final List<String> data;
@@ -66,6 +66,10 @@ public class CAbilityTypeAbilityBuilderLevelData extends CAbilityTypeLevelData {
 
 	public List<War3ID> getBuffs() {
 		return buffs;
+	}
+
+	void setBuffs(final List<War3ID> buffs) {
+		this.buffs = buffs;
 	}
 
 	public List<War3ID> getEffects() {

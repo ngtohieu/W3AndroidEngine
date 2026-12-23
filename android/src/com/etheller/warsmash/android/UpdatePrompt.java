@@ -44,12 +44,16 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.etheller.warsmash.BuildInfo;
+import com.etheller.warsmash.lan.LanSessions;
+import com.etheller.warsmash.launcher.GameImportRunner;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.SkinChoice;
 import com.etheller.warsmash.launcher.UpdateCheck;
+
+import net.warsmash.lan.transport.LanNetwork;
 
 /**
  * The offer of a newer engine release, shown before the data folder screen: the release check runs beside the window
@@ -127,7 +131,7 @@ final class UpdatePrompt {
 		final SharedPreferences preferences = activity.getSharedPreferences(LauncherKeys.PREFERENCES,
 				Context.MODE_PRIVATE);
 		synchronized (LOCK) {
-			if (state == State.DONE) {
+			if ((state == State.DONE) || !mayInstall()) {
 				return false;
 			}
 			if (state == State.INSTALLING) {
@@ -323,6 +327,11 @@ final class UpdatePrompt {
 					return;
 				}
 			}
+		}
+		if (((state == State.PERMISSION) || (state == State.REJECTED)) && !mayInstall()) {
+			// The window goes on; the offer comes back at the next start.
+			finish();
+			return;
 		}
 		// Back from Android's settings with the permission given, the install goes on.
 		if ((state == State.PERMISSION) && this.activity.hasWindowFocus() && canInstall()) {
@@ -710,6 +719,13 @@ final class UpdatePrompt {
 				|| this.activity.getPackageManager().canRequestPackageInstalls();
 	}
 
+	private static boolean mayInstall() {
+		final GameImportRunner building = GameImportService.existing();
+		final LanNetwork network = LanSessions.network();
+		return UpdateCheck.mayInstall(building == null ? null : building.flow, DataFolderActivity.importingPackage(),
+				(network instanceof AndroidLanNetwork) && ((AndroidLanNetwork) network).inSession());
+	}
+
 	private void requestPermission() {
 		try {
 			this.activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -744,6 +760,12 @@ final class UpdatePrompt {
 						}
 						session.fsync(out);
 					}
+					if (!mayInstall()) {
+						// Begun while the APK was copied.
+						session.abandon();
+						state = State.PERMISSION;
+						return;
+					}
 					final Intent intent = new Intent(ACTION_RESULT).setPackage(context.getPackageName());
 					final int flags = PendingIntent.FLAG_UPDATE_CURRENT
 							| (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
@@ -768,7 +790,10 @@ final class UpdatePrompt {
 		final int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
 		if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
 			final Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-			if (confirm != null) {
+			if (!mayInstall()) {
+				state = State.PERMISSION;
+			}
+			else if (confirm != null) {
 				confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 				this.activity.startActivity(confirm);
 			}

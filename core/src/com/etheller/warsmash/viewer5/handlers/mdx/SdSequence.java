@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import com.etheller.warsmash.util.ParseUtils;
@@ -48,7 +50,13 @@ public final class SdSequence<TYPE> {
 	}
 
 	public boolean isConstant(final int sequence) {
-		return (this.runs[(sequence * 2) + 1] & 1) != 0;
+		final int run = this.runs[(sequence * 2) + 1];
+		return ((run & 1) != 0) || (run == 0);
+	}
+
+	/** Whether the timeline has a key in the sequence; one without shows the default value all the time. */
+	boolean hasKeys(final int sequence) {
+		return this.runs[(sequence * 2) + 1] != 0;
 	}
 
 	/**
@@ -70,7 +78,9 @@ public final class SdSequence<TYPE> {
 			if (!isGlobalSequence && !hasKeyIn(frames, starts[i], ends[i])) {
 				continue;
 			}
-			buildRun(sd, i, timeline, isGlobalSequence, arrayDescriptor, shared, runKeys);
+			if (!shareRun(sd, i, timeline, isGlobalSequence, shared, runKeys)) {
+				buildRun(sd, i, timeline, isGlobalSequence, arrayDescriptor, runKeys);
+			}
 			if (same == null) {
 				same = runKeys[i];
 			}
@@ -96,8 +106,54 @@ public final class SdSequence<TYPE> {
 		return false;
 	}
 
+	/**
+	 * The run of a sequence whose keys follow each other in the timeline and are used as they are there, which nearly
+	 * all do; false when it has to be built.
+	 */
+	private boolean shareRun(final Sd<TYPE> sd, final int index, final MdlxTimeline<TYPE> timeline,
+			final boolean isGlobalSequence, final SharedKeys shared, final SharedKeys[] runKeys) {
+		final long[] frames = timeline.getFrames();
+		final long start = this.starts[index];
+		final long end = this.ends[index];
+		if ((shared == null) || (isGlobalSequence && (frames[0] > end))) {
+			return false;
+		}
+		int first = -1;
+		int last = -1;
+		int count = 0;
+		for (int i = 0; i < frames.length; i++) {
+			if ((frames[i] >= start) && (frames[i] <= end)) {
+				if (first < 0) {
+					first = i;
+				}
+				last = i;
+				count++;
+			}
+		}
+		if ((count == 0) || (count != ((last - first) + 1))) {
+			return false;
+		}
+		boolean constant = true;
+		if (count > 1) {
+			final TYPE[] values = getValues(timeline);
+			for (int i = first + 1; constant && (i <= last); i++) {
+				constant = equals(values[first], values[i]);
+			}
+		}
+		final boolean tans = !constant && (sd.interpolationType > 1);
+		if (tans && (shared.inTans < 0)) {
+			return false;
+		}
+		// Sequences that use the keys the same way share one holder; the others of the timeline hold the tangents of
+		// their own use.
+		runKeys[index] = tans ? shared : shared.withoutTans();
+		this.runs[index * 2] = first;
+		this.runs[(index * 2) + 1] = ((constant ? 1 : count) << 1) | (constant ? 1 : 0);
+		return true;
+	}
+
 	private void buildRun(final Sd<TYPE> sd, final int index, final MdlxTimeline<TYPE> timeline,
-			final boolean isGlobalSequence, final SdArrayDescriptor<TYPE> arrayDescriptor, final SharedKeys shared,
+			final boolean isGlobalSequence, final SdArrayDescriptor<TYPE> arrayDescriptor,
 			final SharedKeys[] runKeys) {
 		final long start = this.starts[index];
 		final long end = this.ends[index];
@@ -126,8 +182,6 @@ public final class SdSequence<TYPE> {
 		// This fixes problems spread over many models, e.g. HeroMountainKing
 		// (compare in WE and in Magos).
 		final boolean outsideKeyAdded = isGlobalSequence && (frames.length > 0) && (frames[0] > end);
-		int firstInRange = -1;
-		int lastInRange = -1;
 		if (outsideKeyAdded) {
 			if (start == end) {
 				framesBuilder.add(start);
@@ -144,10 +198,6 @@ public final class SdSequence<TYPE> {
 			final long frame = frames[i];
 
 			if ((frame >= start) && (frame <= end)) {
-				if (firstInRange < 0) {
-					firstInRange = i;
-				}
-				lastInRange = i;
 				framesBuilder.add(frame);
 				valuesBuilder.add(values[i]);
 
@@ -214,15 +264,6 @@ public final class SdSequence<TYPE> {
 		final int keyCount = constant ? 1 : framesBuilder.size();
 		final int tans = constant ? 0 : inTansBuilder.size();
 		this.runs[index * 2 + 1] = (keyCount << 1) | (constant ? 1 : 0);
-		if ((shared != null) && !outsideKeyAdded && (firstInRange >= 0)
-				&& ((lastInRange - firstInRange + 1) == framesBuilder.size())
-				&& ((tans == 0) || ((tans == keyCount) && (shared.inTans >= 0)))) {
-			// Sequences that use the keys the same way share one holder; the others of the timeline hold the
-			// tangents of their own use.
-			runKeys[index] = tans == 0 ? shared.withoutTans() : shared;
-			this.runs[index * 2] = firstInRange;
-			return;
-		}
 		final int[] keyFrames = new int[keyCount];
 		for (int i = 0; i < keyCount; i++) {
 			keyFrames[i] = framesBuilder.get(i).intValue();
@@ -256,9 +297,9 @@ public final class SdSequence<TYPE> {
 		}
 		final boolean hasTans = (inTans != null) && (outTans != null) && (inTans.length == keys)
 				&& (outTans.length == keys);
-		final ArrayList<Object> valueList = new ArrayList<>(Arrays.asList(values));
-		final ArrayList<Object> inList = hasTans ? new ArrayList<>(Arrays.asList(inTans)) : new ArrayList<>();
-		final ArrayList<Object> outList = hasTans ? new ArrayList<>(Arrays.asList(outTans)) : new ArrayList<>();
+		final List<Object> valueList = Arrays.asList(values);
+		final List<Object> inList = hasTans ? Arrays.asList(inTans) : Collections.emptyList();
+		final List<Object> outList = hasTans ? Arrays.asList(outTans) : Collections.emptyList();
 		final int stride = packedStride(valueList, keys, inList, outList, hasTans ? keys : 0);
 		if (stride == 0) {
 			return null;
@@ -337,8 +378,8 @@ public final class SdSequence<TYPE> {
 	}
 
 	/** The length of every key when all are float arrays of one length the flat form handles, else 0. */
-	private static int packedStride(final ArrayList<?> values, final int keys, final ArrayList<?> inTans,
-			final ArrayList<?> outTans, final int tans) {
+	private static int packedStride(final List<?> values, final int keys, final List<?> inTans,
+			final List<?> outTans, final int tans) {
 		if (!(values.get(0) instanceof float[]) || ((tans != 0) && (tans != keys))) {
 			return 0;
 		}
@@ -359,7 +400,7 @@ public final class SdSequence<TYPE> {
 		return stride;
 	}
 
-	private static float[] pack(final ArrayList<?> keys, final int count, final int stride) {
+	private static float[] pack(final List<?> keys, final int count, final int stride) {
 		final float[] packed = new float[count * stride];
 		for (int i = 0; i < count; i++) {
 			System.arraycopy(keys.get(i), 0, packed, i * stride, stride);

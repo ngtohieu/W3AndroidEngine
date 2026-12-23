@@ -122,6 +122,11 @@ public final class SoundFileDuration {
 				reader.skipFully(padded - 4);
 			}
 			else if (is(id, "data")) {
+				if ((size == 0) || (size == 0xFFFFFFFFL)) {
+					// a streamed file: what is left, as it is played
+					dataSize = reader.countToEnd();
+					break;
+				}
 				dataSize = size;
 				if (!reader.skipUpTo(padded)) {
 					break;
@@ -393,6 +398,16 @@ public final class SoundFileDuration {
 				}
 				total += read;
 			}
+		}
+
+		/** Reads to the end: skipping may go past it unnoticed. */
+		long countToEnd() throws IOException {
+			final byte[] buffer = new byte[8192];
+			long count = 0;
+			for (int read; (read = this.stream.read(buffer)) >= 0;) {
+				count += read;
+			}
+			return count;
 		}
 
 		/** @return false when the stream ended first */

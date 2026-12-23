@@ -43,6 +43,12 @@ public class CBuffLightningShield extends CBuffTimed {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		this.nextDamageTick++;
+		super.onTickHeldByPause(game, unit);
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		if (game.getGameTurnTick() >= this.nextDamageTick) {
 			this.nextDamageTick += TICKS_PER_SECOND;

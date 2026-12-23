@@ -152,7 +152,11 @@ public class SetupGroups {
 		final List<Object> sorted = new ArrayList<>();
 		sorted.addAll(translucentBatches);
 		sorted.addAll(model.particleEmitters2);
-		sorted.addAll(model.ribbonEmitters);
+		for (final RibbonEmitterObject ribbonEmitter : model.ribbonEmitters) {
+			if (ribbonEmitter.layer != null) {
+				sorted.add(ribbonEmitter);
+			}
+		}
 		final boolean menu = (model.viewer instanceof AbstractMdxModelViewer)
 				&& (((AbstractMdxModelViewer) model.viewer).shaderEnvironmentType == ShaderEnvironmentType.MENU);
 		Collections.sort(sorted, new Comparator<Object>() {

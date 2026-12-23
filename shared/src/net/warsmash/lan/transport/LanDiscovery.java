@@ -11,9 +11,11 @@ import java.nio.channels.SelectionKey;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import net.warsmash.lan.Allowance;
 import net.warsmash.lan.protocol.LanCodec;
 import net.warsmash.lan.protocol.LanData.GameInfo;
 import net.warsmash.lan.protocol.LanProtocol;
@@ -44,17 +46,31 @@ public final class LanDiscovery implements LanLoop.Handler {
 		void onGameLost(long gameId);
 	}
 
+	/** Called on the loop thread. */
+	public interface OtherHostListener {
+		/** Another host announces the game announced here. */
+		void onSameGame(GameInfo info, InetAddress address);
+	}
+
 	private final LanLoop loop;
 	private final LanNetwork network;
 	private final int bindPort;
 	private final int targetPort;
 	/** Games kept from announcements; a network flooded with made-up games cannot grow the list without end. */
-	static final int MAX_GAMES = 64;
+	private static final int MAX_GAMES = 64;
+
+	/** Of these from one address: a machine hosts one game, or a few when it is shared or behind a router. */
+	private static final int MAX_GAMES_OF_ONE = 8;
 
 	private final Map<Long, Found> games = new HashMap<Long, Found>();
+	/** Games whose host said lately that they are gone, with that time: an announcement may arrive after it. */
+	private final Map<Long, Found> gone = new LinkedHashMap<Long, Found>();
+	/** Searches still answered: an answer is longer than the question, and goes to whoever the question names. */
+	private final Allowance answers = new Allowance(50, 50);
 	private DatagramChannel channel;
 	private SelectionKey key;
 	private Listener listener;
+	private volatile OtherHostListener otherHostListener;
 	private GameInfo announced;
 	private LanLoop.Timer announceTimer;
 	private LanLoop.Timer expiryTimer;
@@ -77,6 +93,10 @@ public final class LanDiscovery implements LanLoop.Handler {
 
 	public void setListener(final Listener listener) {
 		this.listener = listener;
+	}
+
+	public void setOtherHostListener(final OtherHostListener listener) {
+		this.otherHostListener = listener;
 	}
 
 	public void open() throws IOException {
@@ -308,6 +328,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 		this.opened = false;
 		releaseLock();
 		this.games.clear();
+		this.gone.clear();
 	}
 
 	private void broadcast(final LanCodec.Datagram d) {
@@ -362,7 +383,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 			return;
 		}
 		if (d instanceof LanCodec.Search) {
-			if (this.announced != null) {
+			if (this.announced != null && this.answers.take()) {
 				try {
 					sendTo(LanCodec.encodeDatagram(new LanCodec.GameAnnounce(this.announced)), from);
 					sendTo(LanCodec.encodeDatagram(
@@ -376,10 +397,20 @@ public final class LanDiscovery implements LanLoop.Handler {
 		else if (d instanceof LanCodec.GameAnnounce) {
 			final GameInfo info = ((LanCodec.GameAnnounce) d).info;
 			if (this.announced != null && info.gameId == this.announced.gameId) {
+				// its own broadcast comes back too
+				final OtherHostListener l = this.otherHostListener;
+				if (l != null && (info.hostId != this.announced.hostId || info.tcpPort != this.announced.tcpPort)) {
+					l.onSameGame(info, from.getAddress());
+				}
+				return;
+			}
+			final Found left = this.gone.get(info.gameId);
+			if (left != null && left.address.equals(from.getAddress()) && left.info.tcpPort == info.tcpPort
+					&& LanLoop.nowMs() - left.lastSeen < this.loop.timings().announceMs / 2) {
 				return;
 			}
 			final Found known = this.games.get(info.gameId);
-			if (known == null && this.games.size() >= MAX_GAMES) {
+			if (known == null && (this.games.size() >= MAX_GAMES || gamesFrom(from.getAddress()) >= MAX_GAMES_OF_ONE)) {
 				return;
 			}
 			if (known != null) {
@@ -408,10 +439,29 @@ public final class LanDiscovery implements LanLoop.Handler {
 		}
 		else if (d instanceof LanCodec.GameGone) {
 			final long id = ((LanCodec.GameGone) d).gameId;
-			if (this.games.remove(id) != null && this.listener != null) {
+			final Found f = this.games.get(id);
+			// another host that has taken the game over meanwhile goes on with it
+			if (f == null || !f.address.equals(from.getAddress())) {
+				return;
+			}
+			this.games.remove(id);
+			this.gone.remove(id);
+			this.gone.put(id, new Found(f.info, f.address, LanLoop.nowMs()));
+			if (this.gone.size() > MAX_GAMES) {
+				this.gone.remove(this.gone.keySet().iterator().next());
+			}
+			if (this.listener != null) {
 				this.listener.onGameLost(id);
 			}
 		}
+	}
+
+	private int gamesFrom(final InetAddress address) {
+		int from = 0;
+		for (final Found f : this.games.values()) {
+			from += f.address.equals(address) ? 1 : 0;
+		}
+		return from;
 	}
 
 	private void scheduleExpiry() {
@@ -426,6 +476,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 	private void expire() {
 		rebindIfNetworkChanged();
 		final long limit = LanLoop.nowMs() - this.loop.timings().gameExpiryMs;
+		this.gone.values().removeIf(f -> f.lastSeen < limit);
 		final Iterator<Map.Entry<Long, Found>> it = this.games.entrySet().iterator();
 		while (it.hasNext()) {
 			final Map.Entry<Long, Found> e = it.next();

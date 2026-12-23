@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 public class CBuffLavaSpawn extends CBuffTimedLife implements CUnitAttackPostDamageListener {
 	private static final float SPLIT_EXTRA_LIFE = 4.5f;
 	private static final float CHILD_EXTRA_LIFE = 1.5f;
+	private static final float SPLIT_CHECK_PERIOD = 0.5f;
 
 	private final CUnit summoner;
 	private final float splitDelay;
@@ -28,6 +29,7 @@ public class CBuffLavaSpawn extends CBuffTimedLife implements CUnitAttackPostDam
 	private int generation;
 	private int hits;
 	private int splitTick = -1;
+	private int checksStartTick;
 
 	public CBuffLavaSpawn(final int handleId, final War3ID alias, final CUnit summoner, final float duration,
 			final float splitDelay, final int splitAttackCount, final float maxLifeFactor, final float lifeSplitBonus,
@@ -45,6 +47,7 @@ public class CBuffLavaSpawn extends CBuffTimedLife implements CUnitAttackPostDam
 	@Override
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
 		super.onBuffAdd(game, unit);
+		this.checksStartTick = game.getGameTurnTick();
 		unit.addPostDamageListener(this);
 	}
 
@@ -73,13 +76,29 @@ public class CBuffLavaSpawn extends CBuffTimedLife implements CUnitAttackPostDam
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		if (this.splitTick >= 0) {
+			this.splitTick++;
+		}
+		this.checksStartTick++;
+		super.onTickHeldByPause(game, unit);
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		super.onTick(game, unit);
-		if ((this.splitTick >= 0) && (game.getGameTurnTick() >= this.splitTick) && !unit.isDead()) {
+		if ((this.splitTick >= 0) && (game.getGameTurnTick() >= this.splitTick) && isSplitCheck(game)
+				&& !unit.isDead()) {
 			this.splitTick = -1;
 			this.hits = 0;
 			split(game, unit);
 		}
+	}
+
+	// Not measured: the spawn is taken to look for its split twice a second, which puts the split up to half a second
+	// after its delay is over.
+	private boolean isSplitCheck(final CSimulation game) {
+		return ((game.getGameTurnTick() - this.checksStartTick) % CTimer.wholeSteps(SPLIT_CHECK_PERIOD)) == 0;
 	}
 
 	// Measured on 1.29: a split lengthens the splitting spawn's life by the bonus and a bit more, and the new one lives

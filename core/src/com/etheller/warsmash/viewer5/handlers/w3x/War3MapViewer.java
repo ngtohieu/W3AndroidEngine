@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.TerrainTables;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentWeather;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentUbersplat;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
@@ -7,6 +8,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayRecording;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplaySession;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.WeatherType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWeatherEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.WeatherSquares;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass.RecordingAbilityTargetCheckReceiver;
@@ -51,9 +53,11 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.locks.LockSupport;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
@@ -78,6 +82,7 @@ import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.math.collision.Ray;
 import com.etheller.warsmash.common.FetchDataTypeName;
 import com.etheller.warsmash.common.LoadGenericCallback;
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
@@ -117,7 +122,6 @@ import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.GenericResource;
 import com.etheller.warsmash.viewer5.RenderScaler;
-import com.etheller.warsmash.viewer5.SoundLoops;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderParserUtil;
@@ -140,7 +144,6 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel.SplatMover;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
-import com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorner;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.lightning.LightningEffectModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
@@ -191,6 +194,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidgetFilterFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTerrainData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.TerrainPathing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CPathingTextures;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.NoRenderController;
@@ -205,6 +209,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightning;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightningMovable;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.CreepCamps;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MeleeUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.ScriptMinimapIcon;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.SettableCommandErrorListener;
@@ -223,8 +229,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	static final long SOUND_PRELOAD_FRAME_MILLIS = 8;
 	/** Game seconds per real second (desktop -speed), so automated playthroughs of long games finish sooner. */
 	private static float defaultTimeScale = 1;
-	static final byte FOGGED_SHADE = (byte) 168;
-	static final byte MASKED_PARTIALLY_VISIBLE_SHADE = (byte) 214;
+	static final byte FOGGED_SHADE = (byte) 170;
+	static final byte MASKED_PARTIALLY_VISIBLE_SHADE = (byte) 230;
 	// Supported graphics modes of the map information: 1 Classic, 2 Reforged, 3 either, 4 DE alone (3.0 maps).
 	private static final long SUPPORTED_MODES_REFORGED = 2;
 	private static final long SUPPORTED_MODES_DE = 4;
@@ -299,11 +305,17 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	FastForwardListener fastForwardReached;
 	int fastForwardSteps;
 	long fastForwardNanos;
+	/** In a skip the step whose events are played, -1 otherwise. */
+	private int skipTick = -1;
+	private int skipStart;
+	private final SkippedMoments skippedMoments = new SkippedMoments();
 	public boolean anyReady;
 	public boolean terrainReady;
 	public boolean cliffsReady;
 	public boolean doodadsAndDestructiblesLoaded;
 	public List<RenderDoodad> doodads = new ArrayList<>();
+	/** For the scripts that ask for doodads by type and place; made when the first one does. */
+	DoodadsByType doodadsByType;
 	/** Whether the map's doodads are made empty and loaded where the camera first sees them (a map with very many). */
 	boolean lazyDoodads;
 	/** Doodads still waiting for their model to give them a first animation. */
@@ -326,15 +338,25 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public final WidgetList widgets = new WidgetList();
 	final PickCache pickCache = new PickCache();
 	final float[] pickKey = new float[PickCache.KEY_LENGTH];
+	final PickCandidates<RenderWidget> rayCandidates = new PickCandidates<>(PickCache.KEY_LENGTH);
+	/** As {@link #pickKey}, and the tolerance. */
+	final float[] treePickKey = new float[PickCache.KEY_LENGTH + 1];
+	final PickCandidates<RenderDestructable> treeCandidates = new PickCandidates<>(PickCache.KEY_LENGTH + 1);
+	/** The ground point of {@link #treeCandidates} and the tolerance in map units; no point off the map. */
+	boolean treePickOnMap;
+	float treePickX;
+	float treePickY;
+	float treePickTolerance;
 	/** Counts the viewer's updates: what a unit pick reads changes only in them. */
 	int pickFrame;
 	public List<RenderUnit> units = new ArrayList<>();
 	final List<RenderFogGhost> fogGhosts = new ArrayList<>();
 	/** Creeps the map placed as the game began, removed ones included: x, y, level; null once taken. */
-	private List<float[]> initialCreeps = new ArrayList<>();
+	private List<CreepCamps.Creep> initialCreeps = new ArrayList<>();
 	public List<RenderEffect> projectiles = new ArrayList<>();
 	private final List<RenderLightningEffect> lightnings = new ArrayList<>();
 	final List<RenderWeatherEffect> weatherEffects = new ArrayList<>();
+	private final WeatherSquares weatherSquares = new WeatherSquares();
 	final CStackedSounds stackedSounds = new CStackedSounds();
 	final Vector3 stackedSoundsForward = new Vector3();
 	final List<com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUbersplat> scriptUbersplats = new ArrayList<>();
@@ -342,6 +364,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	/** Not among the effects: the models are made again from the trackables after a load. */
 	final MapTrackables trackables = new MapTrackables();
 	Map<War3ID, WeatherType> weatherTypes;
+	/** The model of each kind of weather that was made so far, for all effects of the kind. */
+	final Map<War3ID, MdxModel> weatherModels = new HashMap<>();
 	public boolean unitsReady;
 	public War3Map mapMpq;
 
@@ -387,6 +411,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public MdxComplexInstance dncTerrain;
 	public MdxComplexInstance dncTarget;
 	private MdxComplexInstance dncPortrait;
+	String portraitLight;
 	public CSimulation simulation;
 	float updateTime = 0;
 
@@ -401,6 +426,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private int gameSeed = chooseGameSeed();
 
 	private final Random seededRandom = new Random(this.gameSeed);
+	private String ownValueKind;
+	private int ownValueTick;
+	private int ownValueReads;
 	/** When the game started by the wall clock, for the dates of scripts; -Dwarsmash.startTime fixes it. */
 	private CGameStartTime gameStartTime = CGameStartTime.chosen();
 
@@ -409,8 +437,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	volatile boolean gameEnded;
 	private Runnable gameEndScreen;
 
-	final Map<String, ArgbImage> filePathToPathingMap = new HashMap<>();
-	private CPathingTextures pathingTextures;
+	CPathingTextures pathingTextures;
 
 	final List<SelectionCircleSize> selectionCircleSizes = new ArrayList<>();
 
@@ -426,6 +453,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private final QuadtreeIntersectorFindsHighestWalkable intersectorFindsHighestWalkable = new QuadtreeIntersectorFindsHighestWalkable();
 
 	KeyedSounds uiSounds;
+	private KeyedSounds simulationSounds;
 	private War3MapRenderController mapRenderController;
 	/** The simulation's own thread and frames, when the mode asks for them; null otherwise. */
 	private MapViewerSimThread simThread;
@@ -484,14 +512,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private final Map<String, UnitSound.ScriptFile> scriptSoundFiles = new java.util.concurrent.ConcurrentHashMap<>();
 	private final Map<String, SoundLabelInfo> soundLabelInfos = new java.util.concurrent.ConcurrentHashMap<>();
 	private final Map<String, SoundLabelParams> soundLabelParams = new java.util.concurrent.ConcurrentHashMap<>();
-	private final SharedFileSounds<Sound> sharedFileSounds = new SharedFileSounds<>(
-			fileName -> UnitSound.createSound(this.mapMpq, getScriptSoundFile(fileName)),
-			(fileName, done) -> UnitSound.createSoundLater(this.mapMpq, getScriptSoundFile(fileName), done),
-			sound -> {
-				// Nothing may go on following a sound that is let go.
-				SoundLoops.stopAll(sound);
-				SessionResources.release(sound);
-			});
+	private final ScriptSounds scriptSounds = new ScriptSounds(this::getScriptSoundFile);
 	private final List<CSoundFilename> killedSounds = new ArrayList<>();
 	private final CSoundFilename.Owner fileSoundOwner = new CSoundFilename.Owner() {
 		@Override
@@ -503,13 +524,21 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 		@Override
 		public void releaseSound(final Sound sound) {
-			War3MapViewer.this.sharedFileSounds.release(sound, System.currentTimeMillis());
+			War3MapViewer.this.scriptSounds.release(sound, System.currentTimeMillis());
+		}
+
+		@Override
+		public void loopLeft(final Sound sound, final long id) {
+			War3MapViewer.this.scriptSounds.loopLeft(sound, id);
 		}
 	};
-	final List<CreatedDestructable> createdDestructables = new ArrayList<>();
-	volatile FileHandle pendingSave;
+	/** Those the game made and has not removed, in the order they were made. */
+	final Map<CDestructable, CreatedDestructable> createdDestructables = new LinkedHashMap<>();
+	/** The saves asked for since the last step, by scripts and by the player's menu, in the order they were asked for. */
+	final Queue<FileHandle> pendingSaves = new ConcurrentLinkedQueue<>();
 	volatile FileHandle pendingLoad;
 	volatile boolean pendingLoadByScript;
+	volatile boolean pendingLoadScoreScreen;
 	Runnable afterPendingSave;
 	SaveGameListener saveGameListener;
 	LoadGameListener loadGameListener;
@@ -565,9 +594,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerEffects.createWeatherEffect(this, weatherId, minX, minY, maxX, maxY);
 	}
 
-	/** Whether the map has a weather of this type; the types are read once, when the map loads. */
+	/** Whether the map has a weather of this type for every player. */
 	public boolean hasWeatherType(final War3ID weatherId) {
-		return (this.weatherTypes != null) && this.weatherTypes.containsKey(weatherId);
+		final String id = weatherId.asStringValue();
+		final Element row = simulationType("TerrainArt\\Weather.slk", id);
+		return (row != null) && row.getId().equals(id);
 	}
 
 	public CStackedSounds getStackedSounds() {
@@ -583,36 +614,41 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerEffects.createUbersplat(this, state);
 	}
 
-	private DataTable simulationUberSplatTable;
+	private final Map<String, DataTable> simulationTables = new HashMap<>();
 
 	/**
-	 * Whether the splat type exists, read from the data every graphics set shares, so that scripts create the same
-	 * splats (and take the same handles) on every machine of a game.
+	 * The table's row for the type, read from the data every graphics set shares, so that scripts create the same
+	 * things (and take the same handles) on every machine of a game; null when it has none.
 	 */
-	public synchronized boolean hasSimulationUberSplat(final String name) {
-		if (this.simulationUberSplatTable == null) {
-			final DataTable table = new DataTable(this.worldEditStrings);
-			try (InputStream stream = this.dataSource.graphicsIndependent()
-					.getResourceAsStream("Splats\\UberSplatData.slk")) {
-				if (stream != null) {
-					table.readSLK(stream);
+	private Element simulationType(final String file, final String type) {
+		synchronized (this.simulationTables) {
+			DataTable table = this.simulationTables.get(file);
+			if (table == null) {
+				table = new DataTable(this.worldEditStrings);
+				try {
+					table.readSLK(this.dataSource.graphicsIndependent(), file);
 				}
+				catch (final IOException e) {
+					throw new java.io.UncheckedIOException(e);
+				}
+				this.simulationTables.put(file, table);
 			}
-			catch (final IOException e) {
-				throw new java.io.UncheckedIOException(e);
-			}
-			this.simulationUberSplatTable = table;
+			return table.get(type);
 		}
-		return this.simulationUberSplatTable.get(name) != null;
+	}
+
+	/** Whether the splat type exists for every player. */
+	public boolean hasSimulationUberSplat(final String name) {
+		return simulationType("Splats\\UberSplatData.slk", name) != null;
 	}
 
 	public List<com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUbersplat> getScriptUbersplats() {
 		return this.scriptUbersplats;
 	}
 
-	public void updateImage(final CImage image) {
+	public void updateImage(final CImage image, final CImage look) {
 		SimThreadGuard.assertGl();
-		MapViewerEffects.updateImage(this, image);
+		MapViewerEffects.updateImage(this, image, look);
 	}
 
 	public void showTrackable(final CTrackable trackable) {
@@ -679,7 +715,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			this.worldScene.audioContext.endLoops();
 		}
 		this.killedSounds.clear();
-		this.sharedFileSounds.clear();
+		this.scriptSounds.clear();
 		closeReplaySession();
 		if (this.simulation != null) {
 			SimulationChecksum.gameClosed(this.simulation);
@@ -690,13 +726,26 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		if (this.terrain != null) {
 			this.terrain.dispose();
 		}
+		if (this.gameUI != null) {
+			this.gameUI.dropPrefetchedTextures();
+		}
 		this.dynamicShadowManager.dispose();
 		this.renderScaler.disposeAll();
+		if (this.environmentMaps != null) {
+			this.environmentMaps.dispose();
+		}
+		if (this.portraitEnvironmentMaps != null) {
+			this.portraitEnvironmentMaps.dispose();
+		}
 		if (this.lightningTypeToModel != null) {
 			for (final LightningEffectModel model : this.lightningTypeToModel.values()) {
 				model.dispose();
 			}
 		}
+		for (final MdxModel model : this.weatherModels.values()) {
+			model.dispose();
+		}
+		this.weatherModels.clear();
 		super.dispose();
 		try {
 			this.dataSource.close();
@@ -759,6 +808,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerEffects.createLightning(this, lightningId, renderPeerSource, renderPeerTarget, duration);
 	}
 
+	/** With the heights above the units at which the bolt starts and ends, where they were taken earlier. */
+	public SimulationRenderComponentLightning createLightning(final String lightningId,
+			final RenderUnit renderPeerSource, final RenderWidget renderPeerTarget, final Float duration,
+			final float sourceHeight, final float targetHeight) {
+		SimThreadGuard.assertGl();
+		return MapViewerEffects.createLightning(this, lightningId, renderPeerSource, renderPeerTarget, duration,
+				sourceHeight, targetHeight);
+	}
+
 	public SimulationRenderComponentLightningMovable createLightning(final String lightningId, final float x1,
 			final float y1, final float z1, final float x2, final float y2, final float z2) {
 		SimThreadGuard.assertGl();
@@ -772,9 +830,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerEffects.createLightning(this, lightningId, x1, y1, z1, x2, y2, z2, checkVisibility);
 	}
 
-	/** Whether a script lightning of this type is drawn; the types are read once, when the map loads. */
+	/** Whether a script lightning of this type exists for every player. */
 	public boolean hasLightningType(final String lightningId) {
-		return (this.lightningTypeToModel != null) && this.lightningTypeToModel.containsKey(lightningId);
+		final Element row = lightningId == null ? null : simulationType("Splats\\LightningData.slk", lightningId);
+		return (row != null) && row.getId().equals(lightningId);
 	}
 
 	RenderLightningEffect addLightning(final RenderLightningEffect lightning) {
@@ -792,11 +851,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	protected ArgbImage getDestructablePathingPixelMap(final GameObject row) {
-		return loadPathingTexture(row.getFieldAsString(DESTRUCTABLE_PATHING, 0));
+		return this.pathingTextures.get(row.getFieldAsString(DESTRUCTABLE_PATHING, 0));
 	}
 
 	protected ArgbImage getDestructablePathingDeathPixelMap(final GameObject row) {
-		return loadPathingTexture(row.getFieldAsString(DESTRUCTABLE_PATHING_DEATH, 0));
+		return this.pathingTextures.get(row.getFieldAsString(DESTRUCTABLE_PATHING_DEATH, 0));
 	}
 
 	public void preloadSoundsAtStart(final Collection<String> interfaceSoundKeys) {
@@ -884,11 +943,29 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	@Override
 	public ArgbImage loadPathingTexture(final String pathingTexture) {
-		return this.pathingTextures.get(pathingTexture);
+		return this.pathingTextures.getFootprint(pathingTexture);
 	}
 
 	private static final long IDLE_MODEL_CHECK_NANOS = 2_000_000_000L;
 	private long nextIdleModelCheckNanos;
+
+	/**
+	 * Lets go of what the game holds and has not used for a while beside its textures, for a system short of memory:
+	 * the decoded sounds and the models of unit types no unit of which is left. Each is read again when it is needed.
+	 */
+	public void releaseUnused(final long idleMillis) {
+		this.typePrewarm.stopPreparingArt();
+		int sounds = this.uiSounds == null ? 0 : this.uiSounds.releaseUnplayedFor(idleMillis);
+		if (this.mapRenderController != null) {
+			sounds += this.mapRenderController.releaseHitSoundsUnplayedFor(idleMillis);
+		}
+		int models = 0;
+		if (this.renderUnitTypeData != null) {
+			sounds += this.renderUnitTypeData.releaseSoundsUnplayedFor(idleMillis);
+			models = this.renderUnitTypeData.evictIdleModels(this, System.nanoTime(), true);
+		}
+		Log.info("Let go on a memory warning: " + sounds + " sounds, " + models + " models");
+	}
 
 	/** Lets go of the models of unit types that have not been shown for a while, see {@link RenderUnitTypeData#evictIdleModels}. */
 	private void evictIdleUnitModels() {
@@ -951,8 +1028,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		MapViewerSaves.requestLoadGame(this, file);
 	}
 
-	public void requestLoadGame(final FileHandle file, final boolean byScript) {
-		MapViewerSaves.requestLoadGame(this, file, byScript);
+	public void requestLoadGame(final FileHandle file, final boolean byScript, final boolean showScoreScreen) {
+		MapViewerSaves.requestLoadGame(this, file, byScript, showScoreScreen);
 	}
 
 	public void runAfterPendingSave(final Runnable action) {
@@ -972,7 +1049,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	public interface LoadGameListener {
-		void loadRequested(FileHandle file, boolean byScript);
+		void loadRequested(FileHandle file, boolean byScript, boolean showScoreScreen);
 	}
 
 	public SavedInterfaceState captureInterfaceState() {
@@ -1024,12 +1101,35 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return this.scriptSoundFiles.get(fileName == null ? "" : fileName);
 	}
 
+	/**
+	 * The interface sounds of the data every graphics set shares: scripts wait by the lengths of their files, and a
+	 * graphics package may give a label other files.
+	 */
+	private KeyedSounds simulationSounds() {
+		if (this.simulationSounds == null) {
+			final DataSource shared = this.dataSource.graphicsIndependent();
+			if (shared == this.dataSource) {
+				this.simulationSounds = this.uiSounds;
+			}
+			else {
+				try {
+					this.simulationSounds = new KeyedSounds(
+							MapViewerLoading.readInterfaceSounds(shared, this.worldEditStrings), shared);
+				}
+				catch (final IOException e) {
+					throw new java.io.UncheckedIOException(e);
+				}
+			}
+		}
+		return this.simulationSounds;
+	}
+
 	/** The files of a sound label and their lengths, found once for each label. Render thread. */
 	public SoundLabelInfo getSoundLabelInfo(final String label) {
 		final String key = label == null ? "" : label;
 		SoundLabelInfo info = this.soundLabelInfos.get(key);
 		if (info == null) {
-			final UnitSound sound = this.uiSounds.getSound(label);
+			final UnitSound sound = simulationSounds().getSound(label);
 			final float[] durations = new float[sound.getSoundCount()];
 			for (int i = 0; i < durations.length; i++) {
 				durations[i] = sound.getDuration(i);
@@ -1067,7 +1167,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	 * {@link #getFileSoundOwner} once it is killed and has played out.
 	 */
 	public Sound getFileSound(final String fileName) {
-		return this.sharedFileSounds.acquire(fileName, getScriptSoundFile(fileName).getDuration());
+		return this.scriptSounds.acquire(fileName);
 	}
 
 	/**
@@ -1075,12 +1175,12 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	 * and given to the callback when it is.
 	 */
 	public void getFileSoundLater(final String fileName, final Consumer<Sound> ready) {
-		this.sharedFileSounds.acquireLater(fileName, getScriptSoundFile(fileName).getDuration(), ready);
+		this.scriptSounds.acquireLater(fileName, ready);
 	}
 
 	/** The sound of a file for a handle that a loaded game made, which is never let go. */
 	public Sound getRestoredFileSound(final String fileName) {
-		return this.sharedFileSounds.pin(fileName, getScriptSoundFile(fileName).getDuration());
+		return this.scriptSounds.pin(fileName);
 	}
 
 	/** Holds the sound a handle made from a file takes from {@link #getFileSound} until it is killed and has played out. */
@@ -1097,11 +1197,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				}
 			}
 		}
-		this.sharedFileSounds.sweep(System.currentTimeMillis());
+		this.scriptSounds.sweep(System.currentTimeMillis());
 	}
 
 	public String getFileSoundName(final Sound sound) {
-		return this.sharedFileSounds.fileNameOf(sound);
+		return this.scriptSounds.fileNameOf(sound);
 	}
 
 	public interface InterfaceStateKeeper {
@@ -1151,30 +1251,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	public List<CreatedDestructable> getCreatedDestructables() {
-		// A removed destructable stays in the game's list and a script variable can still hold it, so a save names
-		// it too: loading has to make it again, unless its id was given to a destructable made later.
-		final Set<Integer> removedIds = new HashSet<>();
-		for (final CDestructable destructable : this.simulation.getDestructables()) {
-			if (destructable.isRemovedFromGame()) {
-				removedIds.add(destructable.getHandleId());
-			}
-		}
-		final Set<Integer> liveIds = new HashSet<>();
-		for (final CreatedDestructable created : this.createdDestructables) {
-			if (this.simulation.getDestructable(created.savedHandleId) != null) {
-				liveIds.add(created.savedHandleId);
-			}
-		}
-		final List<CreatedDestructable> kept = new ArrayList<>();
-		final Set<Integer> removedKept = new HashSet<>();
-		for (final CreatedDestructable created : this.createdDestructables) {
-			final int id = created.savedHandleId;
-			if ((this.simulation.getDestructable(id) != null)
-					|| (removedIds.contains(id) && !liveIds.contains(id) && removedKept.add(id))) {
-				kept.add(created);
-			}
-		}
-		return kept;
+		return new ArrayList<>(this.createdDestructables.values());
 	}
 
 	public CDestructable createDestructableForSavedGame(final CreatedDestructable created) {
@@ -1197,6 +1274,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	public void finishLoadingSavedGame(final Collection<CDestructable> preparedDestructables) {
+		this.simulation.destructablesRestored();
+		this.simulation.renewUpgradeAttackSpeed();
 		MapViewerUnits.finishLoadingSavedGame(this, preparedDestructables);
 		if (this.simThread != null) {
 			this.simThread.savedGameLoaded();
@@ -1219,7 +1298,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.mapFileName = mapFileName;
 	}
 
-	/** The next level to load is this map again, with the computer players it has now. */
+	/** The next level to load is this map again, with the computer players it has now at their difficulties. */
 	public void setRestartAsNextLevel() {
 		final StringBuilder computerSlots = new StringBuilder();
 		for (int i = 0; i < this.gameData.getMaxPlayers(); i++) {
@@ -1227,6 +1306,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			if ((player.getController() == CMapControl.COMPUTER)
 					&& (player.getSlotState() == CPlayerSlotState.PLAYING)) {
 				computerSlots.append(computerSlots.length() == 0 ? "" : ",").append(i);
+				if (player.getAIDifficulty() != null) {
+					computerSlots.append("::").append(player.getAIDifficulty().name());
+				}
 			}
 		}
 		getGameExit().setNextLevel(getMapFileName(), computerSlots.length() == 0 ? null : computerSlots.toString());
@@ -1337,9 +1419,50 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return this.replaySession;
 	}
 
+	/**
+	 * A script read a value only this machine has, which may differ on the others of a network game: all such reads
+	 * pass one of the replayedLocal methods. The last one is kept, for the log of a game that fell out of step.
+	 */
+	private void noteOwnValue(final String kind) {
+		this.ownValueKind = kind;
+		this.ownValueTick = this.simulation == null ? 0 : this.simulation.getGameTurnTick();
+		this.ownValueReads++;
+	}
+
+	/** What the scripts read last of this machine's own, in words for the log. */
+	public String describeOwnValues() {
+		return this.ownValueReads == 0 ? "the scripts read nothing of this machine's own"
+				: "the scripts read " + this.ownValueReads + " values of this machine's own, the last (" + this.ownValueKind
+						+ ") at step " + this.ownValueTick;
+	}
+
 	/** See {@link ReplaySession#localValue(float)}. */
 	public float replayedLocalValue(final float value) {
+		noteOwnValue("a number");
 		return this.replaySession == null ? value : this.replaySession.localValue(value);
+	}
+
+	/** See {@link ReplaySession#localInt(int)}. */
+	public int replayedLocalInt(final int value) {
+		noteOwnValue("a whole number");
+		return this.replaySession == null ? value : this.replaySession.localInt(value);
+	}
+
+	public boolean replayedLocalFlag(final boolean value) {
+		noteOwnValue("a yes or no");
+		return this.replaySession == null ? value : this.replaySession.localInt(value ? 1 : 0) != 0;
+	}
+
+	/** See {@link ReplaySession#localText(String)}. */
+	public String replayedLocalText(final String text) {
+		noteOwnValue("a text");
+		return this.replaySession == null ? text : this.replaySession.localText(text);
+	}
+
+	/** See {@link ReplaySession#localFile(byte[])}. */
+	public byte[] replayedLocalFile(final byte[] bytes) {
+		noteOwnValue("a file");
+		return this.replaySession == null ? bytes : this.replaySession.localFile(bytes);
 	}
 
 	/** A replay plays the game again; what the game wrote for the player (its saves) it does not write again. */
@@ -1594,10 +1717,13 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				this.updateTime += rawDeltaTime * this.timeScale;
 			}
 
-			final Iterator<TextTag> textTagIterator = this.textTags.iterator();
-			while (textTagIterator.hasNext()) {
-				if (textTagIterator.next().update(deltaTime)) {
-					textTagIterator.remove();
+			int shownTags = 0;
+			while (shownTags < this.textTags.size()) {
+				if (this.textTags.get(shownTags).update(deltaTime)) {
+					this.textTags.remove(shownTags);
+				}
+				else {
+					shownTags++;
 				}
 			}
 			this.widgets.dropFresh();
@@ -1615,18 +1741,18 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 					this.lightnings.remove(i);
 				}
 			}
-			for (int i = 0, n = this.weatherEffects.size(); i < n; i++) {
-				this.weatherEffects.get(i).update(this);
-			}
+			this.weatherSquares.update(this, this.weatherEffects);
 			MapViewerUpdate.updateStackedSounds(this);
 			MapViewerUpdate.updateUnitIndicators(this, deltaTime);
 			this.scriptUbersplats.removeIf(splat -> !splat.update());
 			this.trackables.update(this, deltaTime);
-			final Iterator<RenderEffect> projectileIterator = this.projectiles.iterator();
-			while (projectileIterator.hasNext()) {
-				final RenderEffect projectile = projectileIterator.next();
-				if (projectile.updateAnimations(this, deltaTime)) {
-					projectileIterator.remove();
+			int going = 0;
+			while (going < this.projectiles.size()) {
+				if (this.projectiles.get(going).updateAnimations(this, deltaTime)) {
+					this.projectiles.remove(going);
+				}
+				else {
+					going++;
 				}
 			}
 			// A doodad's stand animation is picked once its model has loaded; after that it follows its own sequence
@@ -2052,6 +2178,81 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		}
 	}
 
+	/** One pass of a skip, whose steps {@link #runSkippedStep} makes, all in one go on the thread that makes them. */
+	void runSkippedSteps(final Runnable steps) {
+		if (this.simThread != null) {
+			this.simThread.skipSteps(steps);
+		}
+		else {
+			steps.run();
+		}
+	}
+
+	/** One step of a skip with the end-of-step work, on the thread that makes the steps (see {@link #runSimulationUpdate}). */
+	void runSkippedStep() {
+		if (this.simThread != null) {
+			this.simThread.skipStep(this.gameTurnManager);
+		}
+		else {
+			skipPlays(this.simulation.getGameTurnTick() + 1);
+			this.simulation.update();
+			this.gameTurnManager.turnCompleted(this.simulation.getGameTurnTick());
+			MapViewerSaves.runPendingSaveRequests(this);
+		}
+	}
+
+	/** Whether the step being made is one nobody sees; asked where the step is made. */
+	public boolean isStepUnseen() {
+		return (this.renderController != null) && this.renderController.isSkipping();
+	}
+
+	/** Render thread, in a skip ({@link #isFastForwarding}): the step whose events are played. */
+	public int getSkipTick() {
+		return this.skipTick;
+	}
+
+	public SkippedMoments getSkippedMoments() {
+		return this.skippedMoments;
+	}
+
+	/** The skip comes to the events of the step. Floating texts live by the time the world is drawn for, which stands. */
+	void skipPlays(final int tick) {
+		if (this.skipTick >= 0) {
+			final float seconds = (tick - this.skipTick) * WarsmashConstants.SIMULATION_STEP_TIME;
+			if ((seconds > 0) && !this.textTags.isEmpty()) {
+				this.textTags.removeIf(tag -> tag.update(seconds));
+			}
+		}
+		else {
+			this.skipStart = tick;
+		}
+		this.skipTick = tick;
+	}
+
+	/** After a pass of a skip: takes away the effects its scripts removed, which only a drawn frame does otherwise. */
+	void sweepSkippedEffects() {
+		this.projectiles.removeIf(effect -> (effect instanceof RenderSpellEffect)
+				&& ((RenderSpellEffect) effect).isRemovedWithoutDeath() && ((RenderSpellEffect) effect).release());
+	}
+
+	void skipOver() {
+		this.skippedMoments.showLasting(this.skipStart, this.skipTick);
+		this.skipTick = -1;
+	}
+
+	/** The steps from now on are not drawn (see {@link NoRenderController#beginSkip}). */
+	void beginSkippedSteps() {
+		if (!NO_RENDER) {
+			this.renderController.beginSkip();
+		}
+	}
+
+	void endSkippedSteps() {
+		if (this.renderController.isSkipping()) {
+			this.renderController.endSkip(this.simulation.getGameTurnTick());
+		}
+	}
+
 	void runWhilePaused() {
 		if (this.simThread != null) {
 			this.simThread.whilePaused(this.gameTurnManager);
@@ -2337,6 +2538,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	static final long FAST_FORWARD_FRAME_NANOS = 40_000_000L;
 
+	@Override
+	public boolean isPreparingShadowMeshes() {
+		return this.dynamicShadowManager.isModelShadows() && GameOptions.get().isUnitShadows();
+	}
+
 	public DynamicShadowManager getDynamicShadowManager() {
 		return this.dynamicShadowManager;
 	}
@@ -2348,6 +2554,13 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	/** The strength of the sharpen of the world drawn below the full size, from 0 (none) to 1. */
 	public void setSharpen(final float strength) {
 		this.renderScaler.setSharpen(strength);
+	}
+
+	/** Compiles the programs that bring the world drawn at the render scale or in half floats onto the screen. */
+	public void prepareWorldPicture() {
+		if (!NO_RENDER) {
+			this.renderScaler.prepare(this.webGL, this.renderScale, hdrWorld());
+		}
 	}
 
 	public void setHdrWanted(final boolean hdrWanted) {
@@ -2502,6 +2715,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public void addIndicator(final CWidget widget, final int red, final int green, final int blue, final int alpha) {
 		SimThreadGuard.assertGl();
+		if (isFastForwarding()) {
+			// it would be over before the picture is shown again
+			return;
+		}
 		MapViewerUpdate.addIndicator(this, widget, red, green, blue, alpha);
 	}
 
@@ -2513,9 +2730,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	public void setDoodadAnimation(final String doodadId, final Rectangle area, final float centerX,
-			final float centerY, final float radius, final boolean nearestOnly, final String animation) {
+			final float centerY, final float radius, final boolean nearestOnly, final String animation,
+			final boolean random) {
 		SimThreadGuard.assertGl();
-		MapViewerDoodads.setDoodadAnimation(this, doodadId, area, centerX, centerY, radius, nearestOnly, animation);
+		MapViewerDoodads.setDoodadAnimation(this, doodadId, area, centerX, centerY, radius, nearestOnly, animation,
+				random);
 	}
 
 	public void setDoodadColor(final String doodadId, final Rectangle area, final float centerX,
@@ -2833,6 +3052,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	/** SetPortraitLight: the light of the portraits comes from the day and night model, as the world's does. */
 	public void setPortraitLight(final String portraitDNCFile) {
 		SimThreadGuard.assertGl();
+		this.portraitLight = portraitDNCFile;
 		this.dncPortrait = null;
 		if ((portraitDNCFile == null) || portraitDNCFile.isEmpty()) {
 			return;
@@ -2847,35 +3067,16 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.dncPortrait = instance;
 	}
 
-	public static String mdx(String mdxPath) {
-		if (mdxPath.toLowerCase(Locale.ROOT).endsWith(".mdl")) {
-			mdxPath = mdxPath.substring(0, mdxPath.length() - 4);
-		}
-		if (!mdxPath.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
-			mdxPath += ".mdx";
-		}
-		return mdxPath;
+	public static String mdx(final String mdxPath) {
+		return AssetPathFallback.withoutModelExtension(mdxPath) + ".mdx";
 	}
 
-	public static String mdl(String mdxPath) {
-		if (mdxPath.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
-			mdxPath = mdxPath.substring(0, mdxPath.length() - 4);
-		}
-		if (!mdxPath.toLowerCase(Locale.ROOT).endsWith(".mdl")) {
-			mdxPath += ".mdl";
-		}
-		return mdxPath;
+	public static String mdl(final String mdxPath) {
+		return AssetPathFallback.withoutModelExtension(mdxPath) + ".mdl";
 	}
 
-	public String blp(String iconPath) {
-		final int lastDotIndex = iconPath.lastIndexOf('.');
-		if (lastDotIndex != -1) {
-			iconPath = iconPath.substring(0, lastDotIndex);
-		}
-		if (!iconPath.toLowerCase(Locale.ROOT).endsWith(".blp")) {
-			iconPath += ".blp";
-		}
-		return iconPath;
+	public String blp(final String iconPath) {
+		return AssetPathFallback.withExtension(iconPath, ".blp");
 	}
 
 	@Override
@@ -2969,10 +3170,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			// Campaign dialogue alone is thousands of rows that only scripts look up.
 			this.scriptSoundsTable = new DataTable(this.worldEditStrings);
 			for (final String name : new String[] { "DialogSounds", "MIDISounds" }) {
-				try (InputStream stream = this.dataSource.getResourceAsStream("UI\\SoundInfo\\" + name + ".slk")) {
-					if (stream != null) {
-						this.scriptSoundsTable.readSLK(stream);
-					}
+				try {
+					this.scriptSoundsTable.readSLK(this.dataSource, "UI\\SoundInfo\\" + name + ".slk");
 				}
 				catch (final IOException e) {
 					Log.error(e);
@@ -3039,15 +3238,16 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return this.fogGhosts;
 	}
 
-	public void addInitialCreep(final float x, final float y, final int level) {
+	public void addInitialCreep(final CUnit unit, final float x, final float y, final int level) {
 		if (this.initialCreeps != null) {
-			this.initialCreeps.add(new float[] { x, y, level });
+			this.initialCreeps
+					.add(new CreepCamps.Creep(unit.getHandleId(), unit.getCreationSerial(), x, y, level, false));
 		}
 	}
 
 	/** The creeps the map placed as the game began, once; empty for a loaded game. */
-	public List<float[]> takeInitialCreeps() {
-		final List<float[]> creeps = this.initialCreeps == null ? new ArrayList<>() : this.initialCreeps;
+	public List<CreepCamps.Creep> takeInitialCreeps() {
+		final List<CreepCamps.Creep> creeps = this.initialCreeps == null ? new ArrayList<>() : this.initialCreeps;
 		this.initialCreeps = null;
 		return creeps;
 	}
@@ -3295,6 +3495,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				|| (this.gameTurnManager instanceof com.etheller.warsmash.lan.LockstepTurnManager);
 	}
 
+	/**
+	 * Whether the game's rules are those of a network game: also a replay of one, whose scripts have to see and do
+	 * what they did in the recorded game.
+	 */
+	public boolean playsNetworkGame() {
+		return isNetworkGame() || ((this.replaySession instanceof ReplayPlayback)
+				&& ((ReplayPlayback) this.replaySession).isNetworkGame());
+	}
+
 	/** The game tick a map's reload of the saved game caches was answered as a single-player game, -1 when none was. */
 	private int soloProbeTick = -1;
 	/** A map ended the game within a moment of finding out it is a single-player game. */
@@ -3339,9 +3548,12 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.gameTurnManager = gameTurnManager;
 	}
 
-	/** Whether the ability (or buff) has art of the kind, from the unit data alone: a script's effect handle is null without. */
+	/**
+	 * Whether the ability (or buff) has art of the kind, from the data every player has: a script's effect handle is null
+	 * without.
+	 */
 	public boolean hasSpellEffectArt(final War3ID alias, final CEffectType effectType, final int index) {
-		final EffectAttachmentUI art = MapViewerEffects.getEffectAttachmentUI(this, alias, effectType, index);
+		final EffectAttachmentUI art = getSharedEffectAttachmentUI(alias, effectType, index);
 		return (art != null) && (art.getModelPath() != null) && !MapViewerEffects.isNoModelPath(art.getModelPath());
 	}
 
@@ -3374,7 +3586,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	public EffectAttachmentUI getEffectAttachmentUI(final War3ID alias, final CEffectType effectType, final int index) {
-		return MapViewerEffects.getEffectAttachmentUI(this, alias, effectType, index);
+		return MapViewerEffects.getEffectAttachmentUI(this.abilityDataUI.getUI(alias),
+				this.abilityDataUI.getBuffUI(alias), effectType, index);
+	}
+
+	/** The art as every player has it, for what scripts read: without that of a graphics package. */
+	public EffectAttachmentUI getSharedEffectAttachmentUI(final War3ID alias, final CEffectType effectType,
+			final int index) {
+		return MapViewerEffects.getEffectAttachmentUI(this.abilityDataUI.getSharedUI(alias),
+				this.abilityDataUI.getSharedBuffUI(alias), effectType, index);
 	}
 
 	/**
@@ -3406,9 +3626,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	public RenderSpellEffect addSpecialEffectTarget(final String modelName, final CWidget targetWidget,
-			List<String> attachPointNames) {
+			final List<String> attachPointNames, final boolean everyName) {
 		SimThreadGuard.assertGl();
-		return MapViewerEffects.addSpecialEffectTarget(this, modelName, targetWidget, attachPointNames);
+		return MapViewerEffects.addSpecialEffectTarget(this, modelName, targetWidget, attachPointNames, everyName);
 	}
 
 	/** The buff's art on at most so many of the unit's points, the first ones its art names. */
@@ -3466,9 +3686,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public void blightChanged(final float[] cornerPositions, final boolean blighted) {
 		SimThreadGuard.assertGl();
 		for (int k = 0; k < cornerPositions.length; k += 2) {
-			final RenderCorner corner = this.terrain.getCorner(cornerPositions[k], cornerPositions[k + 1]);
-			if (corner != null) {
-				corner.setBlight(blighted);
+			if (this.terrain.setBlight(cornerPositions[k], cornerPositions[k + 1], blighted)) {
 				this.terrain.blightChanged(cornerPositions[k], cornerPositions[k + 1]);
 			}
 		}
@@ -3730,7 +3948,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		private boolean loaded;
 
 		private char tileset;
-		private DataSource tilesetSource;
+		private CompoundDataSource tilesetSource;
 
 		/** A tileset's folder of the game data, which also gives the tileset's file for a path the game aliases. */
 		private DataSource tilesetFolder(final DataSource gameData, final String folder) {
@@ -3741,6 +3959,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		private War3MapW3e terrainData;
 
 		private War3MapWpm terrainPathing;
+
+		private TerrainTables terrainTables;
 
 		private MapLoader(final War3Map war3Map, final War3MapW3i w3iFile, final int localPlayerIndex) {
 			final PathSolver wc3PathSolver = War3MapViewer.this.wc3PathSolver;
@@ -3836,10 +4056,17 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 			addStart(0.2, () -> {
 				this.terrainPathing = War3MapViewer.this.mapMpq.readPathing();
+				if (this.terrainPathing == null) {
+					this.terrainPathing = TerrainPathing.of(this.terrainData, this.tileset,
+							War3MapViewer.this.dataSource.graphicsIndependent(),
+							War3MapViewer.this.worldEditStrings);
+				}
 			});
 
 			addStart(5, () -> {
-				War3MapViewer.this.terrain = new Terrain(this.terrainData, this.terrainPathing, w3iFile,
+				this.terrainTables = TerrainTables.read(War3MapViewer.this.dataSource,
+						War3MapViewer.this.worldEditStrings);
+				War3MapViewer.this.terrain = new Terrain(this.terrainData, this.terrainTables, this.terrainPathing, w3iFile,
 						War3MapViewer.this.webGL, War3MapViewer.this.dataSource, War3MapViewer.this.worldEditStrings,
 						War3MapViewer.this, War3MapViewer.this.worldEditData);
 				War3MapViewer.this.blightPuffs = BlightPuffs.fromData(War3MapViewer.this.miscData.get("Blight"));
@@ -3899,6 +4126,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				}
 				War3MapViewer.this.renderController = new NoRenderController(simulationSide);
 				War3MapViewer.this.renderController.setPresenting(!NO_RENDER);
+				War3MapViewer.this.renderController.setLightningTimes(new LightningTimes(War3MapViewer.this));
 				War3MapViewer.this.simulation = new CSimulation(War3MapViewer.this.mapConfig, w3iFile.getVersion(),
 						War3MapViewer.this.gameData.mapGameVersion(War3MapViewer.this.mapFileName,
 								w3iFile.getGameDataVersion(), War3MapViewer.this.isCampaignGame()),
@@ -3911,8 +4139,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 						War3MapViewer.this.renderController, War3MapViewer.this.pathingTextures,
 						War3MapViewer.this.terrain.pathingGrid,
 						CTerrainData.load(this.terrainData, this.tileset,
-								War3MapViewer.this.dataSource.graphicsIndependent(),
-								War3MapViewer.this.worldEditStrings),
+								this.terrainTables.forSimulation(War3MapViewer.this.worldEditStrings)),
 						War3MapViewer.this.terrain.getEntireMap(),
 						War3MapViewer.this.seededRandom, War3MapViewer.this.simThread == null
 								? War3MapViewer.this.commandErrorListener
@@ -3922,6 +4149,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				War3MapViewer.this.simulation.setStartTime(War3MapViewer.this.gameStartTime);
 				// the terrain and the simulation have made their own corners; the file's 12 MB of them is not needed
 				this.terrainData = null;
+				this.terrainTables = null;
+				War3MapViewer.this.pathingTextures.readImported(War3MapViewer.this.mapMpq,
+						War3MapViewer.this.allObjectData.getUnits(),
+						War3MapViewer.this.allObjectData.getDestructibles());
 				if (War3MapViewer.this.simThread != null) {
 					War3MapViewer.this.simThread.attach(War3MapViewer.this.simulation);
 				}

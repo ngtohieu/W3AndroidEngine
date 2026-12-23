@@ -3,10 +3,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beh
 import java.util.Map;
 
 import com.etheller.warsmash.parsers.jass.JassTextGenerator;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABCallbackGetCastingUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABSingleAction;
 
@@ -23,16 +25,18 @@ public class ABActionAddMp implements ABSingleAction {
 			percent = this.isPercent.callback(game, caster, localStore, castId);
 		}
 		final CUnit targetUnit = this.target.callback(game, caster, localStore, castId);
+		final float added = this.amount.callback(game, caster, localStore, castId);
+		// Measured: an illusion that restores itself at once (an item) still does so while the constants stop the rest.
+		if ((added > 0) && !(this.target instanceof ABCallbackGetCastingUnit)
+				&& !CIllusionRules.canRestoreMana(game, targetUnit)) {
+			return;
+		}
 		if (percent) {
-			targetUnit.setMana(Math.max(Math.min(
-					targetUnit.getMana()
-							+ (this.amount.callback(game, caster, localStore, castId) * targetUnit.getMaximumMana()),
+			targetUnit.setMana(Math.max(Math.min(targetUnit.getMana() + (added * targetUnit.getMaximumMana()),
 					targetUnit.getMaximumMana()), 0));
 		}
 		else {
-			targetUnit.setMana(
-					Math.max(Math.min(targetUnit.getMana() + this.amount.callback(game, caster, localStore, castId),
-							targetUnit.getMaximumMana()), 0));
+			targetUnit.setMana(Math.max(Math.min(targetUnit.getMana() + added, targetUnit.getMaximumMana()), 0));
 		}
 	}
 

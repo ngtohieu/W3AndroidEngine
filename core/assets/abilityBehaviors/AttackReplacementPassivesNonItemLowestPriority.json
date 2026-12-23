@@ -58,6 +58,10 @@
 					"duration": {
 						"type": "getAbilityDataAsFloat",
 						"dataField": "B"
+					},
+					"delay": {
+						"type": "getAbilityDataAsFloat",
+						"dataField": "A"
 					}
 			}]
 		}],
@@ -338,16 +342,25 @@
 						}]
 					},
 					"thenActions": [{
-						"type": "addSlowBuff",
-						"unit": {
-							"type": "getAttackedUnit"
-						},
-						"duration": {
-							"type": "getAbilityDuration",
-							"target": {
+						"type": "if",
+						"condition": {
+							"type": "isUnitAlive",
+							"unit": {
 								"type": "getAttackedUnit"
 							}
-						}
+						},
+						"thenActions": [{
+							"type": "addSlowBuff",
+							"unit": {
+								"type": "getAttackedUnit"
+							},
+							"duration": {
+								"type": "getAbilityDuration",
+								"target": {
+									"type": "getAttackedUnit"
+								}
+							}
+						}]
 					}]
 				},{
 					"type": "iterateUnitsInRangeOfLocationMatchingCondition",
@@ -508,16 +521,25 @@
 						}]
 					},
 					"thenActions": [{
-						"type": "addSlowBuff",
-						"unit": {
-							"type": "getAttackedUnit"
-						},
-						"duration": {
-							"type": "getAbilityDuration",
-							"target": {
+						"type": "if",
+						"condition": {
+							"type": "isUnitAlive",
+							"unit": {
 								"type": "getAttackedUnit"
 							}
-						}
+						},
+						"thenActions": [{
+							"type": "addSlowBuff",
+							"unit": {
+								"type": "getAttackedUnit"
+							},
+							"duration": {
+								"type": "getAbilityDuration",
+								"target": {
+									"type": "getAttackedUnit"
+								}
+							}
+						}]
 					}]
 				},{
 					"type": "iterateUnitsInRangeOfLocationMatchingCondition",
@@ -664,10 +686,18 @@
 			"onHit": [{
 				"type": "if",
 				"condition": {
-					"type": "notNull",
-					"value": {
-						"type": "getAttackedUnit"
-					}
+					"type": "and",
+					"conditions": [{
+						"type": "notNull",
+						"value": {
+							"type": "getAttackedUnit"
+						}
+					},{
+						"type": "isUnitAlive",
+						"unit": {
+							"type": "getAttackedUnit"
+						}
+					}]
 				},
 				"thenActions": [{
 						"type": "storeValueLocally",

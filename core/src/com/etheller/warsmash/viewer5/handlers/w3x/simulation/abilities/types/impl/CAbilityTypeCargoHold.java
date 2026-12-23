@@ -31,6 +31,7 @@ public class CAbilityTypeCargoHold extends CAbilityType<CAbilityTypeCargoHoldLev
 
 		heroAbility.setDuration(levelData.getDuration());
 		heroAbility.setCargoCapacity(levelData.getCargoCapcity());
+		heroAbility.setCastRange(levelData.getCastRange());
 		heroAbility.setTargetsAllowed(levelData.getTargetsAllowed());
 		heroAbility.setArea(levelData.getArea());
 

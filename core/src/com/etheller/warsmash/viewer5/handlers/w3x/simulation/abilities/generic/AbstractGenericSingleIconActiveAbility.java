@@ -23,7 +23,9 @@ public abstract class AbstractGenericSingleIconActiveAbility extends AbstractGen
 		final int autoCastOffOrderId = getAutoCastOffOrderId();
 		if (orderId != 0) {
 			if (orderId == autoCastOnOrderId) {
-				setAutoCastOn(game, caster, true, true);
+				if (!isAutoCastRefused(game, caster)) {
+					setAutoCastOn(game, caster, true, true);
+				}
 				return false;
 			}
 			else if (orderId == autoCastOffOrderId) {
@@ -37,6 +39,10 @@ public abstract class AbstractGenericSingleIconActiveAbility extends AbstractGen
 		else {
 			return super.checkBeforeQueue(game, caster, playerIndex, orderId, autoOrder, target);
 		}
+	}
+
+	private static boolean isAutoCastRefused(final CSimulation game, final CUnit unit) {
+		return unit.isIllusion() && !game.getGameplayConstants().isIllusionsGetAutocast();
 	}
 
 	@Override
@@ -85,7 +91,8 @@ public abstract class AbstractGenericSingleIconActiveAbility extends AbstractGen
 			final int orderId, final boolean autoOrder, final AbilityTargetCheckReceiver<Void> receiver) {
 		if ((orderId != 0) && ((orderId == getAutoCastOffOrderId()) || (orderId == getAutoCastOnOrderId()))) {
 			// Measured (1.29): an autocast on/off order that would not change the state is refused.
-			if ((orderId == getAutoCastOnOrderId()) != isAutoCastOn()) {
+			final boolean turnOn = orderId == getAutoCastOnOrderId();
+			if ((turnOn != isAutoCastOn()) && !(turnOn && isAutoCastRefused(game, unit))) {
 				receiver.targetOk(null);
 			}
 			else {

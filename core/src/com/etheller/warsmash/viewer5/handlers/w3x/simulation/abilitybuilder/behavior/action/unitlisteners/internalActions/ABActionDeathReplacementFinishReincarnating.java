@@ -14,6 +14,7 @@ public class ABActionDeathReplacementFinishReincarnating implements ABAction {
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore, final int castId) {
 		caster.setFalseDeath(false);
 		game.getWorldCollision().addUnit(caster);
+		game.takeShadowPoolIds(caster);
 		caster.leaveFormOfDeath(game);
 		caster.getUnitAnimationListener().playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, true);
 	}

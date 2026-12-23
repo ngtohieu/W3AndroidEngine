@@ -22,6 +22,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.Deflater;
 
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
@@ -127,6 +128,7 @@ class MpqConcurrentTest {
 		final List<String> names = new ArrayList<>(archive.files.keySet());
 		final ExecutorService pool = Executors.newFixedThreadPool(THREADS);
 		final CyclicBarrier start = new CyclicBarrier(THREADS);
+		final AtomicReference<Throwable> failure = new AtomicReference<>();
 		try {
 			final List<Future<Integer>> results = new ArrayList<>();
 			for (int t = 0; t < THREADS; t++) {
@@ -144,6 +146,7 @@ class MpqConcurrentTest {
 							}
 							catch (final Exception | Error exc) {
 								got = null;
+								failure.compareAndSet(null, exc);
 							}
 							if (!Arrays.equals(archive.files.get(name), got)) {
 								bad++;
@@ -158,7 +161,7 @@ class MpqConcurrentTest {
 			for (final Future<Integer> result : results) {
 				bad += result.get();
 			}
-			assertEquals(0, bad, "reads that did not return the bytes of the file");
+			assertEquals(0, bad, "reads that did not return the bytes of the file, first failure " + failure.get());
 		}
 		finally {
 			pool.shutdownNow();

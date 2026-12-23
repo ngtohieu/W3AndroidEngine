@@ -71,11 +71,25 @@ public class CAbilityAncestralSpirit extends CAbilityTargetSpellBase {
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.corpseBehavior = new CBehaviorTargetSpellBase(unit, this) {
 			@Override
-			protected boolean checkTargetStillValid(final CSimulation simulation) {
+			protected boolean isTargetValid(final CSimulation simulation) {
 				final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
-				return (targetUnit != null) && targetUnit.isDead() && !targetUnit.isHidden();
+				return isCorpseThere(targetUnit);
 			}
 		};
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		super.onUnitRemovedFromGame(game, unit);
+		if (unit.isDead() && (this.corpseBehavior != null)) {
+			this.corpseBehavior.forgetTarget();
+		}
+	}
+
+	/** One that has decayed leaves the game without being hidden. */
+	private static boolean isCorpseThere(final CUnit corpse) {
+		return (corpse != null) && corpse.isDead() && !corpse.isHidden() && !corpse.isRemovedFromGame()
+				&& !corpse.isRemovalPending();
 	}
 
 	@Override
@@ -87,7 +101,7 @@ public class CAbilityAncestralSpirit extends CAbilityTargetSpellBase {
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
-		if ((targetUnit != null) && targetUnit.isDead()) {
+		if (isCorpseThere(targetUnit)) {
 			targetUnit.resurrect(simulation);
 			targetUnit.setLife(simulation, Math.max(1, targetUnit.getMaximumLife() * this.lifeRestoredFactor));
 			targetUnit.setMana(targetUnit.getMaximumMana() * this.manaRestoredFactor);

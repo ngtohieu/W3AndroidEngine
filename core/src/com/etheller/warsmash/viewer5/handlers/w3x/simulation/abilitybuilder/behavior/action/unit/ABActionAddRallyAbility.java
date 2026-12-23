@@ -18,7 +18,7 @@ public class ABActionAddRallyAbility implements ABSingleAction {
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
 		final var theUnit = this.unit.callback(game, caster, localStore, castId);
-		if (theUnit == null) {
+		if ((theUnit == null) || (theUnit.getFirstAbilityOfType(CAbilityRally.class) != null)) {
 			return;
 		}
 		final CAbility ability = new CAbilityRally(game.getHandleIdAllocator().createId());

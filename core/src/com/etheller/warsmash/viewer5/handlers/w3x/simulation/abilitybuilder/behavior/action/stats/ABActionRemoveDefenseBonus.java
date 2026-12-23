@@ -22,9 +22,7 @@ public class ABActionRemoveDefenseBonus implements ABSingleAction {
 		final CUnit target = this.targetUnit.callback(game, caster, localStore, castId);
 
 		if (this.percentage.callback(game, caster, localStore, castId)) {
-			// TODO need to fix percents
-			target.setTemporaryDefenseBonus(
-					target.getTemporaryDefenseBonus() - this.defenseValue.callback(game, caster, localStore, castId));
+			target.addPercentDefenseBonus(game, -this.defenseValue.callback(game, caster, localStore, castId));
 		}
 		else {
 			target.setTemporaryDefenseBonus(

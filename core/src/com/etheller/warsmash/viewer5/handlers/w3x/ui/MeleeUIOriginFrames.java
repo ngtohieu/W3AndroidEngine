@@ -38,6 +38,7 @@ final class MeleeUIOriginFrames {
 	static final int PORTRAIT_HP_TEXT = 19;
 	static final int PORTRAIT_MANA_TEXT = 20;
 	static final int UNIT_PANEL_BUFF_BAR = 21;
+	static final int UNIT_PANEL_BUFF_BAR_LABEL = 22;
 	private static final List<String> SYSTEM_BUTTONS = Collections.unmodifiableList(Arrays.asList(
 			"UpperButtonBarQuestsButton", "UpperButtonBarMenuButton", "UpperButtonBarAlliesButton", "UpperButtonBarChatButton"));
 	private static final List<String> MINIMAP_BUTTONS = Collections.unmodifiableList(Arrays.asList(
@@ -121,6 +122,8 @@ final class MeleeUIOriginFrames {
 			return this.ui.unitManaText;
 		case UNIT_PANEL_BUFF_BAR:
 			return this.ui.buffBarIcons[0] == null ? null : this.ui.buffBarIcons[0].getParent();
+		case UNIT_PANEL_BUFF_BAR_LABEL:
+			return this.ui.infoPanel.getBuffStatusBar();
 		default:
 			return null;
 		}

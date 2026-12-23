@@ -79,6 +79,8 @@ final class MapViewerSimThread {
 	private static final int IDLE_FRAMES = 3;
 	/** The frames of a step: what the commands drained before it said, and the step's own. */
 	private static final int STEP_FRAMES = 2;
+	/** Frames kept free in a skip: those of a step with a save after it, and the whole one at the end of the pass. */
+	private static final int SKIP_FRAMES = 4;
 
 	private final SimThreadRunner thread;
 	/** The thread of {@link SimThreadMode#ON}, which makes the steps on its own; null in SERIAL. */
@@ -111,6 +113,8 @@ final class MapViewerSimThread {
 	private CPlayerUnitOrderListener orderTarget;
 	/** Render thread: frames are being played (a call served meanwhile must not play them again). */
 	private boolean playing;
+	/** The game skips ahead: nothing is drawn, and the frames are given back as soon as they are played. */
+	private volatile boolean skipping;
 	/** Simulation thread: when the turn manager last did a pause's work. */
 	private long lastWhilePaused;
 
@@ -149,7 +153,7 @@ final class MapViewerSimThread {
 					SimThreadGuard.crossing("native", why);
 				}
 				return MapViewerSimThread.this.thread.callOnRender(() -> {
-					MapViewerSimThread.this.peers.flush();
+					MapViewerSimThread.this.beforeServedCall();
 					return call.get();
 				});
 			}
@@ -301,11 +305,21 @@ final class MapViewerSimThread {
 				SimThreadGuard.crossing("native", name);
 			}
 			return this.thread.callOnRender(() -> {
-				// the native may use the peers of what the simulation made since the last frame was played
-				this.peers.flush();
+				beforeServedCall();
 				return function.call(arguments, globalScope, triggerScope);
 			});
 		};
+	}
+
+	/**
+	 * Render thread: the call may use the peers of what the simulation made since the last frame was played. In a skip
+	 * the steps before this one are not played yet either; the free thread has that done for every call.
+	 */
+	private void beforeServedCall() {
+		if (this.skipping && (this.free == null)) {
+			playFrames(this.ring.publishedCount());
+		}
+		this.peers.flush();
 	}
 
 	/** How the script natives reach the local interface: commands as events, reads from published state. */
@@ -411,6 +425,50 @@ final class MapViewerSimThread {
 		playFrames();
 	}
 
+	/** One pass of a skip on the thread that makes the steps; it calls {@link #skipStep} for each. */
+	void skipSteps(final Runnable steps) {
+		this.skipping = true;
+		this.writer.setSkipping(true);
+		try {
+			this.thread.run(() -> {
+				steps.run();
+				// the picture between two passes, and after the last, is of the last step made
+				this.writer.writeWhole(this.simulation);
+			});
+			playFrames();
+			this.localUi.runInterfaceCalls();
+		}
+		finally {
+			this.writer.setSkipping(false);
+			this.skipping = false;
+		}
+	}
+
+	/** Simulation thread, in {@link #skipSteps}: one step with the turn manager's work after it. */
+	void skipStep(final GameTurnManager manager) {
+		if (freeFrameSlots() <= SKIP_FRAMES) {
+			SimThreadGuard.crossing("internal", "skip frames");
+			callOnRender(this::playFrames);
+		}
+		this.simulation.update();
+		if (this.localUi.hasInterfaceCalls()) {
+			SimThreadGuard.crossing("internal", "runInterfaceCalls");
+			final int tick = this.simulation.getGameTurnTick();
+			callOnRender(() -> {
+				playFrames();
+				this.viewer.skipPlays(tick);
+				this.localUi.runInterfaceCalls();
+			});
+		}
+		drainOrdersNow();
+		manager.turnCompleted(this.simulation.getGameTurnTick());
+		if (!this.viewer.pendingSaves.isEmpty() || (this.viewer.pendingLoad != null)) {
+			this.writer.writeWhole(this.simulation);
+			callOnRender(this::playFrames);
+			runSaveRequests();
+		}
+	}
+
 	void whilePaused(final GameTurnManager manager) {
 		this.thread.run(manager::whilePaused);
 		playFrames();
@@ -509,20 +567,30 @@ final class MapViewerSimThread {
 	private void playFramesBelow(final long upTo) {
 		this.peers.notePlacedItems();
 		final long published = Math.min(upTo, this.ring.publishedCount());
+		if (this.skipping) {
+			// nothing moves the clock in a skip, and it would never give a frame back
+			this.clock.holdAt(published - 1);
+		}
 		for (long sequence = this.nextFrame; sequence < published; sequence++) {
 			final SimFrame frame = this.ring.get(sequence);
 			if (frame != null) {
 				// The panel changes the frame's events carry read the interface state of this same frame.
 				final UiFrameSource source = this.viewer.uiFrameSource();
-				if (source != null) {
+				if ((source != null) && frame.uiWritten) {
 					source.present(frame.ui);
+				}
+				if (this.skipping) {
+					this.viewer.skipPlays(frame.tick);
 				}
 				this.player.playFrame(frame);
 				this.viewer.takePresentedFog(frame);
 			}
 		}
 		this.nextFrame = Math.max(this.nextFrame, published);
-		if (this.presenting) {
+		if (this.skipping) {
+			this.ring.release(this.nextFrame - 1);
+		}
+		else if (this.presenting) {
 			// the presentation clock still shows frames from before the newest one
 			this.clock.releaseConsumed(this.nextFrame);
 		}
@@ -880,7 +948,7 @@ final class MapViewerSimThread {
 
 	/** Simulation thread: a save is made, or a load handed on, by the render thread while the simulation waits. */
 	private void runSaveRequests() {
-		if ((this.viewer.pendingSave != null) || (this.viewer.pendingLoad != null)) {
+		if (!this.viewer.pendingSaves.isEmpty() || (this.viewer.pendingLoad != null)) {
 			SimThreadGuard.crossing("internal", "save");
 			callOnRender(() -> MapViewerSaves.runPendingSaveRequests(this.viewer));
 		}

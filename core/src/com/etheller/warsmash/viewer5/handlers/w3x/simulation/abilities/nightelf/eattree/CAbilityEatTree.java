@@ -27,6 +27,8 @@ public class CAbilityEatTree extends CAbilityTargetSpellBase {
 	private int ripEndTick = 0;
 	private int eatEndTick = 0;
 	private boolean ripComplete = false;
+	/** 0 in a game saved when the range itself was widened. */
+	private float closeEnoughRange;
 
 	public CAbilityEatTree(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -48,14 +50,16 @@ public class CAbilityEatTree extends CAbilityTargetSpellBase {
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		final float castRange = getCastRange();
-		final float closeEnoughRange = game.getGameplayConstants().getCloseEnoughRange();
-		if (castRange < closeEnoughRange) {
-			// help with large collision size of buildings... someday maybe this shouldnt be
-			// needed
-			setCastRange(castRange + closeEnoughRange);
-		}
+		this.closeEnoughRange = game.getGameplayConstants().getCloseEnoughRange();
 		super.onAdd(game, unit);
+	}
+
+	// help with large collision size of buildings... someday maybe this shouldnt be
+	// needed
+	@Override
+	public float getCastRange() {
+		final float castRange = super.getCastRange();
+		return castRange < this.closeEnoughRange ? castRange + this.closeEnoughRange : castRange;
 	}
 
 	@Override

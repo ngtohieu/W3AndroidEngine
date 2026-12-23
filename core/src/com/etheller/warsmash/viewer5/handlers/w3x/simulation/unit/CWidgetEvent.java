@@ -16,7 +16,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
 
 public class CWidgetEvent extends RemovableTriggerEvent {
 	private final GlobalScope globalScope;
-	private final CWidget widget;
+	/** Null once it has left the game, for an event of a trigger. */
+	private CWidget widget;
 	private final Trigger trigger;
 	private final JassGameEventsWar3 eventType;
 	private final TriggerBooleanExpression filter;
@@ -45,7 +46,22 @@ public class CWidgetEvent extends RemovableTriggerEvent {
 
 	@Override
 	public void remove() {
-		this.widget.removeEvent(this);
+		if (this.widget != null) {
+			this.widget.removeEvent(this);
+		}
+	}
+
+	@Override
+	public boolean isGone() {
+		return this.widget == null;
+	}
+
+	/** The widget has left the game: the trigger, which may stay for all of it, no longer holds it. */
+	public void widgetGone() {
+		if (this.trigger != null) {
+			this.widget = null;
+			this.trigger.eventGone();
+		}
 	}
 
 	public void fire(final CWidget triggerWidget, final TriggerExecutionScope scope) {

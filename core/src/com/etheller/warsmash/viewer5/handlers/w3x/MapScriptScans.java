@@ -8,8 +8,6 @@ import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.etheller.warsmash.util.War3ID;
 
@@ -79,9 +77,9 @@ final class MapScriptScans {
 	}
 
 	/** The first group of each match, in the script's order. */
-	private static List<String> groups(final Pattern pattern, final String script, final boolean unescape) {
+	private static List<String> groups(final ScriptCallPattern pattern, final String script, final boolean unescape) {
 		final List<String> found = new ArrayList<>();
-		final Matcher matcher = pattern.matcher(script);
+		final ScriptCallPattern.Matches matcher = pattern.matcher(script);
 		while (matcher.find()) {
 			found.add(unescape ? MapViewerPrewarm.unescape(matcher.group(1)) : matcher.group(1));
 		}

@@ -25,6 +25,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.FocusableFrame;
 
 /** The Save Game, Load Game, Options, Help and Tips parts of the game menu; the rest of it is wired up by {@link MeleeUI}. */
@@ -143,6 +144,18 @@ final class MeleeGameMenu {
 		button.setEnabled(true);
 		button.setOnClick(action);
 		return button;
+	}
+
+	/**
+	 * What the first opening of each panel would do in one frame, done behind the loading screen: the frames of the
+	 * options, the long texts broken into lines, and the headers of the saved games read.
+	 */
+	void prepare() {
+		this.options.prepare();
+		SavedGameDialog.fit(this.holder, this.backdrop, this.helpPanel, this.rootFrame, this.uiViewport);
+		this.helpText.prepareText(this.help, this.rootFrame);
+		SavedGameDialog.fit(this.holder, this.backdrop, this.mainPanel, this.rootFrame, this.uiViewport);
+		SavedGame.checkAhead(CSaveStorage::savedGames);
 	}
 
 	/** The Load Game button's panel, from the open menu; nothing when this game cannot load. */

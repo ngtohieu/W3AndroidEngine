@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -13,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.BuffUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.OrderButtonUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.TooltipText;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -608,9 +610,12 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 	public Void accept(final CAbilityReviveHero ability) {
 		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
 			int heroIndex = 0;
-			for (final CUnit playerHero : this.game.getPlayerHeroes(this.unit.getPlayerIndex())) {
+			final List<CUnit> playerHeroes = this.game.getPlayerHeroes(this.unit.getPlayerIndex());
+			for (int place = 0; place < playerHeroes.size(); place++) {
+				final CUnit playerHero = playerHeroes.get(place);
+				final int orderId = CAbilityReviveHero.getReviveOrderId(place);
 				final CAbilityHero heroData = playerHero.getHeroData();
-				if (playerHero.isDead() && (heroData != null) && heroData.isAwaitingRevive()
+				if ((orderId != 0) && playerHero.isDead() && (heroData != null) && heroData.isAwaitingRevive()
 						&& !heroData.isReviving()) {
 
 					final UnitIconUI unitUI = this.abilityDataUI.getUnitUI(playerHero.getTypeId());
@@ -621,7 +626,7 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 						final int lumberCost = this.game.getGameplayConstants()
 								.getHeroReviveLumberCost(simulationUnitType.getLumberCost(), heroData.getHeroLevel());
 						addCommandButton(ability, unitUI, unitUI.getReviveTip() + " - " + heroData.getProperName(),
-								heroIndex++, 0, ability.getHandleId(), playerHero.getHandleId(), 0, false, false,
+								heroIndex++, 0, ability.getHandleId(), orderId, 0, false, false,
 								goldCost, lumberCost, simulationUnitType.getFoodUsed(), 0,
 								playerHero.getHeroData().getHeroLevel());
 					}
@@ -803,7 +808,7 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 					if (learnIconUI == null) {
 						continue;
 					}
-					addCommandButton(ability, learnIconUI, String.format(Locale.ROOT, learnIconUI.getToolTip(), nextLevel),
+					addCommandButton(ability, learnIconUI, TooltipText.learnTip(learnIconUI.getToolTip(), nextLevel),
 							learnIconUI.getButtonPositionX(), learnIconUI.getButtonPositionY(), ability.getHandleId(),
 							unitType.getValue(), 0, false, false, 0, 0, 0, 0, nextLevel);
 				}

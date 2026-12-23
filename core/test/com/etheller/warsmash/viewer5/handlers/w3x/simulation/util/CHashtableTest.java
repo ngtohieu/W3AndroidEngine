@@ -12,10 +12,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 
 import org.junit.jupiter.api.Test;
 
@@ -258,6 +262,120 @@ class CHashtableTest {
 		table.flushChild(0x100005);
 		assertEquals(0, handle.getReferenceCount());
 		assertNull(field.get(table));
+	}
+
+	private static Object get(final Object holder, final String name) throws ReflectiveOperationException {
+		final Field field = holder.getClass().getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(holder);
+	}
+
+	/** Lays the entries out as the saves from before the keys were spread have them. */
+	private static void layOutAsBefore(final Object holder, final String keys, final int stride, final String... arrays)
+			throws ReflectiveOperationException {
+		final int[] old = (int[]) get(holder, keys);
+		final int mask = (old.length / stride) - 1;
+		final boolean[] taken = new boolean[mask + 1];
+		final int[] to = new int[mask + 1];
+		for (int i = 0; i <= mask; i++) {
+			final boolean used = stride == 1 ? ((Object[]) get(holder, arrays[1]))[i] != null : old[(i * stride) + 1] != 0;
+			to[i] = -1;
+			if (used) {
+				final int key = old[i * stride];
+				int slot = (key ^ (key >>> 16)) & mask;
+				while (taken[slot]) {
+					slot = (slot + 1) & mask;
+				}
+				taken[slot] = true;
+				to[i] = slot;
+			}
+		}
+		for (final String name : arrays) {
+			final Object from = get(holder, name);
+			if (from == null) {
+				continue;
+			}
+			final int width = name.equals(keys) ? stride : 1;
+			final Object moved = Array.newInstance(from.getClass().getComponentType(), Array.getLength(from));
+			for (int i = 0; i <= mask; i++) {
+				if (to[i] >= 0) {
+					System.arraycopy(from, i * width, moved, to[i] * width, width);
+				}
+			}
+			final Field field = holder.getClass().getDeclaredField(name);
+			field.setAccessible(true);
+			field.set(holder, moved);
+		}
+	}
+
+	@Test
+	void aSaveFromBeforeTheKeysWereSpreadKeepsItsEntries() throws Exception {
+		final CHashtable table = new CHashtable();
+		final Handle handle = new Handle();
+		for (int i = 0; i < 400; i++) {
+			table.save(CHashtable.INTEGER, 0x100000 + i, i % 7, IntegerJassValue.of(i));
+			table.save(CHashtable.REAL, 5, i * 8192, RealJassValue.of(i / 4.0));
+			table.save(CHashtable.STRING, 5, i * 3, StringJassValue.of("s" + i));
+			table.save(CHashtable.HANDLE, 5, -i, new HandleJassValue(null, handle));
+		}
+		layOutAsBefore(table, "parentKeys", 1, "parentKeys", "children");
+		for (final Object children : (Object[]) get(table, "children")) {
+			if (children != null) {
+				layOutAsBefore(children, "data", 3, "data", "reals", "strings", "handles", "handleTypeIds");
+			}
+		}
+		final Field spread = CHashtable.class.getDeclaredField("spreadKeys");
+		spread.setAccessible(true);
+		spread.set(table, false);
+		final CHashtable loaded = (CHashtable) roundTrip(table);
+		for (int i = 0; i < 400; i++) {
+			assertEquals(i, ((IntegerJassValue) loaded.load(CHashtable.INTEGER, 0x100000 + i, i % 7)).getValue());
+			assertEquals(i / 4.0, ((RealJassValue) loaded.load(CHashtable.REAL, 5, i * 8192)).getValue());
+			assertEquals("s" + i, ((StringJassValue) loaded.load(CHashtable.STRING, 5, i * 3)).getValue());
+			assertTrue(loaded.has(CHashtable.HANDLE, 5, -i));
+			loaded.remove(CHashtable.INTEGER, 0x100000 + i, i % 7);
+			assertFalse(loaded.has(CHashtable.INTEGER, 0x100000 + i, i % 7));
+		}
+	}
+
+	/** A key not found and a removal walk to the next free place. */
+	@Test
+	void theKeysOfScriptsLeaveFreePlacesBetweenThem() throws Exception {
+		final Map<String, IntUnaryOperator> kinds = new LinkedHashMap<>();
+		kinds.put("a run of numbers", i -> i);
+		kinds.put("handle ids", i -> 0x100000 + i);
+		kinds.put("below zero", i -> -i);
+		kinds.put("rows of 8192", i -> ((i / 20) * 8192) + (i % 20));
+		kinds.put("rows of 1024", i -> ((i / 3) * 1024) + (i % 3));
+		kinds.put("steps of 4096", i -> i * 4096);
+		kinds.put("steps of 65536", i -> i * 65536);
+		kinds.put("type ids", i -> 0x41303030 + (i % 10) + (((i / 10) % 10) << 8) + (((i / 100) % 10) << 16) + ((i / 1000) << 24));
+		for (final Map.Entry<String, IntUnaryOperator> kind : kinds.entrySet()) {
+			final CHashtable parents = new CHashtable();
+			final CHashtable one = new CHashtable();
+			for (int i = 0; i < 3000; i++) {
+				parents.save(CHashtable.INTEGER, kind.getValue().applyAsInt(i), 0, IntegerJassValue.of(i));
+				one.save(CHashtable.INTEGER, 0, kind.getValue().applyAsInt(i), IntegerJassValue.of(i));
+			}
+			final Object[] tables = (Object[]) get(parents, "children");
+			assertTrue(longestRun(tables.length, i -> tables[i] != null) < 150, kind.getKey() + " as parents");
+			for (final Object table : (Object[]) get(one, "children")) {
+				if (table != null) {
+					final int[] data = (int[]) get(table, "data");
+					assertTrue(longestRun(data.length / 3, i -> data[(i * 3) + 1] != 0) < 150, kind.getKey() + " as children");
+				}
+			}
+		}
+	}
+
+	private static int longestRun(final int places, final IntPredicate taken) {
+		int longest = 0;
+		int run = 0;
+		for (int i = 0; i < places; i++) {
+			run = taken.test(i) ? run + 1 : 0;
+			longest = Math.max(longest, run);
+		}
+		return longest;
 	}
 
 	private static Object roundTrip(final Object root) throws IOException {

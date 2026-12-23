@@ -99,17 +99,12 @@ public final class Warcraft3MapObjectData {
 		return this.wts;
 	}
 
-	private static WTS loadWTS(final DataSource dataSource, final String name) throws IOException {
-		final WTS wts = dataSource.has(name) ? new WTSFile(dataSource.getResourceAsStream(name)) : WTS.DO_NOTHING;
-		return wts;
-	}
-
 	public static WTS loadWTS(final DataSource dataSource) throws IOException {
-		return loadWTS(dataSource, "war3map.wts");
+		return WTSFile.read(dataSource, "war3map.wts");
 	}
 
 	public static WTS loadCampaignWTS(final DataSource dataSource) throws IOException {
-		return loadWTS(dataSource, "war3campaign.wts");
+		return WTSFile.read(dataSource, "war3campaign.wts");
 	}
 
 	public static Warcraft3MapObjectData load(final DataSource dataSource, final boolean inlineWTS) throws IOException {

@@ -33,17 +33,20 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
  */
 class HeldTouchTargetTest {
 	/** What reads or changes the game's units: only while the simulation is held. */
-	private static final Set<String> GAME_READS = new HashSet<>(Arrays.asList("pointKindAt", "selectionRoles",
-			"isOwnOrderTargetAt", "selectControlGroupSlot", "assignControlGroupSlot",
-			"dragControlGroupSlot", "touchCenterOnHero", "touchArenaTap", "touchSelectArenaHero", "touchClearSelection", "touchArenaHud",
-			"touchItemPickup"));
-	/** What only reads the interface, the camera or the frame on screen, some of it on every pointer move. */
+	private static final Set<String> GAME_READS = new HashSet<>(Arrays.asList("selectControlGroupSlot",
+			"assignControlGroupSlot", "dragControlGroupSlot", "touchArenaTap", "touchSelectArenaHero",
+			"touchClearSelection"));
+	/**
+	 * What is answered from the interface, the camera or the frame on screen, some of it on every touch or pointer move;
+	 * the game holds the simulation itself for the rare answer that only a unit gives.
+	 */
 	private static final Set<String> INTERFACE_ONLY = new HashSet<>(Arrays.asList("isOverClickableUi",
-			"isOverInventorySlot", "inventorySlotAt", "isCarryingItem", "cancelCarriedItem", "isOverInterface",
+			"isOverInventorySlot", "touchedButtonAt", "inventorySlotAt", "isCarryingItem", "cancelCarriedItem", "isOverInterface",
 			"isOverAutocastButton", "hasActiveCommand", "isPlacingBuilding", "screenToWorld", "worldToScreen",
 			"touchOverlaySlotAt", "cancelPointerDrag", "endTouchHover", "skipCinematic", "hasOrderableSelection",
 			"touchScrollBounds", "touchScroll", "touchRing", "touchStick", "touchCameraAwayFromHero", "touchArenaSlotAt",
-			"touchArenaHold"));
+			"touchArenaHold", "pointKindAt", "selectionRoles", "isOwnOrderTargetAt", "touchCenterOnHero", "touchArenaHud",
+			"touchItemPickup"));
 	private static final int SLOT_X = 900;
 	private static final int OWN_TARGET_X = 300;
 
@@ -130,7 +133,7 @@ class HeldTouchTargetTest {
 
 		@Override
 		public PointKind pointKindAt(final int screenX, final int screenY) {
-			read("pointKindAt");
+			this.reads.add("pointKindAt");
 			return screenX >= SLOT_X ? PointKind.INTERFACE
 					: screenX == OWN_TARGET_X ? PointKind.OTHER : PointKind.GROUND;
 		}
@@ -144,20 +147,20 @@ class HeldTouchTargetTest {
 		@Override
 		public boolean touchArenaHud(final PointerEvent.Action action, final int pointerId, final float screenX,
 				final float screenY, final long timeMillis) {
-			read("touchArenaHud");
+			this.reads.add("touchArenaHud");
 			return false;
 		}
 
 		@Override
 		public boolean touchItemPickup(final PointerEvent.Action action, final int pointerId, final float screenX,
 				final float screenY) {
-			read("touchItemPickup");
+			this.reads.add("touchItemPickup");
 			return false;
 		}
 
 		@Override
 		public void touchCenterOnHero() {
-			read("touchCenterOnHero");
+			this.reads.add("touchCenterOnHero");
 		}
 
 		@Override
@@ -179,13 +182,13 @@ class HeldTouchTargetTest {
 
 		@Override
 		public int selectionRoles() {
-			read("selectionRoles");
+			this.reads.add("selectionRoles");
 			return this.roles;
 		}
 
 		@Override
 		public boolean isOwnOrderTargetAt(final int screenX, final int screenY) {
-			read("isOwnOrderTargetAt");
+			this.reads.add("isOwnOrderTargetAt");
 			return true;
 		}
 

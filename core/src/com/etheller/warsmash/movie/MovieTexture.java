@@ -11,6 +11,7 @@ import com.badlogic.gdx.graphics.TextureData;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.GdxRuntimeException;
+import com.etheller.warsmash.parsers.fdf.frames.FadingSpriteBatch;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -32,8 +33,9 @@ public final class MovieTexture {
 	private static final String FRAGMENT_SHADER = "#ifdef GL_ES\n" //
 			+ "precision mediump float;\n" //
 			+ "#endif\n" //
+			+ FadingSpriteBatch.COORDS //
 			+ "varying vec4 v_color;\n" //
-			+ "varying vec2 v_texCoords;\n" //
+			+ "varying COORDS vec2 v_texCoords;\n" //
 			+ "uniform sampler2D u_texture;\n" //
 			+ "uniform sampler2D u_textureU;\n" //
 			+ "uniform sampler2D u_textureV;\n" //

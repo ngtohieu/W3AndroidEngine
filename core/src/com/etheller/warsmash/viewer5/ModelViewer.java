@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,8 +17,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.UnaryOperator;
 
@@ -34,11 +38,14 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.gl.ClientBuffer;
+import com.etheller.warsmash.viewer5.gl.ScreenVertexArray;
 import com.etheller.warsmash.viewer5.gl.StreamBuffer;
+import com.etheller.warsmash.viewer5.gl.VertexArrays;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandlerConstructionParams;
 import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
+import com.etheller.warsmash.viewer5.handlers.mdx.ReplaceableIds;
 import com.google.common.io.ByteStreams;
 
 public abstract class ModelViewer {
@@ -61,10 +68,13 @@ public abstract class ModelViewer {
 	private int visibleInstances;
 	private int updatedParticles;
 	public int frame;
+	private final ScreenVertexArray screenVertexArray = new ScreenVertexArray();
 	public final int rectBuffer;
 	public ClientBuffer buffer;
 	/** The particles of the emitters drawn in a frame. */
 	public StreamBuffer emitterStream;
+	/** What the attributes of the particles are read from. */
+	public VertexArrays emitterArrays;
 	public boolean audioEnabled;
 	private final Map<Model, List<TextureMapper>> textureMappers;
 	private final Set<ResourceHandler> handlers;
@@ -77,6 +87,7 @@ public abstract class ModelViewer {
 	private long textureBytes;
 	/** The bytes of model textures above which those not drawn for a while are let go, 0 for no budget. */
 	private long textureBudget;
+	private boolean textureStandIns;
 	private int framesToBudgetCheck;
 	/** Frame numbers at the budget checks with their times, the oldest first, to tell how long ago a frame was. */
 	private final ArrayDeque<long[]> budgetCheckFrames = new ArrayDeque<>();
@@ -118,6 +129,7 @@ public abstract class ModelViewer {
 		this.rectBuffer = this.gl.glGenBuffer();
 		this.buffer = new ClientBuffer(this.gl);
 		this.emitterStream = new StreamBuffer(Gdx.gl30);
+		this.emitterArrays = new VertexArrays(Gdx.gl30);
 		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.rectBuffer);
 		final ByteBuffer temp = ByteBuffer.allocateDirect(6).order(ByteOrder.nativeOrder());
 		temp.put((byte) 0);
@@ -563,6 +575,11 @@ public abstract class ModelViewer {
 		Log.warn("Model could not be read again, reading it later: " + model.fetchUrl);
 	}
 
+	/** Whether the helper that reads a model also makes the coarse mesh its shadow is drawn from. */
+	public boolean isPreparingShadowMeshes() {
+		return false;
+	}
+
 	/** The thread that reads and parses the model files of {@link #setDeferModelLoads}. */
 	private static final class ModelWorkers {
 		static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
@@ -578,13 +595,15 @@ public abstract class ModelViewer {
 	 *
 	 * @param prepare runs on a helper thread and may not touch OpenGL or anything the game thread uses; it returns the
 	 *                bytes of the result it holds
-	 * @param finish  runs on the game thread after prepare, in a frame of its own
+	 * @param finish  runs on the game thread after prepare, and again in later frames until it returns that it is over
+	 * @param discard frees what is held for the texture when the viewer goes before the finish has begun
 	 */
-	public boolean deferTextureLoad(final LongSupplier prepare, final Runnable finish) {
+	public boolean deferTextureLoad(final LongSupplier prepare, final BooleanSupplier finish,
+			final Runnable discard) {
 		if (!this.deferTextureLoads) {
 			return false;
 		}
-		this.deferredTextureLoads.add(prepare, finish);
+		this.deferredTextureLoads.addInSteps(prepare, finish, discard);
 		return true;
 	}
 
@@ -597,12 +616,12 @@ public abstract class ModelViewer {
 		return this.deferredTextureLoads.size();
 	}
 
-	/** Finishes the first queued texture whose preparation is done; when none is done it waits a moment for one. */
+	/** Finishes the first queued texture whose preparation is done, or a part of it; when none is done it waits a moment for one. */
 	public void loadNextDeferredTexture() {
 		this.deferredTextureLoads.loadNext();
 	}
 
-	/** Finishes the first queued texture whose preparation is done, without waiting; false when none is done yet. */
+	/** Finishes the first queued texture whose preparation is done, or a part of it, without waiting; false when none is done yet. */
 	public boolean finishReadyDeferredTexture() {
 		return this.deferredTextureLoads.finishReady();
 	}
@@ -621,6 +640,16 @@ public abstract class ModelViewer {
 			thread.setPriority(Thread.NORM_PRIORITY - 1);
 			return thread;
 		});
+	}
+
+	/** How many threads decode textures while a map loads. */
+	public static int textureThreads() {
+		return TextureWorkers.THREADS;
+	}
+
+	/** Has a picture that is no model's texture decoded on those threads. */
+	public static <T> Future<T> prepareTexture(final Callable<T> decoder) {
+		return TextureWorkers.EXECUTOR.submit(decoder);
 	}
 
 	public boolean isTextureCompression() {
@@ -732,6 +761,23 @@ public abstract class ModelViewer {
 		return this.textureBudget > 0;
 	}
 
+	/** Whether textures may be loaded that nothing shows yet, without those in use being let go for them soon. */
+	public boolean hasTextureRoom() {
+		return (this.textureBudget == 0) || (this.textureBytes < ((this.textureBudget / 4) * 3));
+	}
+
+	/**
+	 * Keeps a small level of the textures loaded from now on without a budget too: where the app's leaving the screen
+	 * takes them all away, those that were not in view then are drawn from it until they are read again.
+	 */
+	public void setTextureStandIns(final boolean textureStandIns) {
+		this.textureStandIns = textureStandIns;
+	}
+
+	boolean keepsTextureStandIns() {
+		return this.textureStandIns || hasTextureBudget();
+	}
+
 	public int getEvictedTextures() {
 		return this.evictedTextures;
 	}
@@ -817,6 +863,11 @@ public abstract class ModelViewer {
 		this.dataTextures.add(texture);
 	}
 
+	/** What everything is drawn with that has no vertex array object of its own. */
+	public int screenVertexArray() {
+		return this.screenVertexArray.get(this.gl, this.frame);
+	}
+
 	public void dispose() {
 		this.deferredTextureLoads.close();
 		for (final Model<?> model : this.pendingModels) {
@@ -830,6 +881,7 @@ public abstract class ModelViewer {
 		}
 		this.resources.clear();
 		this.fetchCache.clear();
+		this.teamTextures = new Resource[0];
 		this.evictedModelKeys.clear();
 		this.missingSources.clear();
 		for (final Scene scene : this.scenes) {
@@ -843,6 +895,7 @@ public abstract class ModelViewer {
 		this.gl.glDeleteBuffer(this.rectBuffer);
 		this.buffer.dispose();
 		this.emitterStream.dispose();
+		this.emitterArrays.dispose();
 		this.webGL.dispose();
 	}
 
@@ -940,6 +993,36 @@ public abstract class ModelViewer {
 		}
 	}
 
+	private static final int TEAM_TEXTURE_KINDS = 3;
+	private static final int KEPT_TEAM_COLORS = 64;
+	/** The team colour and team glow textures by kind and colour, as every missile, effect and unit made asks for both. */
+	private Resource[] teamTextures;
+	private DataSource teamTexturesData;
+	private int teamTexturesRevision;
+
+	/** The texture of team colour (kind 1) or team glow (kind 2) for an instance, see {@link #loadInstanceTexture}. */
+	public Resource loadTeamTexture(final int kind, final int color) {
+		final DataSource data = this.dataSource;
+		if ((color < 0) || (color >= KEPT_TEAM_COLORS) || (data == null)) {
+			return loadInstanceTexture(ReplaceableIds.getTeamTexturePath(data, kind, color), PathSolver.DEFAULT, null);
+		}
+		if ((data != this.teamTexturesData) || (data.revision() != this.teamTexturesRevision)) {
+			this.teamTexturesData = data;
+			this.teamTexturesRevision = data.revision();
+			this.teamTextures = new Resource[0];
+		}
+		final int index = (color * TEAM_TEXTURE_KINDS) + kind;
+		if (index >= this.teamTextures.length) {
+			this.teamTextures = Arrays.copyOf(this.teamTextures, index + TEAM_TEXTURE_KINDS);
+		}
+		Resource texture = this.teamTextures[index];
+		if (texture == null) {
+			texture = loadInstanceTexture(ReplaceableIds.getTeamTexturePath(data, kind, color), PathSolver.DEFAULT, null);
+			this.teamTextures[index] = texture;
+		}
+		return texture;
+	}
+
 	public Resource load(final String src, final PathSolver pathSolver, final Object solverParams) {
 		String finalSrc = src;
 		String extension = "";
@@ -949,7 +1032,7 @@ public abstract class ModelViewer {
 			final SolvedPath solved = pathSolver.solve(src, solverParams);
 
 			finalSrc = findSource(solved.getFinalSrc());
-			extension = solved.getExtension();
+			extension = solved.getExtension().trim();
 			if (!finalSrc.equals(solved.getFinalSrc())) {
 				// Found under another name (a .dds beside it or in a graphics package), so it is read as that file's type.
 				extension = finalSrc.substring(finalSrc.lastIndexOf('.'));
@@ -1150,6 +1233,16 @@ public abstract class ModelViewer {
 		this.evictedModels++;
 	}
 
+	/** Frees a resource nothing uses any more; one kept under its name by now is another one and stays. */
+	public void discard(final Resource resource) {
+		if (!"".equals(resource.fetchUrl)) {
+			this.fetchCache.remove(cacheKey(resource.fetchUrl), resource);
+		}
+		this.resources.remove(resource);
+		this.textureMappers.remove(resource);
+		resource.dispose();
+	}
+
 	public int getEvictedModels() {
 		return this.evictedModels;
 	}
@@ -1284,6 +1377,7 @@ public abstract class ModelViewer {
 		final String fetchUrl = resource.fetchUrl;
 		if (!"".equals(fetchUrl)) {
 			this.fetchCache.remove(cacheKey(fetchUrl));
+			this.teamTextures = new Resource[0];
 		}
 		return this.resources.remove(resource);
 	}
@@ -1303,7 +1397,8 @@ public abstract class ModelViewer {
 		this.visibleInstances = 0;
 		this.updatedParticles = 0;
 
-		for (final Scene scene : this.scenes) {
+		for (int i = 0; i < this.scenes.size(); i++) {
+			final Scene scene = this.scenes.get(i);
 			scene.update(dt);
 
 			this.visibleCells += scene.visibleCells;
@@ -1313,6 +1408,7 @@ public abstract class ModelViewer {
 	}
 
 	public void startFrame() {
+		this.buffer.frame();
 		Gdx.gl.glScissor(0, 0, (int) this.canvas.getWidth(), (int) this.canvas.getHeight());
 		this.gl.glDepthMask(true);
 		// The scenes set their own clear colours: the bars beside a letterboxed view must not show the last of them.

@@ -15,12 +15,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityCollisionProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import java.util.EnumSet;
 
 /**
  * Breath of Fire: a widening wave of fire toward the target point. Every enemy it reaches takes the damage (shared
@@ -66,6 +68,12 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 	}
 
+	private boolean hitsFriends() {
+		final EnumSet<CTargetType> targets = getTargetsAllowed();
+		return targets.contains(CTargetType.FRIEND) || targets.contains(CTargetType.ALLIES)
+				|| targets.contains(CTargetType.PLAYERUNITS) || targets.contains(CTargetType.SELF);
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final double angle = caster.angleTo(target);
@@ -97,7 +105,8 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 					@Override
 					public boolean canHitTarget(final CSimulation game, final CWidget target) {
 						final CUnit unit = target.visit(AbilityTargetVisitor.UNIT);
-						return (unit != null) && !unit.isUnitAlly(game.getPlayer(caster.getPlayerIndex()))
+						return (unit != null)
+								&& (hitsFriends() || !unit.isUnitAlly(game.getPlayer(caster.getPlayerIndex())))
 								&& unit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY, getTargetsAllowed(),
 										new BooleanAbilityTargetCheckReceiver<CWidget>());
 					}

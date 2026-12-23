@@ -34,9 +34,9 @@ public class ABConditionMatchingUnitExistsInRangeOfUnit extends ABCondition {
 				if (originUnitTarget.canReach(enumUnit, rangeVal)) {
 					if (ur.getUnit() == null) {
 						if (condition != null) {
-							localStore.put(ABLocalStoreKeys.MATCHINGUNIT+castId, enumUnit);
+							localStore.put(ABLocalStoreKeys.matchingUnit(castId), enumUnit);
 							boolean result = condition.callback(game, caster, localStore, castId);
-							localStore.remove(ABLocalStoreKeys.MATCHINGUNIT+castId);
+							localStore.remove(ABLocalStoreKeys.matchingUnit(castId));
 							if (result) {
 								ur.setUnit(enumUnit);
 							}
@@ -45,7 +45,7 @@ public class ABConditionMatchingUnitExistsInRangeOfUnit extends ABCondition {
 						}
 					}
 				}
-				return false;
+				return ur.getUnit() != null;
 			}
 		});
 		return ur.getUnit() != null;

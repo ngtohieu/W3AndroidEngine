@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 
 final class CUnitAggroState {
 	int nextCallForHelpTick;
@@ -18,7 +20,9 @@ final class CUnitAggroState {
 	boolean fightFromHelpCall;
 	boolean pendingAttackBackFromArea;
 	int fleeMoveResetCount = -1;
-	/** The attack-move under way is a flight, not an order given to the unit. */
+	/** An instant spell that keeps the unit from attacking by itself was cast in a fight it had begun by itself. */
+	boolean castInOwnFight;
+	/** No longer used; games saved before have it. */
 	boolean fleeingOnAttackMove;
 	CUnit.CreepCamp creepCamp;
 	boolean guarding;
@@ -41,6 +45,21 @@ final class CUnitAggroState {
 	/** The units within the range of each spell that a computer player's unit casts on those who come near. */
 	Map<CAbility, List<CUnit>> spellRangeUnits;
 	int spellRangeAbilities;
+	/** The attacker a computer player's unit steps back from at its next update. */
+	CUnit pendingFlightSource;
+	/** What a worker was doing when it ran from a hit; it goes back to it. */
+	COrder workLeftInFlight;
+	/** Where a creep that woke for a structure attack-moves to. */
+	AbilityPointTarget structureWalkTarget;
+
+	/** For a unit gone from the game: those it would still have answered. */
+	void forgetSources() {
+		this.pendingAttackBackSource = null;
+		this.pendingSpellAnswerSource = null;
+		this.spellMissileSource = null;
+		this.hitCastSource = null;
+		this.pendingFlightSource = null;
+	}
 
 	void addSpellRange(final CAbility ability) {
 		if (this.spellRangeUnits == null) {

@@ -3,11 +3,14 @@ package net.warsmash.lan.client;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import net.warsmash.lan.host.LanHost;
 import net.warsmash.lan.protocol.LanMessage;
 import net.warsmash.lan.protocol.LanMessages;
+import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.transport.LanConnection;
 import net.warsmash.lan.transport.LanLoop;
 
@@ -28,6 +31,12 @@ final class LanStandby {
 
 		/** Whether the client has lost its host and has not yet found a new one (or become one itself). */
 		boolean searching();
+
+		/** Whether the client does not hold the whole game, and so does not become the host. */
+		boolean lacksTheGame();
+
+		/** Somebody came who has lost the host too, and waits here for the answer. */
+		void someoneWaits();
 	}
 
 	private static final class Held {
@@ -47,6 +56,9 @@ final class LanStandby {
 	private LanLoop.ServerHandle server;
 	private LanHost host;
 	private final List<Held> held = new ArrayList<Held>();
+	/** Whoever came and has not gone to this participant's own host, oldest first. */
+	private final Set<LanConnection> visitors = new LinkedHashSet<LanConnection>();
+	private long lastHeld;
 
 	LanStandby(final LanLoop loop, final Owner owner) {
 		this.loop = loop;
@@ -80,6 +92,10 @@ final class LanStandby {
 	}
 
 	private void accepted(final LanConnection c) {
+		if (this.visitors.size() >= LanProtocol.MAX_CONNECTIONS) {
+			LanConnection.oldestOfTheMost(this.visitors).close("too many connections");
+		}
+		this.visitors.add(c);
 		final LanLoop.Timer hello = this.loop.schedule(this.loop.timings().helloTimeoutMs, new Runnable() {
 			@Override
 			public void run() {
@@ -102,6 +118,7 @@ final class LanStandby {
 			@Override
 			public void onClosed(final LanConnection connection, final String reason) {
 				hello.cancel();
+				LanStandby.this.visitors.remove(connection);
 				for (final Held h : new ArrayList<Held>(LanStandby.this.held)) {
 					if (h.connection == connection) {
 						h.timer.cancel();
@@ -114,7 +131,18 @@ final class LanStandby {
 
 	private void firstMessage(final LanConnection c, final LanMessage m) {
 		if (this.host != null) {
+			this.visitors.remove(c);
 			this.host.adopt(c, m);
+			return;
+		}
+		if (m instanceof LanMessages.HostChanged) {
+			// Another host of this game looks for the one this participant plays with.
+			if (this.owner.hostAlive()) {
+				redirect(c);
+			}
+			else {
+				c.close("no host here");
+			}
 			return;
 		}
 		if (!(m instanceof LanMessages.Hello) && !(m instanceof LanMessages.MigrateHello)) {
@@ -123,6 +151,10 @@ final class LanStandby {
 		}
 		if (this.owner.hostAlive() || !this.owner.searching()) {
 			redirect(c);
+			return;
+		}
+		if (this.owner.lacksTheGame()) {
+			c.close("does not have the game");
 			return;
 		}
 		// Asked before this participant knows whether its own host is really gone: answered once it does.
@@ -137,6 +169,13 @@ final class LanStandby {
 				});
 		self[0] = new Held(c, m, timer);
 		this.held.add(self[0]);
+		this.lastHeld = LanLoop.nowMs();
+		this.owner.someoneWaits();
+	}
+
+	/** When the last of those who wait here came, or -1 when nobody waits. */
+	long waitingSince() {
+		return this.held.isEmpty() ? -1 : this.lastHeld;
 	}
 
 	private void redirect(final LanConnection c) {
@@ -154,9 +193,15 @@ final class LanStandby {
 		this.host = promoted;
 		for (final Held h : new ArrayList<Held>(this.held)) {
 			h.timer.cancel();
+			this.visitors.remove(h.connection);
 			promoted.adopt(h.connection, h.first);
 		}
 		this.held.clear();
+	}
+
+	/** This participant is a guest again; the listening socket stays for the next change of the host. */
+	void demoted() {
+		this.host = null;
 	}
 
 	/** The host turned out not to be gone (or another participant took over): those that waited are sent to it. */

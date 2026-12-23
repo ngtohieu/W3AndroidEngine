@@ -35,6 +35,7 @@ public class ReturnInstruction implements JassInstruction {
 		if (thread.stackFrame != null) {
 			thread.stackFrame.push(valueToReturn);
 		}
+		thread.globalScope.getCapturingThreads().endCall(finishingStackFrame);
 	}
 
 	@Override

@@ -8,6 +8,16 @@ public abstract class RemovableTriggerEvent {
 
 	public abstract void remove();
 
+	/** Whether the event can only come from this object, so that it is over when the object is gone. */
+	public boolean isOnlyFrom(final Object source) {
+		return false;
+	}
+
+	/** Whether what the event was registered for has left the game, so that it never happens again. */
+	public boolean isGone() {
+		return false;
+	}
+
 //	RemovableTriggerEvent DO_NOTHING = new RemovableTriggerEvent() {
 //		@Override
 //		public void remove() {

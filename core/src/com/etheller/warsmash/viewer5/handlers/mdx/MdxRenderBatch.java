@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.TextureMapper;
 import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
 import com.etheller.warsmash.viewer5.gl.ClientBuffer;
+import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
 
@@ -98,6 +99,7 @@ public class MdxRenderBatch extends RenderBatch {
 
 			gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, model.arrayBuffer);
 			gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
+			DrawState.forgetGeometry();
 
 			instancedArrays.glVertexAttribDivisorANGLE(m0, 1);
 			instancedArrays.glVertexAttribDivisorANGLE(m1, 1);

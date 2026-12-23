@@ -35,6 +35,7 @@ public class AltitudeAdjustmentTimer extends CTimer {
 
 	public void onFire(CSimulation game) {
 		if (this.unit.isDead()) {
+			this.unit.setDiedBetweenHeights();
 			this.setRepeats(false);
 			return;
 		}

@@ -1,14 +1,22 @@
 package com.etheller.warsmash.viewer5.handlers.tga;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.testing.ClosingStream;
 import com.etheller.warsmash.util.ArgbImage;
 
 class TgaFileTest {
@@ -177,10 +185,21 @@ class TgaFileTest {
 
 	@Test
 	void truncatedDataAndBadColorMapIndexFail() {
-		assertThrows(IllegalStateException.class,
+		assertThrows(IOException.class,
 				() -> decode(tga(0, 0, 2, 0, 0, 0, 2, 2, 24, 0x20, bytes(1, 2, 3))));
-		assertThrows(IllegalStateException.class,
+		assertThrows(IOException.class,
 				() -> decode(tga(0, 1, 1, 0, 1, 24, 1, 1, 8, 0x20, bytes(0, 0, 0, 5))));
-		assertThrows(IllegalStateException.class, () -> decode(tga(0, 0, 0, 0, 0, 0, 1, 1, 24, 0x20, bytes(0, 0, 0))));
+		assertThrows(IOException.class, () -> decode(tga(0, 0, 0, 0, 0, 0, 1, 1, 24, 0x20, bytes(0, 0, 0))));
+	}
+
+	@Test
+	void aFileReadByItsPathIsClosed(@TempDir final Path folder) throws IOException {
+		final Path file = Files.write(folder.resolve("a.tga"), ClosingStream.tga());
+		assertEquals(0xFF030201, TgaFile.readTGA(file.toFile()).getRGB(0, 0));
+		final Path open = Paths.get("/proc/self/fd");
+		Assumptions.assumeTrue(Files.isDirectory(open), "the open files of the process are listed on Linux only");
+		for (final File descriptor : open.toFile().listFiles()) {
+			assertNotEquals(file.toRealPath().toString(), descriptor.getCanonicalPath());
+		}
 	}
 }

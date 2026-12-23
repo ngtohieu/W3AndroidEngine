@@ -2,7 +2,6 @@ package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.CustomGame.RACES;
 
-import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -22,6 +21,7 @@ import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignMastery;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.ProfileGame;
 import com.etheller.warsmash.launcher.ProfileLogic;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -92,51 +92,21 @@ final class ProfileMatchesPage extends ProfileViews {
 		final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
 		final String[] races = glueList(RACES, 0);
 		final int shownCount = Math.min(LISTED, shown.size());
-		float cy = rowH / 2;
 		if (shownCount == 0) {
-			label(body, "–", d(44, 22), text2, d(24, 10), cy, inner, LEFT);
-			cy += pitch;
+			label(body, "–", d(44, 22), text2, d(24, 10), rowH / 2, inner, LEFT);
 		}
+		// None of its rows is ever chosen.
+		final RowList list = new RowList(this.activity, (row, chosen) -> {
+		});
 		for (int i = 0; i < shownCount; i++) {
 			final ProfileGame game = shown.get(i);
-			// The newest game, the first row, has the gold frame.
-			rowBack(body, 0, cy - (rowH / 2), inner, rowH, i == 0);
-			final View open = new View(this.activity);
-			onTap(open, false, v -> showDetail(game));
-			place(body, open, 0, cy - (rowH / 2), inner, rowH);
-
-			final float mark = d(68, 32);
-			place(body, resultMark(game.result, mark), d(20, 8), cy - (mark / 2), mark, mark);
-			final float raceIcon = d(64, 30);
-			if ((game.race >= 0) && (game.race < RACES.length)) {
-				final ImageView race = picture(SkinArt.raceIcon(game.race), ImageView.ScaleType.FIT_CENTER);
-				race.setContentDescription(LauncherKit.glueText(races[game.race]));
-				place(body, race, d(112, 50), cy - (raceIcon / 2), raceIcon, raceIcon);
-			}
-			final float nameX = d(204, 88);
-			final float modeX = d(660, 250);
-			final TextView name = fitWidth(label(body, matchName(game), d(40, 20), text, nameX, cy, modeX - nameX - d(12, 4),
-					LEFT), 0.6f);
-			fitWidth(label(body, modeName(game), d(36, 19), text2, modeX, cy, d(200, 90), LEFT), 0.6f);
-			final float dateX = d(880, 352);
-			final TextView date = label(body, game.time > 0 ? dateFormat.format(new Date(game.time)) : "–", d(34, 18),
-					text2, dateX, cy, d(330, 190), LEFT);
-			onTap(date, false, v -> showDetail(game));
-			if (game.time > 0) {
-				hint(date, dateFormat.format(new Date(game.time)));
-			}
-			final float xpW = d(180, 86);
-			final TextView xp = label(body, xpText(game), d(36, 19), game.xp > 0 ? gold : text2, inner - xpW - d(20, 8),
-					cy, xpW, RIGHT);
-			onTap(xp, false, v -> showDetail(game));
-			final String why = xpTip(game);
-			if (why != null) {
-				hint(xp, why);
-			}
-			name.setContentDescription(name.getText());
-			cy += pitch;
+			final boolean newest = i == 0;
+			// Every row begins where it would among all of them, however the heights are rounded.
+			list.add(px((i + 1) * pitch) - px(i * pitch), () -> matchRow(game, newest, inner, dateFormat, races));
 		}
-		endAt(body, cy + d(20, 8));
+		list.rowsAdded();
+		place(body, list, 0, 0, inner, -1);
+		endAt(body, (rowH / 2) + (Math.max(1, shownCount) * pitch) + d(20, 8));
 
 		// The statistics by kind of game, which also pick the filter, and by race for the games the filter shows.
 		final float rightX = listW + gap;
@@ -168,8 +138,8 @@ final class ProfileMatchesPage extends ProfileViews {
 			if (this.filter == kinds[i]) {
 				gold(stats, 0, sy - (statH / 2), w, statH);
 			}
-			final TextView nameView = fitWidth(label(stats, modes[i], d(38, 20), text, d(14, 6), sy,
-					w - (3.5f * colW) - d(24, 8), LEFT), 0.6f);
+			final TextView nameView = label(stats, modes[i], d(38, 20), text, d(14, 6), sy,
+					w - (3.5f * colW) - d(24, 8), LEFT);
 			statRow(stats, count, w, colW, sy, d(38, 20), text, gold);
 			final int kind = kinds[i];
 			final View hit = new View(this.activity);
@@ -197,7 +167,6 @@ final class ProfileMatchesPage extends ProfileViews {
 			final float raceNameX = d(100, 44);
 			final TextView raceName = label(stats, LauncherKit.glueText(races[race]), d(38, 20), text, raceNameX, sy,
 					w - (3.5f * colW) - raceNameX - d(8, 4), LEFT);
-			fitWidth(raceName, 0.6f);
 			statRow(stats, count, w, colW, sy, d(38, 20), text, gold);
 			if (count[2] > 0) {
 				hint(raceName, getString(R.string.profile_match_tie) + ": " + count[2]);
@@ -205,6 +174,50 @@ final class ProfileMatchesPage extends ProfileViews {
 			sy += statPitch;
 		}
 		endAt(stats, sy + d(20, 8));
+	}
+
+	private View matchRow(final ProfileGame game, final boolean newest, final float inner,
+			final SimpleDateFormat dateFormat, final String[] races) {
+		final int text2 = this.activity.art.text2();
+		final float rowH = d(100, 44);
+		final float cy = rowH / 2;
+		final FrameLayout row = new FrameLayout(this.activity);
+		// The newest game, the first row, has the gold frame.
+		rowBack(row, 0, 0, inner, rowH, newest);
+		final View open = new View(this.activity);
+		onTap(open, false, v -> showDetail(game));
+		place(row, open, 0, 0, inner, rowH);
+
+		final float mark = d(68, 32);
+		place(row, resultMark(game.result, mark), d(20, 8), cy - (mark / 2), mark, mark);
+		final float raceIcon = d(64, 30);
+		if ((game.race >= 0) && (game.race < RACES.length)) {
+			final ImageView race = picture(SkinArt.raceIcon(game.race), ImageView.ScaleType.FIT_CENTER);
+			race.setContentDescription(LauncherKit.glueText(races[game.race]));
+			place(row, race, d(112, 50), cy - (raceIcon / 2), raceIcon, raceIcon);
+		}
+		final float nameX = d(204, 88);
+		final float modeX = d(660, 250);
+		final TextView name = label(row, matchName(game), d(40, 20), this.activity.art.text(), nameX, cy,
+				modeX - nameX - d(12, 4), LEFT);
+		label(row, modeName(game), d(36, 19), text2, modeX, cy, d(200, 90), LEFT);
+		final float dateX = d(880, 352);
+		final TextView date = label(row, game.time > 0 ? dateFormat.format(new Date(game.time)) : "–", d(34, 18),
+				text2, dateX, cy, d(330, 190), LEFT);
+		onTap(date, false, v -> showDetail(game));
+		if (game.time > 0) {
+			hint(date, dateFormat.format(new Date(game.time)));
+		}
+		final float xpW = d(180, 86);
+		final TextView xp = label(row, xpText(game), d(36, 19), game.xp > 0 ? this.activity.art.gold() : text2,
+				inner - xpW - d(20, 8), cy, xpW, RIGHT);
+		onTap(xp, false, v -> showDetail(game));
+		final String why = xpTip(game);
+		if (why != null) {
+			hint(xp, why);
+		}
+		name.setContentDescription(name.getText());
+		return row;
 	}
 
 	/** Games, wins and the share of wins of a row of the statistics, in three columns ending at {@code w}. */
@@ -370,7 +383,7 @@ final class ProfileMatchesPage extends ProfileViews {
 		if (game.time > 0) {
 			facts.append(" · ").append(dateFormat.format(new Date(game.time)));
 		}
-		fitWidth(label(box, facts, d(38, 19), text2, headX, inset + d(100, 48), w - headX - inset, LEFT), 0.6f);
+		label(box, facts, d(38, 19), text2, headX, inset + d(100, 48), w - headX - inset, LEFT);
 		if (game.seconds >= 0) {
 			label(box, CampaignChoice.elapsed(game.seconds), d(64, 32), text, w - inset - d(300, 150), inset + d(36, 18),
 					d(300, 150), RIGHT);
@@ -379,7 +392,7 @@ final class ProfileMatchesPage extends ProfileViews {
 		final float bodyY = inset + mark + d(30, 12);
 		final float buttonY = h - inset - actionH(b.buttonH);
 		final float bodyH = buttonY - bodyY - d(24, 10);
-		final ScrollView scroll = new ScrollView(this.activity);
+		final ScrollView scroll = new LauncherScroll(this.activity);
 		scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 		final FrameLayout body = new FrameLayout(this.activity);
 		scroll.addView(body, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -416,7 +429,6 @@ final class ProfileMatchesPage extends ProfileViews {
 		if (game.totalScore >= 0) {
 			sectionHeader(body, glue("SCORE"), 0, y, inner, headH, d(44, 20));
 			y += headH + (pitch / 2) + d(6, 2);
-			final NumberFormat numbers = NumberFormat.getIntegerInstance();
 			final float valueW = d(300, 140);
 			final String[] names = { glue("SCORE_TAB_HEROES"), glue("SCORE_TAB_UNITS"),
 				getString(R.string.profile_match_resources), getString(R.string.profile_match_total) };
@@ -445,14 +457,14 @@ final class ProfileMatchesPage extends ProfileViews {
 				if (i < 0) {
 					label(body, getString(R.string.profile_match_structures), rowSize, gold, d(14, 6), y,
 							inner * 0.5f, LEFT);
-					doingCells(body, doing[2], numbers, rowSize, text, killedX, builtX, colW, y);
+					doingCells(body, doing[2], rowSize, text, killedX, builtX, colW, y);
 					y += pitch * 0.82f;
 					continue;
 				}
 				label(body, LauncherKit.glueText(names[i]), rowSize, gold, d(14, 6), y, inner * 0.5f, LEFT);
-				label(body, numbers.format(values[i]), rowSize, text, inner * 0.62f - valueW, y, valueW, RIGHT);
+				label(body, LauncherNumbers.whole(values[i]), rowSize, text, inner * 0.62f - valueW, y, valueW, RIGHT);
 				if (hasDoing && (i <= 1)) {
-					doingCells(body, doing[i], numbers, rowSize, text, killedX, builtX, colW, y);
+					doingCells(body, doing[i], rowSize, text, killedX, builtX, colW, y);
 				}
 				if ((i == names.length - 1) && (game.xp >= 0)) {
 					final TextView xp = label(body, xpText(game), rowSize, game.xp > 0 ? gold : text2, inner - d(260, 120),
@@ -495,13 +507,13 @@ final class ProfileMatchesPage extends ProfileViews {
 		}, view);
 	}
 
-	private void doingCells(final FrameLayout body, final int[] cells, final NumberFormat numbers, final float size,
+	private void doingCells(final FrameLayout body, final int[] cells, final float size,
 			final int text, final float killedX, final float builtX, final float colW, final float y) {
 		if (cells[0] >= 0) {
-			label(body, numbers.format(cells[0]), size, text, killedX, y, colW, CENTRE);
+			label(body, LauncherNumbers.whole(cells[0]), size, text, killedX, y, colW, CENTRE);
 		}
 		if (cells[1] >= 0) {
-			label(body, numbers.format(cells[1]), size, text, builtX, y, colW, CENTRE);
+			label(body, LauncherNumbers.whole(cells[1]), size, text, builtX, y, colW, CENTRE);
 		}
 	}
 

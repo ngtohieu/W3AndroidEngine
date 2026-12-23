@@ -11,6 +11,14 @@ public class CustomCameraSetup extends CameraSetup {
 		super(aoa, fov, rotation, roll, distance, farZ, nearZ, height);
 	}
 
+	public CustomCameraSetup(final CustomCameraSetup other) {
+		super(other);
+		this.destPositionX = other.destPositionX;
+		this.destPositionY = other.destPositionY;
+		this.label = other.label;
+		this.cameraType = other.cameraType;
+	}
+
 	public void setDestPositionX(final float destPositionX) {
 		this.destPositionX = destPositionX;
 	}

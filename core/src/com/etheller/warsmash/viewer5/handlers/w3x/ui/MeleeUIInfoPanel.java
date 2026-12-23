@@ -14,6 +14,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -105,6 +106,8 @@ final class MeleeUIInfoPanel {
 	private MultiSelectionIconListener cargoClickListener;
 	private float frontQueueIconWidth;
 	private float selectedUnitIconScale = 1.0f;
+	/** The icon of a unit of the active subgroup, in the interface's 0.8 x 0.6 units. */
+	private static final float SELECTION_ICON_SIZE = 0.028f;
 	private static final float PORTRAIT_WAIT_LIMIT = 0.3f;
 	private RenderUnit portraitAwaited;
 	private UnitSound portraitAwaitedTalk;
@@ -200,9 +203,10 @@ final class MeleeUIInfoPanel {
 		this.smashBuffStatusBar.setWidth(GameUI.convertX(this.ui.uiViewport, 0.035f));
 		this.ui.rootFrame.setDecoratedText(this.smashBuffStatusBar, "COLON_STATUS");
 		UIFrame buffBarPreviousFrame = this.smashBuffStatusBar;
+		final String levelWord = this.ui.rootFrame.smashString("SMASH_BUFF_LEVEL", "Level:");
 		for (int i = 0; i < MeleeUI.BUFF_DISPLAY_MAX; i++) {
 			final BuffBarIcon buffBarIcon = new BuffBarIcon("SmashBuffStatusBarIcon" + i,
-					this.ui.simpleInfoPanelUnitDetail);
+					this.ui.simpleInfoPanelUnitDetail, levelWord);
 			buffBarIcon.setWidth(GameUI.convertX(this.ui.uiViewport, 0.015f));
 			buffBarIcon.setHeight(GameUI.convertY(this.ui.uiViewport, 0.015f));
 			final TextureFrame barIconTex = new TextureFrame("SmashBuffStatusBarIcon" + i + "Texture", buffBarIcon,
@@ -364,8 +368,8 @@ final class MeleeUIInfoPanel {
 					final CUnit simulationUnit = MeleeUIInfoPanel.this.ui.selectedUnit.getSimulationUnit();
 					final CAbilityCargoHold cargoData = simulationUnit.getCargoData();
 					if (cargoData != null) {
-						if ((index >= 0) && (index < cargoData.getCargoCount())) {
-							final CUnit unitInside = cargoData.getUnit(index);
+						final CUnit unitInside = passenger(cargoData, MeleeUIInfoPanel.this.cargoUnitFrames[index].getShown());
+						if (unitInside != null) {
 							final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
 							final CSimulation simulation = MeleeUIInfoPanel.this.ui.war3MapViewer.simulation;
 							cargoData.checkCanUse(simulation, simulationUnit,
@@ -391,21 +395,16 @@ final class MeleeUIInfoPanel {
 		this.multiSelectClickListener = new MultiSelectionIconListener() {
 			@Override
 			public void multiSelectIconClicked(final int index) {
-				if (index < MeleeUIInfoPanel.this.ui.selectedUnits.size()) {
-					final RenderUnit clickUnit = MeleeUIInfoPanel.this.ui.selectedUnits.get(index);
+				final RenderUnit clickUnit = shownInGrid(index);
+				if (clickUnit != null) {
 					if (MeleeUIInfoPanel.this.ui.activeCommand != null) {
 						MeleeUIInfoPanel.this.ui.commands.useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), clickUnit);
 					}
 					else if (!MeleeUIInfoPanel.this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
 						return;
 					}
-					else if (clickUnit == MeleeUIInfoPanel.this.ui.selectedUnit) {
-						final List<RenderWidget> newSelection = Arrays.asList(MeleeUIInfoPanel.this.ui.selectedUnit);
-						MeleeUIInfoPanel.this.ui.input.selectWidgets(newSelection);
-						MeleeUIInfoPanel.this.ui.war3MapViewer.doSelectUnit(newSelection);
-					}
 					else {
-						MeleeUIInfoPanel.this.ui.input.selectUnit(clickUnit);
+						selectionGridClicked(clickUnit);
 					}
 				}
 			}
@@ -597,18 +596,57 @@ final class MeleeUIInfoPanel {
 	void updateBuildTimeIndicators() {
 		final UiFrameState state = this.ui.commands.frameState(false);
 		final UnitDetailsModel d = state.active;
-		if ((state.activeUnit == 0) || (d.unitHandle != state.activeUnit)) {
+		if ((state.activeUnit == 0) || (d.unitHandle != state.activeUnit)
+				|| (state.activeUnit != this.ui.shownHandle())) {
 			return;
 		}
 		if ((state.activeUnit != this.shownActiveUnit) || (state.commandCard.layoutVersion != this.shownLayoutVersion)) {
 			// A frame came with another unit or card than the panel shows (the selection leads the frame).
 			reloadSelectedUnitUI(this.ui.selectedUnit);
+			this.ui.tooltips.reloadHoveredTooltip();
 		}
+		followCooldowns(state.commandCard, d);
 		if (this.ui.simpleBuildTimeIndicator.isVisible()) {
 			this.ui.simpleBuildTimeIndicator.setValue(d.queueProgress);
 		}
 		if (this.ui.simpleBuildingBuildTimeIndicator.isVisible()) {
 			this.ui.simpleBuildingBuildTimeIndicator.setValue(d.queueProgress);
+		}
+		if (this.ui.simpleProgressIndicator.isVisible() && (d.timedLifeLabel != null)) {
+			this.ui.simpleProgressIndicator.setValue(TimedLifeBar.fraction(d.timedLifeRemaining, d.timedLifeMax));
+		}
+	}
+
+	private void followCooldown(final CommandCardIcon icon, final float remaining, final float max) {
+		if ((remaining > 0) || icon.hasCooldown()) {
+			final War3MapViewer viewer = this.ui.war3MapViewer;
+			final float timeScale = viewer.getTimeScale();
+			icon.followCooldown(remaining, max, viewer.isGamePaused() ? 0 : timeScale * viewer.getReplaySpeed(),
+					timeScale, TimeUtils.millis());
+		}
+	}
+
+	private void followCooldowns(final CommandCardModel card, final UnitDetailsModel d) {
+		for (int i = 0; i < card.buttonCount; i++) {
+			final CommandButtonModel button = card.buttons[i];
+			if ((button.slot >= 0) && (button.slot < (MeleeUI.COMMAND_CARD_WIDTH * MeleeUI.COMMAND_CARD_HEIGHT))) {
+				final CommandCardIcon icon = this.ui.commandCard[button.slot / MeleeUI.COMMAND_CARD_WIDTH][button.slot
+						% MeleeUI.COMMAND_CARD_WIDTH];
+				if (icon.isVisible()) {
+					followCooldown(icon, button.cooldownRemaining, button.cooldownTotal);
+				}
+			}
+		}
+		if (d.inventoryShown) {
+			int index = 0;
+			for (int i = 0; i < MeleeUI.INVENTORY_HEIGHT; i++) {
+				for (int j = 0; j < this.ui.inventoryWidth; j++) {
+					if (d.itemTypeIds[index] != 0) {
+						followCooldown(this.ui.inventoryIcons[i][j], d.itemCooldown[index], d.itemCooldownMax[index]);
+					}
+					index++;
+				}
+			}
 		}
 	}
 
@@ -673,9 +711,10 @@ final class MeleeUIInfoPanel {
 		private RenderWidget lastUnit;
 		/** The portrait model the unit's picture was made from: a unit that changes type shows the new one. */
 		private MdxModel shownModel;
+		private int shownTeamColor;
 		// If animationTargetDuration is 0, it will play the whole animation.
 		private long portraitTargetDuration = 0;
-		private long portraitCurrentDuration = 0;
+		private double portraitCurrentDuration = 0;
 		long faceLockTime = 0;
 
 		public Portrait(final War3MapViewer war3MapViewer, final Scene portraitScene) {
@@ -696,7 +735,7 @@ final class MeleeUIInfoPanel {
 		}
 
 		public void update(final float dt) {
-			this.portraitCurrentDuration += (dt * 1000);
+			this.portraitCurrentDuration += dt * 1000.0;
 			if ((this.shownModel != null) && (this.lastUnit instanceof RenderUnit)) {
 				final MdxModel now = ((RenderUnit) this.lastUnit).getPortraitModel();
 				if ((now != null) && (now != this.shownModel)) {
@@ -704,6 +743,7 @@ final class MeleeUIInfoPanel {
 					this.lastUnit = null;
 					setSelectedUnit(changed);
 				}
+				showTeamColor(((RenderUnit) this.lastUnit).playerIndex);
 			}
 			if (this.modelInstance != null) {
 				if (this.portraitTargetDuration != 0) {
@@ -727,6 +767,14 @@ final class MeleeUIInfoPanel {
 				}
 			}
 			this.portraitCameraManager.updateCamera();
+		}
+
+		/** The shown unit can get another owner or colour while it stays selected. */
+		private void showTeamColor(final int teamColor) {
+			if ((this.modelInstance != null) && (teamColor != this.shownTeamColor)) {
+				this.shownTeamColor = teamColor;
+				this.modelInstance.setTeamColor(teamColor);
+			}
 		}
 
 		public boolean isResetNeeded() {
@@ -767,6 +815,17 @@ final class MeleeUIInfoPanel {
 			}
 		}
 
+		/**
+		 * Makes a unit's portrait and lets go of it again, behind the loading screen: the first one of a game takes many
+		 * times what the next ones do. Nothing while a portrait is shown.
+		 */
+		void prepare(final RenderUnit unit) {
+			if ((this.lastUnit == null) && (this.modelInstance == null)) {
+				setSelectedUnit(unit);
+				setSelectedUnit(null);
+			}
+		}
+
 		public void setSelectedUnit(final RenderUnit unit) {
 			if ((this.faceLockTime > 0) && (this.portraitCurrentDuration <= this.faceLockTime)) {
 				return;
@@ -795,6 +854,7 @@ final class MeleeUIInfoPanel {
 						this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 						this.modelInstance.setScene(this.portraitScene);
 						this.modelInstance.setVertexColor(unit.getPortraitVertexColoring());
+						this.shownTeamColor = unit.playerIndex;
 						this.modelInstance.setTeamColor(unit.playerIndex);
 						showNewModel();
 					}
@@ -868,10 +928,10 @@ final class MeleeUIInfoPanel {
 		public void setCinematicTalkingHead(final MdxModel portraitModel, final int teamColorIndex,
 				final EnumSet<SecondaryTag> secondaryTags, final float faceLockTime, final UnitSound us,
 				final float extraDuration) {
-			this.faceLockTime = (long) (1000 * faceLockTime);
-			if (this.modelInstance != null) {
-				this.portraitScene.removeInstance(this.modelInstance);
-			}
+			resetCinematicSequence();
+			// A scene of no time is over in the next frame: 0 would hold the head until the next selection.
+			this.faceLockTime = Math.max(1, (long) (1000 * faceLockTime));
+			this.portraitCurrentDuration = 0;
 			this.secondaryTags = secondaryTags;
 			if (portraitModel != null) {
 				this.modelInstance = (MdxComplexInstance) portraitModel.addInstance();
@@ -882,8 +942,10 @@ final class MeleeUIInfoPanel {
 				this.modelInstance.setTeamColor(teamColorIndex);
 			}
 			this.lastUnit = null;
-			innerTalk(us, extraDuration);
-			showNewModel();
+			if (this.modelInstance != null) {
+				innerTalk(us, extraDuration);
+				showNewModel();
+			}
 		}
 
 		/**
@@ -917,6 +979,72 @@ final class MeleeUIInfoPanel {
 		}
 	}
 
+	private RenderUnit shownInGrid(final int index) {
+		final int handle = this.ui.selectedUnitFrames[index].getShown();
+		for (final RenderUnit unit : this.ui.selectedUnits) {
+			if (unit.getSimulationUnit().getHandleId() == handle) {
+				return unit;
+			}
+		}
+		return null;
+	}
+
+	private static CUnit passenger(final CAbilityCargoHold cargo, final int handle) {
+		for (int i = 0; i < cargo.getCargoCount(); i++) {
+			if (cargo.getUnit(i).getHandleId() == handle) {
+				return cargo.getUnit(i);
+			}
+		}
+		return null;
+	}
+
+	private void selectionGridClicked(final RenderUnit clicked) {
+		if (this.ui.unitView.unit(clicked) && this.ui.unitView.isDead()) {
+			return;
+		}
+		final RenderUnit lead = this.ui.selectedUnit;
+		final boolean illusion = clicked.getSimulationUnit().isIllusion();
+		final List<RenderUnit> selection = SelectionGridClick.selectionAfter(this.ui.selectedUnits, clicked,
+				MeleeUIInput.isShiftDown(), MeleeUIInput.isControlDown(), (lead != null) && clicked.groupsWith(lead),
+				unit -> unit.groupsWith(clicked) && (unit.getSimulationUnit().isIllusion() == illusion));
+		if (selection == null) {
+			this.ui.input.selectUnit(clicked);
+			return;
+		}
+		final List<RenderWidget> widgets = new ArrayList<>(selection);
+		this.ui.input.selectWidgets(widgets);
+		this.ui.war3MapViewer.doSelectUnit(widgets);
+		// a new selection starts with its first subgroup
+		final RenderUnit leadAfter = SelectionGridClick.leadAfter(this.ui.selectedUnits, lead,
+				unit -> (lead != null) && unit.groupsWith(lead));
+		if (leadAfter != this.ui.selectedUnit) {
+			this.ui.input.selectUnit(leadAfter);
+		}
+	}
+
+	void hideCargoAndQueue() {
+		for (int i = 0; i < this.cargoUnitFrames.length; i++) {
+			this.cargoUnitFrames[i].setVisible(false);
+			this.cargoBackdrop[i].setVisible(false);
+		}
+		this.simpleBuildQueueBackdrop.setVisible(false);
+	}
+
+	/** Whether the place shows another unit or queue entry now than when it was pressed: the press was not meant for it. */
+	static boolean isAnotherUnit(final ClickableFrame frame) {
+		return ((frame instanceof MultiSelectionIcon) && !((MultiSelectionIcon) frame).isPressedShown())
+				|| ((frame instanceof QueueIcon) && !((QueueIcon) frame).isPressedShown());
+	}
+
+	boolean isCargoIcon(final UIFrame frame) {
+		for (final MultiSelectionIcon icon : this.cargoUnitFrames) {
+			if ((icon != null) && (icon == frame)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private void layoutSelectedUnitFrames(final int selectedCount) {
 		// Up to 12 units use two rows of six; larger groups shrink to three rows of eight so the whole
 		// group stays inside the info panel.
@@ -925,13 +1053,16 @@ final class MeleeUIInfoPanel {
 		final float scale = compact ? 0.75f : 1.0f;
 		this.selectedUnitIconScale = scale;
 		final float iconWidth = this.frontQueueIconWidth * scale;
+		final float drawnSize = GameUI.convertY(this.ui.uiViewport, SELECTION_ICON_SIZE) * scale;
+		final float grown = (drawnSize - iconWidth) / 2;
 		for (int i = 0; i < this.ui.selectedUnitFrames.length; i++) {
 			final float x = (iconWidth * .10f) + (iconWidth * 1.10f * (i % columns));
 			final float y = (iconWidth * -.75f) - (iconWidth * 1.5f * (i / columns));
 			final MultiSelectionIcon icon = this.ui.selectedUnitFrames[i];
-			icon.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.smashSimpleInfoPanel, FramePoint.TOPLEFT, x, y));
-			icon.setWidth(iconWidth);
-			icon.setHeight(iconWidth);
+			icon.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.smashSimpleInfoPanel, FramePoint.TOPLEFT,
+					x - grown, y + grown));
+			icon.setWidth(drawnSize);
+			icon.setHeight(drawnSize);
 			final UIFrame highlight = this.ui.selectedUnitHighlightBackdrop[i];
 			highlight.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.smashSimpleInfoPanel, FramePoint.TOPLEFT,
 					x - ((iconWidth * .37f) / 2), y + ((iconWidth * .37f) / 2)));
@@ -968,7 +1099,9 @@ final class MeleeUIInfoPanel {
 		else {
 			this.ui.rootFrame.setText(this.ui.unitManaText, "");
 		}
-		final boolean multiSelect = state.selectedCount > 1;
+		// The frame can be older than the selection: the grid shows the units that are selected now.
+		final List<RenderUnit> selected = this.ui.selectedUnits;
+		final boolean multiSelect = selected.size() > 1;
 		if (!multiSelect) {
 			for (int i = 0; i < this.ui.selectedUnitFrames.length; i++) {
 				this.ui.selectedUnitFrames[i].setVisible(false);
@@ -989,6 +1122,7 @@ final class MeleeUIInfoPanel {
 				}
 				else {
 					this.ui.queueIconFrames[i].setVisible(true);
+					this.ui.queueIconFrames[i].setShown(d.queueTypeIds[i]);
 					this.ui.queueIconFrames[i].setTexture(this.ui.commands.icon(d.queueIconPaths[i]));
 					this.ui.queueIconFrames[i].setToolTip(d.queueTips[i]);
 					this.ui.queueIconFrames[i].setUberTip(d.queueUberTips[i]);
@@ -1034,14 +1168,16 @@ final class MeleeUIInfoPanel {
 			for (int i = 0; i < this.ui.queueIconFrames.length; i++) {
 				this.ui.queueIconFrames[i].setVisible(false);
 			}
-			layoutSelectedUnitFrames(state.selectedCount);
+			layoutSelectedUnitFrames(selected.size());
 			for (int i = 0; i < this.ui.selectedUnitFrames.length; i++) {
-				final boolean useIcon = i < state.selectedCount;
+				final SelectedUnitModel selectedUnit = i < selected.size() ? selectedDetails(state, selected.get(i), i)
+						: null;
+				final boolean useIcon = selectedUnit != null;
 				this.ui.selectedUnitFrames[i].setVisible(useIcon);
-				final SelectedUnitModel selectedUnit = state.selectedDetails[i];
 				final boolean focused = useIcon && (selectedUnit.typeId == d.typeId);
 				this.ui.selectedUnitHighlightBackdrop[i].setVisible(focused);
 				if (useIcon) {
+					this.ui.selectedUnitFrames[i].setShown(selectedUnit.unitHandle);
 					this.ui.selectedUnitFrames[i].setTexture(this.ui.commands.icon(selectedUnit.iconPath));
 					this.ui.selectedUnitFrames[i].setToolTip(selectedUnit.tip);
 					this.ui.selectedUnitFrames[i].setUberTip(selectedUnit.uberTip);
@@ -1113,6 +1249,7 @@ final class MeleeUIInfoPanel {
 					this.cargoUnitFrames[i].setVisible(cargoUnitPresent);
 					this.cargoBackdrop[i].setVisible(cargoCapacityPresent);
 					if (cargoUnitPresent) {
+						this.cargoUnitFrames[i].setShown(d.cargoHandles[i]);
 						this.cargoUnitFrames[i].setTexture(this.ui.commands.icon(d.cargoIconPaths[i]));
 						this.cargoUnitFrames[i].setToolTip(d.cargoTips[i]);
 						this.cargoUnitFrames[i].setUberTip(d.cargoUberTips[i]);
@@ -1234,11 +1371,13 @@ final class MeleeUIInfoPanel {
 					this.ui.rootFrame.setText(this.ui.simpleBuildingActionLabel,
 							this.ui.rootFrame.getTemplates().getDecoratedString("CONSTRUCTING"));
 					this.ui.queueIconFrames[0].setVisible(true);
+					this.ui.queueIconFrames[0].setShown(d.queueTypeIds[0]);
 					this.ui.queueIconFrames[0].setTexture(this.ui.commands.icon(d.queueIconPaths[0]));
 					this.ui.queueIconFrames[0].setToolTip(d.queueTips[0]);
 					this.ui.queueIconFrames[0].setUberTip(d.queueUberTips[0]);
 					if (d.workerIconPath != null) {
 						this.ui.selectWorkerInsideFrame.setVisible(true);
+						this.ui.selectWorkerInsideFrame.setShown(d.workerHandle);
 						this.ui.selectWorkerInsideFrame.setTexture(this.ui.commands.icon(d.workerIconPath));
 					}
 					else {
@@ -1340,8 +1479,6 @@ final class MeleeUIInfoPanel {
 
 	public void timedLifeBar(final int level, final String toolTip, final float durationRemaining,
 			final float durationMax) {
-		this.ui.simpleProgressIndicatorDurationRemaining = durationRemaining;
-		this.ui.simpleProgressIndicatorDurationMax = durationMax;
 		this.ui.simpleProgressIndicator.setVisible(true);
 		this.ui.simpleProgressIndicator.setValue(TimedLifeBar.fraction(durationRemaining, durationMax));
 		this.ui.simpleClassValue.setVisible(true);
@@ -1432,6 +1569,20 @@ final class MeleeUIInfoPanel {
 		}
 	}
 
+	/** A selected unit's row in the frame, at its place unless the frame is of an older selection; null without one. */
+	private static SelectedUnitModel selectedDetails(final UiFrameState state, final RenderUnit unit, final int place) {
+		final int handle = unit.getSimulationUnit().getHandleId();
+		if ((place < state.selectedCount) && (state.selectedDetails[place].unitHandle == handle)) {
+			return state.selectedDetails[place];
+		}
+		for (int i = 0; i < state.selectedCount; i++) {
+			if (state.selectedDetails[i].unitHandle == handle) {
+				return state.selectedDetails[i];
+			}
+		}
+		return null;
+	}
+
 	/** The state of the selected unit in the frame, null when the frame has none for it yet. */
 	private UnitDetailsModel selectedDetails() {
 		if (this.ui.selectedUnit == null) {
@@ -1451,7 +1602,7 @@ final class MeleeUIInfoPanel {
 		if (d.dead) {
 			this.ui.runSimulationDriven(this::removeSubGroupHighlightSelectedUnitFromSelection);
 		}
-		else {
+		else if (!this.ui.isPanelSetHeld()) {
 			final float lifeRatioRemaining = d.hp / d.maxHp;
 			this.ui.rootFrame.setText(this.ui.unitLifeText,
 					FastNumberFormat.formatWholeNumber(d.hp) + " / " + FastNumberFormat.formatWholeNumber(d.maxHp));
@@ -1476,19 +1627,11 @@ final class MeleeUIInfoPanel {
 		}
 		this.ui.input.selectWidgets(newSelection);
 		this.ui.war3MapViewer.doSelectUnit(newSelection);
-
-		// clear active commands
-		this.ui.activeCommandUnit = null;
-		this.ui.activeCommand = null;
-		this.ui.activeCommandOrderId = -1;
-		if (this.ui.draggingItem != null) {
-			this.ui.commands.setDraggingItem(null);
-		}
 	}
 
 	public void manaChanged() {
 		final UnitDetailsModel d = selectedDetails();
-		if (d == null) {
+		if ((d == null) || this.ui.isPanelSetHeld()) {
 			return;
 		}
 		if (d.maxManaInt > 0) {
@@ -1588,5 +1731,10 @@ final class MeleeUIInfoPanel {
 		public String getSoundKey() {
 			return SOUND_KEY_NONE;
 		}
+	}
+
+	/** The label in front of the buffs of the shown unit. */
+	StringFrame getBuffStatusBar() {
+		return this.smashBuffStatusBar;
 	}
 }

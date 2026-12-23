@@ -25,6 +25,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.archmage.CAbilityMassTeleport;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.AbstractCAbilityItemInstantUse;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemBundleOfLumber;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemChestOfGold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityReviveHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.warden.CAbilityBlink;
@@ -33,6 +36,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.dreadlord.CAbilityCarrionSwarmDummy;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveFlexTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.SingleOrderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
@@ -404,6 +409,23 @@ final class OrderNatives extends CommonNatives {
 				&& (item.getContainedInventory().getSlot(item) >= 0);
 	}
 
+	/**
+	 * What the cooldown runs under of an item that is used inside the order, null for one that casts. The use starts it by
+	 * itself, before its finish event: a script that ended it there keeps the item ready.
+	 */
+	private static War3ID cooldownKeyStartedInOrder(final CUnit unit, final CItem item) {
+		final List<CAbility> itemAbilities = unit.getInventoryData().getItemAbilities(item);
+		final CAbility used = itemAbilities.isEmpty() ? null : itemAbilities.get(0);
+		final boolean usedInOrder = ((used instanceof CAbilityAbilityBuilderActiveNoTarget)
+				&& ((CAbilityAbilityBuilderActiveNoTarget) used).isCastless())
+				|| ((used instanceof AbstractCAbilityItemInstantUse)
+						&& ((AbstractCAbilityItemInstantUse) used).startsCooldownInOrder())
+				|| ((used instanceof CAbilityAbilityBuilderActiveFlexTarget)
+						&& ((CAbilityAbilityBuilderActiveFlexTarget) used).isCastInOrder())
+				|| (used instanceof CAbilityItemChestOfGold) || (used instanceof CAbilityItemBundleOfLumber);
+		return usedInOrder ? CAbilityInventory.cooldownKey(item, used) : null;
+	}
+
 	private void registerItemOrders() {
 		jassProgramVisitor.getJassNativeManager().createNative("UnitUseItem",
 				(arguments, globalScope, triggerScope) -> {
@@ -440,11 +462,22 @@ final class OrderNatives extends CommonNatives {
 						}
 					}
 					if (abilityHandleId != 0) {
+						// The use may run a trigger that takes the inventory from the unit.
+						final CAbilityInventory usedFrom = item.getContainedInventory();
+						final War3ID keyStartedInOrder = cooldownKeyStartedInOrder(whichUnit, item);
 						defaultPlayerUnitOrderExecutor.issueImmediateOrder(whichUnit.getHandleId(), abilityHandleId,
 								orderId, false);
 						// Measured on 1.29: the item is on cooldown the moment UnitUseItem accepts it, before the
 						// cast point, so a second use or a hand-over right after finds it running.
-						for (final CAbility itemAbility : whichUnit.getInventoryData().getItemAbilities(item)) {
+						if (usedFrom != whichUnit.getInventoryData()) {
+							// Carried by another unit: nothing of it runs on this one.
+							return BooleanJassValue.of(itemUsable);
+						}
+						for (final CAbility itemAbility : usedFrom.getItemAbilities(item)) {
+							if ((keyStartedInOrder != null)
+									&& keyStartedInOrder.equals(CAbilityInventory.cooldownKey(item, itemAbility))) {
+								continue;
+							}
 							if (itemAbility instanceof AbilityBuilderAbility) {
 								if (((AbilityBuilderAbility) itemAbility).getCooldown() > 0) {
 									((AbilityBuilderAbility) itemAbility).startCooldown(this.simulation, whichUnit);
@@ -452,7 +485,7 @@ final class OrderNatives extends CommonNatives {
 							}
 							else if ((itemAbility instanceof CAbilitySpellBase)
 									&& (((CAbilitySpellBase) itemAbility).getCooldown() > 0)) {
-								whichUnit.beginCooldown(this.simulation, ((CAbilitySpellBase) itemAbility).getCode(),
+								whichUnit.beginCooldown(this.simulation, ((CAbilitySpellBase) itemAbility).getCooldownKey(),
 										((CAbilitySpellBase) itemAbility).getCooldown());
 							}
 						}
@@ -569,11 +602,7 @@ final class OrderNatives extends CommonNatives {
 					}
 					final String order = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final int orderId = scriptOrderId(order);
-					boolean success = false;
-					for (final CUnit unit : group) {
-						success |= unit.order(this.simulation, orderId, null);
-					}
-					return BooleanJassValue.of(success);
+					return BooleanJassValue.of(groupImmediateOrder(group, orderId));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupImmediateOrderById",
 				(arguments, globalScope, triggerScope) -> {
@@ -583,11 +612,7 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final int order = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					boolean success = false;
-					for (final CUnit unit : group) {
-						success |= unit.order(this.simulation, order, null);
-					}
-					return BooleanJassValue.of(success);
+					return BooleanJassValue.of(groupImmediateOrder(group, order));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupPointOrder",
 				(arguments, globalScope, triggerScope) -> {
@@ -667,6 +692,15 @@ final class OrderNatives extends CommonNatives {
 					final CWidget target = arguments.get(2).visit(ObjectJassValueVisitor.<CWidget>getInstance());
 					return BooleanJassValue.of(groupTargetOrder(group, orderId, target));
 				});
+	}
+
+	private boolean groupImmediateOrder(final List<CUnit> group, final int orderId) {
+		boolean success = false;
+		// The triggers of an order may change the group.
+		for (final CUnit unit : new ArrayList<>(group)) {
+			success |= unit.order(this.simulation, orderId, null);
+		}
+		return success;
 	}
 
 	private boolean groupPointOrder(final List<CUnit> group, final int orderId, final float x, final float y) {
@@ -1019,8 +1053,8 @@ final class OrderNatives extends CommonNatives {
 				continue;
 			}
 			if (ability instanceof CAbilityReviveHero) {
-				// Measured on 1.29: a script order never revives a dead hero at an altar, neither by the hero's
-				// type nor by its handle; players and the AI still can.
+				// Measured on 1.29: an order without a target never revives a dead hero at an altar, neither by the
+				// hero's type nor by its handle.
 				continue;
 			}
 			ability.checkCanUse(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, 

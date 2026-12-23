@@ -59,8 +59,7 @@ public class ABActionMergeUnits implements ABSingleAction {
 		}
 		// The merged unit takes the food and the tech tree count that the two removed units give up.
 		final CPlayer player = game.getPlayer(thePlayerId);
-		player.setUnitFoodUsed(createdUnit, createdUnit.getUnitType().getFoodUsed());
-		player.setUnitFoodMade(createdUnit, createdUnit.getUnitType().getFoodMade());
+		game.countFood(createdUnit);
 		player.addTechtreeUnlocked(game, createdUnit.getTypeId());
 		game.unitPreferredSelectionReplacement(u1, createdUnit);
 		game.unitPreferredSelectionReplacement(u2, createdUnit);

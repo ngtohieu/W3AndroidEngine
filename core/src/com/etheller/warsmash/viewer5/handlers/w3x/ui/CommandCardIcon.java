@@ -21,6 +21,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableActionFram
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
 
 public class CommandCardIcon extends AbstractRenderableFrame implements ClickableActionFrame {
+	/** Seconds the sweep may be off the game: frames and steps do not fall together. */
+	private static final float COOLDOWN_DRIFT = 0.15f;
 
 	private TextureFrame iconFrame;
 	private TextureFrame activeHighlightFrame;
@@ -47,6 +49,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private int tipFoodCost;
 	private int tipManaCost;
 	private char hotkey;
+	private char labelledHotkey;
+	private String hotkeyLabel;
 	private boolean leftClickPlacesItem;
 	private Texture texture;
 	private boolean active;
@@ -54,7 +58,14 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private float cooldownRemaining;
 	private float cooldownMax;
 	private long cooldownSetMillis;
+	private float cooldownSpeed = 1;
+	private float cooldownTimeScale = 1;
 	private int numberOverlay = -1;
+	/** What the place shows, also while it is grey, and what it showed when it was pressed. */
+	private int command;
+	private boolean commandMenu;
+	private int pressedCommand;
+	private boolean pressedMenu;
 
 	public CommandCardIcon(final String name, final UIFrame parent,
 			final CommandCardCommandListener commandCardCommandListener) {
@@ -129,6 +140,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		this.abilityHandleId = 0;
 		this.orderId = 0;
 		this.autoCastOrderId = 0;
+		this.menuButton = false;
+		setCommand(0, false);
 		this.texture = null;
 		this.cooldownRemaining = 0;
 		this.numberOverlay = -1;
@@ -166,24 +179,11 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 				this.autoCastActive = autoCastActive;
 			}
 		}
-		if (cooldownRemaining > 0) {
-			this.cooldownFrame.setVisible(true);
-			this.cooldownFrame.setAnimationSpeed(1.0f / cooldownMax);
-			this.cooldownFrame.setSequence(PrimaryTag.STAND);
-			this.cooldownFrame.setFrameByRatio(1.0f - (cooldownRemaining / cooldownMax));
-			this.cooldownActive = true;
-		}
-		else {
-			this.cooldownFrame.setVisible(false);
-			this.cooldownActive = false;
-		}
+		showCooldown(cooldownRemaining, cooldownMax, TimeUtils.millis());
 		this.iconFrame.setTexture(texture);
 		this.texture = texture;
 		this.active = active;
 		this.notEnoughMana = notEnoughMana;
-		this.cooldownRemaining = cooldownRemaining;
-		this.cooldownMax = cooldownMax;
-		this.cooldownSetMillis = TimeUtils.millis();
 		this.numberOverlay = numberOverlay;
 		this.abilityHandleId = abilityHandleId;
 		this.orderId = orderId;
@@ -200,6 +200,49 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		else {
 			this.iconFrame.setColor(1f, 1f, 1f, 1f);
 		}
+	}
+
+	private void showCooldown(final float remaining, final float max, final long nowMillis) {
+		if (remaining > 0) {
+			this.cooldownFrame.setVisible(true);
+			this.cooldownFrame.setAnimationSpeed(this.cooldownTimeScale / max);
+			this.cooldownFrame.setSequence(PrimaryTag.STAND);
+			this.cooldownFrame.setFrameByRatio(1.0f - (remaining / max));
+			this.cooldownActive = true;
+		}
+		else {
+			this.cooldownFrame.setVisible(false);
+			this.cooldownActive = false;
+		}
+		this.cooldownRemaining = remaining;
+		this.cooldownMax = max;
+		this.cooldownSetMillis = nowMillis;
+	}
+
+	/**
+	 * Every frame: the sweep runs by itself between two changes of the card, and is set right where the game did not
+	 * keep up with the clock or a pause or another speed began.
+	 *
+	 * @param gameSpeed game seconds in a second, 0 while the game is paused
+	 * @param timeScale the part of it the viewer's animations do not follow by themselves
+	 */
+	void followCooldown(final float remaining, final float max, final float gameSpeed, final float timeScale,
+			final long nowMillis) {
+		final boolean otherSpeed = gameSpeed != this.cooldownSpeed;
+		this.cooldownTimeScale = timeScale;
+		if (otherSpeed || (Math.abs(cooldownSecondsLeft(nowMillis) - remaining) > COOLDOWN_DRIFT)) {
+			showCooldown(remaining, max, nowMillis);
+		}
+		this.cooldownSpeed = gameSpeed;
+	}
+
+	/** Whether the button was last shown with a cooldown, which may be over by now. */
+	boolean hasCooldown() {
+		return this.cooldownRemaining > 0;
+	}
+
+	private float cooldownSecondsLeft(final long nowMillis) {
+		return Math.max(0, this.cooldownRemaining - (((nowMillis - this.cooldownSetMillis) / 1000f) * this.cooldownSpeed));
 	}
 
 	/** Hides or shows the button's models with the button: they hang from the root frame, not from the button. */
@@ -265,7 +308,11 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 			this.effectFrame.render(batch, baseFont, glyphLayout);
 		}
 		if ((this.hotkeyStringFrame != null) && !TouchInputRouter.isActive()) {
-			final String label = hotkeyLabel(this.hotkey);
+			if (this.labelledHotkey != this.hotkey) {
+				this.labelledHotkey = this.hotkey;
+				this.hotkeyLabel = hotkeyLabel(this.hotkey);
+			}
+			final String label = this.hotkeyLabel;
 			if (label != null) {
 				this.hotkeyStringFrame.setText(label);
 				this.hotkeyStringFrame.render(batch, baseFont, glyphLayout);
@@ -319,6 +366,24 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return this.menuButton;
 	}
 
+	/** Whether a press on the button gives an order or opens a menu; an empty, a passive and a grey one do nothing. */
+	public boolean answers() {
+		return isVisible() && (this.menuButton || (this.orderId != 0));
+	}
+
+	void setCommand(final int command, final boolean menu) {
+		this.command = command;
+		this.commandMenu = menu;
+	}
+
+	/**
+	 * Whether the place shows the button that was pressed there; the card can be made anew while it is held. The same
+	 * command of the unit that took over from a fallen one, or one that is ready again, is the button that was pressed.
+	 */
+	boolean isPressedCommand() {
+		return (this.pressedCommand == this.command) && (this.pressedMenu == this.commandMenu);
+	}
+
 	@Override
 	public void onClick(final int button) {
 		if (!this.menuButton && (this.orderId == 0) && (this.autoCastOrderId == 0)) {
@@ -364,6 +429,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 
 	@Override
 	public void mouseDown(final GameUI gameUI, final Viewport uiViewport) {
+		this.pressedCommand = this.command;
+		this.pressedMenu = this.commandMenu;
 		this.iconFrame.setWidth(this.defaultWidth * 0.95f);
 		this.iconFrame.setHeight(this.defaultHeight * 0.95f);
 		positionBounds(gameUI, uiViewport);
@@ -422,8 +489,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		}
 		final boolean marked = tip.toLowerCase(Locale.ROOT).contains(HOTKEY_COLOR);
 		if (touch) {
-			return marked ? tip.replaceAll("\\s*\\((?i:\\|cffffcc00)[^|]*\\|r\\)", "")
-					.replaceAll("(?i:\\|cffffcc00)([^|]*)\\|r", "$1") : tip;
+			return marked ? tip.replaceAll("(?i)\\s*[(\uFF08]\\|cffffcc00[^|]*\\|r[)\uFF09]", "")
+					.replaceAll("(?i)\\|cffffcc00([^|]*)\\|r", "$1") : tip;
 		}
 		final String key = hotkey == 0x7E ? "ESC"
 				: Character.isLetterOrDigit(hotkey) ? String.valueOf(Character.toUpperCase(hotkey))
@@ -481,7 +548,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	}
 
 	public boolean isAutoCastActive() {
-		return this.autoCastActive;
+		return (this.autoCastOrderId != 0) && this.autoCastActive;
 	}
 
 	public boolean isNotEnoughMana() {
@@ -502,8 +569,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if ((this.cooldownRemaining <= 0) || (this.cooldownMax <= 0)) {
 			return 0;
 		}
-		final float left = this.cooldownRemaining - ((nowMillis - this.cooldownSetMillis) / 1000f);
-		return left <= 0 ? 0 : Math.min(1, left / this.cooldownMax);
+		return Math.min(1, cooldownSecondsLeft(nowMillis) / this.cooldownMax);
 	}
 
 	@Override

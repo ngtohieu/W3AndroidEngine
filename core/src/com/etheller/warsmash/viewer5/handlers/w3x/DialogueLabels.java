@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
@@ -27,11 +26,7 @@ final class DialogueLabels {
 			throws IOException {
 		final DataTable dialogue = new DataTable(strings);
 		for (final String group : GROUPS) {
-			try (InputStream stream = dataSource.getResourceAsStream("UI\\SoundInfo\\Dialogue" + group + "Base.slk")) {
-				if (stream != null) {
-					dialogue.readSLK(stream);
-				}
-			}
+			dialogue.readSLK(dataSource, "UI\\SoundInfo\\Dialogue" + group + "Base.slk");
 		}
 		if (dialogue.keySet().isEmpty()) {
 			return;

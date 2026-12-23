@@ -52,6 +52,14 @@ public interface GestureListener {
 		return false;
 	}
 
+	/**
+	 * Whether a second finger beside the one that went down at this point makes a gesture of two fingers of the press or
+	 * the drag; otherwise the first one goes on alone.
+	 */
+	default boolean secondFingerJoins(final float x, final float y, final boolean dragging) {
+		return true;
+	}
+
 	/** The finger of a camera-or-box press has rested long enough that moving it now draws a selection box. */
 	default void boxReady() {
 	}

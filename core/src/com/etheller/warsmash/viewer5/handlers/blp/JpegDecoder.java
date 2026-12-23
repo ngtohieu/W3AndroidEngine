@@ -11,13 +11,14 @@ public final class JpegDecoder {
 	private static final int[] ZIGZAG = { 0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33,
 			40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44,
 			51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63 };
-	private static final float[][] IDCT_COSINES = new float[8][8];
+	/** The cosine wave of each frequency at the 8 samples it covers. */
+	private static final float[][] IDCT_WAVES = new float[8][8];
 
 	static {
 		for (int x = 0; x < 8; x++) {
 			for (int u = 0; u < 8; u++) {
 				final double scale = u == 0 ? Math.sqrt(0.5) : 1.0;
-				IDCT_COSINES[x][u] = (float) (scale * Math.cos(((2 * x) + 1) * u * Math.PI / 16) / 2);
+				IDCT_WAVES[u][x] = (float) (scale * Math.cos(((2 * x) + 1) * u * Math.PI / 16) / 2);
 			}
 		}
 	}
@@ -72,6 +73,8 @@ public final class JpegDecoder {
 		final int[] maxCode = new int[18];
 		final int[] valueOffset = new int[18];
 		final byte[] values = new byte[256];
+		/** For each next 8 bits the length and the symbol of the code they start with, 0 for a longer code. */
+		final short[] shortCodes = new short[256];
 
 		HuffmanTable(final byte[] data, final int countsOffset, final int valuesOffset) throws IOException {
 			int code = 0;
@@ -89,6 +92,18 @@ public final class JpegDecoder {
 			}
 			this.maxCode[17] = Integer.MAX_VALUE;
 			System.arraycopy(data, valuesOffset, this.values, 0, index);
+			for (int bits = 0; bits < 256; bits++) {
+				for (int length = 1; length <= 8; length++) {
+					final int prefix = bits >> (8 - length);
+					if (prefix <= this.maxCode[length]) {
+						final int value = prefix + this.valueOffset[length];
+						if ((value >= 0) && (value < 256)) {
+							this.shortCodes[bits] = (short) ((length << 8) | (this.values[value] & 0xFF));
+						}
+						break;
+					}
+				}
+			}
 		}
 	}
 
@@ -127,7 +142,30 @@ public final class JpegDecoder {
 			return (this.bitBuffer >> this.bitCount) & 1;
 		}
 
+		/** Reads bytes ahead, but none from a marker on: those bits and the end of the data are left to readBit. */
+		private void readAhead() {
+			while ((this.bitCount <= 16) && (this.position < this.data.length)) {
+				final byte value = this.data[this.position];
+				if (value == (byte) 0xFF) {
+					if (((this.position + 1) < this.data.length) && (this.data[this.position + 1] != 0)) {
+						return;
+					}
+					this.position++;
+				}
+				this.position++;
+				this.bitBuffer = (this.bitBuffer << 8) | (value & 0xFF);
+				this.bitCount += 8;
+			}
+		}
+
 		int receive(final int length) throws IOException {
+			if (this.bitCount < length) {
+				readAhead();
+			}
+			if (this.bitCount >= length) {
+				this.bitCount -= length;
+				return (this.bitBuffer >>> this.bitCount) & ((1 << length) - 1);
+			}
 			int value = 0;
 			for (int i = 0; i < length; i++) {
 				value = (value << 1) | readBit();
@@ -136,6 +174,16 @@ public final class JpegDecoder {
 		}
 
 		int decode(final HuffmanTable table) throws IOException {
+			if (this.bitCount < 8) {
+				readAhead();
+			}
+			if (this.bitCount >= 8) {
+				final int entry = table.shortCodes[(this.bitBuffer >>> (this.bitCount - 8)) & 0xFF];
+				if (entry != 0) {
+					this.bitCount -= entry >> 8;
+					return entry & 0xFF;
+				}
+			}
 			int code = 0;
 			for (int length = 1; length <= 16; length++) {
 				code = (code << 1) | readBit();
@@ -163,6 +211,8 @@ public final class JpegDecoder {
 
 	/** The most pixels a frame may hold; a BLP holds at most 2^24 and a JPEG beside it is no larger. */
 	private static final int MAX_PIXELS = 1 << 26;
+	/** 2048 x 2048: a frame up to this size is decoded whatever the file holds of it. */
+	private static final int UNCHECKED_PIXELS = 1 << 22;
 
 	public static JpegDecoder decode(final byte[] data) throws IOException {
 		try {
@@ -233,6 +283,12 @@ public final class JpegDecoder {
 						|| (componentCount > 4)) {
 					throw new IOException("Bad JPEG frame " + width + "x" + height + " with " + componentCount
 							+ " components");
+				}
+				// A block of 64 pixels takes at least one bit, so a large frame needs a file to match.
+				final long pixels = (long) width * height;
+				if ((pixels > UNCHECKED_PIXELS) && (pixels > (data.length * 512L))) {
+					throw new IOException("The JPEG frame is " + width + "x" + height + ", but its file has only "
+							+ data.length + " bytes");
 				}
 				components = new Component[componentCount];
 				for (int i = 0; i < componentCount; i++) {
@@ -447,7 +503,10 @@ public final class JpegDecoder {
 		}
 	}
 
-	/** Dequantizes a block of coefficients in natural order, transforms it and keeps the samples. */
+	/**
+	 * Dequantizes a block of coefficients in natural order, transforms it and keeps the samples. Most coefficients of a
+	 * block are 0 and add nothing to the sums, so only the others are multiplied.
+	 */
 	private static void storeBlock(final Component component, final int[][] quantizationTables,
 			final int[] coefficients, final float[] block, final float[] rows, final int blockRow,
 			final int blockColumn) {
@@ -455,32 +514,83 @@ public final class JpegDecoder {
 			return;
 		}
 		final int[] quantization = quantizationTables[component.quantizationTable];
-		for (int y = 0; y < 8; y++) {
-			for (int x = 0; x < 8; x++) {
-				float sum = 0;
-				for (int u = 0; u < 8; u++) {
-					sum += IDCT_COSINES[x][u] * coefficients[(y * 8) + u] * quantization[(y * 8) + u];
-				}
-				rows[(y * 8) + x] = sum;
-			}
-		}
-		for (int x = 0; x < 8; x++) {
-			for (int y = 0; y < 8; y++) {
-				float sum = 0;
-				for (int v = 0; v < 8; v++) {
-					sum += IDCT_COSINES[y][v] * rows[(v * 8) + x];
-				}
-				block[(y * 8) + x] = sum;
-			}
-		}
+		final byte[] samples = component.samples;
 		final int samplesPerLine = component.blocksPerLine * 8;
-		for (int y = 0; y < 8; y++) {
-			for (int x = 0; x < 8; x++) {
-				final int value = Math.round(block[(y * 8) + x] + 128);
-				component.samples[(((blockRow * 8) + y) * samplesPerLine) + (blockColumn * 8) + x] = (byte) Math
-						.max(0, Math.min(255, value));
+		final int target = (blockRow * 8 * samplesPerLine) + (blockColumn * 8);
+		java.util.Arrays.fill(block, 0f);
+		boolean flat = true;
+		for (int v = 0; v < 8; v++) {
+			boolean used = false;
+			for (int u = 0; u < 8; u++) {
+				final int coefficient = coefficients[(v * 8) + u];
+				if (coefficient == 0) {
+					continue;
+				}
+				if (!used) {
+					used = true;
+					java.util.Arrays.fill(rows, 0, 8, 0f);
+				}
+				flat &= (u | v) == 0;
+				final float[] wave = IDCT_WAVES[u];
+				final int quantizer = quantization[(v * 8) + u];
+				rows[0] += wave[0] * coefficient * quantizer;
+				rows[1] += wave[1] * coefficient * quantizer;
+				rows[2] += wave[2] * coefficient * quantizer;
+				rows[3] += wave[3] * coefficient * quantizer;
+				rows[4] += wave[4] * coefficient * quantizer;
+				rows[5] += wave[5] * coefficient * quantizer;
+				rows[6] += wave[6] * coefficient * quantizer;
+				rows[7] += wave[7] * coefficient * quantizer;
+			}
+			if (!used) {
+				continue;
+			}
+			final float[] wave = IDCT_WAVES[v];
+			final float row0 = rows[0];
+			final float row1 = rows[1];
+			final float row2 = rows[2];
+			final float row3 = rows[3];
+			final float row4 = rows[4];
+			final float row5 = rows[5];
+			final float row6 = rows[6];
+			final float row7 = rows[7];
+			for (int y = 0; y < 8; y++) {
+				final float factor = wave[y];
+				final int line = y * 8;
+				block[line] += factor * row0;
+				block[line + 1] += factor * row1;
+				block[line + 2] += factor * row2;
+				block[line + 3] += factor * row3;
+				block[line + 4] += factor * row4;
+				block[line + 5] += factor * row5;
+				block[line + 6] += factor * row6;
+				block[line + 7] += factor * row7;
 			}
 		}
+		if (flat) {
+			final byte sample = sample(block[0]);
+			for (int y = 0; y < 8; y++) {
+				final int line = target + (y * samplesPerLine);
+				java.util.Arrays.fill(samples, line, line + 8, sample);
+			}
+			return;
+		}
+		for (int y = 0; y < 8; y++) {
+			final int line = target + (y * samplesPerLine);
+			for (int x = 0; x < 8; x++) {
+				samples[line + x] = sample(block[(y * 8) + x]);
+			}
+		}
+	}
+
+	/** The nearest whole number within 0 to 255, halves upwards. */
+	private static byte sample(final float value) {
+		final float shifted = value + 128;
+		if (!(shifted > 0)) {
+			return 0;
+		}
+		// in double precision the sum is exact, so the cut is Math.round without its many steps
+		return (byte) (shifted >= 255 ? 255 : (int) (shifted + 0.5));
 	}
 
 	/**
@@ -704,13 +814,22 @@ public final class JpegDecoder {
 		final byte[] out = new byte[width * height * components.length];
 		for (int c = 0; c < components.length; c++) {
 			final Component component = components[c];
+			final byte[] samples = component.samples;
 			final int samplesPerLine = component.blocksPerLine * 8;
 			for (int y = 0; y < height; y++) {
-				final int sourceY = (y * component.verticalSampling) / maxVertical;
-				for (int x = 0; x < width; x++) {
-					final int sourceX = (x * component.horizontalSampling) / maxHorizontal;
-					out[(((y * width) + x) * components.length) + c] = component.samples[(sourceY * samplesPerLine)
-							+ sourceX];
+				final int line = ((y * component.verticalSampling) / maxVertical) * samplesPerLine;
+				int target = (y * width * components.length) + c;
+				if (component.horizontalSampling == maxHorizontal) {
+					for (int x = 0; x < width; x++) {
+						out[target] = samples[line + x];
+						target += components.length;
+					}
+				}
+				else {
+					for (int x = 0; x < width; x++) {
+						out[target] = samples[line + ((x * component.horizontalSampling) / maxHorizontal)];
+						target += components.length;
+					}
 				}
 			}
 		}

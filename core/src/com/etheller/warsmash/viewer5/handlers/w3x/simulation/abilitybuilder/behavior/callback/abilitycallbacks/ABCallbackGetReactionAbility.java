@@ -13,7 +13,7 @@ public class ABCallbackGetReactionAbility extends ABAbilityCallback {
 
 	@Override
 	public CAbility callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (CAbility) localStore.get(ABLocalStoreKeys.REACTIONABILITY);
+		return (CAbility) localStore.get(ABLocalStoreKeys.REACTIONABILITY + castId);
 	}
 
 	@Override

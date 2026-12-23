@@ -1,6 +1,7 @@
 package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN_FOLDER;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CUSTOM_CAMPAIGN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAP;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAPDL_ACCEPTED;
@@ -13,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import android.content.Context;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Log;
@@ -32,6 +34,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.EpicWar;
@@ -60,6 +63,8 @@ final class MapsPage extends LauncherViews {
 
 	private WebView web;
 	private TextView statusText;
+	/** The width the status line has beside the progress and the buttons. */
+	private float statusBeside;
 	private View progressBar;
 	private FrameLayout progressTrack;
 	private LauncherKit.GlueButton openButton;
@@ -105,7 +110,7 @@ final class MapsPage extends LauncherViews {
 	private void consent(final int title, final int text, final Runnable agreed) {
 		this.activity.dialogs.showQuestion(getString(title), getString(text),
 				new CharSequence[] { getString(R.string.mapdl_decline), getString(R.string.mapdl_accept) },
-				new Runnable[] { null, agreed }, null, 8, true);
+				new Runnable[] { null, agreed }, null);
 		final List<LauncherKit.GlueButton> buttons = this.activity.dialogs.questionButtons;
 		if (buttons.size() < 2) {
 			return;
@@ -512,7 +517,9 @@ final class MapsPage extends LauncherViews {
 		this.statusText.setMaxLines(2);
 		this.statusText.setEllipsize(TextUtils.TruncateAt.END);
 		final float reserve = (t ? 520 : 380) + btn;
-		place(bar, this.statusText, pad, 0, b.contentW - pad - reserve, h);
+		this.statusBeside = b.contentW - pad - reserve;
+		// The hint has the bar for itself; only a download's line shares it with its progress and its buttons.
+		place(bar, this.statusText, pad, 0, b.contentW - (2 * pad), h);
 		this.statusText.setGravity(Gravity.CENTER_VERTICAL);
 		this.progressTrack = new FrameLayout(this.activity);
 		this.progressTrack.setBackgroundColor(android.graphics.Color.argb(0x99, 0, 0, 0));
@@ -541,13 +548,21 @@ final class MapsPage extends LauncherViews {
 
 	private void clearStatus() {
 		this.installed = null;
+		final LauncherBoard b = this.activity.board;
+		statusWidth(b.contentW - (2 * (b.pageInset + 10)));
 		this.statusText.setText(R.string.mapdl_browser_hint);
 		this.statusText.setTextColor(this.activity.art.text());
 		this.openButton.setVisibility(View.GONE);
 		this.dismissButton.setVisibility(View.GONE);
 	}
 
+	private void statusWidth(final float width) {
+		this.statusText.getLayoutParams().width = px(width);
+		this.statusText.requestLayout();
+	}
+
 	private void setBar(final CharSequence text, final int color, final boolean busy, final boolean done) {
+		statusWidth(this.statusBeside);
 		this.statusText.setText(text);
 		this.statusText.setTextColor(color);
 		this.progressTrack.setVisibility(busy ? View.VISIBLE : View.GONE);
@@ -570,12 +585,19 @@ final class MapsPage extends LauncherViews {
 		this.progressBar.setLayoutParams(params);
 	}
 
+	/** The file a page's download goes to; one that is there at the start of the app was cut off with it. */
+	static File downloadFile(final Context context) {
+		return new File(new File(context.getCacheDir(), "mapdl"), "download.part");
+	}
+
 	private void startDownload(final String url, final String userAgent, final String cookies, final String referer,
 			final String name, final long length) {
 		if (this.statusText == null) {
 			return;
 		}
 		if (this.downloading) {
+			// One at a time: the one that runs is named again.
+			Toast.makeText(this.activity, this.statusText.getText(), Toast.LENGTH_SHORT).show();
 			return;
 		}
 		if (MapDownloads.isUnsupportedArchive(name)) {
@@ -590,7 +612,7 @@ final class MapsPage extends LauncherViews {
 		this.cancelRequested = false;
 		setBar(getString(R.string.mapdl_downloading, name, 0), this.activity.art.text(), true, false);
 		showProgress(name, 0, length);
-		final File temp = new File(new File(this.activity.getCacheDir(), "mapdl"), "download.part");
+		final File temp = downloadFile(this.activity);
 		final Map<String, String> headers = new HashMap<>();
 		if (userAgent != null) {
 			headers.put("User-Agent", userAgent);
@@ -699,7 +721,8 @@ final class MapsPage extends LauncherViews {
 	private void remember(final MapDownloads.Installed made) {
 		if (made.campaign) {
 			this.activity.preferences.edit().putInt(KEY_CAMPAIGN, CampaignCatalog.CUSTOM_CAMPAIGN)
-					.putString(KEY_CUSTOM_CAMPAIGN, made.name()).remove(KEY_MISSION).apply();
+					.putString(KEY_CUSTOM_CAMPAIGN, made.name()).remove(KEY_MISSION)
+					.remove(KEY_CAMPAIGN_FOLDER).apply();
 			this.activity.reloadContent();
 			return;
 		}

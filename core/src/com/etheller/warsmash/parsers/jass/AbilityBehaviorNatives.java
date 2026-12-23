@@ -26,6 +26,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.OrderButtonUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -43,6 +44,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.jass.CAbstractRangedBehaviorJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.jass.CBehaviorJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.jass.CRangedBehaviorJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 
 /**
  * Warsmash ability API: behaviors, ability types, icons, order buttons and usable checks.
@@ -80,6 +82,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (unit == null) {
 						return null;
 					}
+					if ((unit.getFollowBehavior() == null) || (whichFollowTarget == null)) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType,
 							unit.getFollowBehavior().reset(this.simulation, highlightOrderId, whichFollowTarget));
 				});
@@ -91,6 +96,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					final double targetY = arguments.get(3).visit(RealJassValueVisitor.getInstance());
 					if (unit == null) {
 						return null;
+					}
+					if (unit.getMoveBehavior() == null) {
+						return abilitybehaviorType.getNullValue();
 					}
 					return new HandleJassValue(abilitybehaviorType, unit.getMoveBehavior().reset(highlightOrderId,
 							new AbilityPointTarget((float) targetX, (float) targetY)));
@@ -106,7 +114,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (unit == null) {
 						return null;
 					}
-
+					if (unit.getMoveBehavior() == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType, unit.getMoveBehavior().reset(highlightOrderId,
 							new AbilityPointTarget(target.x, target.y)));
 				});
@@ -117,6 +127,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					final double targetY = arguments.get(2).visit(RealJassValueVisitor.getInstance());
 					if (unit == null) {
 						return null;
+					}
+					if (unit.getAttackMoveBehavior() == null) {
+						return abilitybehaviorType.getNullValue();
 					}
 					return new HandleJassValue(abilitybehaviorType, unit.getAttackMoveBehavior()
 							.reset(new AbilityPointTarget((float) targetX, (float) targetY)));
@@ -131,6 +144,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (unit == null) {
 						return null;
 					}
+					if (unit.getAttackMoveBehavior() == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType,
 							unit.getAttackMoveBehavior().reset(new AbilityPointTarget(target.x, target.y)));
 				});
@@ -143,9 +159,13 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (unit == null) {
 						return null;
 					}
+					final CUnitAttack attack = elementOf(unit.getCurrentAttacks(), whichUnitAttackIndex);
+					if ((unit.getAttackBehavior() == null) || (attack == null) || (target == null)) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType,
 							unit.getAttackBehavior().reset(this.simulation, highlightOrderId,
-									unit.getCurrentAttacks().get(whichUnitAttackIndex), target, false,
+									attack, target, false,
 									CBehaviorAttackListener.DO_NOTHING));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitAttackGroundBehavior",
@@ -158,9 +178,13 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (unit == null) {
 						return null;
 					}
+					final CUnitAttack attack = elementOf(unit.getCurrentAttacks(), whichUnitAttackIndex);
+					if ((unit.getAttackBehavior() == null) || (attack == null)) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType,
 							unit.getAttackBehavior().reset(this.simulation, highlightOrderId,
-									unit.getCurrentAttacks().get(whichUnitAttackIndex),
+									attack,
 									new AbilityPointTarget((float) targetX, (float) targetY), false,
 									CBehaviorAttackListener.DO_NOTHING));
 				});
@@ -176,8 +200,12 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (unit == null) {
 						return null;
 					}
+					final CUnitAttack attack = elementOf(unit.getCurrentAttacks(), whichUnitAttackIndex);
+					if ((unit.getAttackBehavior() == null) || (attack == null)) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType, unit.getAttackBehavior().reset(this.simulation,
-							highlightOrderId, unit.getCurrentAttacks().get(whichUnitAttackIndex),
+							highlightOrderId, attack,
 							new AbilityPointTarget(target.x, target.y), false, CBehaviorAttackListener.DO_NOTHING));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("UnitPollNextOrderBehavior",
@@ -242,7 +270,7 @@ final class AbilityBehaviorNatives extends CommonNatives {
 						return abilitybehaviorType.getNullValue();
 					}
 					final AbilityTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
-					final boolean disableCollision = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
+					final boolean disableCollision = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					return new HandleJassValue(abilitybehaviorType,
 							whichBehavior.resetNative(this.simulation, target, disableCollision));
 				});
@@ -279,8 +307,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("CreateBehaviorExpr",
 				(arguments, globalScope, triggerScope) -> {
-					final CodeJassValue func = arguments.get(0).visit(CodeJassValueVisitor.getInstance());
-					return new HandleJassValue(behaviorexprType, new CodeJassValueBehaviorExpr(func));
+					final CodeJassValue func = nullable(arguments, 0, CodeJassValueVisitor.getInstance());
+					return func == null ? behaviorexprType.getNullValue()
+							: new HandleJassValue(behaviorexprType, new CodeJassValueBehaviorExpr(func));
 				});
 	}
 
@@ -335,8 +364,8 @@ final class AbilityBehaviorNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetItemIconUI",
 				(arguments, globalScope, triggerScope) -> {
 					final int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-					return new HandleJassValue(iconuiType,
-							war3MapViewer.getAbilityDataUI().getItemUI(new War3ID(rawcode)));
+					final ItemUI itemUI = war3MapViewer.getAbilityDataUI().getItemUI(new War3ID(rawcode));
+					return new HandleJassValue(iconuiType, itemUI == null ? null : itemUI.getIconUI());
 				});
 	}
 
@@ -619,9 +648,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					}
 					orderCommandCard.setButtonPositionX(theIconUi.getButtonPositionX());
 					orderCommandCard.setButtonPositionY(theIconUi.getButtonPositionY());
-					orderCommandCard.setTip(theIconUi.getToolTip());
+					orderCommandCard.setTip(theIconUi.getSharedToolTip());
 					orderCommandCard.setUberTip(theIconUi.getUberTip());
-					orderCommandCard.setHotkey(theIconUi.getHotkey());
+					orderCommandCard.setHotkey(theIconUi.getSharedHotkey());
 					postToButton(orderCommandCard, peer -> peer.setFromIconUI(theIconUi));
 					return null;
 				});
@@ -866,6 +895,16 @@ final class AbilityBehaviorNatives extends CommonNatives {
 							.floatValue();
 					final float cooldown = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					orderCommandCard.getUsableReceiver().cooldownNotYetReady(cooldownRemaining, cooldown);
+					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckTechMaxReached",
+				(arguments, globalScope, triggerScope) -> {
+					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
+							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
+					orderCommandCard.getUsableReceiver().techtreeMaximumReached();
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckWithMessage",

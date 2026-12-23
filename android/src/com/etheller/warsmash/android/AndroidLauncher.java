@@ -2,7 +2,6 @@ package com.etheller.warsmash.android;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -10,8 +9,8 @@ import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +23,7 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.hardware.input.InputManager;
 import android.os.Build;
@@ -32,14 +32,19 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -47,6 +52,7 @@ import com.badlogic.gdx.audio.Music;
 import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
+import com.badlogic.gdx.backends.android.AndroidInput;
 import com.badlogic.gdx.backends.android.DisabledAndroidAudio;
 import com.badlogic.gdx.backends.android.keyboardheight.KeyboardHeightObserver;
 import com.badlogic.gdx.backends.android.keyboardheight.KeyboardHeightProvider;
@@ -54,6 +60,8 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.GdxRuntimeException;
+import com.etheller.warsmash.util.KeptFile;
+import com.etheller.warsmash.util.ProgramLock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
@@ -61,6 +69,8 @@ import com.etheller.warsmash.WarsmashGdxMapScreen;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.input.AndroidKeys;
+import com.etheller.warsmash.input.KeyRoute;
 import com.etheller.warsmash.input.touch.CapturedMouse;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
@@ -83,6 +93,7 @@ import com.etheller.warsmash.movie.Movies;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.datasources.IndependentStream;
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.InputLatencyProbe;
@@ -106,6 +117,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.PerfIndicator;
 public class AndroidLauncher extends AndroidApplication {
 	private volatile int frameCapHint;
 	private final DisplayRateHint displayRateHint = this::showFrameCap;
+	private LowMemoryPoll lowMemoryPoll;
 	private int appliedFrameCapHint;
 	private boolean hintOnThisSurface;
 	private static final String TAG = "Warsmash";
@@ -113,7 +125,12 @@ public class AndroidLauncher extends AndroidApplication {
 
 	/** The texture size limit of this device when the player chose none: by screen size and memory. */
 	static int defaultTextureSize(final Context context) {
-		final boolean tablet = context.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+		final Display display = ((WindowManager) context.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
+		final DisplayMetrics metrics = new DisplayMetrics();
+		display.getRealMetrics(metrics);
+		final Display.Mode panel = display.getMode();
+		final boolean tablet = GraphicsSettings.isTablet(panel.getPhysicalWidth(), panel.getPhysicalHeight(),
+				metrics.xdpi, metrics.ydpi, DisplayMetrics.DENSITY_DEVICE_STABLE);
 		return GraphicsSettings.defaultTextureSize(true, tablet, GraphicsSettings
 				.tierMemoryMb(System.getProperty(GraphicsSettings.MEMORY_TIER_PROPERTY), totalMemoryMb(context)));
 	}
@@ -140,6 +157,7 @@ public class AndroidLauncher extends AndroidApplication {
 	static final String EXTRA_JASS_PROFILE = "jassprofile";
 	private AndroidPointerSource pointerSource;
 	private AndroidMouseCapture mouseCapture;
+	private final KeyRoute keyRoute = new KeyRoute();
 	/** Started by the launcher: the game begins at once and the launcher comes back when it ends. */
 	private boolean fromLauncher;
 	private volatile boolean resultWritten;
@@ -189,7 +207,15 @@ public class AndroidLauncher extends AndroidApplication {
 	 * get the new default once.
 	 */
 	private static void migrateIni(final File iniFile) throws IOException {
-		final List<String> lines = new ArrayList<>(Files.readAllLines(iniFile.toPath(), StandardCharsets.UTF_8));
+		try (ProgramLock lock = KeptFile.lock(iniFile)) {
+			migrateLockedIni(iniFile);
+		}
+	}
+
+	private static void migrateLockedIni(final File iniFile) throws IOException {
+		// One character for each byte: a path in another character set stays as it is.
+		final List<String> lines = new ArrayList<>(Arrays.asList(
+				new String(KeptFile.readEditedText(iniFile), StandardCharsets.ISO_8859_1).split("\r\n|\r|\n")));
 		boolean inEmulator = false;
 		int emulatorHeader = -1;
 		for (int i = 0; i < lines.size(); i++) {
@@ -213,7 +239,7 @@ public class AndroidLauncher extends AndroidApplication {
 			}
 		}
 		lines.add(emulatorHeader + 1, "SettingsVersion=2");
-		Files.write(iniFile.toPath(), lines, StandardCharsets.UTF_8);
+		KeptFile.writeEditedText(iniFile, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.ISO_8859_1));
 	}
 
 	@Override
@@ -352,11 +378,14 @@ public class AndroidLauncher extends AndroidApplication {
 						ControlScheme.TOUCH),
 				SystemClock::uptimeMillis, (touchSettings != null) && (touchSettings.getFieldValue("ShowTouchDebug") != 0));
 		CapturedMouse.setSensitivityStep(CapturedMouse.parseSensitivityStep(touchSettings == null ? null : touchSettings.getField("MouseSensitivity")));
+		router.setDisplayDensity(getResources().getDisplayMetrics().density);
 		router.setPenCapable(AndroidPointerSource.hasStylus());
+		router.setMouseAttached(false);
 		TouchInputRouter.install(router);
 		this.pointerSource = new AndroidPointerSource(router,
 				AndroidPointerSource.touchMajorScale(getResources().getDisplayMetrics().widthPixels,
-						getResources().getDisplayMetrics().heightPixels));
+						getResources().getDisplayMetrics().heightPixels),
+				ViewConfiguration.get(this).getScaledVerticalScrollFactor());
 		loadExtensions(new File(getCacheDir(), "sounds"));
 		this.moviePlayer = (movies, done) -> runOnUiThread(() -> {
 			if (isFinishing() || isDestroyed() || (this.afterMovies != null)) {
@@ -402,6 +431,12 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 		final WarsmashGdxMultiScreenGame game = new WarsmashGdxMultiScreenGame();
 		initialize(GlContextWatch.watch(game, () -> contextLost(game, warsmashIni, fileToLoad)), config);
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+			// The world and the console go on beside a cut-out; the interface keeps clear of it by itself.
+			getWindow().getAttributes().layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+					? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+					: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+		}
 		keepSystemBarsHidden();
 		this.initialized = true;
 		// Cutscenes and replays are watched without touching the screen, which must not go dark under them; the
@@ -418,7 +453,8 @@ public class AndroidLauncher extends AndroidApplication {
 		Gdx.input.setCatchKey(Input.Keys.ESCAPE, true);
 		GlContextWatch.dropContextOnPauseIfAsked(this, this.graphics.getView());
 		trackOnscreenKeyboard();
-		this.mouseCapture = new AndroidMouseCapture(this.graphics.getView());
+		this.mouseCapture = new AndroidMouseCapture(this.graphics.getView(), this::regainSound);
+		this.mouseCapture.setSharedScreen(isInMultiWindowMode());
 		this.pointerSource.setMouseCapture(this.mouseCapture);
 		Gdx.app.postRunnable(() -> {
 			// The launcher's Options page may have changed the file since an earlier game in this process read it.
@@ -459,11 +495,23 @@ public class AndroidLauncher extends AndroidApplication {
 			launch.prepare(menuScreen);
 			if (save != null) {
 				menuScreen.setStartupMap(continuedMap);
+				menuScreen.setStartupSave(save);
 			}
 			menuScreen.setGameEndListener(new WarsmashGdxMenuScreen.GameEndListener() {
 				@Override
 				public void gameEnded(final GameResult result) {
 					AndroidLauncher.this.gameEnded(result);
+				}
+
+				@Override
+				public void gameLeft(final GameResult result) {
+					describeForLauncher(result);
+					final android.content.SharedPreferences preferences = getSharedPreferences(LauncherKeys.PREFERENCES,
+							MODE_PRIVATE);
+					if (!new Profiles(AndroidLauncher.this, preferences).recordGame(result,
+							preferences.getInt(LauncherKeys.KEY_LAUNCH_RACE, 0), null)) {
+						LaunchContract.unlogged(AndroidLauncher.this).add(result);
+					}
 				}
 
 				@Override
@@ -494,6 +542,7 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 		else if (save != null) {
 			menuScreen.setStartupMap(continuedMap);
+			menuScreen.setStartupSave(save);
 			menuScreen.whenLoaded(menu -> {
 				if (!menu.startSavedGame(save)) {
 					menu.showMapLoadError();
@@ -639,7 +688,7 @@ public class AndroidLauncher extends AndroidApplication {
 	}
 
 	/** A LAN session lasts until the game is left for the launcher; closing it waits for its threads, so not here. */
-	private static void endLanSession() {
+	static void endLanSession() {
 		final LanSession session = LanSessions.current();
 		if (session != null) {
 			new Thread(() -> LanSessions.end(session), "lan-end").start();
@@ -651,13 +700,18 @@ public class AndroidLauncher extends AndroidApplication {
 			return;
 		}
 		this.resultWritten = true;
+		describeForLauncher(written);
+		LaunchContract.writeResult(this, written);
+	}
+
+	/** What the engine leaves to the launcher to say of a result. */
+	private void describeForLauncher(final GameResult written) {
 		written.source = LaunchContract.request(getIntent()).source(written);
 		if (written.map == null) {
 			written.map = "";
 		}
 		written.profile = GameCatalog.currentProfile(this);
 		written.finished = System.currentTimeMillis();
-		LaunchContract.writeResult(this, written);
 	}
 
 	/** A result without the game's own: one that could not start, a crash or the program closed. */
@@ -732,9 +786,20 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 	}
 
+	/** Does what the system's own warning did before Android 14: it went to the application and to its activities. */
+	private void giveMemoryBack() {
+		runOnUiThread(() -> {
+			getApplication().onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL);
+			onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL);
+		});
+	}
+
 	@Override
 	protected void onPause() {
 		MemoryState.noteAsync(this, "game paused");
+		if (this.lowMemoryPoll != null) {
+			this.lowMemoryPoll.stop();
+		}
 		// The backend pauses only the music and sounds it made itself.
 		PreparedMusic.pauseAll();
 		PooledSounds.pauseAll();
@@ -796,8 +861,20 @@ public class AndroidLauncher extends AndroidApplication {
 			this.audioFocus = new GameAudioFocus(this);
 		}
 		this.audioFocus.acquire();
-		PreparedMusic.resumeAll();
-		PooledSounds.resumeAll();
+		if (this.audioFocus.isLost()) {
+			PreparedMusic.pauseAll();
+			PooledSounds.pauseAll();
+		}
+		else {
+			PreparedMusic.resumeAll();
+			PooledSounds.resumeAll();
+		}
+		if (LowMemoryPoll.isNeeded()) {
+			if (this.lowMemoryPoll == null) {
+				this.lowMemoryPoll = new LowMemoryPoll(this, this::giveMemoryBack);
+			}
+			this.lowMemoryPoll.start();
+		}
 	}
 
 	/** Notes the memory as a map starts and finishes loading, with the highest total in between. */
@@ -958,12 +1035,16 @@ public class AndroidLauncher extends AndroidApplication {
 		// keyboard brings in would never be hidden again.
 		decor.setOnApplyWindowInsetsListener((view, insets) -> {
 			updateOnscreenKeyboard(view, insets);
+			SystemBars.publishScreenEdges(view, insets);
 			final WindowInsets applied = view.onApplyWindowInsets(insets);
 			this.barsWatch.removeCallbacks(this.hideBars);
 			this.barsWatch.postDelayed(this.hideBars, 1500);
 			return applied;
 		});
-		decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> updateOnscreenKeyboard(decor, null));
+		decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+			updateOnscreenKeyboard(decor, null);
+			SystemBars.publishScreenEdges(decor, decor.getRootWindowInsets());
+		});
 		SystemBars.publishPhysicalKeyboard();
 		this.inputDevices = (InputManager) getSystemService(Context.INPUT_SERVICE);
 		this.inputDevices.registerInputDeviceListener(this.keyboardWatch, this.barsWatch);
@@ -994,11 +1075,14 @@ public class AndroidLauncher extends AndroidApplication {
 	}
 
 	/**
-	 * A keyboard was plugged in or taken away. Without one the system opens its on-screen keyboard for a focused text
+	 * A keyboard or a mouse was plugged in or taken away. Without one the system opens its on-screen keyboard for a focused text
 	 * box by itself and no key press would close it again; with one, or with no text box focused, it is closed.
 	 */
 	private void keyboardsChanged() {
 		SystemBars.publishPhysicalKeyboard();
+		if (this.pointerSource != null) {
+			this.pointerSource.devicesChanged();
+		}
 		if ((Gdx.input != null) && (OnscreenKeyboard.isPhysicalKeyboard() || !OnscreenKeyboard.isTextFieldFocused())) {
 			Gdx.input.setOnscreenKeyboardVisible(false);
 		}
@@ -1017,22 +1101,41 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 	}
 
+	@SuppressWarnings("deprecation")
 	private static void updateOnscreenKeyboard(final View decor, final WindowInsets applied) {
+		final WindowInsets insets = applied != null ? applied : decor.getRootWindowInsets();
+		if (insets == null) {
+			return;
+		}
 		final int covered;
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-			final WindowInsets insets = applied != null ? applied : decor.getRootWindowInsets();
-			if (insets == null) {
-				return;
-			}
 			covered = insets.isVisible(WindowInsets.Type.ime()) ? insets.getInsets(WindowInsets.Type.ime()).bottom
 					: 0;
 		}
 		else {
 			final Rect visible = new Rect();
 			decor.getWindowVisibleDisplayFrame(visible);
-			covered = decor.getRootView().getHeight() - visible.bottom;
+			final int[] at = new int[2];
+			decor.getLocationOnScreen(at);
+			// The stable insets are those of the bars alone; the keyboard is never in them.
+			covered = OnscreenKeyboard.coveredHeight(at[1], decor.getHeight(), visible.bottom,
+					insets.getStableInsetBottom());
 		}
 		OnscreenKeyboard.setCoveredHeightPixels(covered);
+	}
+
+	/** Another display, or the display size setting: a finger covers another number of pixels from now on. */
+	@Override
+	public void onConfigurationChanged(final Configuration config) {
+		super.onConfigurationChanged(config);
+		final TouchInputRouter router = TouchInputRouter.installedRouter();
+		if ((router == null) || (this.pointerSource == null)) {
+			return;
+		}
+		final DisplayMetrics metrics = getResources().getDisplayMetrics();
+		router.setDisplayDensity(metrics.density);
+		this.pointerSource.setTouchMajorScale(
+				AndroidPointerSource.touchMajorScale(metrics.widthPixels, metrics.heightPixels));
 	}
 
 	@Override
@@ -1047,8 +1150,19 @@ public class AndroidLauncher extends AndroidApplication {
 	}
 
 	@Override
+	public void onMultiWindowModeChanged(final boolean multiWindow, final Configuration configuration) {
+		super.onMultiWindowModeChanged(multiWindow, configuration);
+		if (this.mouseCapture != null) {
+			this.mouseCapture.setSharedScreen(multiWindow);
+		}
+	}
+
+	@Override
 	public void onPointerCaptureChanged(final boolean hasCapture) {
 		super.onPointerCaptureChanged(hasCapture);
+		if (this.pointerSource != null) {
+			this.pointerSource.mouseReleased();
+		}
 		if (this.mouseCapture != null) {
 			this.mouseCapture.captureChanged(hasCapture);
 		}
@@ -1079,12 +1193,40 @@ public class AndroidLauncher extends AndroidApplication {
 	public boolean dispatchKeyEvent(final android.view.KeyEvent event) {
 		if ((event.getAction() == android.view.KeyEvent.ACTION_DOWN) && (event.getRepeatCount() == 0)) {
 			noticeKeyboard(event.getDevice());
+			if (isKeyboardKey(event)) {
+				regainSound();
+			}
 			this.barsWatch.removeCallbacks(this.hideBars);
 			this.barsWatch.post(this.hideBars);
 			this.barsWatch.postDelayed(this.hideBars, 400);
 		}
 		final boolean handled = super.dispatchKeyEvent(libGdxKeyEvent(event));
 		return handled || isKeyboardKey(event);
+	}
+
+	@Override
+	public AndroidInput createInput(final com.badlogic.gdx.Application activity, final Context context,
+			final Object view, final AndroidApplicationConfiguration config) {
+		return new AndroidKeyInput(activity, context, (View) view, config);
+	}
+
+	/** The view of the game, in one that sees the keys before the input method does. */
+	@Override
+	public void setContentView(final View view, final ViewGroup.LayoutParams params) {
+		final FrameLayout keys = new FrameLayout(this) {
+			@Override
+			public boolean dispatchKeyEventPreIme(final android.view.KeyEvent event) {
+				if (isKeyboardKey(event) && AndroidLauncher.this.keyRoute.isForGame(event.getKeyCode(),
+						event.getAction() == android.view.KeyEvent.ACTION_DOWN, event.getRepeatCount() > 0,
+						OnscreenKeyboard.isTextFieldFocused())) {
+					return AndroidLauncher.this.dispatchKeyEvent(event);
+				}
+				return super.dispatchKeyEventPreIme(event);
+			}
+		};
+		keys.addView(view, params);
+		super.setContentView(keys, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.MATCH_PARENT));
 	}
 
 	/**
@@ -1103,20 +1245,23 @@ public class AndroidLauncher extends AndroidApplication {
 	 * an unknown key. The event is made over with the code the game asks for.
 	 */
 	private static android.view.KeyEvent libGdxKeyEvent(final android.view.KeyEvent event) {
-		final int code;
-		switch (event.getKeyCode()) {
-		case android.view.KeyEvent.KEYCODE_CTRL_LEFT:
-			code = com.badlogic.gdx.Input.Keys.CONTROL_LEFT;
-			break;
-		case android.view.KeyEvent.KEYCODE_CTRL_RIGHT:
-			code = com.badlogic.gdx.Input.Keys.CONTROL_RIGHT;
-			break;
-		default:
+		final int code = AndroidKeys.toGdx(event.getKeyCode());
+		if (code == event.getKeyCode()) {
 			return event;
 		}
 		return new android.view.KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), code,
 				event.getRepeatCount(), event.getMetaState(), event.getDeviceId(), event.getScanCode(),
 				event.getFlags(), event.getSource());
+	}
+
+	/**
+	 * The player plays with the sound gone: another player took it for good, or an interruption ended without giving
+	 * it back.
+	 */
+	private void regainSound() {
+		if ((this.audioFocus != null) && this.audioFocus.isLost()) {
+			this.audioFocus.regain();
+		}
 	}
 
 	@Override
@@ -1126,10 +1271,7 @@ public class AndroidLauncher extends AndroidApplication {
 		final int touchAction = event.getActionMasked();
 		if (touchAction == MotionEvent.ACTION_DOWN) {
 			this.ignoreGesture = (SystemClock.uptimeMillis() - this.resumedAtMillis) < RESUME_TOUCH_GUARD_MILLIS;
-			if ((this.audioFocus != null) && this.audioFocus.isLost()) {
-				// Another player took the sound for good, or an interruption ended without giving it back.
-				this.audioFocus.regain();
-			}
+			regainSound();
 		}
 		if (this.ignoreGesture) {
 			if ((touchAction == MotionEvent.ACTION_UP) || (touchAction == MotionEvent.ACTION_CANCEL)) {
@@ -1153,7 +1295,7 @@ public class AndroidLauncher extends AndroidApplication {
 
 	static DataTable loadWarsmashIni(final File iniFile) throws IOException {
 		final DataTable warsmashIni = new DataTable(StringBundle.EMPTY);
-		try (InputStream stream = new FileInputStream(iniFile)) {
+		try (InputStream stream = EngineSettings.open(iniFile)) {
 			warsmashIni.readTXT(stream, true);
 		}
 		CustomContent.apply(warsmashIni);
@@ -1403,7 +1545,8 @@ public class AndroidLauncher extends AndroidApplication {
 	private static void makeCopy(final File cacheFolder, final FileHandle file, final IndependentStream.Opener opener,
 			final File copy) {
 		cacheFolder.mkdirs();
-		final File partial = new File(cacheFolder, copy.getName() + ".part");
+		// What a stopped process leaves of these the trimming of the cache removes.
+		final File partial = AtomicFileWrite.temporary(copy, ".part");
 		try (InputStream in = opener != null ? opener.open() : file.read();
 				OutputStream out = new FileOutputStream(partial)) {
 			if (in == null) {

@@ -3,27 +3,39 @@ package com.etheller.warsmash.android;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 
-import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.input.touch.SystemMouse;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 
 /**
  * Turns finger and pen motion events into pointer events for the touch router. Mouse events are left to libGDX, so
- * a mouse or touchpad keeps its desktop behavior, and under the mouse and keyboard scheme so do fingers: only the pen
- * is taken then.
+ * a mouse or touchpad keeps its desktop behavior; only the scrolling of a touchpad is made the wheel here. Under the
+ * mouse and keyboard scheme fingers are left to it too once a mouse is used: only the pen is taken then.
  */
 final class AndroidPointerSource {
 	private final TouchInputRouter router;
-	private final float touchMajorScale;
+	private volatile float touchMajorScale;
+	private final SystemMouse mouse;
 	private volatile AndroidMouseCapture mouseCapture;
+	/** Whether the fingers now on the screen are the router's; a mouse plugged in meanwhile does not split a gesture. */
+	private boolean takesFingers;
+	/** The mouse or touchpad that was used. Being listed says little: phones and keyboards list one that nobody has. */
+	private int mouseId = -1;
 
 	/**
 	 * @param touchMajorScale factor from the device's raw TOUCH_MAJOR units to screen pixels, see
 	 *                        {@link #touchMajorScale}
+	 * @param wheelPx         how many pixels the system scrolls for one step of a wheel
 	 */
-	AndroidPointerSource(final TouchInputRouter router, final float touchMajorScale) {
+	AndroidPointerSource(final TouchInputRouter router, final float touchMajorScale, final float wheelPx) {
+		this.mouse = new SystemMouse(router, wheelPx);
 		this.router = router;
+		this.touchMajorScale = touchMajorScale;
+	}
+
+	/** The screen has another size: the raw units of TOUCH_MAJOR span another number of its pixels. */
+	void setTouchMajorScale(final float touchMajorScale) {
 		this.touchMajorScale = touchMajorScale;
 	}
 
@@ -68,17 +80,21 @@ final class AndroidPointerSource {
 	 */
 	boolean onTouchEvent(final MotionEvent event) {
 		final int tool = event.getToolType(event.getActionIndex());
-		if (tool == MotionEvent.TOOL_TYPE_MOUSE) {
+		if (isMouse(event, tool)) {
 			TouchInputRouter.mouseUsed();
 			VirtualCursor.mouseAt(Math.round(event.getX()), Math.round(event.getY()));
 			noteMouse(event);
-			return false;
+			return this.mouse.pressed(pressOf(event.getActionMasked()), tool(tool), event.getButtonState(),
+					event.getX(), event.getY(), event.getEventTime());
 		}
 		VirtualCursor.mouseGone();
-		if ((tool == MotionEvent.TOOL_TYPE_FINGER) && (this.router.scheme() != ControlScheme.TOUCH)) {
+		final int masked = event.getActionMasked();
+		if (masked == MotionEvent.ACTION_DOWN) {
+			this.takesFingers = this.router.takesFingers();
+		}
+		if ((tool == MotionEvent.TOOL_TYPE_FINGER) && !this.takesFingers) {
 			return false;
 		}
-		final int masked = event.getActionMasked();
 		switch (masked) {
 		case MotionEvent.ACTION_DOWN:
 		case MotionEvent.ACTION_POINTER_DOWN:
@@ -96,7 +112,9 @@ final class AndroidPointerSource {
 			}
 			break;
 		case MotionEvent.ACTION_CANCEL:
-			post(event, event.getActionIndex(), PointerEvent.Action.CANCEL);
+			for (int i = 0; i < event.getPointerCount(); i++) {
+				post(event, i, PointerEvent.Action.CANCEL);
+			}
 			break;
 		case MotionEvent.ACTION_BUTTON_PRESS:
 		case MotionEvent.ACTION_BUTTON_RELEASE:
@@ -112,9 +130,14 @@ final class AndroidPointerSource {
 		if ((event.getSource() & InputDevice.SOURCE_CLASS_POINTER) == 0) {
 			return false;
 		}
-		if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+		if (isMouse(event, event.getToolType(0))) {
 			TouchInputRouter.mouseUsed();
-			if (event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) {
+			final int action = event.getActionMasked();
+			if ((action == MotionEvent.ACTION_HOVER_ENTER) || (action == MotionEvent.ACTION_HOVER_MOVE)
+					|| (action == MotionEvent.ACTION_HOVER_EXIT)) {
+				this.mouse.released();
+			}
+			if (action == MotionEvent.ACTION_HOVER_EXIT) {
 				VirtualCursor.mouseGone();
 			}
 			else {
@@ -140,7 +163,42 @@ final class AndroidPointerSource {
 		}
 	}
 
+	/** A device came or went: without the mouse that was used a finger is the pointer again. */
+	void devicesChanged() {
+		if ((this.mouseId != -1) && (InputDevice.getDevice(this.mouseId) == null)) {
+			this.mouseId = -1;
+			this.router.setMouseAttached(false);
+			this.mouse.released();
+		}
+	}
+
+	/** The mouse was captured or let go: the end of a press under way is not told here. */
+	void mouseReleased() {
+		this.mouse.released();
+	}
+
+	private static boolean isMouse(final MotionEvent event, final int tool) {
+		return SystemMouse.isMouse(event.isFromSource(InputDevice.SOURCE_MOUSE), tool(tool));
+	}
+
+	private static PointerEvent.Action pressOf(final int action) {
+		switch (action) {
+		case MotionEvent.ACTION_DOWN:
+			return PointerEvent.Action.DOWN;
+		case MotionEvent.ACTION_MOVE:
+			return PointerEvent.Action.MOVE;
+		case MotionEvent.ACTION_UP:
+			return PointerEvent.Action.UP;
+		case MotionEvent.ACTION_CANCEL:
+			return PointerEvent.Action.CANCEL;
+		default:
+			return PointerEvent.Action.BUTTONS;
+		}
+	}
+
 	private void noteMouse(final MotionEvent event) {
+		this.mouseId = event.getDeviceId();
+		this.router.setMouseAttached(true);
 		final AndroidMouseCapture capture = this.mouseCapture;
 		if (capture != null) {
 			capture.mouseSeen(event);

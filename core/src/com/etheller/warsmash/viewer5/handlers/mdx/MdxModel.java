@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
@@ -25,6 +26,7 @@ import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Texture;
+import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxAttachment;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxCamera;
@@ -124,6 +126,24 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		}
 		return this.sequenceIntervals;
 	}
+
+	private volatile SequenceMotion[] sequenceMotions;
+
+	/** What changes while the sequence plays; the scene's workers may ask at the same time, and make the same. */
+	SequenceMotion sequenceMotion(final int sequence) {
+		SequenceMotion[] motions = this.sequenceMotions;
+		if ((motions == null) || (motions.length <= sequence)) {
+			motions = new SequenceMotion[Math.max(this.sequences.size(), sequence + 1)];
+			this.sequenceMotions = motions;
+		}
+		SequenceMotion motion = motions[sequence];
+		if (motion == null) {
+			motion = new SequenceMotion(this, sequence);
+			motions[sequence] = motion;
+		}
+		return motion;
+	}
+
 	public List<Long> globalSequences = new ArrayList<>();
 	public List<Material> materials = new ArrayList<>();
 	public List<Layer> layers = new ArrayList<>();
@@ -159,6 +179,24 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	public int elementBuffer;
 	private final ShadowMesh[] shadowMeshes = new ShadowMesh[2];
 	private final boolean[] shadowMeshBuilt = new boolean[2];
+	/** The same meshes from the model's helper, kept until the first is asked for; null when it was to make none. */
+	private FutureTask<ShadowMesh.Prepared> shadowPreparation;
+	/** Of missiles and effects that are over, see {@link MdxSkeleton}. */
+	private final List<MdxSkeleton> spareSkeletons = new ArrayList<>(0);
+
+	boolean keepsSpareSkeletons() {
+		return this.spareSkeletons.size() < MdxSkeleton.KEPT_PER_MODEL;
+	}
+
+	void keepSpareSkeleton(final MdxSkeleton skeleton) {
+		this.spareSkeletons.add(skeleton);
+	}
+
+	/** One that is as good as new, or null for none. */
+	MdxSkeleton takeSpareSkeleton() {
+		final int count = this.spareSkeletons.size();
+		return count == 0 ? null : this.spareSkeletons.remove(count - 1);
+	}
 
 	/**
 	 * The coarse geometry the ground shadows are drawn from, made when first asked for; null for the model's own.
@@ -170,13 +208,62 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		final int slot = exactCutouts ? 1 : 0;
 		if (!this.shadowMeshBuilt[slot]) {
 			this.shadowMeshBuilt[slot] = true;
-			this.shadowMeshes[slot] = ShadowMesh.build(this, exactCutouts);
+			this.shadowMeshes[slot] = preparedShadowMesh(exactCutouts);
+			if (this.shadowMeshes[slot] == null) {
+				this.shadowMeshes[slot] = ShadowMesh.build(this, exactCutouts);
+			}
+			// Both bind their buffers past the record of what is bound.
+			DrawState.forgetGeometry();
 		}
 		return this.shadowMeshes[slot];
 	}
 
+	/** Hardly a model is both scenery and not, so what the helper made for the other is let go with the first use. */
+	private ShadowMesh preparedShadowMesh(final boolean exactCutouts) {
+		final FutureTask<ShadowMesh.Prepared> preparation = this.shadowPreparation;
+		this.shadowPreparation = null;
+		if (preparation == null) {
+			return null;
+		}
+		if (!preparation.isDone()) {
+			// its helper is still busy with other models
+			preparation.cancel(false);
+			return null;
+		}
+		try {
+			final ShadowMesh.Prepared prepared = preparation.get();
+			final ShadowMesh mesh = prepared.upload(exactCutouts);
+			prepared.free();
+			return mesh;
+		}
+		catch (final InterruptedException | ExecutionException e) {
+			// the helper ran out of memory; the buffers still have it all
+			Log.warn("Shadow mesh of " + this.fetchUrl + " is read back: " + e);
+			return null;
+		}
+	}
+
+	private void dropShadowPreparation() {
+		drop(this.shadowPreparation);
+		this.shadowPreparation = null;
+	}
+
+	private static void drop(final FutureTask<ShadowMesh.Prepared> shadowPreparation) {
+		if ((shadowPreparation == null) || shadowPreparation.cancel(false)) {
+			return;
+		}
+		try {
+			shadowPreparation.get().free();
+		}
+		catch (final InterruptedException | ExecutionException | CancellationException e) {
+			// nothing was made that holds memory
+		}
+	}
+
 	@Override
 	public void dispose() {
+		this.spareSkeletons.clear();
+		dropShadowPreparation();
 		for (final ShadowMesh mesh : this.shadowMeshes) {
 			if (mesh != null) {
 				mesh.dispose(this.viewer.gl);
@@ -211,11 +298,15 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		final MdlxModel parser;
 		final SetupGeosets.Prepared geometry;
 		final TextureSources textureSources;
+		/** The making of the shadow mesh, which the model does not wait for; null for none. */
+		final FutureTask<ShadowMesh.Prepared> shadowMesh;
 
-		Prepared(final MdlxModel parser, final SetupGeosets.Prepared geometry, final TextureSources textureSources) {
+		Prepared(final MdlxModel parser, final SetupGeosets.Prepared geometry, final TextureSources textureSources,
+				final FutureTask<ShadowMesh.Prepared> shadowMesh) {
 			this.parser = parser;
 			this.geometry = geometry;
 			this.textureSources = textureSources;
+			this.shadowMesh = shadowMesh;
 		}
 	}
 
@@ -410,8 +501,8 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		byte[] read = null;
 		if (!(src instanceof IndependentStream)) {
 			// an archive's streams share its reader with the game thread
-			try {
-				read = StreamBytes.readAll(src);
+			try (InputStream stream = src) {
+				read = StreamBytes.readAll(stream);
 			}
 			catch (final IOException e) {
 				final IOException failure = new StorageReadFailure(e);
@@ -423,6 +514,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 			}
 		}
 		final byte[] bytes = read;
+		final boolean shadowMeshes = this.viewer.isPreparingShadowMeshes();
 		this.preparation = new FutureTask<>(() -> {
 			ModelLoadFault.check(this.fetchUrl);
 			final MdlxModel parser;
@@ -431,19 +523,24 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				parser = new MdlxModel(ByteBuffer.wrap(bytes));
 			}
 			else {
-				try (InputStream stream = src) {
-					parser = StreamBytes.parse(stream, buffer -> {
-						setPreparedFileBytes(buffer.remaining());
-						return new MdlxModel(buffer);
-					});
-				}
+				parser = StreamBytes.parseAndClose(src, buffer -> {
+					setPreparedFileBytes(buffer.remaining());
+					return new MdlxModel(buffer);
+				});
 			}
 			final SetupGeosets.Prepared geometry = SetupGeosets.prepare(parser.getGeosets(), parser.getMaterials(),
 					parser.getBones().size() >= 256);
 			if (this.discarded) {
 				geometry.dispose();
 			}
-			return new Prepared(parser, geometry, TextureSources.lookUp(parser, dataSource, lookUpFiles));
+			final TextureSources textureSources = TextureSources.lookUp(parser, dataSource, lookUpFiles);
+			final ShadowMesh.Prepared mesh = shadowMeshes && !this.discarded ? ShadowMesh.prepare(parser, geometry) : null;
+			FutureTask<ShadowMesh.Prepared> meshTask = null;
+			if (mesh != null) {
+				meshTask = new FutureTask<>(mesh::make, mesh);
+				executor.execute(meshTask);
+			}
+			return new Prepared(parser, geometry, textureSources, meshTask);
 		});
 		executor.execute(this.preparation);
 		return true;
@@ -468,7 +565,9 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 			preparation.cancel(true);
 			if (preparation.isDone() && !preparation.isCancelled()) {
 				try {
-					preparation.get().geometry.dispose();
+					final Prepared prepared = preparation.get();
+					prepared.geometry.dispose();
+					drop(prepared.shadowMesh);
 				}
 				catch (final Exception e) {
 					// nothing was made that holds memory
@@ -535,9 +634,12 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 			this.buildStarted = true;
 			try {
 				this.build = new Build(prepared.parser, prepared.geometry, prepared.textureSources, true);
+				this.shadowPreparation = prepared.shadowMesh;
 			}
 			catch (final OutOfMemoryError e) {
 				prepared.geometry.dispose();
+				drop(prepared.shadowMesh);
+				this.shadowPreparation = null;
 				this.arrayPool = null;
 				failBuildForMemory(e);
 				return true;
@@ -586,6 +688,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 			this.viewer.gl.glDeleteBuffer(this.elementBuffer);
 			this.elementBuffer = 0;
 		}
+		dropShadowPreparation();
 		for (int i = 0; i < this.shadowMeshes.length; i++) {
 			if (this.shadowMeshes[i] != null) {
 				this.shadowMeshes[i].dispose(this.viewer.gl);
@@ -624,6 +727,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		this.standingPoints = null;
 		this.standReach = null;
 		this.sequenceIntervals = null;
+		this.sequenceMotions = null;
 		this.meshAlphaStatic = 0;
 		this.keyStore = null;
 		this.build = null;
@@ -646,7 +750,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 					reportedStreamConversion = true;
 					Log.warn("Wasting memory with conversion from InputStream to buffer in MdxModel (reported once)");
 				}
-				parser = StreamBytes.parse((InputStream) bufferOrParser, MdlxModel::new);
+				parser = StreamBytes.parseAndClose((InputStream) bufferOrParser, MdlxModel::new);
 			}
 			this.buildStarted = true;
 			build = new Build(parser, null, null, false);
@@ -787,6 +891,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 			if (this.parser != this.original) {
 				// a Classic model took the place of one with no geometry: what was made for the first is not used
 				discard();
+				dropShadowPreparation();
 				this.textureSources = null;
 			}
 			else if ((this.textureSources != null)
@@ -942,6 +1047,12 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				model.replaceables.add(replaceableId);
 				model.textures.add(viewerTexture);
 				this.progressed = true;
+			}
+			if (textures.isEmpty() && (!parser.getMaterials().isEmpty() || !parser.getParticleEmitters2().isEmpty())) {
+				// What names a texture the file does not have takes the first one: here the one of a texture without
+				// a path.
+				model.replaceables.add(0);
+				model.textures.add((Texture) viewer.load("Textures\\white.blp", this.pathSolver, this.solverParams));
 			}
 			return true;
 		}
@@ -1104,19 +1215,22 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 					break;
 				default:
 					// Creates the sorted indices array of the generic objects
-					try {
-						model.setupHierarchy(-1);
-						// A node whose parent is not a node here (a popcorn emitter) is a root.
-						for (int i = 0, l = model.genericObjects.size(); (i < l) && (model.hierarchy.size() < l); i++) {
-							if (!model.hierarchy.contains(i)
-									&& (model.nodeIndexOf(model.genericObjects.get(i).parentId) == -1)) {
-								model.hierarchy.add(i);
-								model.setupHierarchy(model.genericObjects.get(i).objectId);
-							}
+					final int count = model.genericObjects.size();
+					final boolean[] placed = new boolean[count];
+					model.setupHierarchy(-1, placed);
+					// A node whose parent is not a node here (a popcorn emitter) is a root.
+					for (int i = 0; (i < count) && (model.hierarchy.size() < count); i++) {
+						if (!placed[i] && (model.nodeIndexOf(model.genericObjects.get(i).parentId) == -1)) {
+							model.placeWithChildren(i, placed);
 						}
 					}
-					catch (final StackOverflowError e) {
-						Log.info("bah");
+					// What is left hangs on itself by way of others: each such ring is cut at its first node.
+					for (int i = 0; (i < count) && (model.hierarchy.size() < count); i++) {
+						if (!placed[i]) {
+							final int cut = model.firstOfRing(i);
+							model.genericObjects.get(cut).parentId = -1;
+							model.placeWithChildren(cut, placed);
+						}
 					}
 
 					// Keep a sorted array.
@@ -1146,16 +1260,32 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				: -1;
 	}
 
-	private void setupHierarchy(final int parent) {
+	private void setupHierarchy(final int parent, final boolean[] placed) {
 		for (int i = 0, l = this.genericObjects.size(); i < l; i++) {
-			final GenericObject object = this.genericObjects.get(i);
-
-			if (object.parentId == parent) {
-				this.hierarchy.add(i);
-
-				setupHierarchy(object.objectId);
+			if (!placed[i] && (this.genericObjects.get(i).parentId == parent)) {
+				placeWithChildren(i, placed);
 			}
 		}
+	}
+
+	private void placeWithChildren(final int index, final boolean[] placed) {
+		placed[index] = true;
+		this.hierarchy.add(index);
+		setupHierarchy(this.genericObjects.get(index).objectId, placed);
+	}
+
+	/** The first node of the file in the ring of parents that the parents of this node lead into. */
+	private int firstOfRing(final int index) {
+		int node = index;
+		for (int i = 0; i < this.genericObjects.size(); i++) {
+			node = nodeIndexOf(this.genericObjects.get(node).parentId);
+		}
+		int first = node;
+		for (int next = nodeIndexOf(this.genericObjects.get(node).parentId); next != node; next = nodeIndexOf(
+				this.genericObjects.get(next).parentId)) {
+			first = Math.min(first, next);
+		}
+		return first;
 	}
 
 	@Override
@@ -1200,6 +1330,11 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 
 	public List<Material> getMaterials() {
 		return this.materials;
+	}
+
+	/** The material of this number, or null for a number the file has no material for: what names it is not drawn. */
+	Material getMaterialOf(final long materialId) {
+		return ((materialId >= 0) && (materialId < this.materials.size())) ? this.materials.get((int) materialId) : null;
 	}
 
 	public List<TextureAnimation> getTextureAnimations() {

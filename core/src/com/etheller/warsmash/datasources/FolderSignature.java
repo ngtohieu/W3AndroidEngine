@@ -4,9 +4,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+
+import com.etheller.warsmash.util.ManyFiles;
 
 /**
  * What a result kept from a walk of a game data folder is checked against: the modification times of all its folders
@@ -43,10 +46,9 @@ public class FolderSignature {
 	}
 
 	public boolean matches(final File folder) {
-		for (final Map.Entry<String, Long> dir : this.dirs.entrySet()) {
-			if (folderOf(folder, dir.getKey()).lastModified() != dir.getValue()) {
-				return false;
-			}
+		if (ManyFiles.look(new ArrayList<>(this.dirs.entrySet()),
+				dir -> folderOf(folder, dir.getKey()).lastModified() == dir.getValue()).contains(false)) {
+			return false;
 		}
 		for (final Map.Entry<String, long[]> key : this.keys.entrySet()) {
 			final File opened = new File(folder, key.getKey());

@@ -101,6 +101,26 @@ public class CPlayerSelectionTest {
 		assertTrue(this.events.isEmpty());
 	}
 
+	/** One's own hidden unit stays selected in a mine; a removed one is hidden as well and must not. */
+	@Test
+	public void aRemovedUnitLeavesLikeADeadOne() {
+		final CPlayerSelection selection = new CPlayerSelection();
+		final CUnit removed = unit();
+		final CUnit other = unit();
+		selection.apply(list(), list(removed, other), this.recorder);
+		this.events.clear();
+		TestObjects.set(removed, "hidden", true);
+		TestObjects.set(removed, "removalPending", true);
+		selection.update(unit -> true, unit -> true, this.recorder);
+		assertEquals(list(removed, other), selection.getUnits());
+		TestObjects.set(removed, "removalPending", false);
+		TestObjects.set(removed, "removedFromGame", true);
+		selection.update(unit -> true, unit -> true, this.recorder);
+		assertEquals(list(other), selection.getUnits());
+		assertFalse(selection.isSelected(removed));
+		assertTrue(this.events.isEmpty());
+	}
+
 	@Test
 	public void unitBackInSightFiresNothingMoreWhenDeselected() {
 		final CPlayerSelection selection = new CPlayerSelection();

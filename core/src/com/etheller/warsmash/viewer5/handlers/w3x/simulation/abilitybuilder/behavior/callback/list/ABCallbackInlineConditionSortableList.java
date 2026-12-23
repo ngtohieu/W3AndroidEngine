@@ -10,8 +10,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core
 public class ABCallbackInlineConditionSortableList<T extends Comparable<? super T>> extends ABSortableListCallback<T> {
 
 	private ABCondition condition;
-	private ABListCallback<T> pass;
-	private ABListCallback<T> fail;
+	private ABSortableListCallback<T> pass;
+	private ABSortableListCallback<T> fail;
 	
 	@Override
 	public List<T> callback(CSimulation game, CUnit caster, Map<String, Object> localStore, int castId) {

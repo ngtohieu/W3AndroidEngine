@@ -70,6 +70,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.ModelCinematic;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.HudViewport;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MenuUI;
 
 public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleModelScreen, SliderHost {
@@ -90,7 +91,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	// libGDX stuff
 	private OrthographicCamera uiCamera;
 	private SpriteBatch batch;
-	private Viewport uiViewport;
+	private HudViewport uiViewport;
 	private GlyphLayout glyphLayout;
 
 	private final DataTable warsmashIni;
@@ -116,6 +117,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	private boolean startupFailed;
 	private String startupMap;
 	private String startupSlots;
+	private FileHandle startupSave;
 	private String startupProfile;
 	private String campaignEdition;
 	private String launcherPreferences;
@@ -147,6 +149,13 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		 *               launcher
 		 */
 		void gameEnded(GameResult result);
+
+		/**
+		 * A game is over for the player, but the engine goes on with another one by itself: told before that one starts,
+		 * with a result as {@link #gameEnded} gives it.
+		 */
+		default void gameLeft(GameResult result) {
+		}
 
 		/** The menu could not be built, as when the GPU driver rejects a shader; the result is an error. */
 		default void startupFailed(final Throwable error, final GameResult result) {
@@ -231,6 +240,8 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		}
 		if (!this.previewTried && (this.startupMap != null) && (this.startupStep > FIRST_MENU_STEP)) {
 			this.previewTried = true;
+			this.menuUI.setStartupSave(this.startupSave);
+			this.startupSave = null;
 			this.previewing = this.menuUI.previewLoadingScreen(this.startupMap, this.startupSlots);
 			if (!this.previewing) {
 				this.menuUI.loadDeferredMenuModels();
@@ -332,7 +343,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 			aspect3By4Width = (height * 4) / 3;
 			aspect3By4Height = height;
 		}
-		this.uiViewport = new ExtendViewport(aspect3By4Width, aspect3By4Height, this.uiCamera);
+		this.uiViewport = new HudViewport(aspect3By4Width, aspect3By4Height, this.uiCamera);
 		this.uiViewport.update(width, height);
 
 		this.uiCamera.position.set(getMinWorldWidth() / 2, getMinWorldHeight() / 2, 0);
@@ -540,6 +551,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 			renderStartup();
 			return;
 		}
+		if (this.uiViewport.isOutdated()) {
+			resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+		}
 		Gdx.gl30.glEnable(GL30.GL_SCISSOR_TEST);
 		final float deltaTime = Gdx.graphics.getDeltaTime();
 		Gdx.gl30.glBindVertexArray(WarsmashGdxGame.VAO);
@@ -591,7 +605,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		this.scene.fogSettings.style = FogStyle.NONE;
 		this.menuUI.hide();
 		this.uiScene.show = false;
-		this.missionCinematic = ModelCinematic.playOnScene(this.scene, model);
+		beginModelMission(ModelCinematic.playOnScene(this.scene, model));
 		this.missionPath = path;
 		this.missionCampaign = campaign;
 		this.missionName = missionName;
@@ -613,6 +627,12 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		return true;
 	}
 
+	void beginModelMission(final ModelCinematic cinematic) {
+		this.missionCinematic = cinematic;
+		// Back skips the cinematic; not caught, Android before 13 would close the program with the same press.
+		Gdx.input.setCatchKey(Input.Keys.BACK, true);
+	}
+
 	private void renderModelMission(final float deltaTime) {
 		this.missionSeconds += deltaTime;
 		if (this.missionCinematic.isDone()) {
@@ -631,9 +651,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	 * The cinematic has played or was skipped: the mission is won. A launcher is told, as it is of a map's end; the
 	 * engine's own menu comes back to its campaign screens.
 	 */
-	private void endModelMission() {
+	void endModelMission() {
 		this.missionCinematic.dispose();
 		this.missionCinematic = null;
+		Gdx.input.setCatchKey(Input.Keys.BACK, false);
 		recordVictory(this.missionPath, this.missionDifficulty);
 		final GameEndListener listener = this.gameEndListener;
 		if ((listener != null) && this.endsAtCampaignVictory) {
@@ -735,7 +756,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		this.uiViewport.update(width, height);
 		this.uiCamera.position.set(getMinWorldWidth() / 2, getMinWorldHeight() / 2, 0);
 
-		this.menuUI.resize();
+		if (this.menuUI != null) {
+			this.menuUI.resize();
+		}
 		updateUIScene();
 
 	}
@@ -872,10 +895,21 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		return this.menuUI.keyTyped(character);
 	}
 
+	/** The finger or the mouse that came down first, -1 while nothing is down. */
+	private int pressPointer = -1;
+
 	@Override
 	public boolean touchDown(final int screenX, final int screenY, final int pointer, final int button) {
 		if (this.missionCinematic != null) {
 			skipModelMission();
+			return false;
+		}
+		if (this.pressPointer == -1) {
+			this.pressPointer = pointer;
+		}
+		else if (isOtherFinger(pointer)) {
+			// Two fingers are a gesture or a resting hand: neither presses a button.
+			this.menuUI.touchCancelled();
 			return false;
 		}
 		final float worldScreenY = this.game.getHeight() - screenY;
@@ -888,6 +922,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean touchUp(final int screenX, final int screenY, final int pointer, final int button) {
+		if (isOtherFinger(pointer)) {
+			return false;
+		}
+		this.pressPointer = -1;
 		if (this.missionCinematic != null) {
 			return false;
 		}
@@ -901,7 +939,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean touchDragged(final int screenX, final int screenY, final int pointer) {
-		if (this.missionCinematic != null) {
+		if ((this.missionCinematic != null) || isOtherFinger(pointer)) {
 			return false;
 		}
 		final float worldScreenY = this.game.getHeight() - screenY;
@@ -933,7 +971,15 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	@Override
 	public boolean touchCancelled(final int screenX, final int screenY, final int pointer, final int button) {
+		this.pressPointer = -1;
+		if (this.menuUI != null) {
+			this.menuUI.touchCancelled();
+		}
 		return false;
+	}
+
+	private boolean isOtherFinger(final int pointer) {
+		return (this.pressPointer != -1) && (pointer != this.pressPointer);
 	}
 
 	private void renderLibGDXContent() {
@@ -1087,8 +1133,11 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	 */
 	public void startMap(final String finalFileToLoad, final String computerSlots, final FileHandle savedGame,
 			final boolean byScript) {
-		if (!this.loaded && (this.startupMap == null)) {
-			this.startupMap = finalFileToLoad;
+		if (!this.loaded) {
+			if (this.startupMap == null) {
+				this.startupMap = finalFileToLoad;
+			}
+			this.startupSave = this.startupMap.equals(finalFileToLoad) ? savedGame : null;
 		}
 		whenLoaded(menu -> {
 			menu.setPendingLoad(savedGame, byScript);
@@ -1139,6 +1188,11 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	 */
 	public void setStartupSlots(final String slots) {
 		this.startupSlots = slots;
+	}
+
+	/** See {@link MenuUI#setStartupSave(FileHandle)}; must be set before the loading screen is previewed. */
+	public void setStartupSave(final FileHandle savedGame) {
+		this.startupSave = savedGame;
 	}
 
 	/** See {@link MenuUI#setStartupProfile(String)}; must be set before the menu is built. */

@@ -47,12 +47,15 @@ public final class WavPcm {
 		Format format;
 		int dataStart;
 		int dataSize;
+		/** Whether the header says what is there: the real format tag and the length of the data. */
+		boolean plain;
 	}
 
 	private static Located locate(final byte[] wav) throws IOException {
 		Format format = null;
 		int dataStart = -1;
 		long dataSize = 0;
+		boolean plain = true;
 		if ((wav.length < 12) || !is(wav, 0, "RIFF") || !is(wav, 8, "WAVE")) {
 			throw new IOException("Not a WAV file");
 		}
@@ -62,14 +65,16 @@ public final class WavPcm {
 			final int body = at + 8;
 			if (is(wav, at, "fmt ") && (size >= 16) && ((body + 16) <= wav.length)) {
 				format = readFormat(wav, body, (int) Math.min(size, wav.length - body));
+				plain = format.tag == shortLE(wav, body);
 			}
 			else if (is(wav, at, "data")) {
 				dataStart = body;
 				// A length past the end of the file, or the 0 of a streamed file, means what is left.
 				dataSize = ((size == 0) || (size > (wav.length - body))) ? (wav.length - body) : size;
+				plain &= dataSize == size;
 				break;
 			}
-			at = (int) Math.min(Integer.MAX_VALUE, body + size + (size & 1));
+			at = (int) Math.min(wav.length, body + size + (size & 1));
 		}
 		if ((format == null) || (dataStart < 0)) {
 			throw new IOException("WAV file without format or data");
@@ -78,6 +83,7 @@ public final class WavPcm {
 		located.format = format;
 		located.dataStart = dataStart;
 		located.dataSize = (int) dataSize;
+		located.plain = plain;
 		return located;
 	}
 
@@ -100,14 +106,15 @@ public final class WavPcm {
 	}
 
 	/**
-	 * @return the file as 16 bit PCM with one or two channels: the same array when it already is
+	 * @return the file as 16 bit PCM with one or two channels, under a header the players read: the same array when it
+	 *         already is
 	 * @throws IOException when the file is not a WAV or its encoding is not one of those above (an MPEG stream in a
 	 *                     WAV is {@link #mpegPayload}, for the caller's MP3 decoder)
 	 */
 	public static byte[] toPcm16(final byte[] wav) throws IOException {
 		final Located located = locate(wav);
 		final Format format = located.format;
-		if ((format.tag == PCM) && (format.bits == 16) && (format.channels >= 1) && (format.channels <= 2)) {
+		if (located.plain && (format.tag == PCM) && (format.bits == 16) && (format.channels >= 1) && (format.channels <= 2)) {
 			return wav;
 		}
 		final short[] samples = decode(format, wav, located.dataStart, located.dataSize);
@@ -236,8 +243,9 @@ public final class WavPcm {
 		if ((block < (7 * channels)) || (format.coefficients == null) || (format.coefficientCount < 1)) {
 			throw new IOException("Unusable MS ADPCM format");
 		}
-		final int perBlock = format.samplesPerBlock > 0 ? format.samplesPerBlock
-				: (((block - (7 * channels)) * 2) / channels) + 2;
+		// no more than a block can hold, whatever a damaged header says
+		final int most = (((block - (7 * channels)) * 2) / channels) + 2;
+		final int perBlock = format.samplesPerBlock > 0 ? Math.min(format.samplesPerBlock, most) : most;
 		final int blocks = (size + block - 1) / block;
 		final short[] out = new short[blocks * perBlock * channels];
 		int written = 0;

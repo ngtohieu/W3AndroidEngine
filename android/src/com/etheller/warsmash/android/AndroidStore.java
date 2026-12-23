@@ -4,12 +4,20 @@ import android.content.SharedPreferences;
 
 import com.etheller.warsmash.launcher.LauncherStore;
 
-/** Shared preferences as the launcher's stores. */
+/**
+ * Shared preferences as the launcher's stores. The engine runs in the same process and has every change at once;
+ * {@link #written} has them in the file before a game starts, so that one that is killed loses none.
+ */
 final class AndroidStore implements LauncherStore {
 	private final SharedPreferences preferences;
 
 	AndroidStore(final SharedPreferences preferences) {
 		this.preferences = preferences;
+	}
+
+	/** Waits until the changes made so far are in the file; not on the interface thread. */
+	static void written(final SharedPreferences preferences) {
+		preferences.edit().commit();
 	}
 
 	@Override
@@ -78,7 +86,7 @@ final class AndroidStore implements LauncherStore {
 
 			@Override
 			public void commit() {
-				editor.commit();
+				editor.apply();
 			}
 
 			@Override

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.DrawnHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 
@@ -42,6 +43,16 @@ public final class SavedTextTag extends TextTag {
 		if (this.live != null) {
 			this.live.setText(text);
 		}
+	}
+
+	@Override
+	public void setPosition(final float x, final float y, final DrawnHeight height) {
+		if (this.live == null) {
+			super.setPosition(x, y, height);
+			return;
+		}
+		keepPosition(x, y, height);
+		this.live.setPosition(x, y, height);
 	}
 
 	@Override

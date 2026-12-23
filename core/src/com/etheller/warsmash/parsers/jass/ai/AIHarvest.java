@@ -14,19 +14,27 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorReturnResources;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
 /**
  * The computer player's workers: the gold and lumber jobs the scripts ask for, per town, and the repairs.
@@ -35,71 +43,275 @@ final class AIHarvest {
 	static final int GOLD = 0;
 	static final int WOOD = 1;
 	private static final int TREE_CACHE_TICKS = CTimer.wholeSteps(20);
+	/** The first tick with refreshed towns, see AIController.update. */
+	private static final int FIRST_PASS_TICK = 5;
 	private static final int SETTLE_TICKS = 5;
 	private static final int LEFTOVER_RETRY_TICKS = CTimer.wholeSteps(30);
 	private static final int LEFTOVER_STEP_TICKS = CTimer.wholeSteps(2);
+	private static final int REPAIR_TICKS = CTimer.wholeSteps(2);
+	private static final float REPAIR_MISSING_LIFE = 10f;
+	private static final float REPAIR_MOVABLE_RANGE = 1500f;
 
 	private AIHarvest() {
 	}
 
+	/**
+	 * A call deals its workers out at once. It first counts the workers that did this job in the round before
+	 * and still gather, which gives no order, and then takes others, newest first, whatever they gather; only one
+	 * inside the mine is not taken for lumber. A worker no call counts any more goes on with what it does.
+	 */
 	static void harvest(final AIController ai, final int resource, final int town, final int peons) {
 		ai.harvestPassPending = true;
 		ai.harvestCallTick = ai.ticks;
-		if (peons > 0) {
-			ai.harvestRequests.add(new int[] { resource, town, peons });
+		if (ai.harvestRequests.isEmpty()) {
+			beginRound(ai);
 		}
+		final int[] call = { resource, town, Math.max(peons, 0) };
+		keep(ai, call);
+		// The mines and the units of the map are not known before the first look at the towns.
+		if (ai.ticks >= FIRST_PASS_TICK) {
+			deal(ai, call);
+		}
+	}
+
+	/**
+	 * A script that never clears its calls repeats them for ever, so the calls for one job are kept as one. Until the
+	 * first look at the towns deals them their order counts and only equal ones in a row are; after it they only tell
+	 * which jobs are asked for.
+	 */
+	private static void keep(final AIController ai, final int[] call) {
+		final List<int[]> kept = ai.harvestRequests;
+		final int first = ai.ticks >= FIRST_PASS_TICK ? 0 : Math.max(kept.size() - 1, 0);
+		for (int i = kept.size() - 1; i >= first; i--) {
+			final int[] same = kept.get(i);
+			if ((same.length == call.length) && (same[0] == call[0]) && (same[1] == call[1])
+					&& ((same[2] > 0) || (call[2] == 0))) {
+				same[2] = (int) Math.min((long) same[2] + call[2], Integer.MAX_VALUE);
+				return;
+			}
+		}
+		kept.add(call);
+	}
+
+	/**
+	 * The jobs of this round are in harvestJobs. Those of the round before stand at the head of harvestRequests, which a
+	 * ClearHarvestAI empties: as a call for nobody with the worker's handle id behind it.
+	 */
+	private static void beginRound(final AIController ai) {
+		for (final Map.Entry<CUnit, int[]> entry : ai.harvestJobs.entrySet()) {
+			final int[] job = entry.getValue();
+			ai.harvestRequests.add(new int[] { job[0], job[1], 0, entry.getKey().getHandleId() });
+		}
+		ai.harvestJobs.clear();
+	}
+
+	private static void deal(final AIController ai, final int[] call) {
+		final int resource = call[0];
+		final int town = call[1];
+		int wanted = call[2];
+		final AITown aiTown = AITowns.getTown(ai, town);
+		if ((wanted == 0) || (aiTown == null) || ((resource == GOLD) && !AITowns.townHasMine(ai, town))) {
+			return;
+		}
+		final List<CUnit> workers = new ArrayList<>();
+		for (final CUnit unit : ai.simulation.getUnits()) {
+			if (!ai.harvestJobs.containsKey(unit) && canBeDealt(ai, unit)
+					&& (resource == WOOD ? canHarvestLumber(unit) : canMine(unit, aiTown))) {
+				workers.add(unit);
+			}
+		}
+		if (workers.isEmpty()) {
+			return;
+		}
+		workers.sort(AIHarvest::newestFirst);
+		final Map<Integer, int[]> lastJobs = new HashMap<>();
+		for (final int[] request : ai.harvestRequests) {
+			if (request.length <= 3) {
+				break;
+			}
+			lastJobs.put(request[3], request);
+		}
+		for (final CUnit worker : workers) {
+			if (wanted == 0) {
+				return;
+			}
+			if (!isGathering(ai, worker)) {
+				continue;
+			}
+			final int[] last = lastJobs.get(worker.getHandleId());
+			final int home = last != null ? last[1] : AITowns.townOf(ai, worker.getX(), worker.getY());
+			if ((home == town) && (((last != null) && (last[0] == resource))
+					|| ((resource == WOOD) && carriesLumber(worker)))) {
+				ai.harvestJobs.put(worker, new int[] { resource, town });
+				wanted--;
+			}
+		}
+		for (final CUnit worker : workers) {
+			if (wanted == 0) {
+				return;
+			}
+			if (ai.harvestJobs.containsKey(worker)
+					|| (!isGathering(ai, worker) && (worker.isHidden() || !isFree(worker)))
+					|| ((resource == WOOD) && isInMine(worker))) {
+				continue;
+			}
+			ai.harvestJobs.put(worker, new int[] { resource, town });
+			wanted--;
+			ai.attackCaptain.removeMember(worker);
+			ai.defenseCaptain.removeMember(worker);
+			if (isGathering(ai, worker) && isCarrying(worker)) {
+				stop(ai, worker);
+			}
+			else {
+				send(ai, worker, resource, town);
+			}
+		}
+	}
+
+	/** Measured: here those made while the map was loading are taken newest first too, unlike in a unit group. */
+	private static int newestFirst(final CUnit a, final CUnit b) {
+		if (a.isMadeBeforeStart() != b.isMadeBeforeStart()) {
+			return a.isMadeBeforeStart() ? 1 : -1;
+		}
+		return a.isMadeBeforeStart() ? Integer.compare(b.getStartCreationIndex(), a.getStartCreationIndex())
+				: Integer.compare(b.getHandleId(), a.getHandleId());
+	}
+
+	/**
+	 * Measured: a worker taken off its work with a load gets this order, counts for the new job and stands idle until a
+	 * call of a later round sends it.
+	 */
+	private static void stop(final AIController ai, final CUnit worker) {
+		final COrderNoTarget order = new COrderNoTarget(ai.playerIndex, 0, OrderIds._returnresources, false);
+		worker.fireOrderEvents(ai.simulation, order);
+		worker.order(ai.simulation, order, false);
+	}
+
+	private static void send(final AIController ai, final CUnit worker, final int resource, final int town) {
+		final CUnit mine = mineHolding(ai, worker);
+		if (mine != null) {
+			if ((resource == GOLD) && (mine == AITowns.getTown(ai, town).getOverlay())) {
+				return;
+			}
+			// It comes out on the next step and is sent off from there.
+			mine.order(ai.simulation, OrderIds.unload, worker);
+		}
+		ai.harvestUnsent.add(worker);
+		if (mine == null) {
+			orderHarvest(ai, worker, resource, town);
+		}
+	}
+
+	/**
+	 * Units of the attack group that are no workers, like Ghouls, are left with it.
+	 */
+	private static boolean canBeDealt(final AIController ai, final CUnit unit) {
+		return ai.isOurs(unit) && (canHarvestGold(unit) || canHarvestLumber(unit)) && !unit.isGuardPositionRemoved()
+				&& !ai.isBuildJobWorker(unit) && (isWorkerType(unit) || !ai.attackCaptain.isMember(unit));
 	}
 
 	private static boolean canDo(final AIController ai, final CUnit worker, final int resource, final int town) {
 		if (resource == WOOD) {
 			return canHarvestLumber(worker);
 		}
-		if (!canHarvestGold(worker)) {
-			return false;
-		}
-		final AITown aiTown = AITowns.getTown(ai, town);
-		if ((aiTown == null) || (aiTown.getMine() == null) || (aiTown.getGold() <= 0)) {
-			return false;
-		}
-		if (minesFromOverlay(worker)) {
-			return AITowns.ownsOverlay(ai, aiTown) || (worker.getFirstAbilityOfType(CAbilityWispHarvest.class) != null);
-		}
-		return aiTown.getOverlay() == null;
+		return AITowns.townHasMine(ai, town) && canMine(worker, AITowns.getTown(ai, town));
 	}
 
 	/**
-	 * Measured: the jobs are dealt out only when the script changes its requests. A lowered request takes the job
-	 * from the last workers who got it, but they go on with their work. A request still short takes idle workers
-	 * first, then free workers already at that resource, then free workers at the other one; of those, one carrying
-	 * a load stops and waits for the next change of requests, which sends it off. Workers inside a
-	 * mine are passed over, and so is the worker that was already mining when the script started. Idle workers left
-	 * without a job then mine gold, but a Wisp goes to the trees.
+	 * @param town one with a mine we can use
+	 */
+	private static boolean canMine(final CUnit worker, final AITown town) {
+		return canHarvestGold(worker) && (minesFromOverlay(worker) == (town.getOverlay() != null));
+	}
+
+	/**
+	 * On its way to a resource, at it (also inside the mine) or bringing it home.
+	 */
+	private static boolean isGathering(final AIController ai, final CUnit worker) {
+		if (mineHolding(ai, worker) != null) {
+			return true;
+		}
+		if (isIdle(worker)) {
+			return false;
+		}
+		final COrder order = worker.getCurrentOrder();
+		return isGatherOrder(worker.getCurrentBehavior().getHighlightOrderId())
+				|| ((order != null) && isGatherOrder(order.getOrderId()));
+	}
+
+	private static boolean isGatherOrder(final int orderId) {
+		return (orderId == OrderIds.harvest) || (orderId == OrderIds.returnresources)
+				|| (orderId == OrderIds.acolyteharvest) || (orderId == OrderIds.wispharvest);
+	}
+
+	/**
+	 * @return the entangled mine the Wisp is in, or null
+	 */
+	private static CUnit mineHolding(final AIController ai, final CUnit worker) {
+		if (!worker.isLoaded()) {
+			return null;
+		}
+		for (final AITown town : ai.towns) {
+			final CUnit overlay = town.getOverlay();
+			if ((overlay != null) && (overlay.getCargoData() != null) && overlay.getCargoData().contains(worker)) {
+				return overlay;
+			}
+		}
+		return null;
+	}
+
+	/** Inside a gold mine it mines with its own hands, not one it is loaded into. */
+	private static boolean isInMine(final CUnit worker) {
+		return worker.isHidden() && !isIdle(worker) && (worker.getFirstAbilityOfType(CAbilityHarvest.class) != null);
+	}
+
+	private static boolean isCarrying(final CUnit worker) {
+		final CAbilityHarvest harvest = worker.getFirstAbilityOfType(CAbilityHarvest.class);
+		return (harvest != null) && (harvest.getCarriedResourceAmount() > 0);
+	}
+
+	private static boolean carriesLumber(final CUnit worker) {
+		final CAbilityHarvest harvest = worker.getFirstAbilityOfType(CAbilityHarvest.class);
+		return isCarrying(worker) && (harvest.getCarriedResourceType() == ResourceType.LUMBER);
+	}
+
+	/**
+	 * Measured: idle workers no call asked for mine gold, but a Wisp goes to the trees.
 	 */
 	static void assignHarvesters(final AIController ai) {
+		if (ai.ticks == FIRST_PASS_TICK) {
+			for (final int[] call : ai.harvestRequests) {
+				deal(ai, call);
+			}
+		}
 		final List<CUnit> workers = new ArrayList<>();
+		int withJob = 0;
 		for (final CUnit unit : ai.simulation.getUnits()) {
 			if (ai.isOurs(unit) && !unit.isGuardPositionRemoved() && !ai.isBuildJobWorker(unit)
 					&& !ai.attackCaptain.isMember(unit) && (canHarvestGold(unit) || canHarvestLumber(unit))) {
 				workers.add(unit);
-			}
-		}
-		ai.harvestJobs.keySet().retainAll(new HashSet<>(workers));
-		ai.harvestUnsent.retainAll(ai.harvestJobs.keySet());
-		ai.harvestLeftoverWisps.keySet().retainAll(workers);
-		// A script sets its requests over several calls that may run in different ticks; they are dealt once it is
-		// done.
-		if (ai.harvestPassPending && ((ai.ticks - ai.harvestCallTick) >= SETTLE_TICKS)) {
-			ai.harvestPassPending = false;
-			if (!ai.harvestStarterChosen) {
-				ai.harvestStarterChosen = true;
-				for (final CUnit worker : workers) {
-					if (currentResource(worker) == GOLD) {
-						ai.harvestStarter = worker;
-						break;
-					}
+				if (ai.harvestJobs.containsKey(unit)) {
+					withJob++;
 				}
 			}
-			dealJobs(ai, workers);
+		}
+		entangleWantedMines(ai, workers);
+		// A script sets its requests over several calls that may run in different ticks.
+		final boolean settled = ai.harvestPassPending && ((ai.ticks - ai.harvestCallTick) >= SETTLE_TICKS);
+		if (settled && ai.harvestRequests.isEmpty()) {
+			beginRound(ai);
+		}
+		if (withJob != ai.harvestJobs.size()) {
+			ai.harvestJobs.keySet().retainAll(new HashSet<>(workers));
+		}
+		if (!ai.harvestUnsent.isEmpty()) {
+			ai.harvestUnsent.retainAll(ai.harvestJobs.keySet());
+		}
+		if (!ai.harvestLeftoverWisps.isEmpty()) {
+			ai.harvestLeftoverWisps.keySet().retainAll(workers);
+		}
+		if (settled) {
+			ai.harvestPassPending = false;
 			for (final CUnit worker : workers) {
 				if (!ai.harvestJobs.containsKey(worker) && !worker.isHidden() && isFree(worker)
 						&& isWorkerType(worker)) {
@@ -121,7 +333,7 @@ final class AIHarvest {
 		for (final Iterator<CUnit> iterator = ai.harvestUnsent.iterator(); iterator.hasNext();) {
 			final CUnit worker = iterator.next();
 			final int[] job = ai.harvestJobs.get(worker);
-			if (!isIdle(worker) || (job == null)) {
+			if ((!isIdle(worker) && !worker.isLoaded()) || (job == null)) {
 				iterator.remove();
 			}
 			else if (!worker.isHidden()) {
@@ -142,135 +354,29 @@ final class AIHarvest {
 				orderHarvest(ai, entry.getKey(), WOOD, Math.max(AITowns.townWithMine(ai), 0), ++entry.getValue()[1]);
 			}
 		}
-		if (ai.peonsRepair) {
-			assignRepairs(ai, workers);
+		if ((ai.ticks % REPAIR_TICKS) == FIRST_PASS_TICK) {
+			workers.removeIf((worker) -> AIUnits.getRepairAbility(worker) == null);
+			finishBuilding(ai, workers);
+			assignRepair(ai, workers);
 		}
 	}
 
-	private static void dealJobs(final AIController ai, final List<CUnit> workers) {
-		// The calls share out the workers in the order they were made, so a later call for a job already asked for (the
-		// "rest to wood" that ends a melee script) cannot hold the workers an earlier call, like an expansion's gold,
-		// asked for.
-		final List<CUnit> unallotted = new ArrayList<>(workers);
-		final List<int[]> requests = new ArrayList<>();
-		final List<int[]> steps = new ArrayList<>();
+	/**
+	 * Gold asked for at a mine not entangled yet: the Tree of Life by it is told to, until it can.
+	 */
+	private static void entangleWantedMines(final AIController ai, final List<CUnit> workers) {
 		for (final int[] call : ai.harvestRequests) {
-			final int[] request = { call[0], call[1], 0 };
-			for (final Iterator<CUnit> iterator = unallotted.iterator(); iterator.hasNext()
-					&& (request[2] < call[2]);) {
-				if (canDo(ai, iterator.next(), call[0], call[1])) {
-					iterator.remove();
-					request[2]++;
-				}
+			if ((call[0] != GOLD) || (call[2] == 0)) {
+				continue;
 			}
-			int[] merged = null;
-			for (final int[] existing : requests) {
-				if ((existing[0] == request[0]) && (existing[1] == request[1])) {
-					merged = existing;
-				}
+			final AITown town = AITowns.getTown(ai, call[1]);
+			if ((town == null) || (town.getMine() == null) || (town.getGold() <= 0) || (town.getOverlay() != null)) {
+				continue;
 			}
-			if (merged == null) {
-				requests.add(new int[] { request[0], request[1], request[2] });
-			}
-			else {
-				merged[2] += request[2];
-			}
-			// Where a call stands in the order: its job's share up to and including this call.
-			steps.add(new int[] { request[0], request[1], merged == null ? request[2] : merged[2] });
-		}
-		// A lowered request takes the job first from holders that are not at it yet (idle, or on the way with nothing
-		// gathered), then from the last who got it.
-		final List<CUnit> holders = new ArrayList<>(ai.harvestJobs.keySet());
-		final List<CUnit> takeOrder = new ArrayList<>(holders.size());
-		for (int i = holders.size() - 1; i >= 0; i--) {
-			if (isFree(holders.get(i))) {
-				takeOrder.add(holders.get(i));
-			}
-		}
-		for (int i = holders.size() - 1; i >= 0; i--) {
-			if (!isFree(holders.get(i))) {
-				takeOrder.add(holders.get(i));
-			}
-		}
-		for (final CUnit worker : takeOrder) {
-			final int[] job = ai.harvestJobs.get(worker);
-			int wanted = 0;
-			for (final int[] request : requests) {
-				if ((request[0] == job[0]) && (request[1] == job[1])) {
-					wanted = request[2];
-				}
-			}
-			if (countJobs(ai, job[0], job[1]) > wanted) {
-				ai.harvestJobs.remove(worker);
-			}
-		}
-		for (final Map.Entry<CUnit, int[]> entry : ai.harvestJobs.entrySet()) {
-			final CUnit worker = entry.getKey();
-			if (!worker.isHidden() && isFree(worker)) {
-				ai.harvestUnsent.add(worker);
-				orderHarvest(ai, worker, entry.getValue()[0], entry.getValue()[1]);
-			}
-		}
-		// Workers go to the calls in the order they were made, one call's share at a time: with a job asked for again
-		// after another (gold 4, wood 1, gold 1), the wood in between is filled before the second gold.
-		// Workers that cannot be reordered but are gathering (inside the mine, or the one that was already mining when
-		// the script started) fill the calls for the resource they are on, as the first in line.
-		final List<CUnit> passive = new ArrayList<>();
-		for (final CUnit worker : workers) {
-			if (!ai.harvestJobs.containsKey(worker) && !isBuilding(worker)
-					&& ((worker == ai.harvestStarter) || worker.isHidden())) {
-				passive.add(worker);
-			}
-		}
-		final Map<Integer, Integer> passiveUsed = new HashMap<>();
-		for (final int[] request : steps) {
-			final int resource = request[0];
-			final int town = request[1];
-			final int passiveKey = (resource * 64) + town;
-			for (final Iterator<CUnit> iterator = passive.iterator(); iterator.hasNext()
-					&& ((countJobs(ai, resource, town) + passiveUsed.getOrDefault(passiveKey, 0)) < request[2]);) {
-				final CUnit worker = iterator.next();
-				if ((currentResource(worker) == resource) && canDo(ai, worker, resource, town)) {
-					iterator.remove();
-					passiveUsed.merge(passiveKey, 1, Integer::sum);
-				}
-			}
-			for (int stage = 0; stage < 3; stage++) {
-				for (final CUnit worker : workers) {
-					if ((countJobs(ai, resource, town) + passiveUsed.getOrDefault(passiveKey, 0)) >= request[2]) {
-						break;
-					}
-					if (ai.harvestJobs.containsKey(worker) || (worker == ai.harvestStarter) || worker.isHidden()
-							|| isBuilding(worker) || !canDo(ai, worker, resource, town)) {
-						continue;
-					}
-					final boolean idle = isFree(worker);
-					if (stage == 0) {
-						if (idle) {
-							ai.harvestJobs.put(worker, new int[] { resource, town });
-							ai.harvestUnsent.add(worker);
-							orderHarvest(ai, worker, resource, town);
-						}
-						continue;
-					}
-					if (idle) {
-						continue;
-					}
-					final int doing = currentResource(worker);
-					if ((stage == 1) && (doing == resource)) {
-						ai.harvestJobs.put(worker, new int[] { resource, town });
-					}
-					else if ((stage == 2) && (doing != -1) && (doing != resource)) {
-						ai.harvestJobs.put(worker, new int[] { resource, town });
-						final CAbilityHarvest harvest = worker.getFirstAbilityOfType(CAbilityHarvest.class);
-						if (harvest.getCarriedResourceAmount() > 0) {
-							worker.order(ai.simulation, OrderIds.stop, null);
-						}
-						else {
-							ai.harvestUnsent.add(worker);
-							orderHarvest(ai, worker, resource, town);
-						}
-					}
+			for (final CUnit worker : workers) {
+				if (isWisp(worker)) {
+					entangle(ai, town);
+					break;
 				}
 			}
 		}
@@ -283,16 +389,6 @@ final class AIHarvest {
 		return isIdle(worker) || (isWorkerType(worker) && (currentResource(worker) == -1) && !isBuilding(worker)
 				&& !(worker.getCurrentBehavior() instanceof CBehaviorHarvest)
 				&& !(worker.getCurrentBehavior() instanceof CBehaviorReturnResources));
-	}
-
-	private static int countJobs(final AIController ai, final int resource, final int town) {
-		int count = 0;
-		for (final int[] job : ai.harvestJobs.values()) {
-			if ((job[0] == resource) && (job[1] == town)) {
-				count++;
-			}
-		}
-		return count;
 	}
 
 	private static int currentResource(final CUnit worker) {
@@ -315,16 +411,13 @@ final class AIHarvest {
 	private static void orderHarvest(final AIController ai, final CUnit worker, final int resource, final int townId,
 			final int skipTrees) {
 		final AITown town = AITowns.getTown(ai, townId);
-		if (town == null) {
+		if ((town == null) || isStuckWithLoad(ai, worker, resource)) {
 			return;
 		}
 		if (resource == GOLD) {
 			if (minesFromOverlay(worker)) {
 				if (AITowns.ownsOverlay(ai, town)) {
 					orderHarvestTarget(ai, worker, town.getOverlay());
-				}
-				else if ((town.getOverlay() == null) && (town.getMine() != null)) {
-					entangle(ai, town);
 				}
 			}
 			else if (town.getMine() != null) {
@@ -352,13 +445,28 @@ final class AIHarvest {
 		}
 	}
 
+	/**
+	 * It has to bring its load home before it can gather this, and no building takes the load: the order would end as
+	 * soon as it is at the tree or the mine, and be given again for ever.
+	 */
+	private static boolean isStuckWithLoad(final AIController ai, final CUnit worker, final int resource) {
+		final CAbilityHarvest harvest = worker.getFirstAbilityOfType(CAbilityHarvest.class);
+		if ((harvest == null) || (harvest.getCarriedResourceAmount() <= 0)) {
+			return false;
+		}
+		final boolean full = resource == GOLD ? harvest.getCarriedResourceType() == ResourceType.GOLD
+				: (harvest.getCarriedResourceType() == ResourceType.LUMBER)
+						&& (harvest.getCarriedResourceAmount() >= harvest.getLumberCapacity());
+		return full && (harvest.getBehaviorReturnResources().findNearestDropoffPoint(ai.simulation) == null);
+	}
+
 	private static boolean isWisp(final CUnit worker) {
 		return worker.getFirstAbilityOfType(CAbilityWispHarvest.class) != null;
 	}
 
 	/**
-	 * A worker that carries resources only takes the return order, so it returns them first and goes on to the
-	 * target from there.
+	 * An idle worker that carries a load takes the order as well: gold is lost at the first chop. Only where the target is
+	 * refused does it bring the load home first and go on to the target from there.
 	 */
 	private static boolean orderHarvestTarget(final AIController ai, final CUnit worker, final CWidget target) {
 		if (worker.order(ai.simulation, OrderIds.harvest, target)) {
@@ -377,11 +485,18 @@ final class AIHarvest {
 		for (final CUnit unit : ai.simulation.getUnits()) {
 			if (ai.isOurs(unit) && AIUnits.isReady(unit)
 					&& unit.getClassifications().contains(CUnitClassification.TOWNHALL)
-					&& (distance(unit.getX(), unit.getY(), town.getMine().getX(), town.getMine().getY()) < 1200)) {
+					&& (distance(unit.getX(), unit.getY(), town.getMine().getX(), town.getMine().getY()) < 1200)
+					&& !wouldUproot(unit, town.getMine())) {
 				unit.order(ai.simulation, entangleOrder, town.getMine());
 				return;
 			}
 		}
+	}
+
+	/** The computer's halls stay where they stand; only a player sends one to a mine out of its reach. */
+	private static boolean wouldUproot(final CUnit hall, final CUnit mine) {
+		final CAbilityEntangleGoldMine entangle = hall.getFirstAbilityOfType(CAbilityEntangleGoldMine.class);
+		return (entangle != null) && entangle.uprootsFor(hall, mine);
 	}
 
 	private static List<CDestructable> getTrees(final AIController ai, final AITown town) {
@@ -406,36 +521,96 @@ final class AIHarvest {
 		return trees;
 	}
 
-	private static void assignRepairs(final AIController ai, final List<CUnit> workers) {
-		if (ai.threat != null) {
+	/**
+	 * A building whose builder is gone gets one idle worker to go on with it. The buildings that build themselves are
+	 * never without a builder.
+	 */
+	private static void finishBuilding(final AIController ai, final List<CUnit> workers) {
+		CUnit idle = null;
+		for (final CUnit worker : workers) {
+			if (isIdle(worker) && !worker.isHidden() && ((idle == null) || UnitGroup.precedes(worker, idle))) {
+				idle = worker;
+			}
+		}
+		if (idle == null) {
+			return;
+		}
+		final int repair = AIUnits.getRepairAbility(idle).getBaseOrderId();
+		for (final CUnit unit : ai.simulation.getUnits()) {
+			if (ai.isOurs(unit) && unit.isConstructing() && !unit.isUpgrading() && unit.isConstructingPaused()
+					&& (unit.getWorker() == null) && idle.order(ai.simulation, repair, unit)) {
+				return;
+			}
+		}
+	}
+
+	/**
+	 * One worker at a time mends what has the least life left: buildings anywhere, and with SetPeonsRepair also
+	 * machines near the worker.
+	 */
+	private static void assignRepair(final AIController ai, final List<CUnit> workers) {
+		if (workers.isEmpty()) {
 			return;
 		}
 		for (final CUnit worker : workers) {
-			if (isBuilding(worker) && !ai.isBuildJobWorker(worker)) {
+			if (isRepairing(worker)) {
 				return;
 			}
 		}
+		final CUnit anyWorker = workers.get(0);
+		final Set<CTargetType> repairable = AIUnits.getRepairAbility(anyWorker).getTargetsAllowed();
+		final List<CUnit> damaged = new ArrayList<>();
 		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (!ai.isOurs(unit) || !unit.isBuilding() || unit.isConstructing() || unit.isUpgrading()
-					|| (unit.getLife() > (unit.getMaxLife() * 0.6f))) {
+			if (ai.isOurs(unit) && ((unit.getMaxLife() - unit.getLife()) > REPAIR_MISSING_LIFE)
+					&& (unit.isBuilding() || ai.peonsRepair) && !unit.isConstructing() && !unit.isHidden()
+					&& unit.canBeTargetedBy(ai.simulation, anyWorker, repairable)) {
+				damaged.add(unit);
+			}
+		}
+		damaged.sort((a, b) -> Float.compare(a.getLife(), b.getLife()));
+		for (final CUnit unit : damaged) {
+			final CUnit worker = repairWorkerFor(ai, workers, unit);
+			if ((worker != null)
+					&& worker.order(ai.simulation, AIUnits.getRepairAbility(worker).getBaseOrderId(), unit)) {
+				return;
+			}
+		}
+	}
+
+	private static boolean isRepairing(final CUnit worker) {
+		if (!(worker.getCurrentBehavior() instanceof AbstractCBehaviorRepair)) {
+			return false;
+		}
+		final AbilityTarget target = ((AbstractCBehaviorRepair) worker.getCurrentBehavior()).getTarget();
+		return (target instanceof CUnit) && !((CUnit) target).isConstructing();
+	}
+
+	/** The nearest one that is idle or gathers lumber; where there is none (Acolytes), the nearest that mines gold. */
+	private static CUnit repairWorkerFor(final AIController ai, final List<CUnit> workers, final CUnit unit) {
+		final CUnit worker = nearestRepairer(ai, workers, unit, false);
+		return worker != null ? worker : nearestRepairer(ai, workers, unit, true);
+	}
+
+	private static CUnit nearestRepairer(final AIController ai, final List<CUnit> workers, final CUnit unit,
+			final boolean miners) {
+		CUnit best = null;
+		float bestDistance = unit.isBuilding() ? Float.MAX_VALUE : REPAIR_MOVABLE_RANGE;
+		for (final CUnit worker : workers) {
+			if (worker.isHidden() || worker.isLoaded()) {
 				continue;
 			}
-			CUnit best = null;
-			float bestDistance = 1500f;
-			for (final CUnit worker : workers) {
+			if (!isIdle(worker)) {
 				final int[] job = ai.harvestJobs.get(worker);
-				if (worker.isHidden() || (job == null) || (job[0] != WOOD)) {
+				if (!isGathering(ai, worker) || (((job == null) || (job[0] == GOLD)) != miners)) {
 					continue;
 				}
-				final float d = distance(worker.getX(), worker.getY(), unit.getX(), unit.getY());
-				if (d < bestDistance) {
-					bestDistance = d;
-					best = worker;
-				}
 			}
-			if ((best != null) && best.order(ai.simulation, AIUnits.repairOrderId(best), unit)) {
-				return;
+			final float d = distance(worker.getX(), worker.getY(), unit.getX(), unit.getY());
+			if (d < bestDistance) {
+				bestDistance = d;
+				best = worker;
 			}
 		}
+		return best;
 	}
 }

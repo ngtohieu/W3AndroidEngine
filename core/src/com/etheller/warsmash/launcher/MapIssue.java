@@ -20,6 +20,8 @@ public enum MapIssue {
 	LUA("map_issue_lua", "map_tag_lua", "This map uses a Lua script, and the Lua library is not available on this system."),
 	/** The map carries no script of either kind. */
 	NO_SCRIPT("map_issue_no_script", "map_tag_no_script", "This map has no script and cannot be played."),
+	/** The map has no terrain file, which nothing else in it can stand in for. */
+	NO_TERRAIN("game_map_problem_unreadable", "game_map_problem_unreadable", "Not a valid map file"),
 	/** The archive is encrypted (Forsaken Kingdom's .w3xd files). */
 	PROTECTED("map_issue_protected", "map_tag_protected", "This map is protected and cannot be opened."),
 	/** A campaign names a map the game data does not have. */
@@ -68,15 +70,15 @@ public enum MapIssue {
 		return (path != null) && path.toLowerCase(Locale.ROOT).endsWith(".w3xd") ? PROTECTED : NONE;
 	}
 
-	/** The issue of an opened map's script. */
+	/** The issue of an opened map: its script's kind, then whether it has a terrain. */
 	public static MapIssue of(final War3Map map) {
 		if (map.hasJassScript() || (LuaMapScript.isEnabled() && map.hasLuaScript())) {
-			return NONE;
+			return map.has("war3map.w3e") ? NONE : NO_TERRAIN;
 		}
 		return map.hasLuaScript() ? LUA : NO_SCRIPT;
 	}
 
-	/** The issue of an opened map: its script's kind, then whether the game data has the functions it calls. */
+	/** The issue of an opened map: its files, then whether the game data has the functions its script calls. */
 	public static MapIssue of(final War3Map map, final DataSource data) {
 		final MapIssue issue = of(map);
 		if ((issue == NONE) && map.hasJassScript()) {
@@ -118,6 +120,18 @@ public enum MapIssue {
 	 */
 	public static MapIssue ofRecordedMap(final DataSource data, final String path) {
 		return check(data, path, true);
+	}
+
+	/** Like {@link #ofRecordedMap} by the name and place of the map alone, without opening it: for a list of saves. */
+	public static MapIssue ofRecordedName(final DataSource data, final String path) {
+		if ((path == null) || path.isEmpty() || CampaignMission.isModelEntry(path)) {
+			return NONE;
+		}
+		final MapIssue named = ofName(path);
+		if (named != NONE) {
+			return named;
+		}
+		return (!MapFiles.isAbsolute(path) && War3Map.hasMap(data, path)) || (MapFiles.find(path) != null) ? NONE : MISSING;
 	}
 
 	private static MapIssue check(final DataSource data, final String path, final boolean missingCounts) {

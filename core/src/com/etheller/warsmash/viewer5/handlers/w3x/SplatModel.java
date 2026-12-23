@@ -27,6 +27,8 @@ import com.etheller.warsmash.viewer5.ViewerTextureRenderable;
 public class SplatModel implements Comparable<SplatModel> {
 	private static final int MAX_VERTICES = 65000;
 	private static final float NO_ABS_HEIGHT = -257f;
+	/** Farther than any ground; past the range of an int every tile is the same one, and counting them never ends. */
+	private static final int FARTHEST_TILE = 1 << 24;
 	private final ViewerTextureRenderable texture;
 	private final List<Batch> batches;
 	public final float[] color;
@@ -41,6 +43,10 @@ public class SplatModel implements Comparable<SplatModel> {
 	private int blendDst = GL20.GL_ONE_MINUS_SRC_ALPHA;
 	/** The centre offset of splats added since the batches were last built; null when they are up to date. */
 	private float[] pendingCenterOffset;
+	/** Whether marks were changed since the buffers had them. */
+	private boolean stale;
+	/** Whether marks were moved whose place among the vertices has not been worked out since. */
+	private boolean waiting;
 
 	public SplatModel(final GL30 gl, final ViewerTextureRenderable texture, final List<float[]> locations,
 			final float[] centerOffset, final List<Consumer<SplatMover>> unitMapping, final boolean unshaded,
@@ -75,7 +81,8 @@ public class SplatModel implements Comparable<SplatModel> {
 	}
 
 	public void dispose(final GL30 gl) {
-		for (final Batch b : this.batches) {
+		for (int i = 0, n = this.batches.size(); i < n; i++) {
+			final Batch b = this.batches.get(i);
 			// Vertices
 			gl.glDeleteBuffer(b.vertexBuffer);
 
@@ -102,6 +109,7 @@ public class SplatModel implements Comparable<SplatModel> {
 	}
 
 	private void loadBatches(final GL30 gl, final float[] centerOffset) {
+		this.stale = false;
 		final List<float[]> vertices = new ArrayList<>();
 		final List<float[]> uvs = new ArrayList<>();
 		final List<float[]> absoluteHeights = new ArrayList<>();
@@ -123,13 +131,22 @@ public class SplatModel implements Comparable<SplatModel> {
 			final int iy0 = (int) Math.floor((y0 - centerOffsetY) / 128.0);
 			final int iy1 = (int) Math.ceil((y1 - centerOffsetY) / 128.0);
 
-			final int newVerts = ((iy1 - iy0) + 1) * ((ix1 - ix0) + 1);
-			final int maxPossibleVerts = ((int) Math.ceil((y1 - y0) / 128.0) + 2)
-					* ((int) Math.ceil((x1 - x0) / 128.0) + 2);
-			final int maxPossibleFaces = ((int) Math.ceil((y1 - y0) / 128.0) + 1)
-					* ((int) Math.ceil((x1 - x0) / 128.0) + 1);
+			// In doubles, as a script's image can be so large that the counts do not fit an int or a long.
+			final double newVerts = (((double) iy1 - iy0) + 1) * (((double) ix1 - ix0) + 1);
+			final double maxPossibleVerts = (Math.ceil((y1 - y0) / 128.0) + 2) * (Math.ceil((x1 - x0) / 128.0) + 2);
+			final double maxPossibleFaces = (Math.ceil((y1 - y0) / 128.0) + 1) * (Math.ceil((x1 - x0) / 128.0) + 1);
 
-			int start = vertices.size();
+			final double numVertsToCrate = this.splatInstances == null ? newVerts : maxPossibleVerts;
+			if ((numVertsToCrate <= MAX_VERTICES) && ((vertices.size() + numVertsToCrate) > MAX_VERTICES)) {
+				addBatch(gl, vertices, uvs, absoluteHeights, indices, batchRenderUnits);
+				vertices.clear();
+				uvs.clear();
+				absoluteHeights.clear();
+				indices.clear();
+				batchRenderUnits.clear();
+			}
+
+			final int start = vertices.size();
 			final SplatMover splatMover = (this.splatInstances == null) ? null
 					: this.splatInstances.get(idx).reset(start * 3 * 4, indices.size() * 6 * 2, idx);
 			// The movers only upload their height when it changes, so a rebuild keeps the height they have.
@@ -137,22 +154,12 @@ public class SplatModel implements Comparable<SplatModel> {
 					? splatMover.absoluteHeightValue
 					: NO_ABS_HEIGHT;
 
-			final int numVertsToCrate = splatMover == null ? newVerts : maxPossibleVerts;
-			if (numVertsToCrate > MAX_VERTICES) {
+			if ((numVertsToCrate > MAX_VERTICES) || !isCountable(ix0) || !isCountable(ix1) || !isCountable(iy0)
+					|| !isCountable(iy1)) {
 				continue;
 			}
 
 			final int step = (ix1 - ix0) + 1;
-			if ((start + numVertsToCrate) > MAX_VERTICES) {
-				addBatch(gl, vertices, uvs, absoluteHeights, indices, batchRenderUnits);
-				vertices.clear();
-				uvs.clear();
-				absoluteHeights.clear();
-				indices.clear();
-				batchRenderUnits.clear();
-				start = 0;
-			}
-
 			final float uvXScale = x1 - x0;
 			final float uvYScale = y1 - y0;
 			for (int iy = iy0; iy <= iy1; ++iy) {
@@ -229,6 +236,10 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 	}
 
+	private static boolean isCountable(final double tile) {
+		return Math.abs(tile) <= FARTHEST_TILE;
+	}
+
 	private void addBatch(final GL30 gl, final List<float[]> vertices, final List<float[]> uvs,
 			final List<float[]> absoluteHeights, final List<int[]> indices, final List<SplatMover> batchRenderUnits) {
 		final int uvsOffset = vertices.size() * 3 * 4;
@@ -248,11 +259,10 @@ public class SplatModel implements Comparable<SplatModel> {
 		gl.glBufferData(GL30.GL_ELEMENT_ARRAY_BUFFER, indices.size() * 6 * 2, RenderMathUtils.wrapFaces(indices),
 				GL30.GL_STATIC_DRAW);
 
-		this.batches.add(new Batch(uvsOffset, vertexBuffer, faceBuffer, indices.size() * 6, paramsOffset));
+		this.batches.add(new Batch(uvsOffset, vertexBuffer, faceBuffer, indices.size() * 6, paramsOffset,
+				batchRenderUnits.toArray(new SplatMover[0])));
 		for (final SplatMover mover : batchRenderUnits) {
-			mover.vertexBuffer = vertexBuffer;
 			mover.uvsOffset = uvsOffset;
-			mover.faceBuffer = faceBuffer;
 			mover.absHeightsOffset = paramsOffset;
 		}
 	}
@@ -275,10 +285,20 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 	}
 
-	public void render(final GL30 gl, final ShaderProgram shader) {
+	public boolean prepare(final GL30 gl) {
+		return prepare(gl, null);
+	}
+
+	/**
+	 * Whether the splat has anything to draw; one that is only empty still leaves its depth test, as when drawn.
+	 *
+	 * @param view what is in view: marks that moved, and neither are in it nor were, wait until they are; null brings
+	 *             all of them up to date
+	 */
+	public boolean prepare(final GL30 gl, final MarkView view) {
 		flushAdded();
 		if (this.color[3] <= 0) {
-			return;
+			return false;
 		}
 
 		if (this.noDepthTest) {
@@ -287,17 +307,96 @@ public class SplatModel implements Comparable<SplatModel> {
 		else {
 			gl.glEnable(GL20.GL_DEPTH_TEST);
 		}
+		if (this.waiting) {
+			this.waiting = false;
+			for (int i = 0, n = this.batches.size(); i < n; i++) {
+				for (final SplatMover mover : this.batches.get(i).movers) {
+					this.waiting |= mover.waits(view);
+				}
+			}
+		}
+		if (this.stale) {
+			this.stale = false;
+			for (int i = 0, n = this.batches.size(); i < n; i++) {
+				uploadStale(gl, this.batches.get(i));
+			}
+		}
+		return !this.batches.isEmpty();
+	}
+
+	/**
+	 * The units of a battle move their marks all in one frame, and each mark that went into the buffers by itself was
+	 * up to three calls into the driver. What lies side by side goes there together, once before it is drawn.
+	 */
+	private static void uploadStale(final GL30 gl, final Batch batch) {
+		final SplatMover[] movers = batch.movers;
+		int stale = 0;
+		for (final SplatMover mover : movers) {
+			stale |= mover.stale;
+		}
+		if (stale == 0) {
+			return;
+		}
+		if ((stale & ~STALE_FACES) != 0) {
+			gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, batch.vertexBuffer);
+			uploadStale(gl, movers, stale & STALE_VERTICES);
+			uploadStale(gl, movers, stale & STALE_UVS);
+			uploadStale(gl, movers, stale & STALE_HEIGHTS);
+		}
+		if ((stale & STALE_FACES) != 0) {
+			gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, batch.faceBuffer);
+			uploadStale(gl, movers, STALE_FACES);
+		}
+		for (final SplatMover mover : movers) {
+			mover.stale = 0;
+		}
+	}
+
+	private static void uploadStale(final GL30 gl, final SplatMover[] movers, final int what) {
+		if (what == 0) {
+			return;
+		}
+		int first = 0;
+		while (first < movers.length) {
+			if ((movers[first].stale & what) == 0) {
+				first++;
+				continue;
+			}
+			int last = first;
+			for (int i = first + 1; (i < movers.length) && ((i - last) <= STALE_GAP)
+					&& movers[i].follows(movers[i - 1], what); i++) {
+				if ((movers[i].stale & what) != 0) {
+					last = i;
+				}
+			}
+			final int offset = movers[first].offset(what);
+			if (what == STALE_FACES) {
+				final ShortBuffer data = scratchShorts(movers, first, last);
+				gl.glBufferSubData(GL30.GL_ELEMENT_ARRAY_BUFFER, offset, data.remaining() * 2, data);
+			}
+			else {
+				final FloatBuffer data = scratchFloats(movers, first, last, what);
+				gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, offset, data.remaining() * 4, data);
+			}
+			first = last + 1;
+		}
+	}
+
+	/** To be called when {@link #prepare} said that there is something to draw. */
+	public void render(final GL30 gl, final ShaderProgram shader) {
 		gl.glActiveTexture(GL30.GL_TEXTURE1);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.texture.getGlHandle());
 		shader.setUniformi("u_show_lighting", this.unshaded ? 0 : 1);
 		shader.setUniformi("u_aboveWater", this.aboveWater ? 1 : 0);
 		shader.setUniform4fv("u_color", this.color, 0, 4);
 		final boolean ownBlend = (this.blendSrc != GL20.GL_SRC_ALPHA) || (this.blendDst != GL20.GL_ONE_MINUS_SRC_ALPHA);
+		shader.setUniformi("u_alphaBlend", ownBlend ? 0 : 1);
 		if (ownBlend) {
 			gl.glBlendFunc(this.blendSrc, this.blendDst);
 		}
 
-		for (final Batch b : this.batches) {
+		for (int i = 0, n = this.batches.size(); i < n; i++) {
+			final Batch b = this.batches.get(i);
 			// Vertices
 			gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, b.vertexBuffer);
 			shader.setVertexAttribute("a_position", 3, GL30.GL_FLOAT, false, 12, 0);
@@ -348,20 +447,30 @@ public class SplatModel implements Comparable<SplatModel> {
 		return splatMover;
 	}
 
+	private static final int STALE_VERTICES = 1;
+	private static final int STALE_UVS = 2;
+	private static final int STALE_HEIGHTS = 4;
+	private static final int STALE_FACES = 8;
+	/** As many marks in a row that did not change are sent again rather than making two uploads of it. */
+	private static final int STALE_GAP = 8;
+
 	private static final class Batch {
 		private final int uvsOffset;
 		private final int vertexBuffer;
 		private final int faceBuffer;
 		private final int elements;
 		private final int paramsOffset;
+		/** The marks of it that can move, as they lie in the buffers. */
+		private final SplatMover[] movers;
 
 		public Batch(final int uvsOffset, final int vertexBuffer, final int faceBuffer, final int elements,
-				final int paramsOffset) {
+				final int paramsOffset, final SplatMover[] movers) {
 			this.uvsOffset = uvsOffset;
 			this.vertexBuffer = vertexBuffer;
 			this.faceBuffer = faceBuffer;
 			this.elements = elements;
 			this.paramsOffset = paramsOffset;
+			this.movers = movers;
 		}
 	}
 
@@ -370,37 +479,49 @@ public class SplatModel implements Comparable<SplatModel> {
 	private static FloatBuffer scratchFloatBuffer = BufferUtils.newFloatBuffer(256);
 	private static ShortBuffer scratchShortBuffer = BufferUtils.newShortBuffer(256);
 
-	private static FloatBuffer scratchFloats(final List<float[]> values) {
+	private static FloatBuffer scratchFloats(final SplatMover[] movers, final int first, final int last,
+			final int what) {
 		int count = 0;
-		for (int i = 0, n = values.size(); i < n; i++) {
-			count += values.get(i).length;
+		for (int m = first; m <= last; m++) {
+			count += movers[m].vertices.size() * floats(what);
 		}
 		if (scratchFloatBuffer.capacity() < count) {
 			scratchFloatBuffer = BufferUtils.newFloatBuffer(Math.max(count, scratchFloatBuffer.capacity() * 2));
 		}
 		final FloatBuffer buffer = scratchFloatBuffer;
 		buffer.clear();
-		for (int i = 0, n = values.size(); i < n; i++) {
-			buffer.put(values.get(i));
+		for (int m = first; m <= last; m++) {
+			final List<float[]> values = movers[m].values(what);
+			for (int i = 0, n = values.size(); i < n; i++) {
+				buffer.put(values.get(i));
+			}
 		}
 		buffer.flip();
 		return buffer;
 	}
 
-	private static ShortBuffer scratchShorts(final List<int[]> values) {
+	/** How many numbers a vertex has of it. */
+	private static int floats(final int what) {
+		return what == STALE_VERTICES ? 3 : what == STALE_UVS ? 2 : 1;
+	}
+
+	private static ShortBuffer scratchShorts(final SplatMover[] movers, final int first, final int last) {
 		int count = 0;
-		for (int i = 0, n = values.size(); i < n; i++) {
-			count += values.get(i).length;
+		for (int m = first; m <= last; m++) {
+			count += movers[m].indices.size() * 6;
 		}
 		if (scratchShortBuffer.capacity() < count) {
 			scratchShortBuffer = BufferUtils.newShortBuffer(Math.max(count, scratchShortBuffer.capacity() * 2));
 		}
 		final ShortBuffer buffer = scratchShortBuffer;
 		buffer.clear();
-		for (int i = 0, n = values.size(); i < n; i++) {
-			final int[] face = values.get(i);
-			for (int j = 0; j < face.length; j++) {
-				buffer.put((short) face[j]);
+		for (int m = first; m <= last; m++) {
+			final List<int[]> values = movers[m].indices;
+			for (int i = 0, n = values.size(); i < n; i++) {
+				final int[] face = values.get(i);
+				for (int j = 0; j < face.length; j++) {
+					buffer.put((short) face[j]);
+				}
 			}
 		}
 		buffer.flip();
@@ -409,7 +530,8 @@ public class SplatModel implements Comparable<SplatModel> {
 
 	public static final class SplatMover {
 		public int absHeightsOffset;
-		public int faceBuffer;
+		/** What the buffers do not have yet. */
+		private int stale;
 		public int uvsOffset;
 		public int iy1;
 		public int ix1;
@@ -418,7 +540,6 @@ public class SplatModel implements Comparable<SplatModel> {
 		public float[] locs;
 		public float uvYScale;
 		public float uvXScale;
-		private int vertexBuffer;
 		private int startOffset;
 		private int start;
 		private final List<float[]> vertices = new ArrayList<>();
@@ -431,15 +552,51 @@ public class SplatModel implements Comparable<SplatModel> {
 		private boolean hidden = false;
 		private boolean heightIsAbsolute = false;
 		private float absoluteHeightValue = 0.0f;
+		/** Whether the vertices, and what is in the buffers, are still those of where it was, or of its height then. */
+		private boolean placeWaits;
+		private boolean heightWaits;
+		private float[] centerOffset;
 
 		private SplatMover(final SplatModel splatModel) {
 			this.splatModel = splatModel;
+		}
+
+		private void changed(final int what) {
+			this.stale |= what;
+			this.splatModel.stale = true;
+		}
+
+		private List<float[]> values(final int what) {
+			return what == STALE_VERTICES ? this.vertices : what == STALE_UVS ? this.uvs : this.absoluteHeights;
+		}
+
+		private int offset(final int what) {
+			switch (what) {
+			case STALE_VERTICES:
+				return this.startOffset;
+			case STALE_UVS:
+				return this.uvsOffset + ((this.startOffset / 3) * 2);
+			case STALE_HEIGHTS:
+				return this.absHeightsOffset + (this.startOffset / 3);
+			default:
+				return this.indicesStartOffset;
+			}
+		}
+
+		/** Whether it lies right behind the other one in the buffer. */
+		private boolean follows(final SplatMover other, final int what) {
+			final int bytes = what == STALE_FACES ? other.indices.size() * 6 * 2
+					: other.vertices.size() * floats(what) * 4;
+			return offset(what) == (other.offset(what) + bytes);
 		}
 
 		private SplatMover reset(final int i, final int indicesStartOffset, final int index) {
 			this.startOffset = i;
 			this.indicesStartOffset = indicesStartOffset;
 			this.start = i / 12;
+			this.stale = 0;
+			this.placeWaits = false;
+			this.heightWaits = false;
 			this.index = index;
 			this.vertices.clear();
 			this.uvs.clear();
@@ -460,8 +617,49 @@ public class SplatModel implements Comparable<SplatModel> {
 			// A rebuild that is waiting for the next draw takes the places from the locations; uploading to the
 			// batches it is about to replace would do the work twice.
 			if (!this.hidden && !this.splatModel.rebuildPending()) {
-				updateAfterMove(centerOffset);
+				this.placeWaits = true;
+				this.centerOffset = centerOffset;
+				this.splatModel.waiting = true;
 			}
+		}
+
+		/** Brings the vertices up to date if the mark, or what is still drawn of it where it was, may be in view. */
+		private boolean waits(final MarkView view) {
+			if (!this.placeWaits && !this.heightWaits) {
+				return false;
+			}
+			if ((view != null) && !isIn(view)) {
+				return true;
+			}
+			if (this.placeWaits) {
+				updateAfterMove(this.centerOffset);
+			}
+			if (this.heightWaits) {
+				updateAbsoluteHeightParams();
+			}
+			return false;
+		}
+
+		private boolean isIn(final MarkView view) {
+			final float above = this.locs[4];
+			// the vertices lie on the corners of the ground around it
+			final float x0 = this.locs[0] - 128;
+			final float y0 = this.locs[1] - 128;
+			final float x1 = this.locs[2] + 128;
+			final float y1 = this.locs[3] + 128;
+			final float[] first = this.vertices.get(0);
+			final float[] last = this.vertices.get(this.vertices.size() - 1);
+			final float drawnHeight = this.absoluteHeights.get(0)[0];
+			final float height = this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT;
+			return isIn(view, x0, y0, x1, y1, height, above)
+					|| isIn(view, first[0], first[1], last[0], last[1], drawnHeight, above);
+		}
+
+		private static boolean isIn(final MarkView view, final float x0, final float y0, final float x1,
+				final float y1, final float height, final float above) {
+			// as the shader tells them apart
+			return height < -256 ? view.mayShow(x0, y0, x1, y1, above)
+					: view.mayShow(x0, y0, x1, y1, height + above, height + above);
 		}
 
 		public void setLocation(final float x, final float y, final float[] centerOffset) {
@@ -479,7 +677,32 @@ public class SplatModel implements Comparable<SplatModel> {
 			}
 		}
 
+		/** Lays it on another place, where it stays between the same other splats. */
+		public void place(final float x, final float y, final float x2, final float y2, final float[] centerOffset) {
+			this.locs[0] = x;
+			this.locs[1] = y;
+			this.locs[2] = x2;
+			this.locs[3] = y2;
+			if (this.splatModel.released || this.splatModel.rebuildPending()) {
+				return;
+			}
+			final double column = Math.floor((x - centerOffset[0]) / 128.0);
+			final double row = Math.floor((y - centerOffset[1]) / 128.0);
+			final double columns = Math.ceil((x2 - centerOffset[0]) / 128.0) - column;
+			final double rows = Math.ceil((y2 - centerOffset[1]) / 128.0) - row;
+			if ((((columns + 1) * (rows + 1)) > this.vertices.size()) || ((columns * rows) > this.indices.size())
+					|| !isCountable(column) || !isCountable(row)) {
+				// One far too large or far away was left out, and far away the size of any is rounded.
+				this.splatModel.pendingCenterOffset = centerOffset;
+				return;
+			}
+			this.uvXScale = x2 - x;
+			this.uvYScale = y2 - y;
+			updateAfterMove(centerOffset);
+		}
+
 		private void updateAfterMove(final float[] centerOffset) {
+			this.placeWaits = false;
 			final float x0 = this.locs[0];
 			final float y0 = this.locs[1];
 			final float x1 = this.locs[2];
@@ -492,8 +715,6 @@ public class SplatModel implements Comparable<SplatModel> {
 			final int iy0 = (int) Math.floor((y0 - centerOffsetY) / 128.0);
 			final int iy1 = (int) Math.ceil((y1 - centerOffsetY) / 128.0);
 
-			final GL30 gl = Gdx.gl30;
-			gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, this.vertexBuffer);
 			if ((ix0 != this.ix0) || (iy0 != this.iy0) || (ix1 != this.ix1) || (iy1 != this.iy1)) {
 				// splat geometry has moved, difficult case
 				final float newVerts = ((iy1 - iy0) + 1) * ((ix1 - ix0) + 1);
@@ -527,8 +748,6 @@ public class SplatModel implements Comparable<SplatModel> {
 					uvItem[0] = (x - x0) / this.uvXScale;
 					uvItem[1] = 1.0f - ((y - y0) / this.uvYScale);
 				}
-				gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.startOffset, 4 * 3 * this.vertices.size(),
-						scratchFloats(this.vertices));
 
 				final int step = (ix1 - ix0) + 1;
 				int faceIndicesIndex = 0;
@@ -552,9 +771,7 @@ public class SplatModel implements Comparable<SplatModel> {
 						indexArr[i] = i0;
 					}
 				}
-				gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, this.faceBuffer);
-				gl.glBufferSubData(GL30.GL_ELEMENT_ARRAY_BUFFER, this.indicesStartOffset, 6 * 2 * this.indices.size(),
-						scratchShorts(this.indices));
+				changed(STALE_VERTICES | STALE_FACES);
 				this.ix0 = ix0;
 				this.iy0 = iy0;
 				this.ix1 = ix1;
@@ -574,8 +791,7 @@ public class SplatModel implements Comparable<SplatModel> {
 					}
 				}
 			}
-			gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.uvsOffset + ((this.startOffset / 3) * 2),
-					4 * 2 * this.uvs.size(), scratchFloats(this.uvs));
+			changed(STALE_UVS);
 		}
 
 		public void destroy(final GL30 gl, final float[] centerOffset) {
@@ -605,7 +821,6 @@ public class SplatModel implements Comparable<SplatModel> {
 				this.hidden = true;
 				return;
 			}
-			final GL30 gl = Gdx.gl30;
 			for (final float[] vertex : this.vertices) {
 				for (int i = 0; i < vertex.length; i++) {
 					vertex[i] = 0.0f;
@@ -621,14 +836,8 @@ public class SplatModel implements Comparable<SplatModel> {
 					uv[i] = 0;
 				}
 			}
-			gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, this.vertexBuffer);
-			gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.startOffset, 4 * 3 * this.vertices.size(),
-					scratchFloats(this.vertices));
-			gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, this.faceBuffer);
-			gl.glBufferSubData(GL30.GL_ELEMENT_ARRAY_BUFFER, this.indicesStartOffset, 6 * 2 * this.indices.size(),
-					scratchShorts(this.indices));
-			gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.uvsOffset + ((this.startOffset / 3) * 2),
-					4 * 2 * this.uvs.size(), scratchFloats(this.uvs));
+			changed(STALE_VERTICES | STALE_UVS | STALE_FACES);
+			this.placeWaits = false;
 			this.hidden = true;
 		}
 
@@ -649,20 +858,19 @@ public class SplatModel implements Comparable<SplatModel> {
 			if (changed) {
 				this.heightIsAbsolute = absolute;
 				if (!this.splatModel.released && !this.splatModel.rebuildPending()) {
-					updateAbsoluteHeightParams();
+					this.heightWaits = true;
+					this.splatModel.waiting = true;
 				}
 			}
 		}
 
 		private void updateAbsoluteHeightParams() {
-			final GL30 gl = Gdx.gl30;
+			this.heightWaits = false;
 			final float height = this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT;
 			for (final float[] absHeight : this.absoluteHeights) {
 				absHeight[0] = height;
 			}
-			gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, this.vertexBuffer);
-			gl.glBufferSubData(GL30.GL_ARRAY_BUFFER, this.absHeightsOffset + (this.startOffset / 3),
-					this.absoluteHeights.size() * 4, scratchFloats(this.absoluteHeights));
+			changed(STALE_HEIGHTS);
 		}
 	}
 

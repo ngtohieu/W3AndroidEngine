@@ -18,9 +18,12 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.FolderIndexStore;
 import com.etheller.warsmash.datasources.FolderSignature;
 import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 
 /**
@@ -46,6 +49,7 @@ public final class DataFolderCheck {
 	private static final String PACKER_MARKER = "w3-datapacker.txt";
 	/** A text locale among the build tags, such as "enUS? enUS speech?:enUS text?". */
 	private static final Pattern LOCALE_TAG = Pattern.compile("\\b([a-z]{2}[A-Z]{2})\\b");
+	private static final Pattern LANGUAGE_LAYER = Pattern.compile("(?i).*[\\\\/]_locales[\\\\/]([a-z]{4})\\.w3mod[\\\\/]?");
 	private static final Pattern VERSION = Pattern.compile("(?:^|[^0-9])([0-9]{1,4})[.]([0-9]{1,4})(?:[.]|$)");
 	private static final Pattern CONFIG_LOCALE = Pattern.compile("^\\s*LANGID\\s*=\\s*'([a-z]{2}[A-Z]{2})'\\s*$");
 	private static final int MAX_SEARCH_DEPTH = 2;
@@ -132,15 +136,18 @@ public final class DataFolderCheck {
 
 	/**
 	 * The folder with game data at or near the chosen one: players often pick the folder above it ("Games", "Warcraft
-	 * III" around an extracted "data") or a folder inside it ("Data" of an install, "ui" of extracted files).
+	 * III" around an extracted "data") or a folder inside it ("Data" of an install, "ui" of extracted files). What an
+	 * import has beside its target is no game data, however much of it is there.
 	 */
 	public static File locate(final File folder) {
 		if (folder == null) {
 			return null;
 		}
-		File found = gameData(folder);
-		if (found == null) {
-			found = gameData(folder.getParentFile());
+		File found = null;
+		File at = folder;
+		for (int up = 0; (found == null) && (at != null) && (up <= MAX_SEARCH_DEPTH); up++) {
+			found = gameData(at);
+			at = at.getAbsoluteFile().getParentFile();
 		}
 		if (found != null) {
 			return found;
@@ -171,7 +178,8 @@ public final class DataFolderCheck {
 		}
 		Arrays.sort(children);
 		for (final File child : children) {
-			if (!child.isDirectory() || child.getName().startsWith(".") || (budget[0]-- <= 0)) {
+			if (!child.isDirectory() || child.getName().startsWith(".") || DataPackage.isUnfinished(child.getName())
+					|| (budget[0]-- <= 0)) {
 				continue;
 			}
 			final File found = depth == 1 ? gameData(child) : locateBelow(child, depth - 1, budget);
@@ -197,6 +205,14 @@ public final class DataFolderCheck {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Whether opened data holds the game. A folder that is gone, was emptied or cannot be read opens as one without
+	 * files.
+	 */
+	public static boolean holdsGame(final DataSource data) {
+		return data.has("Units\\UnitData.slk");
 	}
 
 	/** Whether the main data source of an engine configuration still holds game data. */
@@ -269,13 +285,16 @@ public final class DataFolderCheck {
 
 	/** A short line for the launcher: the CASC build version, or how many files an extracted folder holds. */
 	public static synchronized String describe(final Kind kind, final File folder) {
-		final String key = kind + ":" + folder.getAbsolutePath();
-		String description = DESCRIPTIONS.get(key);
-		if (description == null) {
-			description = kind == Kind.CASC ? cascVersion(folder) : filesText(folder);
-			DESCRIPTIONS.put(key, description);
+		if (kind != Kind.CASC) {
+			return filesText(folder);
 		}
-		return description;
+		final String version = installedVersion(folder);
+		return version.isEmpty() ? "" : LauncherText.get("data_folder_version", version);
+	}
+
+	/** The bare version of an installed game's build info; empty when it does not say. */
+	public static synchronized String installedVersion(final File folder) {
+		return DESCRIPTIONS.computeIfAbsent(Kind.CASC + ":" + folder.getAbsolutePath(), key -> cascVersion(folder));
 	}
 
 	private static String filesText(final File folder) {
@@ -294,7 +313,7 @@ public final class DataFolderCheck {
 				FILE_COUNTS.put(path, count);
 			}
 		}
-		return String.format(Locale.US, "%,d files", count);
+		return LauncherText.get(LauncherText.counted("data_folder_files", count), LauncherNumbers.whole(count));
 	}
 
 	/**
@@ -309,7 +328,7 @@ public final class DataFolderCheck {
 			version = "";
 			for (final File dir : new File[] { folder, folder.getParentFile() }) {
 				if (version.isEmpty() && (dir != null) && new File(dir, ".build.info").isFile()) {
-					version = cascVersion(dir).replace("version ", "");
+					version = cascVersion(dir);
 				}
 			}
 			if (version.isEmpty()) {
@@ -359,10 +378,11 @@ public final class DataFolderCheck {
 	 * The game's text language: an install's build tags, the data packer's note, the locale layer of a local files
 	 * install or the language its config.txt sets; empty when the folder does not say.
 	 */
-	public static synchronized String locale(final Kind kind, final File folder) {
-		final String key = "locale:" + folder.getAbsolutePath();
+	public static synchronized String locale(final Kind asked, final File folder) {
+		final String key = "locale:" + asked + ":" + folder.getAbsolutePath();
 		String locale = DESCRIPTIONS.get(key);
 		if (locale == null) {
+			final Kind kind = textKind(asked, folder);
 			locale = "";
 			if (kind == Kind.CASC) {
 				locale = cascLocales(folder).isEmpty() ? "" : cascLocale(folder);
@@ -390,6 +410,49 @@ public final class DataFolderCheck {
 		return locale;
 	}
 
+	/** The launchers tell only an install from a folder; a local files install has its text elsewhere than a folder. */
+	private static Kind textKind(final Kind asked, final File folder) {
+		return (asked == Kind.FOLDER) && (detect(folder) == Kind.LOCAL_FILES) ? Kind.LOCAL_FILES : asked;
+	}
+
+	/**
+	 * The language a configuration's data has its text in when none is chosen, which the options show and the game is
+	 * played in: that of the last language layer among its sources, which wins over the others, else that of its game
+	 * data folder; English when nothing tells.
+	 */
+	public static String textLanguage(final DataTable ini) {
+		final String language = toldLanguage(ini);
+		return language.isEmpty() ? "enUS" : language;
+	}
+
+	/** Like {@link #textLanguage}, but empty when nothing in the data tells its language. */
+	static String toldLanguage(final DataTable ini) {
+		final Element sources = ini == null ? null : ini.get("DataSources");
+		final int count = sources == null ? 0 : CustomContent.sourceCount(sources);
+		String language = "";
+		for (int i = 0; i < count; i++) {
+			final String id = String.format(Locale.ROOT, "%02d", i);
+			final String type = sources.getField("Type" + id);
+			final String path = sources.getField("Path" + id).replaceAll("^\"(.*)\"$", "$1");
+			final String prefixes = sources.getField("Prefixes" + id);
+			String own = "";
+			if (!prefixes.isEmpty()) {
+				own = GameLanguage.canonical(GraphicsSettings.locale(Arrays.asList(prefixes.split(","))));
+			}
+			else if ("Folder".equalsIgnoreCase(type) && !path.isEmpty()) {
+				final File pointed = GamePointer.location(new File(path));
+				own = pointed != null ? cascLocale(pointed) : GameLanguage.ofFolder(path);
+				if (own.isEmpty() && language.isEmpty()) {
+					own = GameLanguage.canonical(locale(Kind.FOLDER, new File(path)));
+				}
+			}
+			if (!own.isEmpty()) {
+				language = own;
+			}
+		}
+		return language;
+	}
+
 	/** The text languages an installed game holds, as its build tags list them ("enUS", "ruRU"), in that order. */
 	public static synchronized List<String> cascLocales(final File folder) {
 		final List<String> locales = new ArrayList<>();
@@ -407,10 +470,11 @@ public final class DataFolderCheck {
 	 * the language folders an extracted folder or local files install keeps, each holding the game's text. A folder
 	 * keeps its own language beside them.
 	 */
-	public static synchronized List<String> locales(final Kind kind, final File folder) {
-		final String key = "locales:" + kind + ":" + folder.getAbsolutePath();
+	public static synchronized List<String> locales(final Kind asked, final File folder) {
+		final String key = "locales:" + asked + ":" + folder.getAbsolutePath();
 		String cached = DESCRIPTIONS.get(key);
 		if (cached == null) {
+			final Kind kind = textKind(asked, folder);
 			final List<String> found = new ArrayList<>();
 			if (kind == Kind.CASC) {
 				found.addAll(cascLocales(folder));
@@ -437,6 +501,77 @@ public final class DataFolderCheck {
 			DESCRIPTIONS.put(key, cached);
 		}
 		return cached.isEmpty() ? new ArrayList<>() : new ArrayList<>(Arrays.asList(cached.split(",")));
+	}
+
+	/**
+	 * The language a game with this configuration is played in: the chosen one when the data holds it, else the one the
+	 * configured sources are read in; empty when the data does not say.
+	 */
+	public static String playedLanguage(final DataTable ini) {
+		final String chosen = GameLanguage.configured(ini);
+		return !chosen.isEmpty() && playableLanguages(ini).contains(chosen) ? chosen : dataLanguage(ini);
+	}
+
+	/** The languages the data of a configuration can be read in, as {@link #locales} lists those of its folder. */
+	public static List<String> playableLanguages(final DataTable ini) {
+		final File folder = sourceFolder(ini);
+		if (folder == null) {
+			return new ArrayList<>();
+		}
+		final List<String> languages = locales(sourceKind(ini), folder);
+		final String own = dataLanguage(ini);
+		if (!own.isEmpty() && !languages.contains(own)) {
+			languages.add(own);
+		}
+		return GameLanguage.sorted(languages);
+	}
+
+	private static File sourceFolder(final DataTable ini) {
+		final Element sources = ini == null ? null : ini.get("DataSources");
+		final String path = sources == null ? "" : sources.getField("Path00").replace("\"", "");
+		return path.isEmpty() ? null : new File(path);
+	}
+
+	/** What the first source is, by what the configuration says and not by what lies in the folder now. */
+	private static Kind sourceKind(final DataTable ini) {
+		if ("CASC".equalsIgnoreCase(ini.get("DataSources").getField("Type00"))
+				|| (GamePointer.location(sourceFolder(ini)) != null)) {
+			return Kind.CASC;
+		}
+		return sourceLayer(ini).isEmpty() ? Kind.FOLDER : Kind.LOCAL_FILES;
+	}
+
+	/** The language whose folder is a source of its own, as {@link #dataSourcesSection} adds it; empty without one. */
+	private static String sourceLayer(final DataTable ini) {
+		final Element sources = ini.get("DataSources");
+		String language = "";
+		for (int i = 1; i < CustomContent.sourceCount(sources); i++) {
+			final Matcher layer = LANGUAGE_LAYER
+					.matcher(sources.getField(String.format(Locale.ROOT, "Path%02d", i)).replace("\"", ""));
+			if (layer.matches()) {
+				// A later source is read before the ones above it.
+				language = GameLanguage.canonical(layer.group(1));
+			}
+		}
+		return language;
+	}
+
+	/** The language the configured sources are read in when none is chosen; empty when the data does not say. */
+	public static String dataLanguage(final DataTable ini) {
+		final File folder = sourceFolder(ini);
+		if (folder == null) {
+			return "";
+		}
+		final Kind kind = sourceKind(ini);
+		if (kind == Kind.LOCAL_FILES) {
+			return sourceLayer(ini);
+		}
+		final String prefixes = ini.get("DataSources").getField("Prefixes00");
+		if ((kind == Kind.CASC) && !prefixes.isEmpty() && (GamePointer.location(folder) == null)) {
+			// Written when the folder was chosen; an update of the game can have changed its languages since.
+			return GameLanguage.canonical(GraphicsSettings.locale(Arrays.asList(prefixes.split(","))));
+		}
+		return locale(kind, folder);
 	}
 
 	/**
@@ -545,8 +680,7 @@ public final class DataFolderCheck {
 	}
 
 	private static String cascVersion(final File folder) {
-		final String version = buildInfoField(folder, "Version!");
-		return version.isEmpty() ? "" : "version " + version;
+		return buildInfoField(folder, "Version!");
 	}
 
 	private static int countFiles(final File folder) {

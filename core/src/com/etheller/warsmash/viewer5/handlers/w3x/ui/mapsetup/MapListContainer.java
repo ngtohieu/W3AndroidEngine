@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -23,10 +22,9 @@ import com.etheller.warsmash.launcher.MapSections;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.AbstractListItemProperty;
-import com.etheller.warsmash.util.ListItemEnum;
+import com.etheller.warsmash.util.HiddenFiles;
 import com.etheller.warsmash.util.ListItemMapProperty;
 import com.etheller.warsmash.util.ListItemStringProperty;
-import com.etheller.warsmash.util.Log;
 
 public class MapListContainer {
 	/** The colour of a section's heading. */
@@ -40,14 +38,9 @@ public class MapListContainer {
 	private final ListBoxFrame mapListBox;
 	private final Set<String> unreadable = new HashSet<>();
 
-	public MapListContainer(final GameUI rootFrame, final Viewport uiViewport, final String containerKey,
-			final DataSource dataSource, final BitmapFont font) {
-		this(rootFrame, uiViewport, containerKey, dataSource, font, null);
-	}
-
 	/**
-	 * @param ini the engine configuration, which lets the list come from the map list the launcher keeps for the same
-	 *            game data and map files instead of opening every map again; null opens the maps
+	 * @param ini the engine configuration, which tells whether the map list the launcher keeps is for the same game
+	 *            data and map files: only the maps added or changed since are opened then
 	 */
 	public MapListContainer(final GameUI rootFrame, final Viewport uiViewport, final String containerKey,
 			final DataSource dataSource, final BitmapFont font, final DataTable ini) {
@@ -78,10 +71,7 @@ public class MapListContainer {
 
 	private void fill() {
 		this.unreadable.clear();
-		List<AbstractListItemProperty> maps = keptMaps();
-		if (maps == null) {
-			maps = openedMaps();
-		}
+		final List<AbstractListItemProperty> maps = maps();
 		// Within a section the maps are by players and name, those that cannot be read last.
 		maps.sort(AbstractListItemProperty::compare);
 		final List<AbstractListItemProperty> items = new ArrayList<>();
@@ -93,44 +83,18 @@ public class MapListContainer {
 		this.mapListBox.setItems(items, this.rootFrame, this.uiViewport);
 	}
 
-	private List<AbstractListItemProperty> openedMaps() {
+	private List<AbstractListItemProperty> maps() {
+		final MapListCache.Listing listing = MapListCache.load(MapListCache.shared(), this.ini, this.dataSource);
 		final List<AbstractListItemProperty> items = new ArrayList<>();
-		for (final String file : listedMaps(this.dataSource)) {
-			try {
-				items.add(AbstractListItemProperty.createFromType(file, ListItemEnum.ITEM_MAP, this.rootFrame,
-						this.dataSource));
-			}
-			catch (final RuntimeException e) {
-				Log.error("Skipping map with unreadable info: " + file + " (" + e + ")");
-			}
+		for (final GameCatalog.MapEntry entry : listing.maps) {
+			items.add(new ListItemMapProperty(entry.path, entry.name, entry.players, entry.melee));
+		}
+		for (final MapListCache.Skipped left : listing.skipped) {
+			final String file = MapSections.fileName(left.path);
+			items.add(new ListItemMapProperty(left.path, file + " (" + reasonText(left.problem) + ")", 0, false, true));
+			this.unreadable.add(left.path);
 		}
 		return items;
-	}
-
-	/** The maps from the shared list, or null when there is none to use. */
-	private List<AbstractListItemProperty> keptMaps() {
-		final File kept = MapListCache.shared();
-		if ((kept == null) || (this.ini == null)) {
-			return null;
-		}
-		try {
-			final MapListCache.Listing listing = MapListCache.load(kept, this.ini, this.dataSource);
-			final List<AbstractListItemProperty> items = new ArrayList<>();
-			for (final GameCatalog.MapEntry entry : listing.maps) {
-				items.add(new ListItemMapProperty(entry.path, entry.name, entry.players, entry.melee));
-			}
-			for (final MapListCache.Skipped left : listing.skipped) {
-				final String file = MapSections.fileName(left.path);
-				items.add(new ListItemMapProperty(left.path, file + " (" + reasonText(left.problem) + ")", 0, false, true));
-				this.unreadable.add(left.path);
-			}
-			return items;
-		}
-		catch (final RuntimeException e) {
-			Log.error("The kept map list cannot be used: " + e);
-			this.unreadable.clear();
-			return null;
-		}
 	}
 
 	private String reasonText(final MapListCache.Problem problem) {
@@ -155,7 +119,7 @@ public class MapListContainer {
 	 * maps.
 	 */
 	public static boolean isListedMap(final String file) {
-		if (!hasMapExtension(file)) {
+		if (!hasMapExtension(file) || HiddenFiles.isHidden(file)) {
 			return false;
 		}
 		final String lower = file.toLowerCase(Locale.ROOT).replace('/', '\\');

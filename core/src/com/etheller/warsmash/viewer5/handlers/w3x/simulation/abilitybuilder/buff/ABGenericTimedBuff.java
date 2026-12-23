@@ -34,7 +34,23 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 		if (getClass() != obj.getClass())
 			return false;
 		ABGenericTimedBuff other = (ABGenericTimedBuff) obj;
-		return this.getAlias() == other.getAlias() && this.getLevel() == other.getLevel() && !this.isStacks() && !other.isStacks();
+		return isOfSameKind(other) && this.getLevel() == other.getLevel() && !this.isStacks() && !other.isStacks();
+	}
+
+	/**
+	 * The id alone does not do, as abilities of their own may give buffs of one id. Nor does the id object: a loaded
+	 * game and an ability whose fields a script set have others than the ability data.
+	 */
+	private boolean isOfSameKind(final ABGenericTimedBuff other) {
+		if (this.getAlias() == other.getAlias()) {
+			return true;
+		}
+		return (this.getAlias() != null) && this.getAlias().equals(other.getAlias()) && isFromSameAbility(other);
+	}
+
+	/** Whether a script has changed the ability between the two equal buffs, so that the newer one has other values. */
+	public boolean isReplacedBy(final ABGenericTimedBuff newer) {
+		return false;
 	}
 
 	@Override
@@ -62,7 +78,8 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 
 	@Override
 	public void onRemove(CSimulation game, CUnit unit) {
-		this.expiry.cancel(game);
+		// A buff its own tick took off, as by killing its unit, must not run out as well at the end of that tick.
+		this.expiry.never(game);
 		this.onBuffRemove(game, unit);
 		this.cleanUpUniqueValues();
 	}
@@ -94,9 +111,18 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 		if (skippedSteps > 0) {
 			this.expiry.postpone(game, skippedSteps * (double) WarsmashConstants.SIMULATION_STEP_TIME);
 		}
-		if (this.expiry.check(game, simulation -> expire(simulation, caster))) {
+		if (isTimeHeld(caster)) {
+			this.expiry.postpone(game, WarsmashConstants.SIMULATION_STEP_TIME);
+			return;
+		}
+		if (this.expiry.isDue(game) && this.expiry.check(game, simulation -> expire(simulation, caster))) {
 			expire(game, caster);
 		}
+	}
+
+	/** Whether the time left stands still in this step. */
+	protected boolean isTimeHeld(final CUnit unit) {
+		return false;
 	}
 
 	private void expire(final CSimulation game, final CUnit caster) {

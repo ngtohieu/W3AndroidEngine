@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.parsers.w3x.War3Map;
@@ -59,6 +60,7 @@ final class MapViewerUnits {
 			final War3MapUnitsDoo dooFile = mpq.readUnits(mapInformation);
 			final boolean legacyPlayerSlots = PlayerSlotLayout.isLegacy(mapInformation);
 
+			final LoadTally tally = new LoadTally("units and items");
 			// Collect the units and items data.
 			for (final com.etheller.warsmash.parsers.w3x.unitsdoo.Unit unit : dooFile.getUnits()) {
 				final War3ID unitId = unit.getId();
@@ -74,6 +76,16 @@ final class MapViewerUnits {
 
 				final CWidget widgetCreated = createNewUnit(viewer, modifications, unitId, unitX, unitY, playerIndex,
 						customTeamColor, unitAngle, editorConfigHitPointPercent, editorConfigManaAmount);
+				if (widgetCreated != null) {
+					tally.made();
+				}
+				else if (War3MapViewer.sloc.equals(unitId)) {
+					tally.expected("start location");
+				}
+				else {
+					// The only other entry nothing is made of, see spawn.
+					tally.dropped("unknown id", unitId);
+				}
 				if (widgetCreated instanceof CUnit) {
 					final CUnit unitCreated = (CUnit) widgetCreated;
 					if (unit.getGoldAmount() != 0) {
@@ -81,6 +93,7 @@ final class MapViewerUnits {
 					}
 				}
 			}
+			tally.log();
 		}
 		viewer.simulation.unitsLoaded();
 
@@ -253,15 +266,20 @@ final class MapViewerUnits {
 		return createBlobShadow(viewer, renderShadowType, unitX, unitY);
 	}
 
-	// The Classic blob darkens the ground a little more than the HD one for the same texture.
-	private static final float CLASSIC_BLOB_OPACITY = 0.65f;
+	/**
+	 * What the shadow picture is multiplied by. Measured on 1.29: black, with 170 of 255 of the picture's own alpha. The
+	 * HD one darkens the ground a little less for the same picture.
+	 */
+	static float[] blobShadowColor(final boolean packageInterface) {
+		return packageInterface ? new float[] { 1, 1, 1, 0.5f } : new float[] { 0, 0, 0, 170 / 255f };
+	}
 
 	static SplatMover createBlobShadow(final War3MapViewer viewer, final RenderShadowType renderShadowType, final float unitX, final float unitY) {
 		if (renderShadowType != null) {
 			final float x = unitX - renderShadowType.getX();
 			final float y = unitY - renderShadowType.getY();
 			return viewer.terrain.addUnitShadowSplat(renderShadowType.getTexture(), x, y, x + renderShadowType.getWidth(),
-					y + renderShadowType.getHeight(), 3, viewer.isPackageInterface() ? 0.5f : CLASSIC_BLOB_OPACITY, false);
+					y + renderShadowType.getHeight(), 3, blobShadowColor(viewer.isPackageInterface()), false);
 		}
 		return null;
 	}
@@ -318,13 +336,17 @@ final class MapViewerUnits {
 	private static void finishLoading(final War3MapViewer viewer, final Collection<CDestructable> preparedDestructables) {
 		final Set<CDestructable> current = new HashSet<>(viewer.simulation.getDestructables());
 		for (final CDestructable destructable : preparedDestructables) {
+			final RenderDestructable peer = viewer.destructableToRenderPeer.get(destructable);
 			if (!current.contains(destructable) || destructable.isRemovedFromGame()) {
-				final RenderDestructable peer = viewer.destructableToRenderPeer.get(destructable);
 				if (peer != null) {
 					viewer.widgets.remove(peer);
 					viewer.decals.remove(peer);
 					viewer.simulation.getSimulationRenderController().removeDestructable(destructable);
 				}
+			}
+			else if (peer != null) {
+				applyScriptLooks(destructable, peer::setAnimationSpeed, peer::setPlayerColor,
+						color -> peer.setScriptColor(color[0], color[1], color[2], color[3]), peer::setHidden);
 			}
 		}
 		// A unit made late in the step the game was saved after joins the unit list only in the next one.
@@ -384,10 +406,43 @@ final class MapViewerUnits {
 		if (vertexColor != null) {
 			renderUnit.setVertexColoring(viewer, vertexColor[0], vertexColor[1], vertexColor[2], vertexColor[3]);
 		}
+		applyScriptLooks(unit, renderUnit::addAnimationProperties, renderUnit.instance::setBlendTime,
+				renderUnit::setScriptTimeScale);
 		renderUnit.shadow = createUnitShadow(viewer, renderUnitType.getRenderShadowType(), x, y);
 		if (renderUnitType.getUberSplat() != null) {
 			renderUnit.uberSplat = addUberSplatIngame(viewer, x, y, renderUnitType.getUberSplat(),
 					renderUnitType.getUberSplatScaleValue());
+		}
+	}
+
+	/** Gives a new peer what scripts gave the unit, with what the natives call on it; the speed of the animation last. */
+	static void applyScriptLooks(final CUnit unit, final BiConsumer<String, Boolean> animationProperties,
+			final Consumer<Float> blendTime, final Consumer<Float> timeScale) {
+		if (unit.getScriptAnimationProperties() != null) {
+			unit.getScriptAnimationProperties().forEach(animationProperties);
+		}
+		if (unit.getScriptBlendTime() != null) {
+			blendTime.accept(unit.getScriptBlendTime());
+		}
+		if (unit.getScriptTimeScale() != null) {
+			timeScale.accept(unit.getScriptTimeScale());
+		}
+	}
+
+	/** Gives the peer a destructable kept what scripts gave the destructable. */
+	static void applyScriptLooks(final CDestructable destructable, final Consumer<Float> animationSpeed,
+			final Consumer<Integer> playerColor, final Consumer<float[]> vertexColor, final Consumer<Boolean> hidden) {
+		if (destructable.getScriptPlayerColor() != null) {
+			playerColor.accept(destructable.getScriptPlayerColor());
+		}
+		if (destructable.getScriptVertexColor() != null) {
+			vertexColor.accept(destructable.getScriptVertexColor());
+		}
+		if (destructable.isScriptHidden()) {
+			hidden.accept(true);
+		}
+		if (destructable.getScriptAnimationSpeed() != null) {
+			animationSpeed.accept(destructable.getScriptAnimationSpeed());
 		}
 	}
 }

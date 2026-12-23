@@ -16,6 +16,10 @@ public class ABConditionIsBuffAlly extends ABCondition {
 	@Override
 	public Boolean callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		CBuff theBuff = buff.callback(game, caster, localStore, castId);
+		if (theBuff.getSourceUnit() == null) {
+			// Buffs of abilities written in the engine do not name the unit that gave them.
+			return false;
+		}
 		return game.getPlayer(caster.getPlayerIndex()).hasAlliance(theBuff.getSourceUnit().getPlayerIndex(),
 				CAllianceType.SHARED_SPELLS);
 	}

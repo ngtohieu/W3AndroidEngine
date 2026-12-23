@@ -5,6 +5,7 @@ import java.util.Arrays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.FlagsModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ItemPickupModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.PlayerPanelState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.SelectedUnitModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.TooltipModel;
@@ -62,6 +63,10 @@ public final class UiFrameState {
 
 	public int selectedCount;
 	public final int[] selected = new int[MAX_SELECTED];
+	/** The TapOrders roles of the selection: what a tap may send it to do. */
+	public int selectionRoles;
+	/** One of the units selected is the local player's and may gather from trees. */
+	public boolean selectionHarvests;
 	/** Icon, texts and life of each selected unit, parallel to {@link #selected}. */
 	public final SelectedUnitModel[] selectedDetails = new SelectedUnitModel[MAX_SELECTED];
 	/**
@@ -101,6 +106,8 @@ public final class UiFrameState {
 	public final PlayerPanelState panel = new PlayerPanelState();
 	/** The rally point and waypoint flags of the active unit. */
 	public final FlagsModel flags = new FlagsModel();
+	/** What the pick-up buttons over items need, written only while they can be shown. */
+	public final ItemPickupModel itemPickup = new ItemPickupModel();
 	/** What the Hero Arena console draws, written only while the console is on. */
 	public final ArenaHudModel arena = new ArenaHudModel();
 
@@ -116,6 +123,8 @@ public final class UiFrameState {
 	public void clear() {
 		playersWritten = false;
 		selectedCount = 0;
+		selectionRoles = 0;
+		selectionHarvests = false;
 		heroCount = 0;
 		activeUnit = 0;
 		Arrays.fill(controlGroupFirst, 0);
@@ -138,6 +147,7 @@ public final class UiFrameState {
 		commandCard.clear();
 		panel.clear();
 		flags.clear();
+		itemPickup.clear();
 		arena.clear();
 	}
 
@@ -152,6 +162,8 @@ public final class UiFrameState {
 		localPlayerEvents = other.localPlayerEvents;
 		neutralAggressiveMask = other.neutralAggressiveMask;
 		selectedCount = other.selectedCount;
+		selectionRoles = other.selectionRoles;
+		selectionHarvests = other.selectionHarvests;
 		System.arraycopy(other.selected, 0, selected, 0, MAX_SELECTED);
 		heroCount = other.heroCount;
 		System.arraycopy(other.heroes, 0, heroes, 0, MAX_HEROES);
@@ -180,6 +192,7 @@ public final class UiFrameState {
 		commandCard.copyFrom(other.commandCard);
 		panel.copyFrom(other.panel);
 		flags.copyFrom(other.flags);
+		itemPickup.copyFrom(other.itemPickup);
 		arena.copyFrom(other.arena);
 	}
 }

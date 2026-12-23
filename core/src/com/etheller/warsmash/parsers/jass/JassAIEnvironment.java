@@ -30,6 +30,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerSleepAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 
 /**
@@ -37,6 +38,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
  */
 public class JassAIEnvironment {
 	private static final int MAX_REPORTED_ERRORS = 20;
+	/** Unlike a map's thread, one of a computer player goes on after a run that is too long. */
+	private static final float OPERATION_LIMIT_WAIT_SECONDS = 1f;
 
 	private final JassProgram jassProgram;
 	private final CSimulation simulation;
@@ -84,6 +87,9 @@ public class JassAIEnvironment {
 		this.playerIndex = playerIndex;
 		this.controller = new AIController(simulation, jassProgramVisitor.getGlobalScope(), playerIndex);
 		this.unitType = jassProgramVisitor.getGlobalScope().getHandleType("unit");
+
+		jassProgramVisitor.getGlobalScope().setOperationLimitWait(
+				thread -> CTimerSleepAction.sleep(simulation, thread, OPERATION_LIMIT_WAIT_SECONDS));
 
 		final JassNativeManager natives = jassProgramVisitor.getJassNativeManager();
 		final AIController ai = this.controller;
@@ -168,8 +174,10 @@ public class JassAIEnvironment {
 			return null;
 		});
 		natives.createNative("SetNewHeroes", setter((value) -> ai.setNewHeroes(value)));
-		// Measured: buys nothing with a neutral or own laboratory and a patron beside it; what it needs is not known.
-		natives.createNative("PurchaseZeppelin", (arguments, globalScope, triggerScope) -> null);
+		natives.createNative("PurchaseZeppelin", (arguments, globalScope, triggerScope) -> {
+			ai.purchaseZeppelin();
+			return null;
+		});
 		natives.createNative("MergeUnits", (arguments, globalScope, triggerScope) -> BooleanJassValue.of(ai
 				.mergeUnits(integer(arguments, 0), integer(arguments, 1), integer(arguments, 2), integer(arguments, 3))));
 		natives.createNative("ConvertUnits", (arguments, globalScope, triggerScope) -> BooleanJassValue
@@ -194,11 +202,12 @@ public class JassAIEnvironment {
 		natives.createNative("SetUnitsFlee", setter((value) -> ai.setUnitsFlee(value)));
 		natives.createNative("SetGroupsFlee", setter((value) -> ai.setGroupsFlee(value)));
 		natives.createNative("SetIgnoreInjured", setter((value) -> ai.setIgnoreInjured(value)));
+		natives.createNative("SetDefendPlayer", setter((value) -> ai.setDefendPlayer(value)));
 		natives.createNative("SetHeroesTakeItems", setter((value) -> ai.setHeroesTakeItems(value)));
 		// These flags change nothing a script or a unit shows (same routes, claims, fights and purchases whichever way
 		// they are set), so there is nothing to implement behind them.
-		for (final String ignored : new String[] { "SetRandomPaths", "SetDefendPlayer", "SetHeroesBuyItems",
-				"SetCaptainChanges", "SetSmartArtillery" }) {
+		for (final String ignored : new String[] { "SetRandomPaths", "SetHeroesBuyItems", "SetCaptainChanges",
+				"SetSmartArtillery" }) {
 			natives.createNative(ignored, setter((value) -> {
 			}));
 		}
@@ -384,11 +393,13 @@ public class JassAIEnvironment {
 				(arguments, globalScope, triggerScope) -> unit(getAllianceTarget()));
 		natives.createNative("UnitAlive", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			return BooleanJassValue.of((unit != null) && !unit.isDead());
+			return BooleanJassValue.of((unit != null) && !unit.isDead() && !unit.isRemovedFromGame());
 		});
 		natives.createNative("UnitInvis", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			return BooleanJassValue.of((unit != null) && (unit.getInvisLevels() > 0));
+			// Measured on 1.29: only invisibility counts; a plain unit in the fog, hidden or dead gives false.
+			return BooleanJassValue.of((unit != null) && (unit.getInvisLevels() > 0)
+					&& !unit.isVisible(simulation, playerIndex));
 		});
 
 		// Commands from the map script

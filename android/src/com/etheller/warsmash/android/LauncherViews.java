@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -37,6 +38,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.MapFolders;
@@ -183,14 +185,18 @@ abstract class LauncherViews {
 				textSize * this.activity.scale);
 		button.setText(label);
 		button.setOnClickListener(listener);
-		// A label longer than the button shrinks to leave the frame's rim free instead of running into it.
+		fitLabel(button, height, textSize);
+		return button;
+	}
+
+	/** A label longer than the button shrinks to leave the frame's rim free instead of running into it. */
+	void fitLabel(final LauncherKit.GlueButton button, final float height, final float textSize) {
 		final int rim = Math.round(px(height) * 0.18f);
 		button.setPadding(rim, 0, rim, 0);
 		button.setHorizontallyScrolling(false);
 		final int fullSize = Math.round(textSize * this.activity.scale);
 		button.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1, Math.round(fullSize * 0.6f)), fullSize, 1,
 				TypedValue.COMPLEX_UNIT_PX);
-		return button;
 	}
 
 	/** The height of an action button with its holder in the Classic skin; the blue button keeps the given height. */
@@ -253,22 +259,32 @@ abstract class LauncherViews {
 		final LauncherBoard b = this.activity.board;
 		final int slots = Math.max(6, labels.length);
 		final java.util.List<LauncherKit.GlueButton> buttons = new java.util.ArrayList<>();
-		final float tabW = (b.contentW - ((slots - 1) * b.tabGap)) / slots;
+		final int rims = 2 * Math.round(px(b.tabH) * 0.18f);
+		final TextView measured = text("", b.tabText, Color.WHITE);
+		final float[] needs = new float[labels.length];
+		for (int i = 0; i < needs.length; i++) {
+			needs[i] = (measured.getPaint().measureText(getString(labels[i])) + rims + 2) / this.activity.scale;
+		}
+		final float[] widths = FittedLine.tabs(needs,
+				(labels.length * (b.contentW - ((slots - 1) * b.tabGap))) / slots);
+		float x = 0;
 		for (int i = 0; i < labels.length; i++) {
 			final int tab = i;
 			final LauncherKit.GlueButton button = button(getString(labels[i]), b.tabH, b.tabText,
 					v -> open.accept(tab));
 			button.setSelected(i == selected);
-			place(content, button, i * (tabW + b.tabGap), 0, tabW, b.tabH);
+			place(content, button, x, 0, widths[i], b.tabH);
+			x += widths[i] + b.tabGap;
 			buttons.add(button);
 		}
-		// The tabs of a row share one text size: the one that lets the longest label fit between the rims.
-		float widest = 0;
-		for (final LauncherKit.GlueButton button : buttons) {
-			widest = Math.max(widest, button.getPaint().measureText(button.getText().toString()));
+		// The tabs of a row share one text size: the one that lets every label fit between the rims of its tab.
+		float fit = 1;
+		for (int i = 0; i < widths.length; i++) {
+			final LauncherKit.GlueButton button = buttons.get(i);
+			final float wide = button.getPaint().measureText(button.getText().toString());
+			fit = Math.min(fit, wide > 0 ? (px(widths[i]) - rims) / wide : 1);
 		}
-		final float room = px(tabW) - (2 * Math.round(px(b.tabH) * 0.18f));
-		final float fit = widest > room ? Math.max(0.6f, room / widest) : 1;
+		fit = Math.max(0.6f, fit);
 		for (final LauncherKit.GlueButton button : buttons) {
 			button.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
 			button.setTextSize(TypedValue.COMPLEX_UNIT_PX, button.getTextSize() * fit);
@@ -332,7 +348,7 @@ abstract class LauncherViews {
 
 	LinearLayout scrollList(final FrameLayout parent, final float x, final float y, final float w,
 			final float h) {
-		final ScrollView scroll = new ScrollView(this.activity);
+		final ScrollView scroll = new LauncherScroll(this.activity);
 		scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 		scroll.setVerticalScrollBarEnabled(true);
 		final LinearLayout rows = new LinearLayout(this.activity);
@@ -342,22 +358,32 @@ abstract class LauncherViews {
 		return rows;
 	}
 
+	/** Rows for a scrolled list that can have thousands of them, added to it. */
+	RowList longList(final LinearLayout list) {
+		final RowList rows = new RowList(this.activity, this::markRow);
+		list.addView(rows, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
+		return rows;
+	}
+
 	/** Scrolls a list so that its chosen row is in view. */
 	static void reveal(final View row) {
-		row.post(() -> {
-			// The row may lie in a list nested in the scrolled one: its top is counted up to the scrolled child.
-			View child = row;
-			int top = 0;
-			while (!(child.getParent() instanceof ScrollView)) {
-				top += child.getTop();
-				child = (View) child.getParent();
-			}
-			final ScrollView scroll = (ScrollView) child.getParent();
-			final int visible = scroll.getHeight();
-			if ((top < scroll.getScrollY()) || ((top + row.getHeight()) > (scroll.getScrollY() + visible))) {
-				scroll.scrollTo(0, Math.max(0, top - ((visible - row.getHeight()) / 2)));
-			}
-		});
+		row.post(() -> reveal(row, 0, row.getHeight()));
+	}
+
+	/** Scrolls so that the part of a view that begins at this place and is this high is in view. */
+	static void reveal(final View view, final int place, final int height) {
+		// The view may lie in a list nested in the scrolled one: its top is counted up to the scrolled child.
+		View child = view;
+		int top = place;
+		while (!(child.getParent() instanceof ScrollView)) {
+			top += child.getTop();
+			child = (View) child.getParent();
+		}
+		final ScrollView scroll = (ScrollView) child.getParent();
+		final int visible = scroll.getHeight();
+		if ((top < scroll.getScrollY()) || ((top + height) > (scroll.getScrollY() + visible))) {
+			scroll.scrollTo(0, Math.max(0, top - ((visible - height) / 2)));
+		}
 	}
 
 	/** The chosen row of a list carries the skin's row highlight. */
@@ -388,7 +414,7 @@ abstract class LauncherViews {
 	 * A folder row of a map list: the way down to the open folder (the open one in front of the others, which go back to
 	 * their level), the way up, or a folder with the number of its maps. The folder goes to its id through go.
 	 */
-	void addFolderRow(final LinearLayout rows, final MapFolders.Row folder, final boolean openOne, final float rowH,
+	private View folderRow(final MapFolders.Row folder, final boolean openOne, final float rowH,
 			final Consumer<String> go) {
 		final boolean way = folder.kind == MapFolders.Kind.PATH;
 		final LinearLayout row = new LinearLayout(this.activity);
@@ -422,49 +448,68 @@ abstract class LauncherViews {
 		if (!openOne) {
 			onTap(row, false, v -> go.accept(folder.target));
 		}
-		rows.addView(row, new LinearLayout.LayoutParams(MATCH, px(way ? rowH * 0.55f : rowH)));
+		return row;
 	}
 
 	/**
 	 * Fills a map list with the open folder: the folder kept under the key (else the chosen map's folder, else the top),
 	 * and in it the rows of its way, its folders, then the rows the callers make for its maps and for its files that
-	 * are not maps (null where there are none). Answers the row of the chosen map when it is among them.
+	 * are not maps (null where there are none). A tapped map is marked and handed to chosenMaps.
+	 * Answers the row of the chosen map, -1 when it is not among them.
 	 */
-	View fillFolderList(final LinearLayout list, final MapFolders.Folder top, final String key, final String chosen,
+	int fillFolderList(final RowList list, final MapFolders.Folder top, final String key, final Supplier<String> chosenMap,
 			final float rowH, final java.util.function.Function<GameCatalog.MapEntry, View> mapRows,
+			final Consumer<GameCatalog.MapEntry> chosenMaps,
 			final java.util.function.Function<MapListCache.Skipped, View> skippedRows) {
+		final String chosen = chosenMap.get();
 		final MapFolders.Folder open = MapFolders.open(top, this.activity.preferences.getString(key, null), chosen);
-		list.removeAllViews();
-		View chosenRow = null;
+		list.clear();
+		int chosenRow = -1;
 		for (final MapFolders.Row line : MapFolders.view(open, MapFolders::all)) {
 			if (line.kind == MapFolders.Kind.MAP) {
-				final View row = mapRows.apply(line.map);
-				list.addView(row, new LinearLayout.LayoutParams(MATCH, px(rowH)));
+				final int place = list.count();
+				list.add(px(rowH), () -> {
+					final View row = mapRows.apply(line.map);
+					onTap(row, false, v -> {
+						list.choose(place);
+						chosenMaps.accept(line.map);
+					});
+					return row;
+				});
 				if (line.map.path.equals(chosen)) {
-					chosenRow = row;
+					chosenRow = place;
 				}
 			}
 			else if (line.kind == MapFolders.Kind.SKIPPED) {
 				if (skippedRows != null) {
-					list.addView(skippedRows.apply(line.left), new LinearLayout.LayoutParams(MATCH, px(rowH)));
+					list.add(px(rowH), () -> skippedRows.apply(line.left));
 				}
 			}
 			else {
-				addFolderRow(list, line, (line.kind == MapFolders.Kind.PATH) && line.target.equals(open.id), rowH,
-						id -> {
-							this.activity.preferences.edit().putString(key, id).apply();
-							fillFolderList(list, top, key, chosen, rowH, mapRows, skippedRows);
-							View scrolled = list;
-							while ((scrolled != null) && !(scrolled instanceof ScrollView)) {
-								scrolled = scrolled.getParent() instanceof View ? (View) scrolled.getParent() : null;
-							}
-							if (scrolled != null) {
-								scrolled.scrollTo(0, 0);
-							}
-						});
+				addFolderRow(list, line, open.id, key, rowH,
+						() -> fillFolderList(list, top, key, chosenMap, rowH, mapRows, chosenMaps, skippedRows));
 			}
 		}
+		list.rowsAdded();
+		list.choose(chosenRow);
 		return chosenRow;
+	}
+
+	/** Adds a folder row to a list; tapped, its folder is kept under the key and the list filled again from its top. */
+	void addFolderRow(final RowList list, final MapFolders.Row line, final String open, final String key,
+			final float rowH, final Runnable fill) {
+		final boolean way = line.kind == MapFolders.Kind.PATH;
+		list.add(px(way ? rowH * 0.55f : rowH), () -> folderRow(line, way && line.target.equals(open), rowH, id -> {
+			this.activity.preferences.edit().putString(key, id).apply();
+			fill.run();
+			View scrolled = list;
+			while ((scrolled != null) && !(scrolled instanceof ScrollView)) {
+				scrolled = scrolled.getParent() instanceof View ? (View) scrolled.getParent() : null;
+			}
+			if (scrolled != null) {
+				scrolled.scrollTo(0, 0);
+			}
+		}));
 	}
 
 	/** Reforged's own magnifying glass, else one drawn in the skin's text colour (the classic art is another picture). */
@@ -662,9 +707,9 @@ abstract class LauncherViews {
 		return box;
 	}
 
-	/** A check box row: the whole row is the touch target. */
-	View checkLine(final CharSequence label, final boolean value, final float height, final float size,
-			final Consumer<Boolean> changed) {
+	/** A check box row of the given width: the whole row is the touch target. A long label goes on two lines. */
+	View checkLine(final CharSequence label, final boolean value, final float width, final float height,
+			final float size, final Consumer<Boolean> changed) {
 		final LinearLayout row = new LinearLayout(this.activity);
 		row.setGravity(Gravity.CENTER_VERTICAL);
 		final LauncherKit.CheckDrawable check = new LauncherKit.CheckDrawable(this.activity.art);
@@ -673,10 +718,14 @@ abstract class LauncherViews {
 		box.setBackground(check);
 		final float boxSize = Math.min(height * 0.6f, this.activity.board.control);
 		row.addView(box, new LinearLayout.LayoutParams(px(boxSize), px(boxSize)));
-		final TextView name = text(label, size, this.activity.art.text());
+		final float gap = this.activity.board.tablet ? 18 : 12;
+		final FittedLine fitted = FittedLine.lines(this.activity.dialogs.measure, label.toString(),
+				width - boxSize - gap - 2, height, size);
+		final TextView name = fitted.wrapped ? lines(label, fitted.size, this.activity.art.text(), 2)
+				: text(label, fitted.size, this.activity.art.text());
 		final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-		nameParams.leftMargin = px(this.activity.board.tablet ? 18 : 12);
+		nameParams.leftMargin = px(gap);
 		row.addView(name, nameParams);
 		final boolean[] on = { value };
 		onTap(row, false, v -> {
@@ -705,7 +754,7 @@ abstract class LauncherViews {
 				(name.getPaint().measureText(words, 0, words.length()) / this.activity.scale) + 2, w);
 		final float valueX = labelW + (size * LauncherBoard.FACT_GAP);
 		place(parent, name, x, y, labelW, -1);
-		final TextView shown = text(value, size, this.activity.art.text());
+		final TextView shown = fitWidth(text(value, size, this.activity.art.text()), 0.6f);
 		shown.setGravity(Gravity.END);
 		shown.setPadding(0, 0, px(8), 0);
 		place(parent, shown, x + valueX, y, w - valueX, -1);
@@ -771,19 +820,15 @@ abstract class LauncherViews {
 		if (showHintInList(anchor, note)) {
 			return;
 		}
-		final int[] at = new int[2];
-		anchor.getLocationInWindow(at);
-		final int[] origin = new int[2];
-		this.activity.root.getLocationInWindow(origin);
+		final Rect at = this.activity.placeOf(anchor);
 		// The tip stays inside the panel the choice is in.
 		View panel = anchor;
 		while ((panel.getParent() instanceof View) && !(panel instanceof ScrollView)) {
 			panel = (View) panel.getParent();
 		}
-		final int[] area = new int[2];
-		panel.getLocationInWindow(area);
-		final int left = area[0] - origin[0];
-		final int top = area[1] - origin[1];
+		final Rect area = panel instanceof ScrollView ? this.activity.placeOf(panel) : new Rect();
+		final int left = area.left;
+		final int top = area.top;
 		final int width = panel instanceof ScrollView ? panel.getWidth() : px(b.width);
 		final int height = panel instanceof ScrollView ? panel.getHeight() : px(b.height);
 		final int border = px(b.tablet ? 8 : 6);
@@ -800,9 +845,9 @@ abstract class LauncherViews {
 		// The size it was measured at, so that the board does not wrap it again at a narrower width.
 		final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(tip.getMeasuredWidth(),
 				tip.getMeasuredHeight());
-		params.leftMargin = Math.max(left, Math.min(at[0] - origin[0] - px(8), left + width - tip.getMeasuredWidth()));
-		final int below = at[1] - origin[1] + anchor.getHeight() + px(6);
-		final int above = at[1] - origin[1] - px(6) - tip.getMeasuredHeight();
+		params.leftMargin = Math.max(left, Math.min(at.left - px(8), left + width - tip.getMeasuredWidth()));
+		final int below = at.top + anchor.getHeight() + px(6);
+		final int above = at.top - px(6) - tip.getMeasuredHeight();
 		// Below the choice, else above it, so the tip never covers the choice; a tip too tall for the panel either way
 		// reaches out of it over the board.
 		if (below + tip.getMeasuredHeight() <= top + height) {

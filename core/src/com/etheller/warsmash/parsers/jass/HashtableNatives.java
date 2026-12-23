@@ -17,8 +17,12 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.JassTypeGettingValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CHashtable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightning;
 import java.util.List;
 
 /**
@@ -280,6 +284,21 @@ final class HashtableNatives extends CommonNatives {
 		return (value == null) || ((value instanceof HandleJassValue) && (((HandleJassValue) value).getJavaValue() == null));
 	}
 
+	/** Measured on 1.29: a unit that left the game loads as a null handle; what was removed or destroyed is the same. */
+	private static boolean isGone(final JassValue value) {
+		if (!(value instanceof HandleJassValue)) {
+			return false;
+		}
+		final Object handle = ((HandleJassValue) value).getJavaValue();
+		if ((handle instanceof ScriptEffect) || (handle instanceof CQuest)
+				|| (handle instanceof SimulationRenderComponentLightning)) {
+			// Measured: these still answer after they were destroyed.
+			return false;
+		}
+		return ((handle instanceof GoneFromGame) && ((GoneFromGame) handle).isGoneFromGame())
+				|| ((handle instanceof CWidget) && (CommonNatives.inGame((CWidget) handle) == null));
+	}
+
 	private static int hashtableSlot(final JassType type) {
 		if (type == JassType.INTEGER) {
 			return CHashtable.INTEGER;
@@ -318,7 +337,7 @@ final class HashtableNatives extends CommonNatives {
 			}
 			final JassValue value = arguments.get(3);
 			// Measured on 1.29: a null handle is not saved (false, an older value stays); a null string is saved.
-			if ((this.slot == CHashtable.HANDLE) && isNullValue(value)) {
+			if ((this.slot == CHashtable.HANDLE) && (isNullValue(value) || isGone(value))) {
 				return BooleanJassValue.FALSE;
 			}
 			table.save(this.slot, parentKey, childKey,
@@ -355,10 +374,7 @@ final class HashtableNatives extends CommonNatives {
 					.isAssignableFrom(loadedJassValue.visit(JassTypeGettingValueVisitor.getInstance()))) {
 				return this.nullValue;
 			}
-			// Measured on 1.29: a unit that left the game loads as a null handle.
-			if ((loadedJassValue instanceof HandleJassValue)
-					&& (((HandleJassValue) loadedJassValue).getJavaValue() instanceof GoneFromGame)
-					&& ((GoneFromGame) ((HandleJassValue) loadedJassValue).getJavaValue()).isGoneFromGame()) {
+			if (isGone(loadedJassValue)) {
 				return this.nullValue;
 			}
 			return loadedJassValue;

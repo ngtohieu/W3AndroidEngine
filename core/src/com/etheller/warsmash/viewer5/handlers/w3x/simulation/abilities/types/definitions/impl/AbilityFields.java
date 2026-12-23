@@ -34,6 +34,12 @@ public interface AbilityFields {
 	public static final String REQUIRED_LEVEL = "reqLevel"; // replaced from 'arlv'
 	public static final String REQUIRED_LEVEL_SKIP = "levelSkip"; // replaced from 'alsk'
 
+	/** The object editor names six attachment points for an art; each one a row counts is an effect of its own. */
+	public static final int MOST_ATTACHMENT_POINTS = 32;
+
+	/** One cast makes no more units, images or shards than this; a map may ask for billions, all made in one step. */
+	public static final int MOST_AT_ONCE = 500;
+
 	public static final String CHECK_DEPENDENCIES = "checkDep";
 	public static final String ITEM_ABILITY = "item";
 	public static final String REQUIREMENTS = "Requires";

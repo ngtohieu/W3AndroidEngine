@@ -59,7 +59,7 @@ public class ABActionCreateLocationTargetedProjectile implements ABSingleAction 
 				sourceLocation.getX(), sourceLocation.getY(),
 				(float) AbilityTarget.angleBetween(sourceLocation, theTarget), theSpeed, isHoming, theTarget, listener);
 
-		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE + castId, proj);
+		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE, proj);
 	}
 
 	@Override

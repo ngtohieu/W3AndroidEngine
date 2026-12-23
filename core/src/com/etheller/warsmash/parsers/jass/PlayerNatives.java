@@ -51,7 +51,6 @@ import java.util.Set;
  */
 final class PlayerNatives extends CommonNatives {
 	private final Map<String, Set<War3ID>> typeAndUpgradesByLegacyName = new HashMap<>();
-	private final Map<Long, CCrippledPlayerFogModifier> crippleModifiers = new HashMap<>();
 
 	PlayerNatives(final CommonEnvironment environment) {
 		super(environment);
@@ -228,8 +227,8 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
-					final CodeJassValue callback = arguments.get(1).visit(CodeJassValueVisitor.getInstance());
-					if (force == null) {
+					final CodeJassValue callback = nullable(arguments, 1, CodeJassValueVisitor.getInstance());
+					if ((force == null) || (callback == null)) {
 						return null;
 					}
 					try {
@@ -337,7 +336,7 @@ final class PlayerNatives extends CommonNatives {
 					// Alone, the local player's own removal fires no event (measured). In a network game every machine
 					// must run the same triggers, or the one whose player is removed leaves the others' game.
 					final boolean local = player.getId() == war3MapViewer.getLocalPlayerIndex();
-					final boolean network = war3MapViewer.isNetworkGame();
+					final boolean network = war3MapViewer.playsNetworkGame();
 					if (!local || network) {
 						final JassGameEventsWar3 event;
 						if (result == CPlayerGameResult.DEFEAT) {
@@ -420,7 +419,7 @@ final class PlayerNatives extends CommonNatives {
 					final CUpgradeType upgradeType = this.simulation.getUpgradeData()
 							.getType(techIdRawcodeId);
 					if ((player != null) && (upgradeType != null)) {
-						player.setTechResearched(this.simulation, techIdRawcodeId, setToLevel);
+						player.setTechResearchedByScript(this.simulation, techIdRawcodeId, setToLevel);
 						this.simulation.flushRequirementUpdates();
 					}
 					return null;
@@ -434,7 +433,7 @@ final class PlayerNatives extends CommonNatives {
 					final CUpgradeType upgradeType = this.simulation.getUpgradeData()
 							.getType(techIdRawcodeId);
 					if ((player != null) && (upgradeType != null)) {
-						player.addTechResearched(this.simulation, techIdRawcodeId, levels);
+						player.addTechResearchedByScript(this.simulation, techIdRawcodeId, levels);
 						this.simulation.flushRequirementUpdates();
 					}
 					return null;
@@ -445,7 +444,8 @@ final class PlayerNatives extends CommonNatives {
 					final int techIdRawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final int maximum = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (player != null) {
-						player.setTechtreeMaxAllowed(new War3ID(techIdRawcode), maximum);
+						player.setTechtreeMaxAllowedByScript(this.simulation, new War3ID(techIdRawcode), maximum);
+						this.simulation.flushRequirementUpdates();
 					}
 					return null;
 				});
@@ -456,8 +456,14 @@ final class PlayerNatives extends CommonNatives {
 					if (player == null) {
 						return IntegerJassValue.ZERO;
 					}
-					final int maximum = player.getTechtreeMaxAllowed(new War3ID(techIdRawcode));
-					return IntegerJassValue.of(maximum < 0 ? Integer.MAX_VALUE : maximum);
+					final War3ID techId = new War3ID(techIdRawcode);
+					final int maximum = player.getTechtreeMaxAllowed(techId);
+					if (maximum >= 0) {
+						return IntegerJassValue.of(maximum);
+					}
+					// Measured on 1.29: without a maximum an upgrade reads the number of its levels.
+					final CUpgradeType upgradeType = this.simulation.getUpgradeData().getType(techId);
+					return IntegerJassValue.of(upgradeType != null ? upgradeType.getLevelCount() : Integer.MAX_VALUE);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetPlayerAbilityAvailable",
 				(arguments, globalScope, triggerScope) -> {
@@ -552,7 +558,8 @@ final class PlayerNatives extends CommonNatives {
 							: null;
 					for (final CUnit unit : units) {
 						if ((unit.getPlayerIndex() == whichPlayer.getId())
-								&& (!unit.isDead() || unit.isFalseDeath()) && !unit.isAnimatedCorpse()) {
+								&& (!unit.isDead() || unit.isFalseDeath()) && !unit.isAnimatedCorpse()
+								&& unit.isInUnitCount()) {
 							final boolean matches = countedTypes != null
 									? countedTypes.contains(unit.getTypeId())
 									: legacySystemUnitTypeName.equals(unit.getUnitType().getLegacyName());
@@ -617,16 +624,13 @@ final class PlayerNatives extends CommonNatives {
 	}
 
 	private void setCrippleExposed(final int crippledIndex, final int viewerIndex, final boolean exposed) {
-		final long key = ((long) crippledIndex << 32) | viewerIndex;
-		final CCrippledPlayerFogModifier current = this.crippleModifiers.get(key);
+		final CPlayer viewer = this.simulation.getPlayer(viewerIndex);
+		final CCrippledPlayerFogModifier current = viewer.getCrippledPlayerFogModifier(crippledIndex);
 		if (exposed && (current == null)) {
-			final CCrippledPlayerFogModifier modifier = new CCrippledPlayerFogModifier(crippledIndex);
-			this.crippleModifiers.put(key, modifier);
-			this.simulation.getPlayer(viewerIndex).addFogModifer(this.simulation, modifier, false);
+			viewer.addFogModifer(this.simulation, new CCrippledPlayerFogModifier(crippledIndex), false);
 		}
 		else if (!exposed && (current != null)) {
-			this.crippleModifiers.remove(key);
-			this.simulation.getPlayer(viewerIndex).removeFogModifer(this.simulation, current);
+			viewer.removeFogModifer(this.simulation, current);
 		}
 	}
 

@@ -139,6 +139,24 @@ class SharedFileSoundsTest {
 	}
 
 	@Test
+	void soundDoneAfterTheGameWasLeftIsPlayedByNobody() {
+		final List<Consumer<Object>> started = new ArrayList<>();
+		final SharedFileSounds<Object> later = new SharedFileSounds<>(name -> new Object(), (name, done) -> {
+			started.add(done);
+			return true;
+		}, this.disposed::add);
+		final List<Object> waiting = new ArrayList<>();
+		later.acquireLater("a.wav", 1, waiting::add);
+		later.clear();
+		final Object late = new Object();
+		started.get(0).accept(late);
+		assertEquals(0, waiting.size());
+		assertEquals(1, this.disposed.size());
+		assertSame(late, this.disposed.get(0));
+		assertEquals(0, later.size());
+	}
+
+	@Test
 	void backgroundLoadThatCannotStartLoadsAtOnce() {
 		final SharedFileSounds<Object> later = new SharedFileSounds<>(name -> new Object(), (name, done) -> false,
 				this.disposed::add);

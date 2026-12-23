@@ -40,7 +40,7 @@ public final class LanBrowser {
 			throw e;
 		}
 		this.discovery.search();
-		this.lastSearch = System.currentTimeMillis();
+		this.lastSearch = LanLoop.nowMs();
 	}
 
 	/** Asks these hosts directly (the games this device can rejoin were last played there). */

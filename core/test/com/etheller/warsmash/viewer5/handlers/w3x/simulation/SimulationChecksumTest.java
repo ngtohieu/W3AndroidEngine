@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -162,5 +163,62 @@ class SimulationChecksumTest {
 		hashed(rows, cache, keys);
 		assertEquals(99, cache.hits);
 		assertEquals(1, cache.misses);
+	}
+
+	@Test
+	void textsThatAreNewEachTimeAreNotKept() throws IOException {
+		final RowCache cache = new RowCache();
+		final Object[] keys = new Object[50];
+		for (int i = 0; i < keys.length; i++) {
+			keys[i] = i;
+		}
+		for (int round = 0; round < 400; round++) {
+			final int now = round;
+			final SimulationChecksum.RowEmitter rows = (checksum, key) -> checksum.begin(0, "unit", (Integer) key)
+					.s("text", (((Integer) key) < 25) || (now < 3) ? "text " + key : "text " + key + " of round " + now);
+			final SimulationChecksum expected = new SimulationChecksum();
+			for (final Object key : keys) {
+				expected.plainRow(key, rows);
+			}
+			final SimulationChecksum kept = new SimulationChecksum();
+			kept.hashRows(cache, keys, rows);
+			assertEquals(expected.checksumSoFar(), kept.checksumSoFar(), "round " + round);
+		}
+		final int strings = ((java.util.List<?>) com.etheller.warsmash.testing.TestObjects.get(cache, "strings")).size();
+		assertTrue(strings < 5000, "keeps " + strings);
+	}
+
+	@Test
+	void idsAreWrittenAsTheirText() {
+		final Random random = new Random(2);
+		for (int i = 0; i < 200000; i++) {
+			int id = random.nextInt();
+			for (int at = 0; at < 32; at += 8) {
+				final int kind = random.nextInt(6);
+				id = kind > 1 ? id : (id & ~(0xFF << at)) | ((kind == 0 ? 0 : ' ') << at);
+			}
+			assertEquals(new War3ID(id).toString(), SimulationChecksum.appendId(new StringBuilder(), id).toString());
+		}
+	}
+
+	@Test
+	void aChecksumOverStepsLeavesLittleBehind() throws IOException {
+		final StepBenchWorld world = new StepBenchWorld(400);
+		final ChecksumSteps checksum = SimulationChecksum.sliced(60);
+		for (int i = 0; i < 600; i++) {
+			world.step();
+			checksum.afterStep(world.game);
+		}
+		final com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory
+				.getThreadMXBean();
+		final long self = Thread.currentThread().getId();
+		long bytes = 0;
+		for (int i = 0; i < 600; i++) {
+			world.step();
+			final long before = threads.getThreadAllocatedBytes(self);
+			checksum.afterStep(world.game);
+			bytes += threads.getThreadAllocatedBytes(self) - before;
+		}
+		assertTrue((bytes / 600) < 1500, (bytes / 600) + " bytes a step");
 	}
 }

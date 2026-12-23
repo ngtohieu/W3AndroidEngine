@@ -159,17 +159,24 @@ public class CAbilityPossession extends CAbilityTargetSpellBase implements Saved
 							final AbilityTarget target) {
 					}
 
+					/** A target loaded meanwhile is not taken, but it is let go. */
+					@Override
+					public boolean hitsGoneTarget() {
+						return true;
+					}
+
 					@Override
 					public void onHit(final CSimulation game, final CProjectile projectile,
 							final AbilityTarget target) {
 						final CUnit possessed = target.visit(AbilityTargetUnitVisitor.INSTANCE);
-						if (possessed == null) {
+						if ((possessed == null) || possessed.isRemovedFromGame()
+								|| game.isRemovalPending(possessed)) {
 							return;
 						}
 						if ((targetBuff != null) && possessed.getAbilities().contains(targetBuff)) {
 							possessed.remove(game, targetBuff);
 						}
-						if (!possessed.isDead()) {
+						if (!possessed.isDead() && !possessed.isHidden()) {
 							possessed.changeOwner(game, newOwner, true);
 							possessed.markTakenBySpell(game);
 						}

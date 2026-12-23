@@ -3,6 +3,7 @@ package com.etheller.warsmash.lan;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
 import java.util.function.ToIntFunction;
 
 import com.etheller.warsmash.networking.GameTurnManager;
@@ -12,6 +13,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayRecording;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCodec;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandRecorder;
@@ -43,6 +45,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 		void processed(int turn);
 
 		void checksum(int tick, int crc);
+
+		/** With the sums of the parts it is made of, which tell what differs when it does. */
+		default void checksum(final int tick, final int crc, final int[] parts) {
+			checksum(tick, crc);
+		}
 
 		void leave();
 
@@ -101,6 +108,14 @@ public final class LockstepTurnManager implements GameTurnManager {
 		/** Where the commands of the player of that slot are applied; null for a slot without a player. */
 		CPlayerUnitOrderListener player(int slot);
 
+		/** What the scripts' waits have to know of the machines; the slot is -1 for one who plays none. */
+		default void note(final int slot, final String note) {
+		}
+
+		/** The commands and the presence changes of the turn were applied. */
+		default void applied(final TurnData turn) {
+		}
+
 		/** The slot a participant plays, or -1. */
 		int slotOf(int participant);
 
@@ -129,17 +144,38 @@ public final class LockstepTurnManager implements GameTurnManager {
 	/** Steps a game plays on its own after it lost its host: two seconds of game time. */
 	private static final int OFFLINE_GRACE_STEPS = 40;
 	/**
-	 * Released steps not yet played above which the game makes extra steps each frame (300 ms of game time), and at
-	 * or below which it stops again. Below the first the turns' own arrival jitter is all it is.
+	 * Released steps not yet played above which the game makes extra steps at once (300 ms of game time), and at or
+	 * below which it stops again. Below the first the turns' own arrival jitter is all it is.
 	 */
 	static final int CATCH_UP_ABOVE_STEPS = 6;
 	static final int CATCH_UP_UNTIL_STEPS = 2;
+	/**
+	 * Released steps not yet played above which the extra steps come each frame: the game stood still. Up to here a
+	 * device that makes too few steps meets a network with jitter; caught up in a few frames it would only jump, and
+	 * then wait for the steps it has used up.
+	 */
+	static final int CATCH_UP_FAST_ABOVE_STEPS = 10;
+	/** The time between two extra steps of a backlog between the two limits: half as fast again as the game. */
+	static final long CATCH_UP_INTERVAL_NANOS = 100_000_000L;
 	static final int MAX_EXTRA_STEPS_PER_FRAME = 2;
+	/**
+	 * How long more than {@link #CATCH_UP_UNTIL_STEPS} steps may wait without a break before the game eases them off
+	 * below {@link #CATCH_UP_ABOVE_STEPS} too: jitter drains by itself, a lasting backlog only delays the commands.
+	 * Longer, and a device that is a tenth too slow is past the fast catch-up's start before; shorter, and a jitter
+	 * of 150 ms loses the steps it needs.
+	 */
+	static final long EASE_OFF_WAITING_NANOS = 600_000_000L;
+	/**
+	 * The time between two extra steps of a backlog that is eased off: a fifth more than the game's own pace, which
+	 * the presentation clock follows without a jump, and enough for a device whose frames make too few steps.
+	 */
+	static final long EASE_OFF_INTERVAL_NANOS = 250_000_000L;
 	private static final long PACE_LOG_NANOS = 10_000_000_000L;
 
 	private final Turns turns;
 	private final Game game;
 	private final int checksumInterval;
+	private final LongSupplier nanoClock;
 	private final ChecksumSteps checksumSteps;
 	private ReplayRecording recording;
 	private int allowedUntil = -1;
@@ -159,15 +195,27 @@ public final class LockstepTurnManager implements GameTurnManager {
 	private CSimulation simulation;
 	private War3MapViewer viewer;
 	private boolean behind;
+	private boolean catchingUpFast;
+	private boolean waiting;
+	private long waitingSince;
+	private boolean easingOff;
+	private long easedOffAt;
 	private long stepsWhileBehind;
 	private int mostBacklog;
 	private long commandDelayNanos = -1;
 	private long paceLoggedAt;
 
 	public LockstepTurnManager(final Turns turns, final Game game, final int checksumInterval) {
+		this(turns, game, checksumInterval, System::nanoTime);
+	}
+
+	/** With the clock the pace is measured by, in nanoseconds; it never decides what a step does. */
+	LockstepTurnManager(final Turns turns, final Game game, final int checksumInterval, final LongSupplier nanoClock) {
 		this.turns = turns;
 		this.game = game;
 		this.checksumInterval = checksumInterval;
+		this.nanoClock = nanoClock;
+		this.easedOffAt = nanoClock.getAsLong() - CATCH_UP_INTERVAL_NANOS;
 		final ChecksumSteps own = game.checksumSteps(checksumInterval);
 		this.checksumSteps = own != null ? own : new ChecksumSteps() {
 			@Override
@@ -221,6 +269,7 @@ public final class LockstepTurnManager implements GameTurnManager {
 			this.restarting = true;
 			this.leaving = true;
 			if (this.viewer != null) {
+				Log.warn("LAN: this game is not the others' game; " + this.viewer.describeOwnValues());
 				// it leaves the game's screen, which the render thread does, outside the step
 				this.viewer.onRenderThreadLater(this.restarter);
 			}
@@ -316,13 +365,54 @@ public final class LockstepTurnManager implements GameTurnManager {
 		else {
 			this.behind = backlog > CATCH_UP_ABOVE_STEPS;
 		}
+		this.catchingUpFast = this.behind && (this.catchingUpFast || (backlog > CATCH_UP_FAST_ABOVE_STEPS));
+		if ((backlog <= CATCH_UP_UNTIL_STEPS) || this.game.simPaused()) {
+			stopWaiting();
+		}
+		final boolean easedStep = !this.behind && (backlog > CATCH_UP_UNTIL_STEPS) && !this.game.simPaused()
+				&& easedStepDue();
 		if (this.play != null) {
 			logPace(backlog);
+		}
+		if (easedStep) {
+			return 1;
 		}
 		if (!this.behind || this.game.simPaused()) {
 			return 0;
 		}
-		return Math.min(MAX_EXTRA_STEPS_PER_FRAME, backlog - CATCH_UP_UNTIL_STEPS);
+		if (this.catchingUpFast) {
+			return Math.min(MAX_EXTRA_STEPS_PER_FRAME, backlog - CATCH_UP_UNTIL_STEPS);
+		}
+		final long now = this.nanoClock.getAsLong();
+		if ((now - this.easedOffAt) < CATCH_UP_INTERVAL_NANOS) {
+			return 0;
+		}
+		this.easedOffAt = now;
+		return 1;
+	}
+
+	private boolean easedStepDue() {
+		final long now = this.nanoClock.getAsLong();
+		if (!this.waiting) {
+			this.waiting = true;
+			this.waitingSince = now;
+		}
+		if (!this.easingOff) {
+			this.easingOff = (now - this.waitingSince) >= EASE_OFF_WAITING_NANOS;
+			if (!this.easingOff) {
+				return false;
+			}
+		}
+		else if ((now - this.easedOffAt) < EASE_OFF_INTERVAL_NANOS) {
+			return false;
+		}
+		this.easedOffAt = now;
+		return true;
+	}
+
+	private void stopWaiting() {
+		this.waiting = false;
+		this.easingOff = false;
 	}
 
 	/** Drops the frame time the game has not played yet (see {@link War3MapViewer#dropTimeDebt()}). */
@@ -334,11 +424,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 
 	/** Whether the game is making extra steps to get back to the host's game. */
 	public boolean isBehind() {
-		return this.behind;
+		return this.behind || this.easingOff;
 	}
 
 	private void logPace(final int backlog) {
-		final long now = System.nanoTime();
+		final long now = this.nanoClock.getAsLong();
 		if (this.paceLoggedAt == 0) {
 			this.paceLoggedAt = now;
 			return;
@@ -388,6 +478,8 @@ public final class LockstepTurnManager implements GameTurnManager {
 	 */
 	@Override
 	public void whilePaused() {
+		// no extra steps are asked for while the game stands still
+		stopWaiting();
 		if (restartRequested()) {
 			return;
 		}
@@ -430,8 +522,9 @@ public final class LockstepTurnManager implements GameTurnManager {
 					this.play.setCatchUp(false, 0, 0);
 				}
 				// The pauses of the past were not reported; the game's present state is, now that it is the present.
-				this.pauseReported = false;
-				reportPause();
+				// That it runs is said too: the host may still know it as standing still, from before the link broke.
+				this.pauseReported = this.game.simPaused();
+				this.turns.simPaused(this.pauseReported);
 			}
 			return;
 		}
@@ -508,16 +601,21 @@ public final class LockstepTurnManager implements GameTurnManager {
 	@Override
 	public void turnCompleted(final int gameTurnTick) {
 		checkCaughtUp();
+		if (this.waiting && (backlogSteps() <= CATCH_UP_UNTIL_STEPS)) {
+			// the next turn can be there before the extra steps are asked for, which would hide the break
+			stopWaiting();
+		}
 		if (this.recording != null) {
 			this.recording.afterStep();
 		}
 		if (this.checksumSteps.afterStep(this.simulation)) {
-			this.turns.checksum(this.checksumSteps.startTick(), this.checksumSteps.value());
+			this.turns.checksum(this.checksumSteps.startTick(), this.checksumSteps.value(),
+					this.checksumSteps.parts());
 		}
 		if (gameTurnTick == (this.allowedUntil + 1)) {
 			this.turns.processed(this.lastTurnNumber);
 		}
-		if (this.behind) {
+		if (isBehind()) {
 			this.stepsWhileBehind++;
 		}
 		reportPause();
@@ -535,6 +633,9 @@ public final class LockstepTurnManager implements GameTurnManager {
 	}
 
 	private void apply(final TurnData turn) {
+		if (this.turnsApplied == 0) {
+			this.game.note(0, CGameCacheSync.SHARED);
+		}
 		for (final CmdEntry command : turn.cmds) {
 			final CPlayerUnitOrderListener applier = this.game.player(command.slot);
 			if (applier == null) {
@@ -555,7 +656,13 @@ public final class LockstepTurnManager implements GameTurnManager {
 			if (change.state == LanProtocol.PRESENCE_LEFT) {
 				leave(change.participant);
 			}
+			else {
+				// One who plays the game again from its start is not there yet either.
+				this.game.note(this.game.slotOf(change.participant),
+						change.state == LanProtocol.PRESENCE_PLAYING ? CGameCacheSync.BACK : CGameCacheSync.AWAY);
+			}
 		}
+		this.game.applied(turn);
 	}
 
 	private static final class ClientTurns implements Turns {
@@ -628,6 +735,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 		}
 
 		@Override
+		public void checksum(final int tick, final int crc, final int[] parts) {
+			this.client.checksum(tick, crc, parts);
+		}
+
+		@Override
 		public void leave() {
 			this.client.leave(LanProtocol.LEAVE_NORMAL);
 		}
@@ -691,6 +803,20 @@ public final class LockstepTurnManager implements GameTurnManager {
 				this.appliers.put(slot, applier);
 			}
 			return applier;
+		}
+
+		@Override
+		public void applied(final TurnData turn) {
+			this.start.commandSender().applied(turn, this.start.localSlot(), this.start.client().participantId());
+		}
+
+		/** As a command of the slot, so that a replay of the game says it as well. */
+		@Override
+		public void note(final int slot, final String note) {
+			final CPlayerUnitOrderListener applier = player(slot);
+			if (applier != null) {
+				applier.syncData(CGameCacheSync.PREFIX, note);
+			}
 		}
 
 		@Override

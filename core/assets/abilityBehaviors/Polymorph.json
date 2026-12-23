@@ -16,6 +16,22 @@
 					"type": "getAbilityTargetedUnit"
 				}
 			}
+		},{
+			"type": "setCantUseReasonOnFailure",
+			"condition": {
+				"type": "not",
+				"condition": {
+					"type": "isCreepAboveLevel",
+					"unit": {
+						"type": "getAbilityTargetedUnit"
+					},
+					"level": {
+						"type": "getAbilityDataAsInteger",
+						"dataField": "A"
+					}
+				}
+			},
+			"reason": "THAT_CREATURE_IS_TOO_POWERFUL"
 		}],
 		"onAddDisabledAbility": [{
 			"type": "createStateModBuff",
@@ -68,6 +84,10 @@
 							"type": "rawString",
 							"value": "unitType"
 						},
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
+						},
 						"valueToStore": {
 							"type": "getAbilityDataAsRandomIDFromList",
 							"dataField": "C"
@@ -96,6 +116,10 @@
 							"key": {
 								"type": "rawString",
 								"value": "unitType"
+							},
+							"instanceValue": {
+								"type": "rawBoolean",
+								"value": "false"
 							},
 							"valueToStore": {
 								"type": "getAbilityDataAsRandomIDFromList",
@@ -126,6 +150,10 @@
 									"type": "rawString",
 									"value": "unitType"
 								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
+								},
 								"valueToStore": {
 									"type": "getAbilityDataAsRandomIDFromList",
 									"dataField": "D"
@@ -136,6 +164,10 @@
 								"key": {
 									"type": "rawString",
 									"value": "unitType"
+								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
 								},
 								"valueToStore": {
 									"type": "getAbilityDataAsRandomIDFromList",
@@ -179,6 +211,10 @@
 								"key": {
 									"type": "rawString",
 									"value": "unitType"
+								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
 								}
 							}
 						},{
@@ -191,6 +227,10 @@
 								"key": {
 									"type": "rawString",
 									"value": "unitType"
+								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
 								}
 							},
 							"value": {
@@ -200,6 +240,10 @@
 									"key": {
 										"type": "rawString",
 										"value": "unitType"
+									},
+									"instanceValue": {
+										"type": "rawBoolean",
+										"value": "false"
 									}
 								}
 							}
@@ -225,15 +269,11 @@
 								"unit": {
 									"type": "getBuffedUnit"
 								}
-							},
-							"value": {
-								"type": "getUnitTypeSpeed",
-								"id": {
-									"type": "getUnitType",
-									"unit": {
-										"type": "getBuffedUnit"
-									}
-								}
+							}
+						},{
+							"type": "endCurrentOrder",
+							"unit": {
+								"type": "getBuffedUnit"
 							}
 					}]
 				},{

@@ -1,6 +1,21 @@
 package com.etheller.warsmash.viewer5;
 
 public class Shaders {
+	/**
+	 * The share of its brightness the ground loses to a texel of the shadow map (r the shadow, g the mark of a boundary
+	 * tile) and the fog of war over it. Measured: a boundary tile loses 230 of 255 in sight and 170 in fog, so fog
+	 * makes it lighter; from there to the mask it is like any other ground, and shadows do not show on it.
+	 */
+	public static final String GROUND_SHADE = "float groundShade(vec2 shadow, float fog) {\r\n" + //
+			"  float boundary = max(230.0 / 255.0 - fog * (60.0 / 170.0), fog);\r\n" + //
+			"  return mix(clamp(shadow.r + fog, 0.0, 1.0), boundary, shadow.g);\r\n" + //
+			"}\r\n" + //
+			"uniform float u_maskShade;\r\n" + //
+			"vec3 groundTint(vec2 shadow, float fog) {\r\n" + //
+			"  float fogged = min(fog * 1.5, clamp((u_maskShade - fog) / (u_maskShade - 170.0 / 255.0), 0.0, 1.0));\r\n" + //
+			"  float boundary = max(230.0 / 255.0 - fog * (60.0 / 170.0), fog);\r\n" + //
+			"  return vec3(16.0, 16.0, 32.0) / 255.0 * (fogged * boundary * shadow.g);\r\n" + //
+			"}\r\n";
 	public static final String boneTexture = ""//
 			+ "    uniform sampler2D u_boneMap;\r\n" + //
 			"    uniform float u_vectorSize;\r\n" + //

@@ -55,6 +55,7 @@ import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ArgbImage;
+import com.etheller.warsmash.util.AtomicFileWrite;
 
 /**
  * The launcher's own copy of the game art it draws with ({@link SkinArt}). The APK carries no game pixels, so the
@@ -104,7 +105,7 @@ final class SkinCache {
 		this.key = key;
 		this.reforged = reforged;
 		this.ini = ini;
-		this.language = GameLanguage.configured(ini);
+		this.language = GameLanguage.effective(ini);
 	}
 
 	static File iniFile(final Context context) {
@@ -304,14 +305,13 @@ final class SkinCache {
 				if (!present) {
 					try {
 						present = item.maker.make(data, target);
+						if (!present) {
+							Log.i(TAG, "Launcher art not in the game data: " + item.shown);
+						}
 					}
 					catch (final IOException | RuntimeException e) {
 						// A file the decoders cannot read is drawn with its fallback, like a missing one.
 						Log.w(TAG, "Launcher art " + item.shown + " not prepared", e);
-						present = false;
-					}
-					if (!present) {
-						Log.i(TAG, "Launcher art not in the game data: " + item.shown);
 					}
 				}
 				if (present && !item.name.startsWith("webms/")) {
@@ -610,13 +610,19 @@ final class SkinCache {
 
 	private static void save(final Bitmap bitmap, final File target, final Bitmap.CompressFormat format)
 			throws IOException {
-		final File partial = new File(target.getParentFile(), target.getName() + ".part");
+		AtomicFileWrite.sweep(target, ".part");
+		final File partial = AtomicFileWrite.temporary(target, ".part");
 		try (OutputStream out = new FileOutputStream(partial)) {
 			if (!bitmap.compress(format, 90, out)) {
 				throw new IOException("Unable to encode " + target.getName());
 			}
 		}
+		catch (final IOException | RuntimeException e) {
+			partial.delete();
+			throw e;
+		}
 		if (!partial.renameTo(target)) {
+			partial.delete();
 			throw new IOException("Unable to store " + target);
 		}
 	}
@@ -632,7 +638,8 @@ final class SkinCache {
 	}
 
 	private static void store(final InputStream in, final File target) throws IOException {
-		final File partial = new File(target.getParentFile(), target.getName() + ".part");
+		AtomicFileWrite.sweep(target, ".part");
+		final File partial = AtomicFileWrite.temporary(target, ".part");
 		try (OutputStream out = new FileOutputStream(partial)) {
 			final byte[] buffer = new byte[65536];
 			int read;
@@ -640,16 +647,29 @@ final class SkinCache {
 				out.write(buffer, 0, read);
 			}
 		}
+		catch (final IOException | RuntimeException e) {
+			partial.delete();
+			throw e;
+		}
 		if (!partial.renameTo(target)) {
+			partial.delete();
 			throw new IOException("Unable to store " + target);
 		}
 	}
 
 	private static void write(final File file, final String text) throws IOException {
 		file.getParentFile().mkdirs();
-		final File partial = new File(file.getParentFile(), file.getName() + ".part");
-		Files.write(partial.toPath(), text.getBytes(StandardCharsets.UTF_8));
+		AtomicFileWrite.sweep(file, ".part");
+		final File partial = AtomicFileWrite.temporary(file, ".part");
+		try {
+			Files.write(partial.toPath(), text.getBytes(StandardCharsets.UTF_8));
+		}
+		catch (final IOException e) {
+			partial.delete();
+			throw e;
+		}
 		if (!partial.renameTo(file)) {
+			partial.delete();
 			throw new IOException("Unable to store " + file);
 		}
 	}

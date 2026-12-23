@@ -55,17 +55,21 @@ public final class CStoredUnit {
 			for (int slot = 0; slot < inventory.getItemCapacity(); slot++) {
 				final CItem item = inventory.getItemInSlot(slot);
 				if (item != null) {
-					this.items.add(new StoredItem(item.getTypeId(), item.getCharges(), slot));
+					this.items.add(new StoredItem(item.getTypeId(), storedCharges(item), slot));
 				}
 			}
 			// A worn item is stored with the loadout slot as -1 - slot, which older files never hold.
 			for (int slot = 0; slot < CEquipmentType.LOADOUT_SLOTS; slot++) {
 				final CItem worn = inventory.getItemInLoadoutSlot(slot);
 				if (worn != null) {
-					this.items.add(new StoredItem(worn.getTypeId(), worn.getCharges(), -1 - slot));
+					this.items.add(new StoredItem(worn.getTypeId(), storedCharges(worn), -1 - slot));
 				}
 			}
 		}
+	}
+
+	private static int storedCharges(final CItem item) {
+		return item.isSpent() ? SPENT : item.getCharges();
 	}
 
 	private CStoredUnit(final War3ID typeId) {
@@ -137,7 +141,12 @@ public final class CStoredUnit {
 			for (final StoredItem stored : this.items) {
 				final CItem item = game.createItem(stored.typeId, unit.getX(), unit.getY());
 				if (item != null) {
-					item.setCharges(stored.charges);
+					if (stored.charges == SPENT) {
+						item.setSpent();
+					}
+					else {
+						item.setCharges(stored.charges);
+					}
 					if (stored.slot < 0) {
 						if (!inventory.equipItem(game, unit, item, -1 - stored.slot)) {
 							game.removeItem(item);
@@ -161,6 +170,9 @@ public final class CStoredUnit {
 			this.level = level;
 		}
 	}
+
+	/** The charges stored for an item whose last charge a script took, which older files never hold. */
+	private static final int SPENT = Integer.MIN_VALUE;
 
 	private static final class StoredItem {
 		private final War3ID typeId;

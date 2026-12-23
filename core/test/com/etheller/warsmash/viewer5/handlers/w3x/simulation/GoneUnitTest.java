@@ -11,6 +11,7 @@ import java.util.EnumSet;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.interpreter.ast.util.HandleReferences;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
@@ -87,10 +88,10 @@ class GoneUnitTest {
 		final HandleIdAllocator allocator = new HandleIdAllocator();
 		final CUnit unit = unit(allocator);
 		final int id = allocator.handleIdOf(unit);
-		unit.changeReferenceCount(1);
+		HandleReferences.change(unit, 1);
 		remove(allocator, unit);
 		assertSame(unit, entry(allocator, id));
-		unit.changeReferenceCount(-1);
+		HandleReferences.change(unit, -1);
 		allocator.endStep();
 		assertNull(allocator.handleOfId(id, "unit"));
 		assertEquals(id, allocator.createHandleId());
@@ -106,5 +107,25 @@ class GoneUnitTest {
 		assertSame(unit, entry(allocator, id));
 		allocator.endStep();
 		assertTrue(entry(allocator, id) instanceof GoneUnit);
+	}
+
+	/**
+	 * A sleeping script may ask a gone unit for its id when the id was given back already. What the number then stands for
+	 * must not hang on whether the unit is still in memory.
+	 */
+	@Test
+	void aUnitAskedForItsIdAfterItWasFreedIsNotFoundByIt() {
+		final HandleIdAllocator allocator = new HandleIdAllocator();
+		final CUnit unit = unit(allocator);
+		final int id = allocator.handleIdOf(unit);
+		remove(allocator, unit);
+		assertNull(allocator.handleOfId(id, "unit"));
+		assertEquals(id, allocator.handleIdOf(unit));
+		assertNull(entry(allocator, id));
+		assertNull(allocator.handleOfId(id, "unit"));
+		final CUnit next = unit(allocator);
+		assertEquals(id, allocator.handleIdOf(next));
+		assertEquals(id, allocator.handleIdOf(unit));
+		assertSame(next, allocator.handleOfId(id, "unit"));
 	}
 }

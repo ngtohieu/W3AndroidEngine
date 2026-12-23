@@ -167,17 +167,17 @@ class TouchHudLayoutTest {
 
 	@Test
 	void everyGeometryFitsTheScreenItIsMadeFor() {
-		final float[] visible = new float[5];
-		TouchHudGeometry.visible(2.05f, 1, visible);
+		final float[] visible = new float[TouchHudGeometry.VISIBLE_SIZE];
+		TouchHudGeometry.visible(2.05f, 1, false, visible);
 		assertEquals(0.6f, visible[2], EPSILON);
 		assertEquals(2.05f * 0.6f, visible[1] - visible[0], EPSILON);
 		assertTrue(visible[0] < 0);
 		assertTrue(visible[1] > TouchHudGeometry.DESIGN_WIDTH);
-		TouchHudGeometry.visible(2.05f, 1.5f, visible);
+		TouchHudGeometry.visible(2.05f, 1.5f, false, visible);
 		assertEquals(0.4f, visible[2], EPSILON);
 		assertEquals(2.05f * 0.4f, visible[1] - visible[0], EPSILON);
 		// A 4:3 screen has no room for a larger interface.
-		TouchHudGeometry.visible(4f / 3f, 1.5f, visible);
+		TouchHudGeometry.visible(4f / 3f, 1.5f, false, visible);
 		assertEquals(0.6f, visible[2], EPSILON);
 		assertEquals(0f, visible[0], EPSILON);
 	}

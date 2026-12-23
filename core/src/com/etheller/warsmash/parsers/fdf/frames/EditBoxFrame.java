@@ -1,5 +1,9 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
@@ -15,13 +19,19 @@ import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.FocusableFrame;
 
 public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFrame {
+	/** Seconds a key is held before it repeats, and between two repeats, as Windows sets them. */
+	private static final float REPEAT_DELAY = 0.5f;
+	private static final float REPEAT_PERIOD = 0.033f;
 
 	private UIFrame controlBackdrop;
 	private final float editBorderSize;
 	private final Color editCursorColor;
 	private StringFrame editTextFrame;
 	private boolean focused = false;
+	private boolean enabled = true;
 	private int cursorIndex;
+	/** The frames the definition gives it, in the order of the definition, as scripts count them. */
+	private final List<UIFrame> scriptChildren = new ArrayList<>();
 
 	// TODO design in such a way that references to these are not held !! very bad
 	// code design here
@@ -29,8 +39,13 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	private Viewport viewport;
 	private GlyphLayout glyphLayout;
 	private Runnable onChange;
+	private Runnable scriptOnChange;
 	private Runnable onEnter;
+	private Runnable scriptOnEnter;
 	private CharacterFilter filter = CharacterFilter.DEFAULT;
+	/** The key held down that moves or deletes, 0 for none, and the seconds until it does so again. */
+	private int heldKey;
+	private float repeatIn;
 
 	public EditBoxFrame(final String name, final UIFrame parent, final float editBorderSize,
 			final Color editCursorColor) {
@@ -39,7 +54,18 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		this.editCursorColor = editCursorColor;
 	}
 
+	private void scriptChild(final UIFrame replaced, final UIFrame child) {
+		GlueButtonFrame.keepScriptChild(this.scriptChildren, replaced, child);
+		notifyWatcher();
+	}
+
+	/** The children of the box as BlzFrameGetChild counts them: the frames of its definition, in its order. */
+	public List<UIFrame> getScriptChildren() {
+		return Collections.unmodifiableList(this.scriptChildren);
+	}
+
 	public void setControlBackdrop(final UIFrame controlBackdrop) {
+		scriptChild(this.controlBackdrop, controlBackdrop);
 		this.controlBackdrop = controlBackdrop;
 	}
 
@@ -88,12 +114,23 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	}
 
 	public void setEditTextFrame(final StringFrame editTextFrame) {
+		scriptChild(this.editTextFrame, editTextFrame);
 		this.editTextFrame = editTextFrame;
 	}
 
 	@Override
 	public boolean isFocusable() {
-		return true;
+		return this.enabled;
+	}
+
+	/** A disabled box takes no focus, so nothing is typed into it. */
+	public void setEnabled(final boolean enabled) {
+		this.enabled = enabled;
+		notifyValues();
+	}
+
+	public boolean isEnabled() {
+		return this.enabled;
 	}
 
 	@Override
@@ -109,6 +146,7 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	@Override
 	public void onFocusLost() {
 		this.focused = false;
+		this.heldKey = 0;
 		OnscreenKeyboard.setTextFieldFocused(false);
 		// Also with a mouse scheme on a touch device: a keyboard the system opened for the box closes with it.
 		Gdx.input.setOnscreenKeyboardVisible(false);
@@ -119,6 +157,10 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		if (this.editTextFrame == null) {
 			return false;
 		}
+		final boolean repeats = (keycode == Input.Keys.LEFT) || (keycode == Input.Keys.RIGHT)
+				|| (keycode == Input.Keys.BACKSPACE);
+		this.heldKey = repeats ? keycode : 0;
+		this.repeatIn = REPEAT_DELAY;
 		switch (keycode) {
 		case Input.Keys.LEFT: {
 			this.cursorIndex = Math.max(0, this.cursorIndex - 1);
@@ -141,6 +183,9 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 				if (this.onChange != null) {
 					this.onChange.run();
 				}
+				if (this.scriptOnChange != null) {
+					this.scriptOnChange.run();
+				}
 			}
 			break;
 		}
@@ -151,12 +196,15 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 			if (this.onEnter != null) {
 				this.onEnter.run();
 			}
+			if (this.scriptOnEnter != null) {
+				this.scriptOnEnter.run();
+			}
 			break;
 		}
 		case Input.Keys.V: {
 			if (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT)) {
 				final String contents = Gdx.app.getClipboard().getContents();
-				for (int i = 0; i < contents.length(); i++) {
+				for (int i = 0; (contents != null) && (i < contents.length()); i++) {
 					keyTyped(contents.charAt(i));
 				}
 			}
@@ -164,6 +212,27 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		}
 		}
 		return false;
+	}
+
+	/** libGDX tells of no repeated press: a desktop only types the letter again, and Android nothing at all. */
+	@Override
+	public boolean isKeyRepeating(final float deltaTime) {
+		if (this.heldKey == 0) {
+			return false;
+		}
+		if (!Gdx.input.isKeyPressed(this.heldKey)) {
+			this.heldKey = 0;
+			return false;
+		}
+		this.repeatIn -= deltaTime;
+		return this.repeatIn <= 0;
+	}
+
+	@Override
+	public void repeatKey() {
+		final float next = Math.max(0, this.repeatIn + REPEAT_PERIOD);
+		keyDown(this.heldKey);
+		this.repeatIn = next;
 	}
 
 	@Override
@@ -191,6 +260,9 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 			this.cursorIndex++;
 			if (this.onChange != null) {
 				this.onChange.run();
+			}
+			if (this.scriptOnChange != null) {
+				this.scriptOnChange.run();
 			}
 		}
 		return false;
@@ -226,6 +298,11 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		return super.touchDown(screenX, screenY, button);
 	}
 
+	/** The frame that holds the text, null while the box has none. */
+	public StringFrame getEditTextFrame() {
+		return this.editTextFrame;
+	}
+
 	public String getText() {
 		if (this.editTextFrame == null) {
 			return "";
@@ -244,8 +321,18 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		this.onChange = onChange;
 	}
 
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptOnChange(final Runnable scriptOnChange) {
+		this.scriptOnChange = scriptOnChange;
+	}
+
 	public void setOnEnter(final Runnable onEnter) {
 		this.onEnter = onEnter;
+	}
+
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptOnEnter(final Runnable scriptOnEnter) {
+		this.scriptOnEnter = scriptOnEnter;
 	}
 
 	public void setFilter(final CharacterFilter filter) {

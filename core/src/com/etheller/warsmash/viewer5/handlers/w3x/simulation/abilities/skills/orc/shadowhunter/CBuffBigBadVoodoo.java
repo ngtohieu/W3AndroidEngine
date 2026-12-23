@@ -59,10 +59,6 @@ public class CBuffBigBadVoodoo extends CBuffTimed implements CPausedTickingBuff 
 	}
 
 	@Override
-	public void onDeath(final CSimulation game, final CUnit cUnit) {
-	}
-
-	@Override
 	public boolean isTimedLifeBar() {
 		return false;
 	}

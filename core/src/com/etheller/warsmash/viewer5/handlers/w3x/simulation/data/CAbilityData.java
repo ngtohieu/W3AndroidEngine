@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.units.ObjectData;
@@ -36,6 +37,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemRecall;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemRetrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemShadowSight;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSightBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSpellBook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTinyStructure;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemStaffHome;
@@ -257,7 +259,7 @@ public class CAbilityData {
 			for (final String field : new String[] { "Order", "Orderon", "Orderoff", "Unorder" }) {
 				names.add(OrderIdUtils.customOrderName(gameObject.getField(field)));
 			}
-			final int levels = Math.max(1, gameObject.getFieldAsInteger(AbilityFields.LEVELS, 1));
+			final int levels = Math.max(1, LevelFieldNames.abilityLevels(gameObject));
 			for (int level = 1; level <= levels; level++) {
 				names.add(OrderIdUtils.customOrderName(gameObject.getField(AbilityFields.DATA_F + level)));
 			}
@@ -724,6 +726,8 @@ public class CAbilityData {
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AIml"), new CAbilityTypeDefinitionItemLifeBonus());
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AImm"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityItemManaBonus(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AIsi"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityItemSightBonus(handleId, alias, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AIfs"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityItemFigurineSummon(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AImi"), new CAbilityTypeDefinitionSpellBase(
@@ -945,7 +949,7 @@ public class CAbilityData {
 			// A rawcode the data holds no ability row for (the production queue).
 			return -1;
 		}
-		return gameObject.getFieldAsInteger(AbilityFields.LEVELS, 0);
+		return LevelFieldNames.abilityLevels(gameObject);
 	}
 
 	/**

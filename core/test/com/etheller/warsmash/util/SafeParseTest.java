@@ -25,4 +25,14 @@ class SafeParseTest {
 		assertEquals(0.75f, SafeParse.parseFloat(" 0.75"), 0f);
 		assertEquals(40000000000L, SafeParse.parseLong("40000000000"));
 	}
+
+	@Test
+	void whatIsNoNumberOrEndlessDoesNotGetIntoTheGame() {
+		assertEquals(0f, SafeParse.parseFloat("NaN"), 0f);
+		assertEquals(3f, SafeParse.parseFloat("NaN", 3f), 0f);
+		assertEquals(1e30f, SafeParse.parseFloat("1e40"), 0f);
+		assertEquals(1e30f, SafeParse.parseFloat("Infinity"), 0f);
+		assertEquals(-1e30f, SafeParse.parseFloat("-1e40"), 0f);
+		assertEquals(99999999f, SafeParse.parseFloat("99999999"), 0f);
+	}
 }

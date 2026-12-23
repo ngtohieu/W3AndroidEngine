@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.camera;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +11,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.Camera;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
 class GameCameraManagerSettledTest {
@@ -45,6 +50,24 @@ class GameCameraManagerSettledTest {
 	@Test
 	void aCameraAtItsPresetIsSettled() {
 		assertTrue(manager().isSettled());
+	}
+
+	@Test
+	void theShownTargetStaysOnTheGameCamerasWhileAUnitGivesThePicture() {
+		final GameCameraManager manager = manager();
+		manager.camera = new Camera();
+		TestObjects.set(manager, "worldUp", new Vector3(0, 0, 1));
+		final Vector3 eye = new Vector3(100, -900, 1300);
+		final Vector3 target = new Vector3(100, 200, 30);
+		final Class<?>[] types = { Vector3.class, Vector3.class };
+		TestObjects.call(manager, "placeCamera", types, eye, target);
+		assertEquals(target, manager.getShownTarget());
+		final RenderUnit unit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(unit, "frameMode", true);
+		TestObjects.set(unit, "location", new float[3]);
+		manager.setOrientController(unit, 0, 0);
+		TestObjects.call(manager, "placeCamera", types, eye, target);
+		assertEquals(target, manager.getShownTarget());
 	}
 
 	@Test

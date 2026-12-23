@@ -1,56 +1,59 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
-import java.util.Arrays;
-
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CSightHeights;
 
 /**
- * What a unit's sight found out about the terrain and sight blockers around it, kept while the unit stands in the same
- * fog cell with the same sight and nothing that cuts sight has changed. Whether a cell is reached also depends on what
- * the other units of the player already show, so only that part is checked again at every fog update.
+ * The cells a unit sees, kept while it stands in the same fog cell with the same sight and nothing that cuts sight has
+ * changed.
  */
 final class CUnitVisionStamp {
-	/** Larger sights are not kept: the notes would be larger than what they save. */
-	static final int MAX_SIGHT_CELLS = 32;
-
 	private int cellX;
 	private int cellY;
 	private int sightCells = -1;
-	private int height;
+	private int level;
 	private boolean flying;
-	private int blockerVersion;
-	/** Per cell of the sight: unknown, blocked or open, filled when the cell is first looked at. */
-	private byte[] cardinal = new byte[0];
-	private byte[] diagonal = new byte[0];
+	private int heightsVersion;
+	private RemovablePathingMapInstance own;
+	/** The cells, as {@link CSightHeights#look} gives them. */
+	private int[] firstCells = new int[0];
+	private long[] masks = new long[0];
+	private int count;
 
-	/** Empties the notes unless they were taken under the same conditions. */
-	void match(final int cellX, final int cellY, final int sightCells, final int height, final boolean flying,
-			final int blockerVersion) {
+	/** Works the cells out again unless they were seen under the same conditions. */
+	void look(final CSightHeights heights, final int cellX, final int cellY, final int sightCells, final int level,
+			final boolean flying, final RemovablePathingMapInstance own) {
+		final int version = heights.updateFor(own);
 		if ((this.sightCells == sightCells) && (this.cellX == cellX) && (this.cellY == cellY)
-				&& (this.height == height) && (this.flying == flying) && (this.blockerVersion == blockerVersion)) {
+				&& (this.flying == flying)
+				&& (flying || ((this.level == level) && (this.heightsVersion == version) && (this.own == own)))) {
 			return;
-		}
-		if (this.sightCells != sightCells) {
-			this.cardinal = new byte[sightCells * 4];
-			this.diagonal = new byte[sightCells * sightCells * 4];
-		}
-		else {
-			Arrays.fill(this.cardinal, CPlayerFogOfWar.SIGHT_UNKNOWN);
-			Arrays.fill(this.diagonal, CPlayerFogOfWar.SIGHT_UNKNOWN);
 		}
 		this.cellX = cellX;
 		this.cellY = cellY;
 		this.sightCells = sightCells;
-		this.height = height;
+		this.level = level;
 		this.flying = flying;
-		this.blockerVersion = blockerVersion;
+		this.heightsVersion = version;
+		this.own = own;
+		this.count = heights.look(cellX, cellY, sightCells, level, flying, own);
+		if (this.masks.length < this.count) {
+			this.firstCells = new int[this.count];
+			this.masks = new long[this.count];
+		}
+		System.arraycopy(heights.getFirstCells(), 0, this.firstCells, 0, this.count);
+		System.arraycopy(heights.getMasks(), 0, this.masks, 0, this.count);
 	}
 
-	byte[] cardinalNotes() {
-		return this.cardinal;
+	int[] getFirstCells() {
+		return this.firstCells;
 	}
 
-	byte[] diagonalNotes() {
-		return this.diagonal;
+	long[] getMasks() {
+		return this.masks;
+	}
+
+	int getCount() {
+		return this.count;
 	}
 }

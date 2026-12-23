@@ -19,7 +19,9 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerEventHandle;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderCommands;
@@ -28,7 +30,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 
 /**
  * The Reforged natives for what a player's machine does outside the simulation: data a script sends to every player
@@ -44,18 +45,17 @@ final class ReforgedInputNatives {
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
 	private final WarsmashUI ui;
+	private final ScriptDataSender sender;
 	private final LocalUiLink link;
 	private final RenderCommands commands;
 	// what the script last set; the interface applies it when the frame is played
-	private boolean selectionEnabled = true;
-	private boolean selectionCircleEnabled = true;
-	private boolean targetIndicatorEnabled = true;
 
 	private ReforgedInputNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
 		this.viewer = viewer;
 		this.simulation = viewer.simulation;
 		this.ui = ui;
+		this.sender = new ScriptDataSender(viewer, ui);
 		this.link = LocalUiLink.of(viewer, ui);
 		this.commands = this.link.commands();
 	}
@@ -107,11 +107,6 @@ final class ReforgedInputNatives {
 		return this.program.getJassNativeManager().convertedConstant(type, value);
 	}
 
-	/** The listener this machine's input goes through; without an interface there is no command stream, so null. */
-	private CPlayerUnitOrderListener commandSink() {
-		return this.ui == null ? null : this.ui.getUnitOrderListener();
-	}
-
 	private void registerSync() {
 		// The event of a data sent from the server has no sender here: nothing in this engine speaks for a server,
 		// so such a trigger stays registered and never runs.
@@ -126,19 +121,18 @@ final class ReforgedInputNatives {
 			if (bool(arguments, 3)) {
 				return new HandleJassValue(eventType, null);
 			}
-			return new HandleJassValue(eventType, player.addSyncEvent(globalScope, trigger, prefix));
+			return TriggerEventHandle.valueOf(eventType, player.addSyncEvent(globalScope, trigger, prefix));
 		});
 		add("BlzSendSyncData", (arguments, globalScope, triggerScope) -> {
 			final String prefix = string(arguments, 0);
 			final String data = string(arguments, 1);
-			final CPlayerUnitOrderListener sink = commandSink();
-			if ((sink == null) || (prefix == null) || (data == null) || prefix.isEmpty()
+			if (!this.sender.canSend() || (prefix == null) || (data == null) || prefix.isEmpty()
 					|| CGameCacheSync.isCacheSync(prefix)
 					|| (prefix.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_SYNC_BYTES)
 					|| (data.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_SYNC_BYTES)) {
 				return BooleanJassValue.FALSE;
 			}
-			sink.syncData(prefix, data);
+			this.sender.send(prefix, data);
 			return BooleanJassValue.TRUE;
 		});
 		add("BlzGetTriggerSyncPrefix", (arguments, globalScope, triggerScope) -> {
@@ -159,8 +153,8 @@ final class ReforgedInputNatives {
 			if ((trigger == null) || (player == null)) {
 				return new HandleJassValue(eventType, null);
 			}
-			return new HandleJassValue(eventType, player.addKeyEvent(globalScope, trigger, constant(arguments, 2),
-					integer(arguments, 3), bool(arguments, 4)));
+			return TriggerEventHandle.valueOf(eventType, player.addKeyEvent(globalScope, trigger,
+					constant(arguments, 2), integer(arguments, 3), bool(arguments, 4)));
 		});
 		add("BlzGetTriggerPlayerKey", (arguments, globalScope, triggerScope) -> {
 			final CommonTriggerExecutionScope scope = scope(triggerScope);
@@ -178,12 +172,21 @@ final class ReforgedInputNatives {
 		// What this machine's keyboard holds now: a local read, like GetLocalPlayer.
 		add("BlzIsKeyPressed", (arguments, globalScope, triggerScope) -> {
 			final int gdxKey = OsKeys.toGdx(constant(arguments, 0));
-			return BooleanJassValue.of((gdxKey >= 0) && this.link.input().key(gdxKey));
+			return local((gdxKey >= 0) && this.link.input().key(gdxKey));
 		});
 		add("BlzIsMetaKeyPressed", (arguments, globalScope, triggerScope) -> {
 			final int mask = integer(arguments, 0);
-			return BooleanJassValue.of((mask != 0) && ((this.link.input().metaKeys() & mask) == mask));
+			return local((mask != 0) && ((this.link.input().metaKeys() & mask) == mask));
 		});
+	}
+
+	/** A replay answers with what the recording player's machine did. */
+	private JassValue local(final boolean value) {
+		return BooleanJassValue.of(this.viewer.replayedLocalFlag(value));
+	}
+
+	private JassValue local(final int value) {
+		return IntegerJassValue.of(this.viewer.replayedLocalInt(value));
 	}
 
 	private void registerMouse() {
@@ -191,20 +194,24 @@ final class ReforgedInputNatives {
 			// common.j numbers the buttons 1 left, 2 middle and 3 right.
 			switch (constant(arguments, 0)) {
 			case 1:
-				return BooleanJassValue.of(this.link.input().mouseButton(Buttons.LEFT));
+				return local(this.link.input().mouseButton(Buttons.LEFT));
 			case 2:
-				return BooleanJassValue.of(this.link.input().mouseButton(Buttons.MIDDLE));
+				return local(this.link.input().mouseButton(Buttons.MIDDLE));
 			case 3:
-				return BooleanJassValue.of(this.link.input().mouseButton(Buttons.RIGHT));
+				return local(this.link.input().mouseButton(Buttons.RIGHT));
 			default:
 				return BooleanJassValue.FALSE;
 			}
 		});
 		add("BlzGetMouseScreenPosX",
-				(arguments, globalScope, triggerScope) -> IntegerJassValue.of(this.link.input().mouseX()));
+				(arguments, globalScope, triggerScope) -> local(this.link.input().mouseX()));
 		add("BlzGetMouseScreenPosY",
-				(arguments, globalScope, triggerScope) -> IntegerJassValue.of(this.link.input().mouseY()));
+				(arguments, globalScope, triggerScope) -> local(this.link.input().mouseY()));
 		add("BlzSetMousePos", (arguments, globalScope, triggerScope) -> {
+			// The cursor of who watches a replay is his own.
+			if (this.viewer.isReplayPlayback()) {
+				return null;
+			}
 			final int x = integer(arguments, 0);
 			final int y = integer(arguments, 1);
 			this.commands.send(() -> {
@@ -215,14 +222,16 @@ final class ReforgedInputNatives {
 			return null;
 		});
 		add("BlzGetMouseFocusUnit", (arguments, globalScope, triggerScope) -> {
-			final CUnit unit;
+			final int hovered;
 			if (this.commands.isQueued()) {
-				final int handle = this.link.input().hoveredUnitHandle();
-				unit = handle == 0 ? null : this.simulation.getUnit(handle);
+				hovered = this.link.input().hoveredUnitHandle();
 			}
 			else {
-				unit = this.ui == null ? null : this.ui.getMouseFocusUnit();
+				final CUnit focus = this.ui == null ? null : this.ui.getMouseFocusUnit();
+				hovered = focus == null ? 0 : focus.getHandleId();
 			}
+			final int handle = this.viewer.replayedLocalInt(hovered);
+			final CUnit unit = handle == 0 ? null : this.simulation.getUnit(handle);
 			return new HandleJassValue(globalScope.getHandleType("unit"),
 					(unit == null) || unit.isRemovedFromGame() ? null : unit);
 		});
@@ -249,19 +258,20 @@ final class ReforgedInputNatives {
 
 	private void registerClientAndInterface() {
 		add("BlzGetLocalClientWidth",
-				(arguments, globalScope, triggerScope) -> IntegerJassValue.of(this.link.input().width()));
+				(arguments, globalScope, triggerScope) -> local(this.link.input().width()));
 		add("BlzGetLocalClientHeight",
-				(arguments, globalScope, triggerScope) -> IntegerJassValue.of(this.link.input().height()));
+				(arguments, globalScope, triggerScope) -> local(this.link.input().height()));
 		// This machine's own focus, as the backend reports it: a script must keep it out of the game state.
-		add("BlzIsLocalClientActive", (arguments, globalScope, triggerScope) -> BooleanJassValue
-				.of(this.viewer.scriptUiState.isClientActive()));
+		add("BlzIsLocalClientActive", (arguments, globalScope, triggerScope) -> local(
+				this.viewer.scriptUiState.isClientActive()));
 		add("BlzIsSelectionEnabled", (arguments, globalScope, triggerScope) -> BooleanJassValue
-				.of(this.selectionEnabled));
+				.of(this.viewer.scriptUiState.getSwitches().selectionEnabled));
 		add("BlzEnableSelections", (arguments, globalScope, triggerScope) -> {
 			final boolean enabled = bool(arguments, 0);
 			final boolean circle = bool(arguments, 1);
-			this.selectionEnabled = enabled;
-			this.selectionCircleEnabled = circle;
+			final ScriptSwitches switches = this.viewer.scriptUiState.getSwitches();
+			switches.selectionEnabled = enabled;
+			switches.selectionCircleEnabled = circle;
 			this.commands.send(() -> {
 				this.viewer.scriptUiState.setSelectionEnabled(enabled);
 				this.viewer.scriptUiState.setSelectionCircleEnabled(circle);
@@ -269,15 +279,15 @@ final class ReforgedInputNatives {
 			return null;
 		});
 		add("BlzIsSelectionCircleEnabled", (arguments, globalScope, triggerScope) -> BooleanJassValue
-				.of(this.selectionCircleEnabled));
+				.of(this.viewer.scriptUiState.getSwitches().selectionCircleEnabled));
 		add("BlzEnableTargetIndicator", (arguments, globalScope, triggerScope) -> {
 			final boolean enabled = bool(arguments, 0);
-			this.targetIndicatorEnabled = enabled;
+			this.viewer.scriptUiState.getSwitches().targetIndicatorEnabled = enabled;
 			this.commands.send(() -> this.viewer.scriptUiState.setTargetIndicatorEnabled(enabled));
 			return null;
 		});
 		add("BlzIsTargetIndicatorEnabled", (arguments, globalScope, triggerScope) -> BooleanJassValue
-				.of(this.targetIndicatorEnabled));
+				.of(this.viewer.scriptUiState.getSwitches().targetIndicatorEnabled));
 		// Shows a chat line of the player on this machine, as the chat command does for every machine.
 		add("BlzDisplayChatMessage", (arguments, globalScope, triggerScope) -> {
 			final CPlayer player = object(arguments, 0);

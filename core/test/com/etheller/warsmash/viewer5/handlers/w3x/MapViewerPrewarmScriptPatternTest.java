@@ -125,4 +125,19 @@ class MapViewerPrewarmScriptPatternTest {
 				+ "set d = 1211117642.5\n" + "set e = 1211117642\n";
 		assertEquals(Arrays.asList(War3ID.fromString("H00J"), War3ID.fromString("ncen")), MapViewerPrewarm.rawCodes(script));
 	}
+
+	@Test
+	void aRawCodeWrittenAsANumberIsFoundAtAnyPlace() {
+		final StringBuilder before = new StringBuilder();
+		for (int i = 0; i < 30; i++) {
+			final War3ID[] code = { War3ID.fromString("H00J") };
+			assertEquals(Arrays.asList(code), MapViewerPrewarm.rawCodes(before + "1211117642"));
+			assertEquals(Arrays.asList(code), MapViewerPrewarm.rawCodes(before + "(1211117642)"));
+			for (final String none : new String[] { "121111764", "12111176422", "x1211117642", "1211117642x",
+				".1211117642", "1211117642.", "_1211117642", "9999999999" }) {
+				assertEquals(new ArrayList<>(), MapViewerPrewarm.rawCodes(before + none), before + none);
+			}
+			before.append(' ');
+		}
+	}
 }

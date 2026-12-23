@@ -27,6 +27,60 @@ package net.warsmash.parsers.jass;
 		return yycolumn;
 	}
 
+	/* The names read so far, each once: a script uses the same few thousand names again and again. */
+	private String[] names = new String[1024];
+	private int nameCount;
+
+	/* The current match ends no line, so the scanner need not look through it for the next one's line and column. */
+	private boolean plainMatch;
+
+	/* The text of the current match, the same string for the same name. */
+	private String name() {
+		plainMatch = true;
+		final int length = zzMarkedPos - zzStartRead;
+		int hash = 0; /* that of the string */
+		for (int i = zzStartRead; i < zzMarkedPos; i++) {
+			hash = (hash * 31) + zzBuffer[i];
+		}
+		int slot = nameSlot(hash);
+		for (; names[slot] != null; slot = (slot + 1) & (names.length - 1)) {
+			final String known = names[slot];
+			if ((known.hashCode() == hash) && (known.length() == length) && matches(known)) {
+				return known;
+			}
+		}
+		final String name = yytext();
+		names[slot] = name;
+		if ((++nameCount * 2) > names.length) {
+			final String[] all = names;
+			names = new String[all.length * 2];
+			for (final String moved : all) {
+				if (moved != null) {
+					slot = nameSlot(moved.hashCode());
+					while (names[slot] != null) {
+						slot = (slot + 1) & (names.length - 1);
+					}
+					names[slot] = moved;
+				}
+			}
+		}
+		return name;
+	}
+
+	private int nameSlot(final int hash) {
+		final int spread = hash * 0x9E3779B9;
+		return (spread ^ (spread >>> 16)) & (names.length - 1);
+	}
+
+	private boolean matches(final String text) {
+		for (int i = 0; i < text.length(); i++) {
+			if (text.charAt(i) != zzBuffer[zzStartRead + i]) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/* The next input character after the current match, or -1 at the end of the input. */
 	private int peekNext() throws java.io.IOException {
 		if ((zzMarkedPos >= zzEndRead) && (zzAtEOF || zzRefill())) {
@@ -45,15 +99,14 @@ package net.warsmash.parsers.jass;
 
 	/* Literals keep their low 32 bits, as in the original game, which also refuses a prefix without digits ("0x"). */
 	private int parseLiteral(final int prefixLength, final int radix) {
-		final String text = yytext();
-		if (text.length() == prefixLength) {
-			throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Missing digits in '" + text + "'");
+		if (yylength() == prefixLength) {
+			throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Missing digits in '" + yytext() + "'");
 		}
 		int value = 0;
-		for (int i = prefixLength; i < text.length(); i++) {
-			final int digit = Character.digit(text.charAt(i), radix);
+		for (int i = prefixLength; i < yylength(); i++) {
+			final int digit = Character.digit(yycharat(i), radix);
 			if (digit == -1) {
-				throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid digit in '" + text + "'");
+				throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid digit in '" + yytext() + "'");
 			}
 			value = (value * radix) + digit;
 		}
@@ -368,12 +421,10 @@ MULTILINE_COMMENT = ("/*"(("*"[^"/"])|[^"*"])*?"*/")
 {EXITWHEN} { return SmashJassParser.Lexer.EXITWHEN; }
 {DEBUG} { return SmashJassParser.Lexer.DEBUG; }
 {STRING_LITERAL} {
-	final String stringLiteralText = yytext();
-	final String parsedString = unescapeStringLiteral(stringLiteralText.substring(1, stringLiteralText.length() - 1));
-	yylval = parsedString;
+	yylval = unescapeStringLiteral(new String(zzBuffer, zzStartRead + 1, yylength() - 2));
 	return SmashJassParser.Lexer.STRING_LITERAL; }
 {INTEGER} {
-	if (yytext().equals("0")) {
+	if ((yylength() == 1) && (yycharat(0) == '0')) {
 		return zeroPrefixedLiteral();
 	}
 	yylval = parseLiteral(0, 10);
@@ -399,11 +450,11 @@ MULTILINE_COMMENT = ("/*"(("*"[^"/"])|[^"*"])*?"*/")
 {OR} { return SmashJassParser.Lexer.OR; }
 {AND} { return SmashJassParser.Lexer.AND; }
 {ID} {
-	yylval = yytext();
+	yylval = name();
 	return SmashJassParser.Lexer.ID; }
-{WS} { /* skip this */ }
+{WS} { plainMatch = zzBuffer[zzStartRead] != '/'; /* skip this, a comment may have lines */ }
 {NEWLINE} { return SmashJassParser.Lexer.NEWLINE; }
-{MULTILINE_COMMENT} { /* skip this */ }
+{MULTILINE_COMMENT} { plainMatch = zzBuffer[zzStartRead] != '/'; /* skip this, a comment may have lines */ }
 {TIMES} { return SmashJassParser.Lexer.TIMES; }
 {DIVIDE} { return SmashJassParser.Lexer.DIVIDE; }
 {PLUS} { return SmashJassParser.Lexer.PLUS; }

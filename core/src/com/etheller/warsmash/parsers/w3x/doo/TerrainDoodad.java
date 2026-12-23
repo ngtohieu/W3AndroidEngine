@@ -2,9 +2,9 @@ package com.etheller.warsmash.parsers.w3x.doo;
 
 import java.io.IOException;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -20,10 +20,10 @@ public class TerrainDoodad {
 	private long u1;
 	private final long[] location = new long[2];
 
-	public void load(final LittleEndianDataInputStream stream, final int version) throws IOException {
-		this.id = ParseUtils.readWar3ID(stream);
-		this.u1 = ParseUtils.readUInt32(stream);
-		ParseUtils.readUInt32Array(stream, this.location);
+	public void load(final MapFileInput stream, final int version) throws IOException {
+		this.id = stream.readId();
+		this.u1 = stream.readUInt32();
+		stream.readUInt32s(this.location);
 	}
 
 	public void save(final LittleEndianDataOutputStream stream, final int version) throws IOException {

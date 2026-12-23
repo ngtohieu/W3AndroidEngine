@@ -50,6 +50,11 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
 		return (this.carried && (getItem() != null)) || ((getItem() == null) && usesItemCastWhenOwn());
 	}
 
+	/** Whether the use starts the cooldown by itself inside the order, before the finish event. */
+	public boolean startsCooldownInOrder() {
+		return isCarriedUse();
+	}
+
 	/** Whether a unit that has the ability of its own uses it as an item in a slot is used, not as a spell. */
 	protected boolean usesItemCastWhenOwn() {
 		return false;
@@ -83,20 +88,26 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
 
 	/**
 	 * The spell events of the use of a carried item around its effect, with the item's cooldown and mana cost: all in the
-	 * same moment, the effect event sees the state before the effect, the finish event the state after.
+	 * same moment, the effect event sees the state before the effect and no cooldown, the finish event the state after.
 	 */
 	public static void castCarried(final CSimulation game, final CUnit caster, final CAbility ability,
 			final int manaCost, final War3ID cooldownKey, final float cooldown, final Runnable effect) {
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, ability, null);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, ability, null);
-		caster.beginCooldown(game, cooldownKey, cooldown);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, ability, null);
 		if (manaCost > 0) {
 			caster.setMana(Math.max(0, caster.getMana() - CReleaseCheats.manaCost(game, caster, manaCost)));
 		}
 		effect.run();
+		if (!caster.isRemovedFromGame()) {
+			caster.beginCooldown(game, cooldownKey, cooldown);
+		}
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, ability, null);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, ability, null);
+	}
+
+	static boolean isHeld(final CUnit caster, final CItem item) {
+		return (item != null) && (caster.getInventoryData() != null) && (caster.getInventoryData().getSlot(item) >= 0);
 	}
 
 	/** What an item's ability runs its cooldown under: the item's cooldown group when it has one, else the ability's code. */
@@ -211,7 +222,7 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
 		final float cooldownRemaining = getCooldownRemaining(game, unit);
 		if (cooldownRemaining > 0) {
 			receiver.cooldownNotYetReady(cooldownRemaining,
-					unit.getCooldownLengthDisplayTicks(game, getCooldownKey()) * WarsmashConstants.SIMULATION_STEP_TIME);
+					unit.getCooldownLengthDisplayTicks(game, this, getCooldownKey()) * WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 		else if (isCarriedUse() && (unit.getMana() < CReleaseCheats.manaCost(game, unit, getManaCost()))) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_MANA);

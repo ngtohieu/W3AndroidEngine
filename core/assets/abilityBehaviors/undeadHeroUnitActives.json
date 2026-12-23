@@ -158,16 +158,20 @@
 							}
 					}],
 					"onRemoveActions": [{
+						"type": "removeDamageTakenListener",
+						"targetUnit": {
+							"type": "getBuffedUnit"
+						},
+						"listener": {
+							"type": "getStoredDamageTakenListenerByKey",
+							"key": {
+								"type": "rawString",
+								"value": "awakenListener"
+							}
+						}
+					},{
 						"type": "cleanUpCastInstance"
 					}]
-				},{
-					"type": "addBuff",
-					"target": {
-						"type": "getAbilityTargetedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
-					}
 				},{
 					"type": "storeValueLocally",
 					"key": {
@@ -175,6 +179,14 @@
 						"value": "sleepbuff"
 					},
 					"valueToStore": {
+						"type": "getLastCreatedBuff"
+					}
+				},{
+					"type": "addBuff",
+					"target": {
+						"type": "getAbilityTargetedUnit"
+					},
+					"buff": {
 						"type": "getLastCreatedBuff"
 					}
 			}]
@@ -393,7 +405,20 @@
 							}
 					}],
 					"elseActions": []
-				}]
+				}],
+			"onEnd": [{
+					"type": "deleteStoredValue",
+					"key": {
+						"type": "rawString",
+						"value": "remainDmg"
+					}
+				},{
+					"type": "deleteStoredValue",
+					"key": {
+						"type": "rawString",
+						"value": "dpt"
+					}
+			}]
 		}]
 	},{
 		"ids": [{"id":"AUim", "castId": "impale"}],
@@ -404,7 +429,7 @@
 				"value": "true"
 			}
 		},
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 				"type": "createStateModBuff",
 				"buffType": "STUN"
 			},{
@@ -658,6 +683,27 @@
 									"type": "rawFloat",
 									"value": 0
 								}
+							},{
+								"type": "storeValueLocally",
+								"key": {
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "hgtStp"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
+								},
+								"valueToStore": {
+									"type": "getStoredFloatByKey",
+									"key": {
+										"type": "rawString",
+										"value": "hgtStp"
+									}
+								}
 						}],
 						"onTickActions": [{
 							"type": "storeValueLocally",
@@ -693,8 +739,16 @@
 								"value2": {
 									"type": "getStoredFloatByKey",
 									"key": {
-										"type": "rawString",
-										"value": "hgtStp"
+										"type": "catStrings",
+										"stringList": [{
+												"type": "rawString",
+												"value": "hgtStp"
+											},{
+												"type": "getUnitHandleAsString",
+												"unit": {
+													"type": "getBuffedUnit"
+												}
+										}]
 									}
 								}
 							}
@@ -785,6 +839,9 @@
 									}
 								},
 								"thenActions": [{
+										"type": "createStateModBuff",
+										"buffType": "STUN"
+									},{
 										"type": "createTimedBuff",
 										"buffId": {
 											"type": "getFirstBuffId"
@@ -803,22 +860,8 @@
 												"type": "getBuffedUnit"
 											}
 										},
-										"onRemoveActions": [{
-											"type": "removeStateModBuff",
-											"targetUnit": {
-												"type": "getBuffedUnit"
-											},
-											"buff": {
-												"type": "getStoredStateModBuffByKey",
-												"instanceValue": {
-													"type": "rawBoolean",
-													"value": "false"
-												},
-												"key": {
-													"type": "rawString",
-													"value": "stun"
-												}
-											}
+										"stateMods": [{
+											"type": "getLastCreatedStateModBuff"
 										}]
 									},{
 										"type": "addBuff",
@@ -828,24 +871,51 @@
 										"buff": {
 											"type": "getLastCreatedBuff"
 										}
-								}],
-								"elseActions": [{
-									"type": "removeStateModBuff",
-									"targetUnit": {
-										"type": "getBuffedUnit"
-									},
-									"buff": {
-										"type": "getStoredStateModBuffByKey",
-										"instanceValue": {
-											"type": "rawBoolean",
-											"value": "false"
-										},
-										"key": {
-											"type": "rawString",
-											"value": "stun"
-										}
-									}
 								}]
+							},{
+								"type": "removeStateModBuff",
+								"targetUnit": {
+									"type": "getBuffedUnit"
+								},
+								"buff": {
+									"type": "getStoredStateModBuffByKey",
+									"instanceValue": {
+										"type": "rawBoolean",
+										"value": "false"
+									},
+									"key": {
+										"type": "rawString",
+										"value": "stun"
+									}
+								}
+							},{
+								"type": "deleteStoredValue",
+								"key": {
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "hgt"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
+								}
+							},{
+								"type": "deleteStoredValue",
+								"key": {
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "hgtStp"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
+								}
 						}]
 					},{
 						"type": "addBuff",
@@ -855,6 +925,13 @@
 						"buff": {
 							"type": "getLastCreatedBuff"
 						}
+				}],
+				"onEnd": [{
+					"type": "deleteStoredValue",
+					"key": {
+						"type": "rawString",
+						"value": "hgtStp"
+					}
 				}]
 		}]
 	}]

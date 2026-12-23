@@ -48,10 +48,19 @@ public class CBehaviorGetItem extends CAbstractRangedBehavior {
 
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
+		if (!this.unit.getAbilities().contains(this.inventory)) {
+			// The unit changed on its way into a form without this inventory.
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
 		final CItem targetItem = this.target.visit(AbilityTargetItemVisitor.INSTANCE);
+		endWalkToTarget(simulation);
 		if (this.inventory.giveItem(simulation, this.unit, targetItem, true) != -1) {
 			// Measured: items picked up count for the score, items a script gives do not.
 			simulation.getPlayer(this.unit.getPlayerIndex()).addScore(CPlayerScore.ITEMS_GAINED, 1);
+		}
+		if ((this.unit.getCurrentBehavior() != this) || (this.target != targetItem)) {
+			// The unit casts the spell of a power up, or has a new order of a script from the pick up event.
+			return this.unit.getCurrentBehavior();
 		}
 		return this.unit.pollNextOrderBehavior(simulation);
 	}
@@ -63,7 +72,9 @@ public class CBehaviorGetItem extends CAbstractRangedBehavior {
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
-		return this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+		// An inventory taken away on the way holds nothing any more, and the item stays where it lies.
+		return (this.unit.getInventoryData() == this.inventory)
+				&& this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
 	}
 
 	@Override

@@ -45,8 +45,8 @@ public class CBehaviorHumanBuild extends AbstractCBehaviorBuild {
 								// its order events, right after the construction start events.
 								this.unit.fireOrderEvents(simulation, new COrderTargetWidget(this.unit.getPlayerIndex(),
 										ability.getHandleId(), baseOrderId, constructedStructure.getHandleId(), false));
-								return ability.begin(simulation, this.unit, this.unit.getPlayerIndex(), baseOrderId,
-										false, constructedStructure);
+								return ((CAbilityHumanRepair) ability).beginOwnBuilding(simulation, this.unit,
+										this.unit.getPlayerIndex(), constructedStructure);
 							}
 						}
 					}
@@ -64,6 +64,6 @@ public class CBehaviorHumanBuild extends AbstractCBehaviorBuild {
 	@Override
 	protected void onStructureStarted(final CSimulation simulation, final CUnit constructedStructure,
 			final CUnitType unitTypeToCreate, final CAbilityBuildInProgress abilityBuildInProgress) {
-		stepAside(simulation, unitTypeToCreate);
+		stepAside(simulation);
 	}
 }

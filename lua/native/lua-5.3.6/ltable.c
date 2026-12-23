@@ -495,6 +495,83 @@ void luaH_free (lua_State *L, Table *t) {
 }
 
 
+/*
+** WC-PERSIST: an empty table with these sizes; 'lsizenode' -1 for no hash part. The order of a table, its length and when
+** it grows depend on them, so a table read back gets those it had.
+*/
+void luaH_setlayout (lua_State *L, Table *t, unsigned int nasize,
+                     int lsizenode, int lastfree) {
+  lua_assert(isdummy(t) && t->sizearray == 0);
+  if (nasize > 0) setarrayvector(L, t, nasize);
+  if (lsizenode >= 0) {
+    setnodevector(L, t, twoto(lsizenode));
+    t->lastfree = gnode(t, lastfree);
+  }
+}
+
+
+void luaH_setnode (lua_State *L, Table *t, int i, const TValue *key,
+                   const TValue *value, int next) {
+  Node *n = gnode(t, i);
+  setnodekey(L, &n->i_key, key);
+  setobj2t(L, gval(n), value);
+  gnext(n) = next;
+  ordappend(t, n);
+  invalidateTMcache(t);
+  luaC_barrierback(L, t, key);
+  luaC_barrierback(L, t, value);
+}
+
+
+/* the objects of the table have their numbers: is every key where it is looked for? Those of a permanent are this
+   state's own, and another version of the engine may have numbered them differently; then all are inserted again */
+void luaH_checklayout (lua_State *L, Table *t) {
+  int i, size = allocsizenode(t);
+  for (i = 0; i < size; i++) {
+    Node *n = gnode(t, i);
+    Node *at;
+    int steps = size;
+    if (ttisnil(gkey(n))) continue;
+    at = mainposition(t, gkey(n));
+    while (at != n && gnext(at) != 0 && steps-- > 0) at += gnext(at);
+    if (at != n) {
+      luaH_resize(L, t, t->sizearray, size);
+      return;
+    }
+  }
+}
+
+
+void luaH_copyinto (lua_State *L, Table *to, const Table *from) {
+  unsigned int i;
+  int j, size = allocsizenode(from);
+  luaH_setlayout(L, to, from->sizearray, isdummy(from) ? -1 : from->lsizenode,
+                 isdummy(from) ? 0 : cast_int(from->lastfree - from->node));
+  for (i = 0; i < from->sizearray; i++) {
+    setobj2t(L, &to->array[i], &from->array[i]);
+    luaC_barrierback(L, to, &from->array[i]);
+  }
+  for (j = 0; j < size; j++) {
+    const Node *n = gnode(from, j);
+    if (!ttisnil(gkey(n))) luaH_setnode(L, to, j, gkey(n), gval(n), gnext(n));
+  }
+}
+
+
+/* all but the metatables: each stays the table it is, with what the other had */
+void luaH_exchange (lua_State *L, Table *a, Table *b) {
+  Table old = *a;
+  a->lsizenode = b->lsizenode; a->sizearray = b->sizearray; a->array = b->array;
+  a->node = b->node; a->lastfree = b->lastfree; a->ord_head = b->ord_head; a->ord_tail = b->ord_tail;
+  b->lsizenode = old.lsizenode; b->sizearray = old.sizearray; b->array = old.array;
+  b->node = old.node; b->lastfree = old.lastfree; b->ord_head = old.ord_head; b->ord_tail = old.ord_tail;
+  invalidateTMcache(a);
+  invalidateTMcache(b);
+  if (isblack(a)) luaC_barrierback_(L, a);
+  if (isblack(b)) luaC_barrierback_(L, b);
+}
+
+
 static Node *getfreepos (Table *t) {
   if (!isdummy(t)) {
     while (t->lastfree > t->node) {

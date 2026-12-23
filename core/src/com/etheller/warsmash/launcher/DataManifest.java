@@ -21,6 +21,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.zip.CRC32;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.ProgramLock;
+
 /**
  * What a game data package says of itself. A package of format 2 has "w3-package.txt" (format, packer, stage rules,
  * source, version, edition, language, features, file count and the checksum of its file list) beside
@@ -422,7 +425,8 @@ public final class DataManifest {
 		final File pending = new File(folder, PENDING_REMOVAL);
 		final List<String> own = new ArrayList<>(listed);
 		try {
-			Files.write(pending.toPath(), String.join("\n", own).getBytes(StandardCharsets.UTF_8));
+			AtomicFileWrite.sweep(pending, ".tmp");
+			AtomicFileWrite.write(pending, String.join("\n", own).getBytes(StandardCharsets.UTF_8));
 		}
 		catch (final IOException e) {
 			log.accept("the list of the old package could not be kept: " + e);
@@ -497,7 +501,9 @@ public final class DataManifest {
 			if (importActive.getAsBoolean()) {
 				return 0;
 			}
-			return resumeListed(folder, log);
+			try (ProgramLock lock = ProgramLock.tryTake(folder)) {
+				return lock == null ? 0 : resumeListed(folder, log);
+			}
 		}
 	}
 

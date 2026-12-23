@@ -24,6 +24,12 @@ public final class SimFrame {
 	/** Speed factor in force for this step (game speed times replay speed). */
 	public float timeScale = 1f;
 
+	/**
+	 * Whether {@link #ui} was written: a frame of a step nobody sees has only the step's time and events, and the
+	 * interface's part where one of the events may read it.
+	 */
+	public boolean uiWritten;
+
 	public final UnitFrameState units = new UnitFrameState();
 	public final WorldObjectFrameState projectiles = new WorldObjectFrameState();
 	public final WorldObjectFrameState items = new WorldObjectFrameState();
@@ -88,6 +94,7 @@ public final class SimFrame {
 		trees.clear();
 		ui.clear();
 		fogChanged = false;
+		uiWritten = false;
 	}
 
 	/** As {@link #reset}, and lets the arrays go: for a slot the writer is not expected to reach soon. */

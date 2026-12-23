@@ -19,6 +19,11 @@ public class CAbilityTypeReturnResources extends CAbilityType<CAbilityTypeReturn
 		super(alias, code, levelData);
 	}
 
+	/** Whether a unit made with the ability takes gold. */
+	public boolean isAcceptsGold() {
+		return getLevelData(0).isAcceptsGold();
+	}
+
 	@Override
 	public CAbility createAbility(final int handleId) {
 		final CAbilityTypeReturnResourcesLevelData levelData = getLevelData(0);

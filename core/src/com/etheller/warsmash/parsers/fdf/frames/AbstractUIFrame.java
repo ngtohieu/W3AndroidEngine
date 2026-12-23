@@ -77,8 +77,9 @@ public abstract class AbstractUIFrame extends AbstractRenderableFrame implements
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		for (final UIFrame childFrame : this.childFrames) {
-			childFrame.render(batch, baseFont, glyphLayout);
+		// By index: an iterator for every frame of the interface in every frame drawn is garbage on Android.
+		for (int i = 0; i < this.childFrames.size(); i++) {
+			this.childFrames.get(i).render(batch, baseFont, glyphLayout);
 		}
 	}
 

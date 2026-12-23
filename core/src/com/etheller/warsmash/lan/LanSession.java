@@ -41,8 +41,10 @@ public final class LanSession {
 	private boolean sessionLockHeld;
 	private volatile boolean closed;
 	private volatile Runnable catchUp;
+	private LanClient.Listener gameListener;
 	private volatile RejoinStore rejoinStore;
 	private volatile LanHost.Config hostTemplate;
+	private LanHost.Config hostConfig;
 	private final java.util.concurrent.CountDownLatch closedLatch = new java.util.concurrent.CountDownLatch(1);
 
 	public LanSession(final LanTimings timings) {
@@ -124,6 +126,7 @@ public final class LanSession {
 			this.hostLoop.setFaultInjector(this.faults);
 		}
 		this.host = new LanHost(this.hostLoop, config);
+		this.hostConfig = config;
 		final int port = this.host.open();
 		if (this.announce) {
 			try {
@@ -175,6 +178,9 @@ public final class LanSession {
 	/** What the game does on the game thread when the app is back (plays the waiting turns without drawing). */
 	public void setCatchUp(final Runnable catchUp) {
 		this.catchUp = catchUp;
+		if (this.closed) {
+			this.catchUp = null;
+		}
 	}
 
 	/**
@@ -187,6 +193,7 @@ public final class LanSession {
 			throw new IllegalStateException("not hosting");
 		}
 		if (this.announcing != null) {
+			h.setDiscovery(this.announcing);
 			return;
 		}
 		final LanDiscovery discovery = new LanDiscovery(this.hostLoop != null ? this.hostLoop : this.clientLoop,
@@ -220,6 +227,9 @@ public final class LanSession {
 		if ((config.hostTemplate == null) && (this.hostLoop == null)) {
 			config.hostTemplate = this.hostTemplate;
 		}
+		if ((config.templateOnceGuest == null) && (this.hostConfig != null)) {
+			config.templateOnceGuest = this.hostConfig;
+		}
 		if (config.canHost == null) {
 			config.canHost = new java.util.function.BooleanSupplier() {
 				@Override
@@ -228,12 +238,37 @@ public final class LanSession {
 				}
 			};
 		}
+		if (config.routers == null) {
+			config.routers = new java.util.function.Supplier<List<InetSocketAddress>>() {
+				@Override
+				public List<InetSocketAddress> get() {
+					return LanSession.this.network.routers();
+				}
+			};
+		}
+		if (config.discovery == null) {
+			config.discovery = loop -> new LanDiscovery(loop, LanSession.this.network);
+		}
+		config.ownHost = this.host;
 		config.autoAck = false;
 		config.autoLoad = false;
+		config.turnEvents = false;
 		// The engine plays the archive through and reports CAUGHT_UP itself; a broken link is retried for a while.
 		config.autoCaughtUp = false;
 		config.reconnectMs = this.timings.reconnectMs;
-		this.client = new LanClient(this.clientLoop, config, new Forwarding());
+		final LanClient made = new LanClient(this.clientLoop, config, new Forwarding());
+		this.client = made;
+		final LanHost own = this.host;
+		if (own != null) {
+			own.setOnGaveWay(new Runnable() {
+				@Override
+				public void run() {
+					if (own.wentTo() != null) {
+						made.ownHostWent(address, own.wentTo());
+					}
+				}
+			});
+		}
 		this.client.connect(address);
 		return this.client;
 	}
@@ -257,7 +292,7 @@ public final class LanSession {
 	/** The host this machine runs: the one it made, or the one it became when the game's host was gone. */
 	public LanHost host() {
 		final LanHost h = this.host;
-		if (h != null) {
+		if (h != null && !h.hasGivenWay()) {
 			return h;
 		}
 		final LanClient c = this.client;
@@ -266,6 +301,18 @@ public final class LanSession {
 
 	public void addListener(final LanClient.Listener listener) {
 		this.listeners.add(listener);
+		if (this.closed) {
+			this.listeners.remove(listener);
+		}
+	}
+
+	/** What the game being played hears; it takes the place of the one before, which is gone with its game. */
+	public synchronized void setGameListener(final LanClient.Listener listener) {
+		if (this.gameListener != null) {
+			removeListener(this.gameListener);
+		}
+		this.gameListener = this.closed ? null : listener;
+		addListener(listener);
 	}
 
 	public void removeListener(final LanClient.Listener listener) {
@@ -275,14 +322,12 @@ public final class LanSession {
 	/**
 	 * The player of this machine is done with the game. A host whose game still has other players hands it over: its
 	 * leaving goes into a turn, its connections close, and the next participant takes the game on (see
-	 * {@link LanHost#retire}); the session closes itself afterwards. Returns whether it does, else the caller closes it.
+	 * {@link LanHost#retire}); the session closes itself afterwards. So it does for a player who left while the link was
+	 * broken, for as long as the link is looked for: the others need not wait for someone who will not come back.
+	 * Returns whether it closes itself, else the caller closes it.
 	 */
 	public boolean retire() {
-		final LanHost h = host();
-		if ((h == null) || !h.hasOtherPlayersInGame()) {
-			return false;
-		}
-		h.retire(new Runnable() {
+		final Runnable closer = new Runnable() {
 			@Override
 			public void run() {
 				new Thread("lan-retired") {
@@ -292,7 +337,16 @@ public final class LanSession {
 					}
 				}.start();
 			}
-		});
+		};
+		final LanHost h = host();
+		if (h == null) {
+			final LanClient c = this.client;
+			return (c != null) && c.leaveWaits(closer);
+		}
+		if (!h.hasOtherPlayersInGame()) {
+			return false;
+		}
+		h.retire(closer);
 		return true;
 	}
 
@@ -370,6 +424,13 @@ public final class LanSession {
 		if (this.hostLoop != null) {
 			this.hostLoop.shutdown(LanLoop.RESPONSIVE_WAIT_MS);
 		}
+		// Whoever still holds the session (a launch request, a page) must not hold the finished game with it. The store
+		// of the key stays: the client's last word can come after this and drops the key of a game that was left.
+		this.catchUp = null;
+		synchronized (this) {
+			this.gameListener = null;
+		}
+		this.listeners.clear();
 		this.closedLatch.countDown();
 	}
 
@@ -466,6 +527,9 @@ public final class LanSession {
 
 		@Override
 		public void onDesync(final LanMessages.Desync desync) {
+			final LanClient c = LanSession.this.client;
+			Log.error(LanDesyncReport.text(desync, c == null ? null : c.setup(),
+					c == null ? LanProtocol.NO_PARTICIPANT : c.participantId()));
 			for (final LanClient.Listener l : LanSession.this.listeners) {
 				l.onDesync(desync);
 			}

@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -15,10 +17,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 import com.badlogic.gdx.utils.JsonWriter;
+import com.etheller.warsmash.util.KeptFile;
+import com.etheller.warsmash.util.ProgramLock;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
 /**
@@ -32,7 +37,7 @@ public final class ProfileProgress {
 	public static final String FILE = "progress.json";
 	public static final int FORMAT = 1;
 	/** Changes with every change of a formula, so that a file made by another one is made again. */
-	public static final int FORMULA = 5;
+	public static final int FORMULA = 6;
 	public static final int RACES = 5;
 
 	/** What the games alone do not tell. */
@@ -45,7 +50,7 @@ public final class ProfileProgress {
 		public List<String[]> earlierWins = Collections.emptyList();
 		/** The campaigns that tell which missions of the game's list a chapter of the achievements is; may be null. */
 		public CampaignCatalog catalog;
-		/** The zone that tells when a day ends for the daily limit. */
+		/** The zone that tells when a day ends for the daily limit, for the games whose own is not known. */
 		public ZoneId zone = ZoneOffset.UTC;
 		/** The achievements the game data defines; without them none is worked out and only the earlier ones stay. */
 		public AchievementDefs achievements;
@@ -97,6 +102,24 @@ public final class ProfileProgress {
 	public final List<Integer> newAchievements = new ArrayList<>();
 	/** The games the progress was made from. */
 	public int rebuiltFrom;
+	/** What those games were, so that another history of as many games is told from theirs. */
+	private long madeOf;
+	/** The zone the games without one of their own were counted with, which stays with the profile; null when not told. */
+	private ZoneId zone;
+	/** What the file had when it was last read or written here; what differs from it is this program's change. */
+	private Known known = new Known(this);
+
+	private static final class Known {
+		private final Set<Integer> unseen;
+		private final List<String> pending;
+		private final int rebuiltFrom;
+
+		private Known(final ProfileProgress progress) {
+			this.unseen = new TreeSet<>(progress.unseen);
+			this.pending = new ArrayList<>(progress.pending);
+			this.rebuiltFrom = progress.rebuiltFrom;
+		}
+	}
 	/** Whether the achievements were worked out: a copy made without the game's list of them is made again once it is there. */
 	public boolean achievementsCounted;
 
@@ -136,7 +159,12 @@ public final class ProfileProgress {
 			final ProfileProgress previous) {
 		final ProfileProgress progress = new ProfileProgress();
 		progress.rebuiltFrom = games.size();
+		progress.madeOf = sumOf(games);
+		if (previous != null) {
+			progress.known = previous.known;
+		}
 		progress.achievementsCounted = inputs.achievements != null;
+		progress.zone = inputs.zone;
 		final List<ProfileGame> ordered = new ArrayList<>(games);
 		// A stable sort: games of the same time keep the order they were logged in.
 		Collections.sort(ordered, new Comparator<ProfileGame>() {
@@ -156,10 +184,15 @@ public final class ProfileProgress {
 		}
 		final Map<String, int[]> customWins = new HashMap<>();
 		final Map<Long, Integer> gamesPerDay = new HashMap<>();
+		final Set<ProfileGame> continued = ProfileGame.continuedElsewhere(ordered);
 		long xp = 0;
 		for (int index = 0; index < ordered.size(); index++) {
 			final ProfileGame game = ordered.get(index);
 			if (game.replay) {
+				continue;
+			}
+			if (continued.contains(game)) {
+				game.xp = 0;
 				continue;
 			}
 			double weight = 0;
@@ -192,6 +225,32 @@ public final class ProfileProgress {
 		progress.rateCampaigns(inputs, previous);
 		progress.settleAchievements(inputs, engine, previous);
 		return progress;
+	}
+
+	/** A sum of all that counts in the games, the same in whatever order they are. */
+	private static long sumOf(final List<ProfileGame> games) {
+		long all = 0;
+		for (final ProfileGame game : games) {
+			long sum = game.time;
+			sum = (31 * sum) + game.source.hashCode();
+			sum = (31 * sum) + game.kind.hashCode();
+			sum = (31 * sum) + game.result.hashCode();
+			sum = (31 * sum) + game.mapKey.hashCode();
+			sum = (31 * sum) + game.difficulty.hashCode();
+			sum = (31 * sum) + game.opponents.hashCode();
+			sum = (31 * sum) + game.race;
+			sum = (31 * sum) + game.chosenRace;
+			sum = (31 * sum) + game.seconds;
+			sum = (31 * sum) + game.totalScore;
+			sum = (31 * sum) + game.actions;
+			sum = (31 * sum) + game.zone;
+			sum = (31 * sum) + game.game.hashCode();
+			sum = (31 * sum) + ((game.cheat ? 1 : 0) | (game.saveLoaded ? 2 : 0) | (game.replay ? 4 : 0)
+					| (game.observer ? 8 : 0) | (game.legacy ? 16 : 0) | (game.customCampaign ? 32 : 0));
+			sum *= 0x9E3779B97F4A7C15L;
+			all += sum ^ (sum >>> 32);
+		}
+		return all;
 	}
 
 	/**
@@ -306,12 +365,16 @@ public final class ProfileProgress {
 			return 0;
 		}
 		final double minutes = game.seconds / 60.0;
-		if ((game.actions != ProfileGame.NONE) && (minutes > 0)
+		// A loaded game counts its actions from the load on, but its time from the start.
+		if (!game.saveLoaded && (game.actions != ProfileGame.NONE) && (minutes > 0)
 				&& ((game.actions / minutes) < AccountXp.MIN_ACTIONS_PER_MINUTE)) {
 			return 0;
 		}
+		// The day a game belongs to is that of the player's clock then, wherever the player is now.
 		final long day = game.time <= 0 ? 0
-				: java.time.Instant.ofEpochMilli(game.time).atZone(inputs.zone).toLocalDate().toEpochDay();
+				: Instant.ofEpochMilli(game.time)
+						.atZone(game.zone == MatchLog.NO_ZONE ? inputs.zone : ZoneOffset.ofTotalSeconds(game.zone * 60))
+						.toLocalDate().toEpochDay();
 		final Integer before = gamesPerDay.get(day);
 		final int today = before == null ? 0 : before;
 		final long xp = AccountXp.matchXp(game.result, minutes, game.opponents,
@@ -369,7 +432,7 @@ public final class ProfileProgress {
 
 	/** Writes the progress to its file. */
 	public void write(final File file) {
-		ProfileStorage.writeAtomically(file, toJson().getBytes(StandardCharsets.UTF_8));
+		writerTo(file).run();
 	}
 
 	/**
@@ -377,8 +440,95 @@ public final class ProfileProgress {
 	 * done on another thread while this progress goes on changing.
 	 */
 	public Runnable writerTo(final File file) {
-		final byte[] bytes = toJson().getBytes(StandardCharsets.UTF_8);
-		return () -> ProfileStorage.writeAtomically(file, bytes);
+		final String own = toJson();
+		return () -> {
+			try (ProgramLock lock = KeptFile.lock(file)) {
+				final ProfileProgress written = fromJson(own, true);
+				final Known now = written.known;
+				final byte[] current = KeptFile.readText(file, ProfileProgress::known);
+				final String text = current == null ? null : new String(current, StandardCharsets.UTF_8);
+				final ProfileProgress others = text == null ? null : fromJson(text, true);
+				synchronized (this) {
+					final ProfileProgress result = others == null ? written
+							: written.over(others, this.known, fromJson(text, false) != null);
+					KeptFile.writeText(file, result.toJson().getBytes(StandardCharsets.UTF_8),
+							ProfileProgress::replaceable);
+					this.known = now;
+				}
+			}
+			catch (final IOException e) {
+				LauncherLog.w("Unable to write " + file, e);
+			}
+		};
+	}
+
+	/** A later version's file is read, but it holds more than is written again: it is kept beside. */
+	private static boolean replaceable(final byte[] bytes) {
+		return known(bytes)
+				&& (whole(new JsonReader().parse(new String(bytes, StandardCharsets.UTF_8)).get("format"), 0) <= FORMAT);
+	}
+
+	/**
+	 * This progress as it goes over what the file has by now: what is never taken back stays, the notices are those of
+	 * the file with the changes made here since {@code before}, and the numbers are those worked out from more games
+	 * when another program has worked them out meanwhile.
+	 *
+	 * @param sameFormula whether the file's numbers were made as these were
+	 */
+	private ProfileProgress over(final ProfileProgress file, final Known before, final boolean sameFormula) {
+		final boolean filesNumbers = sameFormula && (file.rebuiltFrom != before.rebuiltFrom)
+				&& (file.rebuiltFrom > this.rebuiltFrom) && (file.achievementsCounted || !this.achievementsCounted);
+		final ProfileProgress result = filesNumbers ? file : this;
+		final ProfileProgress other = filesNumbers ? this : file;
+		for (final Map.Entry<String, Campaign> entry : other.campaigns.entrySet()) {
+			final Campaign campaign = result.campaigns.get(entry.getKey());
+			if (campaign != null) {
+				campaign.highestTier = Math.max(campaign.highestTier, entry.getValue().highestTier);
+			}
+			else if (entry.getValue().highestTier > 0) {
+				final Campaign kept = new Campaign();
+				kept.highestTier = entry.getValue().highestTier;
+				kept.missions = entry.getValue().missions;
+				result.campaigns.put(entry.getKey(), kept);
+			}
+		}
+		for (final Map.Entry<String, Long> entry : other.achievements.entrySet()) {
+			if (!result.achievements.containsKey(entry.getKey())) {
+				result.achievements.put(entry.getKey(), entry.getValue());
+				final Integer game = other.achievementGames.get(entry.getKey());
+				if (game != null) {
+					result.achievementGames.put(entry.getKey(), game);
+				}
+			}
+		}
+		final Set<Integer> unseen = new TreeSet<>(file.unseen);
+		for (final Integer id : before.unseen) {
+			if (!this.unseen.contains(id)) {
+				unseen.remove(id);
+			}
+		}
+		for (final Integer id : this.unseen) {
+			if (!before.unseen.contains(id)) {
+				unseen.add(id);
+			}
+		}
+		final List<String> pending = new ArrayList<>(file.pending);
+		final List<String> added = new ArrayList<>(this.pending);
+		for (final String notice : before.pending) {
+			if (!added.remove(notice)) {
+				pending.remove(notice);
+			}
+		}
+		pending.addAll(added);
+		result.unseen.clear();
+		result.unseen.addAll(unseen);
+		result.pending.clear();
+		result.pending.addAll(pending);
+		return result;
+	}
+
+	private static boolean known(final byte[] bytes) {
+		return fromJson(new String(bytes, StandardCharsets.UTF_8), true) != null;
 	}
 
 	/** Marks the achievements as shown to the player; the file is written by {@link #write}. */
@@ -497,46 +647,68 @@ public final class ProfileProgress {
 			pending.addChild(new JsonValue(notice));
 		}
 		json.addChild("pending", pending);
+		if (this.zone != null) {
+			json.addChild("zone", new JsonValue(this.zone.getId()));
+		}
 		json.addChild("rebuiltFrom", new JsonValue(this.rebuiltFrom));
+		json.addChild("madeOf", new JsonValue(this.madeOf));
 		json.addChild("achievementsCounted", new JsonValue(this.achievementsCounted));
 		return json.toJson(JsonWriter.OutputType.json);
 	}
 
-	/** The progress a file holds, or null when the text is damaged or made by another format or formula. */
+	/** The level in a profile's progress file, made by whichever formula; 0 when there is none. */
+	public static int savedLevel(final File file) {
+		if (!file.isFile()) {
+			return 0;
+		}
+		try {
+			final ProfileProgress progress = fromJson(
+					new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8), true);
+			return progress == null ? 0 : progress.level.level;
+		}
+		catch (final IOException | RuntimeException e) {
+			return 0;
+		}
+	}
+
+	/**
+	 * The progress a file holds, or null when the text is damaged or made by another format or formula. With {@code
+	 * anyFormula} a file of a newer format gives what cannot be worked out again: the achievements, the highest tiers and
+	 * the notices not shown yet.
+	 */
 	public static ProfileProgress fromJson(final String text, final boolean anyFormula) {
 		try {
 			final JsonValue json = new JsonReader().parse(text);
-			if ((json == null) || (json.getInt("format", 0) != FORMAT)
-					|| (!anyFormula && (json.getInt("formula", 0) != FORMULA))) {
+			final int format = json == null ? 0 : whole(json.get("format"), 0);
+			if ((format < FORMAT)
+					|| (!anyFormula && ((format != FORMAT) || (whole(json.get("formula"), 0) != FORMULA)))) {
 				return null;
 			}
 			final ProfileProgress progress = new ProfileProgress();
-			progress.xp = json.getLong("xp", 0);
+			progress.readKept(json);
+			if (format > FORMAT) {
+				progress.known = new Known(progress);
+				return progress;
+			}
+			progress.xp = wholeLong(json.get("xp"), 0);
 			progress.level = AccountXp.levelOf(progress.xp);
-			progress.rebuiltFrom = json.getInt("rebuiltFrom", -1);
+			progress.rebuiltFrom = whole(json.get("rebuiltFrom"), -1);
+			progress.madeOf = wholeLong(json.get("madeOf"), 0);
 			progress.achievementsCounted = json.getBoolean("achievementsCounted", false);
 			for (JsonValue entry = childOf(json, "mastery"); entry != null; entry = entry.next) {
 				final CampaignMastery.Mission mission = new CampaignMastery.Mission();
 				mission.points = entry.getDouble("points", 0);
-				mission.firstScore = entry.getInt("firstScore", -1);
+				mission.firstScore = whole(entry.get("firstScore"), -1);
 				for (int d = CampaignMastery.EASY; d <= CampaignMastery.HARD; d++) {
 					final JsonValue at = entry.get(CampaignMastery.nameOf(d));
 					if (at != null) {
 						mission.best[d] = at.getDouble("best", 0);
-						mission.wins[d] = at.getInt("wins", 0);
-						mission.stale[d] = at.getInt("stale", 0);
-						mission.cheated[d] = at.getInt("cheated", 0);
+						mission.wins[d] = whole(at.get("wins"), 0);
+						mission.stale[d] = whole(at.get("stale"), 0);
+						mission.cheated[d] = whole(at.get("cheated"), 0);
 					}
 				}
 				progress.missions.put(entry.name, mission);
-			}
-			for (JsonValue entry = childOf(json, "campaigns"); entry != null; entry = entry.next) {
-				final Campaign campaign = new Campaign();
-				campaign.rating = entry.getDouble("rating", 0);
-				campaign.tier = entry.getInt("tier", 0);
-				campaign.highestTier = entry.getInt("highestTier", 0);
-				campaign.missions = entry.getInt("missions", 0);
-				progress.campaigns.put(entry.name, campaign);
 			}
 			final JsonValue weighted = json.get("weightedWins");
 			for (int i = 0; (weighted != null) && (i < RACES) && (i < weighted.size); i++) {
@@ -547,27 +719,30 @@ public final class ProfileProgress {
 			for (int i = 0; (series != null) && (i < RACES) && (i < series.size); i++) {
 				progress.seriesWins[i] = series.get(i).asDouble();
 			}
-			for (JsonValue entry = childOf(json, "achievements"); entry != null; entry = entry.next) {
-				progress.achievements.put(entry.name, entry.asLong());
-			}
-			for (JsonValue entry = childOf(json, "achievementGames"); entry != null; entry = entry.next) {
-				progress.achievementGames.put(entry.name, entry.asInt());
-			}
 			for (JsonValue entry = childOf(json, "achievementProgress"); entry != null; entry = entry.next) {
 				if (entry.size >= 2) {
 					progress.achievementCounters.put(Integer.parseInt(entry.name),
 							new double[] { entry.get(0).asDouble(), entry.get(1).asDouble() });
 				}
 			}
-			for (JsonValue entry = childOf(json, "unseen"); entry != null; entry = entry.next) {
-				progress.unseen.add(entry.asInt());
+			if (json.has("zone")) {
+				progress.zone = zoneOf(json.getString("zone"));
 			}
-			for (JsonValue entry = childOf(json, "pending"); entry != null; entry = entry.next) {
-				progress.pending.add(entry.asString());
-			}
+			progress.known = new Known(progress);
 			return progress;
 		}
 		catch (final RuntimeException e) {
+			return null;
+		}
+	}
+
+	/** Null for a zone this device does not know: an older one may lack a zone's newer name. */
+	private static ZoneId zoneOf(final String id) {
+		try {
+			return ZoneId.of(id);
+		}
+		catch (final DateTimeException e) {
+			LauncherLog.w("Unknown time zone " + id);
 			return null;
 		}
 	}
@@ -577,28 +752,75 @@ public final class ProfileProgress {
 		return value == null ? null : value.child;
 	}
 
+	/** The parts of a file that the games do not bring back, which stay whatever launcher wrote them. */
+	private void readKept(final JsonValue json) {
+		for (JsonValue entry = childOf(json, "campaigns"); entry != null; entry = entry.next) {
+			final Campaign campaign = new Campaign();
+			campaign.rating = entry.getDouble("rating", 0);
+			campaign.tier = whole(entry.get("tier"), 0);
+			campaign.highestTier = whole(entry.get("highestTier"), 0);
+			campaign.missions = whole(entry.get("missions"), 0);
+			this.campaigns.put(entry.name, campaign);
+		}
+		for (JsonValue entry = childOf(json, "achievements"); entry != null; entry = entry.next) {
+			this.achievements.put(entry.name, wholeLong(entry, 0));
+		}
+		for (JsonValue entry = childOf(json, "achievementGames"); entry != null; entry = entry.next) {
+			this.achievementGames.put(entry.name, whole(entry, -1));
+		}
+		for (JsonValue entry = childOf(json, "unseen"); entry != null; entry = entry.next) {
+			this.unseen.add(whole(entry, 0));
+		}
+		for (JsonValue entry = childOf(json, "pending"); entry != null; entry = entry.next) {
+			this.pending.add(entry.asString());
+		}
+	}
+
+	private static int whole(final JsonValue value, final int fallback) {
+		return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, wholeLong(value, fallback)));
+	}
+
+	/** A whole number of the file; the reader gives one beyond a long as text. */
+	private static long wholeLong(final JsonValue value, final long fallback) {
+		if ((value == null) || !(value.isNumber() || (value.isString() && MatchLog.isWhole(value.asString())))) {
+			return fallback;
+		}
+		return value.isString() ? MatchLog.clampedLong(value.asString()) : value.asLong();
+	}
+
 	/**
-	 * The progress of a profile: the file's copy when it was made by this formula from as many games as there are
-	 * now, otherwise the progress worked out again, which is then written to the file.
+	 * The progress of a profile: the file's copy when it was made by this formula from the games there are
+	 * now, otherwise the progress worked out again, which is then written to the file. The inputs get the zone the
+	 * file was made with.
 	 */
 	public static ProfileProgress load(final File file, final List<ProfileGame> games, final Inputs inputs) {
+		return load(file, games, inputs, Runnable::run);
+	}
+
+	/** @param writing runs the writing of the file, or does not when there is no place for it any more */
+	static ProfileProgress load(final File file, final List<ProfileGame> games, final Inputs inputs,
+			final Consumer<Runnable> writing) {
 		ProfileProgress earlier = null;
 		if (file.isFile()) {
 			try {
-				final String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+				final String text = new String(KeptFile.readText(file, ProfileProgress::known), StandardCharsets.UTF_8);
 				earlier = fromJson(text, true);
+				if ((earlier != null) && (earlier.zone != null)) {
+					inputs.zone = earlier.zone;
+				}
 				if ((earlier != null) && (earlier.rebuiltFrom == games.size())
+						&& (earlier.madeOf == sumOf(games))
 						&& (earlier.achievementsCounted || (inputs.achievements == null))
 						&& (fromJson(text, false) != null)) {
 					return earlier;
 				}
 			}
-			catch (final IOException | RuntimeException e) {
+			catch (final RuntimeException e) {
 				LauncherLog.w("Unable to read the progress file", e);
 			}
 		}
 		final ProfileProgress progress = rebuild(games, inputs, earlier);
-		progress.write(file);
+		writing.accept(progress.writerTo(file));
 		return progress;
 	}
 }

@@ -40,7 +40,7 @@ public class ABActionStartModifiedAttack implements ABAction {
 		for (final CUnitAttack attack : theUnit.getCurrentAttacks()) {
 			if (theUnit.canReach(theTarget, theUnit.getAcquisitionRange())
 					&& theTarget.canBeTargetedBy(game, theUnit, attack.getTargetsAllowed())
-					&& (theUnit.distance(theTarget) >= theUnit.getUnitType().getMinimumAttackRange())) {
+					&& (theUnit.distance(theTarget) >= theUnit.getMinimumAttackRange())) {
 				if (!theTarget.isImmuneToDamage(game, null, attack.getAttackType(),
 						attack.getWeaponType().getDamageType())) {
 					theUnit.beginBehavior(game,

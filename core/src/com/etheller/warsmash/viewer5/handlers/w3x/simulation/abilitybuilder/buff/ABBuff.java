@@ -1,19 +1,24 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractCBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.ABActionCleanUpCastInstance;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.structural.ABActionDeleteStoredValue;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.structural.ABActionRunSubroutine;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitqueue.ABActionRemoveUnitFromQueue;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.vision.ABActionRemoveVisionModifier;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
@@ -35,7 +40,7 @@ public abstract class ABBuff extends AbstractCBuff {
 	protected Map<String, Object> localStore;
 	protected List<String> uniqueFlags = null;
 	private String visibilityGroup = null;
-	private CAbility sourceAbil;
+	CAbility sourceAbil;
 	protected CUnit sourceUnit;
 
 	public ABBuff(int handleId, War3ID code, War3ID alias, Map<String, Object> localStore, CAbility sourceAbility,
@@ -44,6 +49,25 @@ public abstract class ABBuff extends AbstractCBuff {
 		this.localStore = localStore;
 		this.sourceAbil = sourceAbility;
 		this.sourceUnit = sourceUnit;
+	}
+
+	/** Called when a game is loaded, with the ids of the ability data by their loaded copies. */
+	public void replaceCopiedAlias(final Map<War3ID, War3ID> originals) {
+		final War3ID original = originals.get(getAlias());
+		if (original != null) {
+			setAlias(original);
+		}
+	}
+
+	protected final boolean isFromChangedAbility() {
+		return (this.sourceAbil instanceof AbstractCAbility)
+				&& !((AbstractCAbility) this.sourceAbil).getScriptFields().isEmpty();
+	}
+
+	/** Whether abilities of the same id gave both, on whichever units. */
+	protected final boolean isFromSameAbility(final ABBuff other) {
+		return (this.sourceAbil != null) && (other.sourceAbil != null)
+				&& this.sourceAbil.getAlias().equals(other.sourceAbil.getAlias());
 	}
 
 	@Override
@@ -136,11 +160,41 @@ public abstract class ABBuff extends AbstractCBuff {
 	}
 
 	public void cleanUpUniqueValues() {
-		final Set<String> keySet = new HashSet<>(localStore.keySet());
-		String search = ABLocalStoreKeys.combineUniqueValueKey("", this.getHandleId());
-		for (final String key : keySet) {
-			if (key.contains(search)) {
-				localStore.remove(key);
+		this.localStore.keySet().removeAll(getUniqueKeys());
+	}
+
+	protected final List<String> getUniqueKeys() {
+		final String prefix = ABLocalStoreKeys.combineUniqueValueKey("", this.getHandleId());
+		final List<String> keys = new ArrayList<>();
+		for (final String key : this.localStore.keySet()) {
+			if (key.startsWith(prefix)) {
+				keys.add(key);
+			}
+		}
+		return keys;
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		cleanUpUniqueValues();
+	}
+
+	/**
+	 * The part of a buff's end that is not about its unit, for a unit that leaves the game: what the ability keeps stored
+	 * for the buff, its place among the summoned units, the sight it gives.
+	 */
+	protected final void runEndBesideUnit(final CSimulation game, final CUnit unit, final int castId,
+			final List<ABAction> endActions) {
+		for (final ABAction action : endActions) {
+			if (action instanceof final ABActionRunSubroutine subroutine) {
+				final List<ABAction> actions = subroutine.getActions(game, unit, this.localStore, castId);
+				if (actions != null) {
+					runEndBesideUnit(game, unit, castId, actions);
+				}
+			}
+			else if ((action instanceof ABActionDeleteStoredValue) || (action instanceof ABActionCleanUpCastInstance)
+					|| (action instanceof ABActionRemoveUnitFromQueue) || (action instanceof ABActionRemoveVisionModifier)) {
+				action.runAction(game, unit, this.localStore, castId);
 			}
 		}
 	}

@@ -40,7 +40,7 @@ public class CAbilityTreeOfLifeArt extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
-		// Finishing an upgrade shows every ability icon again; this one has no button.
+		// In a game saved during an upgrade by an older version the end of it shows every icon; this one has no button.
 		if (isIconShowing()) {
 			setIconShowing(false);
 		}
@@ -48,6 +48,11 @@ public class CAbilityTreeOfLifeArt extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit cUnit) {
+		removeArt();
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
 		removeArt();
 	}
 

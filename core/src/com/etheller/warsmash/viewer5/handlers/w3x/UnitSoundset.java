@@ -28,6 +28,13 @@ public class UnitSoundset {
 		this.pissed.preload();
 	}
 
+	/** {@link UnitSound#releaseUnplayedFor} of every answer. */
+	public int releaseUnplayedFor(final long idleMillis) {
+		return this.what.releaseUnplayedFor(idleMillis) + this.pissed.releaseUnplayedFor(idleMillis)
+				+ this.yesAttack.releaseUnplayedFor(idleMillis) + this.yes.releaseUnplayedFor(idleMillis)
+				+ this.ready.releaseUnplayedFor(idleMillis) + this.warcry.releaseUnplayedFor(idleMillis);
+	}
+
 	/** Starts the decoding preload asks for, off this thread where a backend can. */
 	public void prefetch() {
 		this.what.prefetch();

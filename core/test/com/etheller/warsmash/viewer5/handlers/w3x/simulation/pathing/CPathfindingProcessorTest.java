@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 
@@ -69,10 +70,18 @@ class CPathfindingProcessorTest {
 
 	private static Result search(final PathingGrid grid, final float startX, final float startY, final float goalX,
 			final float goalY, final float collisionSize) {
-		final CSimulation simulation = TestObjects.allocate(CSimulation.class);
-		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, SIZE * CELL, SIZE * CELL), 64f);
-		final CPathfindingProcessor processor = new CPathfindingProcessor(grid, collision,
+		return search(processor(grid), startX, startY, goalX, goalY, collisionSize);
+	}
+
+	private static CPathfindingProcessor processor(final PathingGrid grid) {
+		return new CPathfindingProcessor(grid, new CWorldCollision(new Rectangle(0, 0, SIZE * CELL, SIZE * CELL), 64f),
 				new CPathfindingProcessor.SharedGraph());
+	}
+
+	private static Result search(final CPathfindingProcessor processor, final float startX, final float startY,
+			final float goalX, final float goalY, final float collisionSize) {
+		final CSimulation simulation = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(simulation, "wayGates", new CWayGates());
 		final Result result = new Result();
 		processor.findNaiveSlowPath(null, null, startX, startY, new CPathPoint(goalX, goalY), MovementType.FOOT,
 				collisionSize, true, new RecordingMove(result));
@@ -170,5 +179,25 @@ class CPathfindingProcessorTest {
 		assertTrue(end.x < (12 * CELL), "path ends past the wall");
 		assertTrue(end.x > 300, "path does not walk towards the goal");
 		assertWalkable(grid, 200, 300, result.waypoints);
+	}
+
+	/** A room with a way out on the unit's side: whether it is closed is known before all of it was looked at. */
+	@Test
+	void aPocketThatHoldsTheUnitIsNotFilled() throws IOException {
+		final boolean[][] blocked = new boolean[SIZE][SIZE];
+		for (int i = 3; i <= 21; i++) {
+			blocked[3][i] = true;
+			blocked[21][i] = true;
+			blocked[i][3] = (i < 14) || (i > 16);
+			blocked[i][21] = true;
+		}
+		final CPathfindingProcessor processor = processor(grid(blocked));
+		final Result result = search(processor, 1.5f * CELL, 15.5f * CELL, 12.5f * CELL, 12.5f * CELL, CELL_COLLISION);
+		assertTrue(result.reachesGoal);
+		int looked = 0;
+		for (final int cell : (int[]) TestObjects.get(processor, "enclosedSeen")) {
+			looked += cell == 0 ? 0 : 1;
+		}
+		assertTrue((looked > 10) && (looked < 100), looked + " cells");
 	}
 }

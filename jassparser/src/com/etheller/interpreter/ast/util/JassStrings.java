@@ -7,7 +7,18 @@ package com.etheller.interpreter.ast.util;
  * halves that meet back into the character. Strings without such surrogates are ordinary Java text.
  */
 public final class JassStrings {
+	/** A string that a script doubles in a loop stops growing here, far above what maps put together. */
+	public static final int LONGEST = 1 << 18;
+
 	private JassStrings() {
+	}
+
+	/** The text, or its first {@link #LONGEST} characters. */
+	public static String cut(final String s) {
+		if (s.length() <= LONGEST) {
+			return s;
+		}
+		return s.substring(0, Character.isHighSurrogate(s.charAt(LONGEST - 1)) ? LONGEST - 1 : LONGEST);
 	}
 
 	private static boolean isStrayByte(final char c) {
@@ -159,6 +170,10 @@ public final class JassStrings {
 	public static String concat(final String left, final String right) {
 		if (left.isEmpty() || right.isEmpty()) {
 			return left + right;
+		}
+		if ((left.length() + (long) right.length()) > LONGEST) {
+			return left.length() >= LONGEST ? left
+					: cut(left + right.substring(0, Math.min(right.length(), LONGEST)));
 		}
 		if (isStrayByte(left.charAt(left.length() - 1)) && isStrayByte(right.charAt(0))) {
 			final byte[] bytes = toBytes(left + right);

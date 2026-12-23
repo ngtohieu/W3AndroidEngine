@@ -1,15 +1,19 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.lang.reflect.Field;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ScriptHandleTable;
 
 class HandleIdAllocatorScriptHandlesTest {
 	private static final class Handle extends AllocatedHandle {
@@ -43,5 +47,20 @@ class HandleIdAllocatorScriptHandlesTest {
 		field.set(allocator, legacy);
 		assertSame(handle, allocator.handleOfId(handle.getHandleId(), null));
 		assertNull(field.get(allocator));
+	}
+
+	@Test
+	void aSaveFromBeforeThePagesFillsThem() {
+		final Object[] dense = new Object[200];
+		dense[3] = "third";
+		dense[199] = "last";
+		final ScriptHandleTable table = TestObjects.allocate(ScriptHandleTable.class);
+		TestObjects.set(table, "firstDenseId", 1000);
+		TestObjects.set(table, "dense", dense);
+		table.initAddedFields(Collections.singleton("pages"));
+		assertEquals("third", table.get(0, 1003));
+		assertEquals("last", table.get(0, 1199));
+		assertNull(table.get(0, 1004));
+		assertNull(TestObjects.get(table, "dense"));
 	}
 }

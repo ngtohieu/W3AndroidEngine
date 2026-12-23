@@ -3,11 +3,16 @@ package com.etheller.warsmash.desktop.launcher;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
@@ -31,7 +36,7 @@ import com.etheller.warsmash.util.StringBundle;
 
 /**
  * The launcher's art on the desktop: the same files of the game data the Android launcher prepares into its cache,
- * read straight from the data source into textures when first drawn.
+ * read straight from the data source beside the window and drawn once they are there.
  */
 final class LauncherArt {
 	private static final String CHARACTERS = FreeTypeFontGenerator.DEFAULT_CHARS
@@ -57,6 +62,11 @@ final class LauncherArt {
 		}
 	}
 
+	/** How long a frame makes textures of finished pictures; one more is made when the time is not up. */
+	private static final long UPLOAD_NANOS = 3_000_000L;
+	/** The frames whose opening is measured. */
+	private static final Set<String> MEASURED = new HashSet<>(
+			Arrays.asList(SkinArt.PORTRAIT_FRAME, SkinArt.PORTRAIT_ACTIVE));
 	/** Stands for the data's own font among the font generators. */
 	private static final String LANGUAGE_FONT = "language";
 	/** Fonts of the bold face are kept under their size plus this. */
@@ -82,120 +92,188 @@ final class LauncherArt {
 	private final Map<String, FrameGeometry> geometries = new HashMap<>();
 	private final Map<Integer, BitmapFont> fonts = new HashMap<>();
 	private final Map<String, Texture> owned = new HashMap<>();
-	private final Map<String, FreeTypeFontGenerator> generators = new HashMap<>();
-	private Map<String, String> missionPictures;
-	/** The font file the data's own skin names where it is not Friz Quadrata; empty for none, null until read. */
-	private String languageFont;
-	/** While set, the pictures made are made without colour and darker. */
-	private boolean muting;
+	private final Map<String, FreeTypeFontGenerator> generators = new ConcurrentHashMap<>();
+	private final Set<String> generatorsAsked = ConcurrentHashMap.newKeySet();
+	/** Fonts that opened but could not make every size; those they made still draw with them. */
+	private final Map<String, FreeTypeFontGenerator> damagedGenerators = new HashMap<>();
+	/** The files of the game data the log has told of. */
+	private final Set<String> unreadable = ConcurrentHashMap.newKeySet();
+	private final ArtPictures pictures = new ArtPictures();
+	/** The pieces of the skin the game data has, looked up once: its files are not asked for while a page is drawn. */
+	private final Set<String> present = new HashSet<>();
+	private volatile Map<String, String> missionPictures;
+	private boolean missionPicturesAsked;
+	/** The font file the data's own skin names where it is not Friz Quadrata; empty for none. */
+	private final String languageFont;
+	private final String textFont;
+	private final String boldFont;
+	/** The pictures the first page waits for. */
+	private final Set<String> first = new HashSet<>();
 
+	/** Asks the game data what it has of the skin, so it is made away from the window for an open game. */
 	LauncherArt(final DataSource data, final boolean reforged) {
 		this.data = data;
 		this.reforged = reforged;
 		for (final SkinArt.Item item : SkinArt.items(reforged)) {
 			this.items.put(item.name, item);
+			if (drawn(item.kind) && inData(item)) {
+				this.present.add(item.name);
+			}
 		}
+		this.languageFont = readLanguageFont();
+		this.textFont = chooseFont(false);
+		this.boldFont = chooseFont(true);
+	}
+
+	private static boolean drawn(final SkinArt.Kind kind) {
+		switch (kind) {
+		case PLAIN:
+		case EDGE:
+		case HOLDER:
+		case TILES:
+		case WEB:
+		case POSTER:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	private boolean inData(final SkinArt.Item item) {
+		switch (item.kind) {
+		case WEB:
+		case POSTER:
+			return this.data.has(item.path);
+		case TILES:
+			return LauncherImages.has(this.data, item.path + "-TopLeft");
+		default:
+			return LauncherImages.has(this.data, item.path);
+		}
+	}
+
+	/** Opens the fonts and asks for the pictures every page has, away from the window. */
+	void prepare(final Collection<String> firstPictures) {
+		generator(false);
+		generator(true);
+		for (final String name : firstPictures) {
+			if (this.present.contains(name)) {
+				this.first.add(name);
+				ask(name, name, false);
+			}
+		}
+	}
+
+	/** Asks for pictures that are drawn soon. */
+	void ask(final Collection<String> names) {
+		for (final String name : names) {
+			image(name);
+		}
+	}
+
+	/**
+	 * Makes textures of the pictures that are ready, for as long as a frame has room.
+	 *
+	 * @return whether the first page's pictures are there
+	 */
+	boolean update() {
+		final long start = System.nanoTime();
+		ArtPictures.Picture picture;
+		while (((System.nanoTime() - start) < UPLOAD_NANOS) && ((picture = this.pictures.take()) != null)) {
+			this.first.remove(picture.key);
+			if (picture.geometry != null) {
+				this.geometries.put(picture.key, picture.geometry);
+			}
+			TextureRegion region = null;
+			if (picture.pixmap != null) {
+				region = new TextureRegion(own(picture.key, new Texture(picture.pixmap, false)));
+				region.flip(false, true);
+				picture.pixmap.dispose();
+			}
+			else {
+				this.present.remove(picture.key);
+			}
+			this.images.put(picture.key, region);
+		}
+		return this.first.isEmpty();
 	}
 
 	DataSource data() {
 		return this.data;
 	}
 
+	/** Whether the game data has a picture of the skin; {@link #image} may still be waiting for it. */
 	boolean has(final String name) {
-		return image(name) != null;
+		return this.present.contains(name);
 	}
 
-	/** A picture of the skin by its launcher name; null when the game data lacks it. */
+	/** A picture of the skin by its launcher name; null when the game data lacks it and until it is read. */
 	TextureRegion image(final String name) {
-		if (this.images.containsKey(name)) {
-			return this.images.get(name);
+		final TextureRegion region = this.images.get(name);
+		if ((region == null) && this.present.contains(name)) {
+			ask(name, name, false);
 		}
-		TextureRegion region = null;
-		final SkinArt.Item item = this.items.get(name);
-		if (item != null) {
-			try {
-				final Texture texture = load(item);
-				if (texture != null) {
-					region = new TextureRegion(texture);
-					region.flip(false, true);
-				}
-			}
-			catch (final IOException | RuntimeException e) {
-				LauncherLog.w("Unable to read " + item.path, e);
-			}
-		}
-		this.images.put(name, region);
 		return region;
 	}
 
-	/** Where the frame of a picture of the skin lies inside it (see {@link FrameGeometry}); the whole box when none. */
-	FrameGeometry geometry(final String name) {
-		FrameGeometry found = this.geometries.get(name);
-		if (found != null) {
-			return found;
-		}
-		found = FrameGeometry.WHOLE;
-		final SkinArt.Item item = this.items.get(name);
-		if ((item != null) && (item.kind == SkinArt.Kind.WEB) && this.data.has(item.path)) {
-			try (InputStream in = this.data.getResourceAsStream(item.path)) {
-				if (in != null) {
-					final byte[] bytes = LauncherImages.bytes(in);
-					final Pixmap pixmap = new Pixmap(bytes, 0, bytes.length);
-					try {
-						if (pixmap.getFormat() == Pixmap.Format.RGBA8888) {
-							found = FrameGeometry.of((x, y) -> pixmap.getPixel(x, y) & 0xFF, (x, y) -> {
-								final int pixel = pixmap.getPixel(x, y);
-								return Math.max((pixel >>> 24) & 0xFF, Math.max((pixel >>> 16) & 0xFF, (pixel >>> 8) & 0xFF));
-							}, pixmap.getWidth(), pixmap.getHeight());
-						}
-					}
-					finally {
-						pixmap.dispose();
-					}
+	private void ask(final String key, final String name, final boolean muted) {
+		if (!this.pictures.awaits(key)) {
+			final SkinArt.Item item = this.items.get(name);
+			this.pictures.ask(key, () -> {
+				try {
+					return read(item, muted);
 				}
-			}
-			catch (final IOException | RuntimeException e) {
-				LauncherLog.w("Unable to measure " + item.path, e);
-			}
+				catch (final IOException | RuntimeException e) {
+					unreadable(item.path, e);
+					return null;
+				}
+			});
 		}
-		this.geometries.put(name, found);
+	}
+
+	/** A file of the game data that is drawn without, told once however many ways it is drawn in. */
+	private void unreadable(final String path, final Exception e) {
+		if (this.unreadable.add(path)) {
+			LauncherLog.w("Unable to read " + path, e);
+		}
+	}
+
+	/**
+	 * Where the frame of a picture of the skin lies inside it (see {@link FrameGeometry}), measured when it is read; the
+	 * whole box when none.
+	 */
+	FrameGeometry geometry(final String name) {
+		final FrameGeometry found = this.geometries.get(name);
+		if (found == null) {
+			image(name);
+			return FrameGeometry.WHOLE;
+		}
 		return found;
+	}
+
+	private static FrameGeometry measure(final Pixmap pixmap) {
+		return pixmap.getFormat() != Pixmap.Format.RGBA8888 ? FrameGeometry.WHOLE
+				: FrameGeometry.of((x, y) -> pixmap.getPixel(x, y) & 0xFF, (x, y) -> {
+					final int pixel = pixmap.getPixel(x, y);
+					return Math.max((pixel >>> 24) & 0xFF, Math.max((pixel >>> 16) & 0xFF, (pixel >>> 8) & 0xFF));
+				}, pixmap.getWidth(), pixmap.getHeight());
 	}
 
 	/** A picture of the skin without its colours and darkened, for what cannot be chosen yet; null when missing. */
 	TextureRegion muted(final String name) {
 		final String key = "muted:" + name;
-		if (this.images.containsKey(key)) {
-			return this.images.get(key);
+		final TextureRegion region = this.images.get(key);
+		if ((region == null) && !this.images.containsKey(key) && this.present.contains(name)) {
+			ask(key, name, true);
 		}
-		TextureRegion region = null;
-		final SkinArt.Item item = this.items.get(name);
-		if (item != null) {
-			this.muting = true;
-			try {
-				final Texture texture = load(item);
-				if (texture != null) {
-					region = new TextureRegion(texture);
-					region.flip(false, true);
-				}
-			}
-			catch (final IOException | RuntimeException e) {
-				LauncherLog.w("Unable to read " + item.path, e);
-			}
-			finally {
-				this.muting = false;
-			}
-		}
-		this.images.put(key, region);
 		return region;
 	}
 
 	/** A framing picture cut into nine parts: edge files and Reforged frames with their slice. */
 	Frame frame(final String name) {
-		if (this.frames.containsKey(name)) {
-			return this.frames.get(name);
+		Frame frame = this.frames.get(name);
+		if (frame != null) {
+			return frame;
 		}
-		Frame frame = null;
 		final SkinArt.Item item = this.items.get(name);
 		final TextureRegion image = image(name);
 		if ((item != null) && (image != null)) {
@@ -208,57 +286,56 @@ final class LauncherArt {
 				frame = new Frame(texture,
 						Math.min(slice, Math.min(texture.getWidth(), texture.getHeight()) / 3), item.centre);
 			}
+			this.frames.put(name, frame);
 		}
-		this.frames.put(name, frame);
 		return frame;
 	}
 
-	private Texture load(final SkinArt.Item item) throws IOException {
+	private ArtPictures.Picture read(final SkinArt.Item item, final boolean muted) throws IOException {
+		final Pixmap pixmap = decode(item);
+		if (pixmap == null) {
+			return null;
+		}
+		final FrameGeometry geometry = MEASURED.contains(item.name) && (item.kind == SkinArt.Kind.WEB) && !muted
+				? measure(pixmap)
+				: null;
+		if (muted) {
+			mute(pixmap);
+		}
+		return new ArtPictures.Picture(pixmap, geometry);
+	}
+
+	private Pixmap decode(final SkinArt.Item item) throws IOException {
 		switch (item.kind) {
 		case PLAIN:
-			return texture(LauncherImages.decode(this.data, item.path));
+			return pixmap(LauncherImages.decode(this.data, item.path));
 		case EDGE: {
 			final ArgbImage edge = LauncherImages.decode(this.data, item.path);
-			return edge == null ? null : texture(LauncherImages.edgeNine(edge));
+			return edge == null ? null : pixmap(LauncherImages.edgeNine(edge));
 		}
 		case HOLDER: {
 			final ArgbImage border = LauncherImages.decode(this.data, item.path);
-			return border == null ? null : texture(LauncherImages.holder(border));
+			return border == null ? null : pixmap(LauncherImages.holder(border));
 		}
 		case TILES:
-			return texture(LauncherImages.tiles(this.data, item.path));
+			return pixmap(LauncherImages.tiles(this.data, item.path));
 		case WEB:
 			return encoded(item.path);
-		case POSTER: {
-			final ArgbImage poster = ScenePoster.first(this.data, item.path);
-			return poster == null ? null : texture(poster);
-		}
+		case POSTER:
+			return pixmap(ScenePoster.first(this.data, item.path));
 		default:
 			return null;
 		}
 	}
 
 	/** A PNG or JPEG of the game data. */
-	private Texture encoded(final String path) throws IOException {
-		if (!this.data.has(path)) {
-			return null;
-		}
-		final byte[] bytes;
+	private Pixmap encoded(final String path) throws IOException {
 		try (InputStream in = this.data.getResourceAsStream(path)) {
 			if (in == null) {
 				return null;
 			}
-			bytes = LauncherImages.bytes(in);
-		}
-		final Pixmap pixmap = new Pixmap(bytes, 0, bytes.length);
-		try {
-			if (this.muting) {
-				mute(pixmap);
-			}
-			return own(path, new Texture(pixmap, false));
-		}
-		finally {
-			pixmap.dispose();
+			final byte[] bytes = LauncherImages.bytes(in);
+			return new Pixmap(bytes, 0, bytes.length);
 		}
 	}
 
@@ -283,7 +360,7 @@ final class LauncherArt {
 		return texture;
 	}
 
-	Texture texture(final ArgbImage image) {
+	private static Pixmap pixmap(final ArgbImage image) {
 		if (image == null) {
 			return null;
 		}
@@ -295,10 +372,15 @@ final class LauncherArt {
 			rgba.put((byte) (argb >> 16)).put((byte) (argb >> 8)).put((byte) argb).put((byte) (argb >>> 24));
 		}
 		rgba.position(0);
+		return pixmap;
+	}
+
+	private Texture texture(final ArgbImage image) {
+		final Pixmap pixmap = pixmap(image);
+		if (pixmap == null) {
+			return null;
+		}
 		try {
-			if (this.muting) {
-				mute(pixmap);
-			}
 			return own("image", new Texture(pixmap, false));
 		}
 		finally {
@@ -317,26 +399,35 @@ final class LauncherArt {
 		return region;
 	}
 
-	/** A Reforged picture by its data path, or a classic one without extension. */
-	TextureRegion picture(final String path) {
-		final String key = "picture:" + path;
-		if (this.images.containsKey(key)) {
-			return this.images.get(key);
-		}
-		TextureRegion region = null;
-		try {
-			final Texture texture = path.toLowerCase(Locale.ROOT).endsWith(".jpg")
-					|| path.toLowerCase(Locale.ROOT).endsWith(".png") ? encoded(path)
-							: texture(LauncherImages.decode(this.data, path));
-			if (texture != null) {
-				region = new TextureRegion(texture);
-				region.flip(false, true);
+	/** Lets a picture made by {@link #region} go before the art does; it is not drawn any more. */
+	void release(final TextureRegion region) {
+		if (region != null) {
+			final Texture texture = region.getTexture();
+			if (this.owned.remove("image#" + System.identityHashCode(texture), texture)) {
+				texture.dispose();
 			}
 		}
-		catch (final IOException | RuntimeException e) {
-			LauncherLog.w("Unable to read " + path, e);
+	}
+
+	/** A Reforged picture by its data path, or a classic one without extension; null when missing and until it is read. */
+	TextureRegion picture(final String path) {
+		final String key = "picture:" + path;
+		final TextureRegion region = this.images.get(key);
+		if ((region == null) && !this.images.containsKey(key)) {
+			this.pictures.ask(key, () -> {
+				final String lower = path.toLowerCase(Locale.ROOT);
+				try {
+					final Pixmap pixmap = !lower.endsWith(".jpg") && !lower.endsWith(".png")
+							? pixmap(LauncherImages.decode(this.data, path))
+							: this.data.has(path) ? encoded(path) : null;
+					return pixmap == null ? null : new ArtPictures.Picture(pixmap, null);
+				}
+				catch (final IOException | RuntimeException e) {
+					unreadable(path, e);
+					return null;
+				}
+			});
 		}
-		this.images.put(key, region);
 		return region;
 	}
 
@@ -344,22 +435,35 @@ final class LauncherArt {
 		return image(SkinArt.portraitFile(index));
 	}
 
-	/** The Reforged mission pictures of the game data, keyed by their path below the mission folder. */
+	/**
+	 * The Reforged mission pictures of the game data, keyed by their path below the mission folder; none until its list
+	 * of files was gone through.
+	 */
 	Map<String, String> missionPictures() {
-		if (this.missionPictures == null) {
-			this.missionPictures = new LinkedHashMap<>();
-			final Collection<String> listed = this.data.getListfile();
-			if (listed != null) {
-				for (final String listedPath : listed) {
-					final String path = listedPath.replace('/', '\\');
-					final String lower = path.toLowerCase(Locale.ROOT);
-					if (CampaignChoice.missionPicture(lower)) {
-						this.missionPictures.put(lower.substring(SkinArt.MISSION_FOLDER.length()), path);
-					}
+		if ((this.missionPictures == null) && !this.missionPicturesAsked) {
+			this.missionPicturesAsked = true;
+			this.pictures.ask("missions", () -> {
+				this.missionPictures = listMissionPictures();
+				return null;
+			});
+		}
+		final Map<String, String> found = this.missionPictures;
+		return found == null ? Collections.emptyMap() : found;
+	}
+
+	private Map<String, String> listMissionPictures() {
+		final Map<String, String> found = new LinkedHashMap<>();
+		final Collection<String> listed = this.data.getListfile();
+		if (listed != null) {
+			for (final String listedPath : listed) {
+				final String path = listedPath.replace('/', '\\');
+				final String lower = path.toLowerCase(Locale.ROOT);
+				if (CampaignChoice.missionPicture(lower)) {
+					found.put(lower.substring(SkinArt.MISSION_FOLDER.length()), path);
 				}
 			}
 		}
-		return this.missionPictures;
+		return found;
 	}
 
 	/**
@@ -381,30 +485,54 @@ final class LauncherArt {
 		final int size = Math.max(6, Math.min(400, pixels)) + (wide ? WIDE_KEY : bold ? BOLD_KEY : 0);
 		BitmapFont font = this.fonts.get(size);
 		if (font == null) {
-			final FreeTypeFontGenerator generator = wide ? wideGenerator() : generator(bold);
-			if (wide && (generator == null)) {
+			FreeTypeFontGenerator generator = wide ? wideGenerator() : generator(bold);
+			while ((font == null) && (generator != null)) {
+				try {
+					font = generate(generator, size & (BOLD_KEY - 1));
+				}
+				catch (final RuntimeException e) {
+					// A damaged file can open and turn out to have no letters.
+					generator = withoutDamaged(wide ? WIDE_FONT : fontName(bold), e);
+				}
+			}
+			if ((font == null) && wide) {
 				return font(pixels, bold, null);
 			}
-			if (generator == null) {
+			if (font == null) {
 				font = new BitmapFont(true);
-			}
-			else {
-				final FreeTypeFontParameter parameter = new FreeTypeFontParameter();
-				parameter.size = size & (BOLD_KEY - 1);
-				parameter.flip = true;
-				parameter.characters = CHARACTERS;
-				// Names and strings of the data may use signs the preset lacks (Chinese, Korean, Cyrillic).
-				parameter.incremental = true;
-				parameter.minFilter = Texture.TextureFilter.Linear;
-				parameter.magFilter = Texture.TextureFilter.Linear;
-				font = generator.generateFont(parameter);
-				// A sign the font lacks is left out rather than drawn as a box.
-				font.getData().missingGlyph = null;
 			}
 			font.setUseIntegerPositions(false);
 			this.fonts.put(size, font);
 		}
 		return font;
+	}
+
+	private static BitmapFont generate(final FreeTypeFontGenerator generator, final int size) {
+		final FreeTypeFontParameter parameter = new FreeTypeFontParameter();
+		parameter.size = size;
+		parameter.flip = true;
+		parameter.characters = CHARACTERS;
+		// Names and strings of the data may use signs the preset lacks (Chinese, Korean, Cyrillic).
+		parameter.incremental = true;
+		parameter.minFilter = Texture.TextureFilter.Linear;
+		parameter.magFilter = Texture.TextureFilter.Linear;
+		final BitmapFont font = generator.generateFont(parameter);
+		// A sign the font lacks is left out rather than drawn as a box.
+		font.getData().missingGlyph = null;
+		return font;
+	}
+
+	/** The system's font in the place of the game data's damaged one; null when that one was the system's already. */
+	private FreeTypeFontGenerator withoutDamaged(final String name, final RuntimeException e) {
+		final FreeTypeFontGenerator damaged = this.generators.remove(name);
+		final boolean first = !this.damagedGenerators.containsKey(name);
+		this.damagedGenerators.put(first ? name : "system " + name, damaged);
+		LauncherLog.w("The font has no letters to draw with: " + name, e);
+		final FreeTypeFontGenerator system = first ? systemGenerator(systemFonts(name)) : null;
+		if (system != null) {
+			this.generators.put(name, system);
+		}
+		return system;
 	}
 
 	/** Whether a text has signs of the Han, Hangul or kana scripts, which the skin's Latin fonts lack. */
@@ -433,32 +561,54 @@ final class LauncherArt {
 		return false;
 	}
 
+	/** The wide font, a file of many megabytes that is read beside the window; null until then or when there is none. */
 	private FreeTypeFontGenerator wideGenerator() {
-		if (!this.generators.containsKey(WIDE_FONT)) {
-			FreeTypeFontGenerator generator = null;
-			try {
-				final String path = pathOf(SkinArt.FONT_GLOBAL);
-				if ((path != null) && this.data.has(path)) {
-					generator = new FreeTypeFontGenerator(new DataSourceFileHandle(this.data, path));
+		if (this.generatorsAsked.add(WIDE_FONT)) {
+			this.pictures.ask(WIDE_FONT, () -> {
+				final FreeTypeFontGenerator generator = readFont(WIDE_FONT, pathOf(SkinArt.FONT_GLOBAL));
+				if (generator != null) {
+					this.generators.put(WIDE_FONT, generator);
 				}
-				for (int i = 0; (generator == null) && (i < SYSTEM_WIDE_FONTS.length); i++) {
-					final FileHandle file = Gdx.files.absolute(SYSTEM_WIDE_FONTS[i]);
-					if (file.exists()) {
-						generator = new FreeTypeFontGenerator(file);
-					}
+				if (this.pictures.closed() && (this.generators.remove(WIDE_FONT) != null)) {
+					generator.dispose();
 				}
-			}
-			catch (final RuntimeException e) {
-				LauncherLog.w("Unable to read the wide font", e);
-			}
-			this.generators.put(WIDE_FONT, generator);
+				return null;
+			});
 		}
 		return this.generators.get(WIDE_FONT);
 	}
 
-	/** Where the game data has no font: the system's, so that text keeps its sizes and signs. */
-	private static FreeTypeFontGenerator systemTextGenerator() {
-		for (final String path : SYSTEM_TEXT_FONTS) {
+	private FreeTypeFontGenerator generator(final boolean bold) {
+		final String name = fontName(bold);
+		if (this.generatorsAsked.add(name)) {
+			final FreeTypeFontGenerator generator = readFont(name,
+					name.equals(LANGUAGE_FONT) ? this.languageFont : pathOf(name));
+			if (generator != null) {
+				this.generators.put(name, generator);
+			}
+		}
+		return this.generators.get(name);
+	}
+
+	private FreeTypeFontGenerator readFont(final String name, final String path) {
+		if ((path != null) && this.data.has(path)) {
+			try {
+				return new FreeTypeFontGenerator(new DataSourceFileHandle(this.data, path));
+			}
+			catch (final RuntimeException e) {
+				unreadable(path, e);
+			}
+		}
+		return systemGenerator(systemFonts(name));
+	}
+
+	private static String[] systemFonts(final String name) {
+		return WIDE_FONT.equals(name) ? SYSTEM_WIDE_FONTS : SYSTEM_TEXT_FONTS;
+	}
+
+	/** Where the game data has no font, or a damaged one: the system's, so that text keeps its sizes and signs. */
+	private static FreeTypeFontGenerator systemGenerator(final String[] files) {
+		for (final String path : files) {
 			final FileHandle file = Gdx.files.absolute(path);
 			if (file.exists()) {
 				try {
@@ -472,27 +622,6 @@ final class LauncherArt {
 		return null;
 	}
 
-	private FreeTypeFontGenerator generator(final boolean bold) {
-		final String name = fontName(bold);
-		if (!this.generators.containsKey(name)) {
-			FreeTypeFontGenerator generator = null;
-			final String path = name.equals(LANGUAGE_FONT) ? this.languageFont : pathOf(name);
-			try {
-				if ((path != null) && this.data.has(path)) {
-					generator = new FreeTypeFontGenerator(new DataSourceFileHandle(this.data, path));
-				}
-			}
-			catch (final RuntimeException e) {
-				LauncherLog.w("Unable to read the font", e);
-			}
-			if (generator == null) {
-				generator = systemTextGenerator();
-			}
-			this.generators.put(name, generator);
-		}
-		return this.generators.get(name);
-	}
-
 	private String pathOf(final String name) {
 		final SkinArt.Item item = this.items.get(name);
 		return item == null ? null : item.path;
@@ -503,8 +632,8 @@ final class LauncherArt {
 	 * have no Chinese, Korean or Cyrillic signs), else the Reforged interface's where the game data has it, else Friz
 	 * Quadrata.
 	 */
-	private String fontName(final boolean bold) {
-		if (languageFont().length() > 0) {
+	private String chooseFont(final boolean bold) {
+		if (!this.languageFont.isEmpty()) {
 			return LANGUAGE_FONT;
 		}
 		final String own = bold ? SkinArt.FONT_BOLD : SkinArt.FONT_MASTER;
@@ -512,6 +641,10 @@ final class LauncherArt {
 			return own;
 		}
 		return SkinArt.FONT;
+	}
+
+	private String fontName(final boolean bold) {
+		return bold ? this.boldFont : this.textFont;
 	}
 
 	/** Whether a font file is one the launcher's skin uses for Latin text, which the data's skin may name as well. */
@@ -525,23 +658,20 @@ final class LauncherArt {
 		return false;
 	}
 
-	private String languageFont() {
-		if (this.languageFont == null) {
-			this.languageFont = "";
-			try (InputStream stream = this.data.getResourceAsStream("UI\\war3skins.txt")) {
-				final DataTable skins = new DataTable(StringBundle.EMPTY);
-				skins.readTXT(stream, true);
-				final Element defaults = skins.get("Default");
-				final String font = defaults == null ? null : defaults.getField("MasterFont");
-				if ((font != null) && !font.isEmpty() && !isLatinFont(font) && this.data.has(font)) {
-					this.languageFont = font;
-				}
-			}
-			catch (final IOException | RuntimeException e) {
-				LauncherLog.w("Unable to read the skin's font", e);
+	private String readLanguageFont() {
+		try (InputStream stream = this.data.getResourceAsStream("UI\\war3skins.txt")) {
+			final DataTable skins = new DataTable(StringBundle.EMPTY);
+			skins.readTXT(stream, true);
+			final Element defaults = skins.get("Default");
+			final String font = defaults == null ? null : defaults.getField("MasterFont");
+			if ((font != null) && !font.isEmpty() && !isLatinFont(font) && this.data.has(font)) {
+				return font;
 			}
 		}
-		return this.languageFont;
+		catch (final IOException | RuntimeException e) {
+			LauncherLog.w("Unable to read the skin's font", e);
+		}
+		return "";
 	}
 
 	/** Fonts are made for a scale; a new scale makes them again. */
@@ -553,6 +683,7 @@ final class LauncherArt {
 	}
 
 	void dispose() {
+		this.pictures.close();
 		dropFonts();
 		for (final FreeTypeFontGenerator generator : this.generators.values()) {
 			if (generator != null) {
@@ -560,6 +691,10 @@ final class LauncherArt {
 			}
 		}
 		this.generators.clear();
+		for (final FreeTypeFontGenerator generator : this.damagedGenerators.values()) {
+			generator.dispose();
+		}
+		this.damagedGenerators.clear();
 		for (final Texture texture : this.owned.values()) {
 			texture.dispose();
 		}

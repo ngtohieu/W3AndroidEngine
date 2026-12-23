@@ -63,6 +63,37 @@ public class CAbilityTypeAbilityBuilder extends CAbilityType<CAbilityTypeAbility
 		return own != null ? own : getLevelData();
 	}
 
+	/**
+	 * Gives a loaded ability the ids of this type in place of its copies of them, and notes which stood for which. The
+	 * ids of an ability with values a script set are its own.
+	 */
+	public void replaceCopiedIds(final AbilityBuilderAbility ability, final Map<War3ID, War3ID> originals) {
+		ability.getLocalStore().computeIfPresent(ABLocalStoreKeys.ALIAS, (key, id) -> original(id, getAlias(), originals));
+		ability.getLocalStore().computeIfPresent(ABLocalStoreKeys.CODE, (key, id) -> original(id, getCode(), originals));
+		if (getScriptLevelData(ability) != null) {
+			return;
+		}
+		final List<CAbilityTypeAbilityBuilderLevelData> copies = ability.getLevelData();
+		for (int i = 0; i < Math.min(copies.size(), getLevelCount()); i++) {
+			final List<War3ID> ids = getLevelData(i).getBuffs();
+			final List<War3ID> copiedIds = copies.get(i).getBuffs();
+			if ((copiedIds != ids) && (ids != null) && ids.equals(copiedIds)) {
+				for (int j = 0; j < ids.size(); j++) {
+					originals.put(copiedIds.get(j), ids.get(j));
+				}
+				copies.get(i).setBuffs(ids);
+			}
+		}
+	}
+
+	private static War3ID original(final Object copy, final War3ID id, final Map<War3ID, War3ID> originals) {
+		if (!id.equals(copy)) {
+			return (War3ID) copy;
+		}
+		originals.put((War3ID) copy, id);
+		return id;
+	}
+
 	public void setLevel(CSimulation game, CUnit unit, CAbilitySpell existingAbility, int level) {
 		existingAbility.setLevel(game, unit, level);
 		existingAbility.populate(abilityEditorData, level);

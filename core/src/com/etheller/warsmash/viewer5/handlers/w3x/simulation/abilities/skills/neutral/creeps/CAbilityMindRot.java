@@ -41,7 +41,8 @@ public class CAbilityMindRot extends CAbilityTargetSpellBase {
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 		final EnumSet<CTargetType> targets = getTargetsAllowed();
 		if (!targets.contains(CTargetType.ENEMIES) && !targets.contains(CTargetType.ALLIES)
-				&& !targets.contains(CTargetType.NEUTRAL)) {
+				&& !targets.contains(CTargetType.NEUTRAL) && !targets.contains(CTargetType.FRIEND)
+				&& !targets.contains(CTargetType.PLAYERUNITS) && !targets.contains(CTargetType.SELF)) {
 			// Measured on 1.29: the data names no target types and any unit with mana, of any player, is a target.
 			targets.addAll(EnumSet.of(CTargetType.GROUND, CTargetType.AIR, CTargetType.ENEMIES, CTargetType.FRIEND,
 					CTargetType.SELF, CTargetType.NEUTRAL, CTargetType.ALIVE, CTargetType.VULNERABLE, CTargetType.INVULNERABLE));

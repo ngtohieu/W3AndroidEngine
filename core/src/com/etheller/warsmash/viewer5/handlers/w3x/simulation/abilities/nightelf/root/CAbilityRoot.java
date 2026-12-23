@@ -12,6 +12,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericSingleIconNoSmartActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.eattree.CAbilityEatTree;
@@ -72,23 +73,33 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 		return this.rooted;
 	}
 
-	@Override
-	public void onAdd(final CSimulation game, final CUnit unit) {
+	/** What the unit has in each form. A buff belongs to neither: it runs out while the unit changes and after. */
+	private void sortAbilitiesAndAttacks(final CUnit unit) {
 		this.uprootedAbilities.clear();
 		this.rootedAbilities.clear();
 		for (final CAbility ability : unit.getAbilities()) {
 			if ((ability instanceof CAbilityMove) || (ability instanceof CAbilityEatTree)) {
 				this.uprootedAbilities.add(ability);
 			}
-			else if ((ability instanceof CAbilityAttack) || (ability instanceof CAbilityRoot)) {
-			}
-			else {
+			else if (!(ability instanceof CAbilityAttack) && !(ability instanceof CAbilityRoot)
+					&& !(ability instanceof CAbilityHero)
+					&& (ability.getAbilityCategory() != CAbilityCategory.BUFF)) {
 				this.rootedAbilities.add(ability);
 			}
 		}
 		this.rootedAttacks = CUnitData.getEnabledAttacks(unit.getUnitSpecificAttacks(), this.rootedWeaponsAttackBits);
 		this.uprootedAttacks = CUnitData.getEnabledAttacks(unit.getUnitSpecificAttacks(),
 				this.uprootedWeaponsAttackBits);
+	}
+
+	@Override
+	public void onAdd(final CSimulation game, final CUnit unit) {
+		if (this.behaviorRoot != null) {
+			// Switched on again, after an upgrade was cancelled or a script forbade it for a while: the unit has the form
+			// it had, and the abilities of the other one are not on it.
+			return;
+		}
+		sortAbilitiesAndAttacks(unit);
 
 		this.behaviorRoot = new CBehaviorRoot(unit, this);
 		this.behaviorUproot = new CBehaviorUproot(unit, this);
@@ -109,21 +120,7 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 
 	@Override
 	public void onSetUnitType(final CSimulation game, final CUnit unit) {
-		this.uprootedAbilities.clear();
-		this.rootedAbilities.clear();
-		for (final CAbility ability : unit.getAbilities()) {
-			if ((ability instanceof CAbilityMove) || (ability instanceof CAbilityEatTree)) {
-				this.uprootedAbilities.add(ability);
-			}
-			else if ((ability instanceof CAbilityAttack) || (ability instanceof CAbilityRoot)) {
-			}
-			else {
-				this.rootedAbilities.add(ability);
-			}
-		}
-		this.rootedAttacks = CUnitData.getEnabledAttacks(unit.getUnitSpecificAttacks(), this.rootedWeaponsAttackBits);
-		this.uprootedAttacks = CUnitData.getEnabledAttacks(unit.getUnitSpecificAttacks(),
-				this.uprootedWeaponsAttackBits);
+		sortAbilitiesAndAttacks(unit);
 		this.moveBehavior = unit.getMoveBehavior();
 		this.attackMoveBehavior = unit.getAttackMoveBehavior();
 
@@ -146,6 +143,11 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 			unit.setMoveBehavior(this.moveBehavior);
 			unit.setAttackMoveBehavior(this.attackMoveBehavior);
 			unit.setUnitSpecificCurrentAttacks(this.uprootedAttacks);
+			unit.setDefenseType(this.uprootedDefenseType);
+			// the new type is a building
+			game.getWorldCollision().removeUnit(unit);
+			unit.setStructure(false);
+			game.getWorldCollision().addUnit(unit);
 		}
 
 	}
@@ -176,6 +178,17 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 			return this.behaviorRoot.reset(game, point);
 		}
 		return caster.pollNextOrderBehavior(game);
+	}
+
+	/** Whether the unit can leave its place now. */
+	boolean canUproot(final CUnit unit) {
+		return this.rooted && !isDisabled() && !unit.isBuildQueueActive();
+	}
+
+	/** The rooted unit tears itself out, takes root at the place and takes the mine from there, all in one order. */
+	CBehavior beginRootByMine(final AbilityPointTarget place, final CUnit mine,
+			final CAbilityEntangleGoldMine entangle) {
+		return this.behaviorUproot.reset(this.behaviorRoot, place, mine, entangle);
 	}
 
 	@Override
@@ -232,29 +245,20 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 		this.rooted = rooted;
 		if (rooting) {
 			game.getWorldCollision().removeUnit(unit);
-			for (final CAbility ability : this.uprootedAbilities) {
-				unit.remove(game, ability);
-			}
-			for (final CAbility ability : this.rootedAbilities) {
-				unit.add(game, ability);
-			}
+			swapAbilities(game, unit, this.uprootedAbilities, this.rootedAbilities);
 			unit.setMoveBehavior(null);
 			unit.setAttackMoveBehavior(null);
 			unit.setUnitSpecificCurrentAttacks(this.rootedAttacks);
 			unit.setDefenseType(unit.getUnitType().getDefenseType());
 			unit.setStructure(true);
 			unit.setUprooted(false);
+			unit.killPathingInstance();
 			unit.regeneratePathingInstance(game, unit.getUnitType().getBuildingPathingPixelMap());
 			game.getWorldCollision().addUnit(unit);
 		}
 		else if (uprooting) {
 			game.getWorldCollision().removeUnit(unit);
-			for (final CAbility ability : this.rootedAbilities) {
-				unit.remove(game, ability);
-			}
-			for (final CAbility ability : this.uprootedAbilities) {
-				unit.add(game, ability);
-			}
+			swapAbilities(game, unit, this.rootedAbilities, this.uprootedAbilities);
 			unit.setMoveBehavior(this.moveBehavior);
 			unit.setAttackMoveBehavior(this.attackMoveBehavior);
 			unit.setUnitSpecificCurrentAttacks(this.uprootedAttacks);
@@ -264,6 +268,27 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 			unit.killPathingInstance();
 			game.getWorldCollision().addUnit(unit);
 		}
+	}
+
+	private static void swapAbilities(final CSimulation game, final CUnit unit, final List<CAbility> left,
+			final List<CAbility> taken) {
+		// What was taken from the unit for good in this form does not come back with it.
+		left.retainAll(unit.getAbilities());
+		for (final CAbility ability : left) {
+			unit.remove(game, ability);
+		}
+		for (final CAbility ability : taken) {
+			unit.add(game, ability);
+		}
+	}
+
+	/** The weapons the unit has in the form it is in, instead of the ones its type names. */
+	public int getWeaponsAttackBits(final int ofType) {
+		if (this.behaviorRoot == null) {
+			// switched off from the start
+			return ofType;
+		}
+		return this.rooted ? this.rootedWeaponsAttackBits : this.uprootedWeaponsAttackBits;
 	}
 
 	public int getRootedWeaponsAttackBits() {

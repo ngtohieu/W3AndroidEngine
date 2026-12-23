@@ -6,12 +6,14 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.StoredName;
 
 /**
  * The custom campaigns (.w3n) of the player's content folder: they are kept in its Campaigns folder, listed on the
@@ -20,30 +22,40 @@ import com.etheller.warsmash.units.DataTable;
 public final class CustomCampaigns {
 	/** Where the content folder keeps its campaigns. */
 	public static final String FOLDER = "Campaigns";
-	private static final int MAX_NAME = 120;
 
 	private CustomCampaigns() {
 	}
 
-	/** The campaigns of a content folder, by file name; none without a folder. */
+	/**
+	 * The campaigns of a content folder and of the folders in it, by file name in each: the top's first, the deeper
+	 * ones last. None without a folder.
+	 */
 	public static List<File> list(final File root) {
 		final List<File> campaigns = new ArrayList<>();
-		final File[] files = root == null ? null : new File(root, FOLDER).listFiles();
-		if (files != null) {
-			for (final File file : files) {
-				if (file.isFile() && War3Campaign.isCampaignFile(file.getName())) {
-					campaigns.add(file);
-				}
+		for (final FileFolders.Found found : search(root)) {
+			campaigns.add(found.facts.file);
+		}
+		return campaigns;
+	}
+
+	static List<FileFolders.Found> search(final File root) {
+		final List<FileFolders.Found> found = root == null ? new ArrayList<>()
+				: FileFolders.search(new File(root, FOLDER), War3Campaign::isCampaignFile);
+		int from = 0;
+		for (int to = 1; to <= found.size(); to++) {
+			if ((to == found.size()) || !found.get(to).folder.equals(found.get(from).folder)) {
+				found.subList(from, to).sort(Comparator.comparing(
+						(final FileFolders.Found file) -> file.facts.file.getName().toLowerCase(Locale.ROOT)));
+				from = to;
 			}
 		}
-		Collections.sort(campaigns,
-				(a, b) -> a.getName().toLowerCase(Locale.ROOT).compareTo(b.getName().toLowerCase(Locale.ROOT)));
-		return campaigns;
+		return found;
 	}
 
 	/**
 	 * The file of a campaign a save or a launch names: the file itself while it is there, else the campaign of the same
-	 * name in the content folder the configuration names (a folder moved or chosen again keeps its campaigns).
+	 * name in the content folder the configuration names (a folder moved or chosen again keeps its campaigns). Of two
+	 * there the one nearer to the top is taken.
 	 *
 	 * @return null when neither is found
 	 */
@@ -57,9 +69,15 @@ public final class CustomCampaigns {
 		}
 		final File root = CustomContent.folder(ini);
 		if (root != null) {
-			final File kept = new File(new File(root, FOLDER), new File(path.replace('\\', '/')).getName());
+			final String name = new File(path.replace('\\', '/')).getName();
+			final File kept = new File(new File(root, FOLDER), name);
 			if (kept.isFile()) {
 				return kept;
+			}
+			for (final File campaign : list(root)) {
+				if (campaign.getName().equalsIgnoreCase(name)) {
+					return campaign;
+				}
 			}
 		}
 		return null;
@@ -70,15 +88,8 @@ public final class CustomCampaigns {
 		if (displayName == null) {
 			return null;
 		}
-		String name = displayName.replace('\\', '/');
-		name = name.substring(name.lastIndexOf('/') + 1);
-		final StringBuilder clean = new StringBuilder();
-		for (int i = 0; i < name.length(); i++) {
-			final char c = name.charAt(i);
-			clean.append((c < ' ') || ("<>:\"|?*".indexOf(c) >= 0) ? '_' : c);
-		}
-		name = clean.toString().trim();
-		if (((name.length() - War3Campaign.EXTENSION.length()) < 1) || (name.length() > MAX_NAME)
+		final String name = CustomContent.safeName(displayName);
+		if (((name.length() - War3Campaign.EXTENSION.length()) < 1) || !CustomContent.fitsFileSystem(name)
 				|| !War3Campaign.isCampaignFile(name) || name.startsWith(".")) {
 			return null;
 		}
@@ -88,7 +99,11 @@ public final class CustomCampaigns {
 	/** Whether importing the picked name would replace a campaign already in the folder. */
 	public static boolean wouldReplace(final File root, final String displayName) {
 		final String name = campaignFileName(displayName);
-		return (name != null) && (root != null) && new File(new File(root, FOLDER), name).isFile();
+		if ((name == null) || (root == null)) {
+			return false;
+		}
+		final File folder = new File(root, FOLDER);
+		return new File(folder, StoredName.of(folder, name)).isFile();
 	}
 
 	public static File importCampaign(final File root, final String displayName, final InputStream in)
@@ -106,25 +121,27 @@ public final class CustomCampaigns {
 	 */
 	public static File importCampaign(final File root, final String displayName, final InputStream in,
 			final long size) throws CustomContent.ImportException {
-		final String name = campaignFileName(displayName);
-		if (name == null) {
+		final String picked = campaignFileName(displayName);
+		if (picked == null) {
 			throw new CustomContent.ImportException(CustomContent.Problem.NOT_A_MAP_NAME, null);
 		}
 		if (!CustomContent.ensureStructure(root)) {
 			throw new CustomContent.ImportException(CustomContent.Problem.NO_FOLDER, null);
 		}
 		final File folder = new File(root, FOLDER);
+		final String name = StoredName.of(folder, picked);
 		final long free = folder.getUsableSpace();
 		if (!CustomContent.fits(size, free)) {
 			throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, null, size, free);
 		}
 		// Not named like a campaign until it is checked, so that a list made meanwhile never offers half a file.
-		final File partial = new File(folder, name + ".part");
+		final File partial = AtomicFileWrite.temporary(new File(folder, name), ".part");
+		AtomicFileWrite.sweep(new File(folder, name), ".part");
 		try {
 			Files.copy(in, partial.toPath(), StandardCopyOption.REPLACE_EXISTING);
 			check(partial);
 			final File campaign = new File(folder, name);
-			Files.move(partial.toPath(), campaign.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			CustomContent.putInPlace(partial, campaign);
 			return campaign;
 		}
 		catch (final CustomContent.ImportException e) {
@@ -132,12 +149,9 @@ public final class CustomCampaigns {
 			throw e;
 		}
 		catch (final IOException | RuntimeException e) {
+			final CustomContent.ImportException failure = CustomContent.failure(e, partial, size);
 			partial.delete();
-			final long left = folder.getUsableSpace();
-			if ((size < 0) && (left < CustomContent.MIN_FREE_UNKNOWN)) {
-				throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, e, 0, left);
-			}
-			throw new CustomContent.ImportException(CustomContent.Problem.IO, e);
+			throw failure;
 		}
 	}
 

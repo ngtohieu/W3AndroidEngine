@@ -13,10 +13,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.imp
 
 public class CAbilityTypeDefinitionInventory extends AbstractCAbilityTypeDefinition<CAbilityTypeInventoryLevelData>
 		implements CAbilityTypeDefinition {
+	/** Every slot is made with the unit; far more than the six that are shown. */
+	private static final int MOST_SLOTS = 256;
 
 	@Override
 	protected CAbilityTypeInventoryLevelData createLevelData(final GameObject abilityEditorData, final int level) {
-		final int itemCapacity = abilityEditorData.getFieldAsInteger(DATA_A + level, 0);
+		final int itemCapacity = Math.max(0,
+				Math.min(MOST_SLOTS, abilityEditorData.getFieldAsInteger(DATA_A + level, 0)));
 		final boolean dropItemsOnDeath = abilityEditorData.getFieldAsBoolean(DATA_B + level, 0);
 		final boolean canUseItems = abilityEditorData.getFieldAsBoolean(DATA_C + level, 0);
 		final boolean canGetItems = abilityEditorData.getFieldAsBoolean(DATA_D + level, 0);

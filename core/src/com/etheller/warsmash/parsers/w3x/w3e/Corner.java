@@ -2,8 +2,8 @@ package com.etheller.warsmash.parsers.w3x.w3e;
 
 import java.io.IOException;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -41,16 +41,16 @@ public class Corner {
 		this.layerHeight = other.layerHeight;
 	}
 
-	public void load(final LittleEndianDataInputStream stream, final int version) throws IOException {
-		this.groundHeight = (stream.readShort() - 8192) / (float) 512;
+	public void load(final MapFileInput stream, final int version) throws IOException {
+		this.groundHeight = ((short) stream.readUInt16() - 8192) / (float) 512;
 
-		final short waterAndEdge = stream.readShort();
+		final short waterAndEdge = (short) stream.readUInt16();
 		this.waterHeight = ((waterAndEdge & 0x3FFF) - 8192) / (float) 512;
 		setFlag(MAP_EDGE, (waterAndEdge & 0x4000) != 0);
 
 		if (version >= 12) {
 			// Version 12 (the 3.0 data) widens the ground texture to six bits and moves the flags above it.
-			final int textureAndFlags = stream.readUnsignedShort();
+			final int textureAndFlags = stream.readUInt16();
 			this.groundTexture = (byte) (textureAndFlags & 0b0000_0011_1111);
 			setFlag(RAMP, (textureAndFlags & 0b0000_0100_0000) != 0);
 			setFlag(BLIGHT, (textureAndFlags & 0b0000_1000_0000) != 0);
@@ -58,7 +58,7 @@ public class Corner {
 			setFlag(BOUNDARY, (textureAndFlags & 0b0010_0000_0000) != 0);
 		}
 		else {
-			final short textureAndFlags = ParseUtils.readUInt8(stream);
+			final short textureAndFlags = stream.readUInt8();
 
 			setFlag(RAMP, (textureAndFlags & 0b00010000) != 0);
 			setFlag(BLIGHT, (textureAndFlags & 0b00100000) != 0);
@@ -68,12 +68,12 @@ public class Corner {
 			this.groundTexture = (byte) (textureAndFlags & 0b00001111);
 		}
 
-		final short variation = ParseUtils.readUInt8(stream);
+		final short variation = stream.readUInt8();
 
 		this.cliffVariation = (byte) ((variation & 0b11100000) >>> 5);
 		this.groundVariation = (byte) (variation & 0b00011111);
 
-		final short cliffTextureAndLayer = ParseUtils.readUInt8(stream);
+		final short cliffTextureAndLayer = stream.readUInt8();
 
 		this.cliffTexture = (byte) ((cliffTextureAndLayer & 0b11110000) >>> 4);
 		this.layerHeight = (byte) (cliffTextureAndLayer & 0b00001111);

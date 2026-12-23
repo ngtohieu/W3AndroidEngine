@@ -47,6 +47,7 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 	private War3ID locustType;
 	private float areaOfEffect;
 	private int channelEndTick;
+	/** Only set in a game saved while the swarm still started a loop beside the one every channel has. */
 	private SimulationRenderComponent loopSound;
 	private int nextReleaseTick;
 	private final Map<CUnit, Locust> locusts = new LinkedHashMap<>();
@@ -78,8 +79,6 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 		this.nextReleaseTick = tick;
 		this.locusts.clear();
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
-		stopLoopSound();
-		this.loopSound = simulation.unitLoopSoundEffectEvent(caster, getAlias());
 		return true;
 	}
 
@@ -91,6 +90,7 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 			final CUnit locustUnit = simulation.createUnit(this.locustType, caster.getPlayerIndex(), caster.getX(),
 					caster.getY(), caster.getFacing());
 			if (locustUnit != null) {
+				locustUnit.leaveOutOfTechtree();
 				final Locust locust = new Locust(locustUnit);
 				locustUnit.addPostDamageListener(locust);
 				this.locusts.put(locustUnit, locust);
@@ -106,7 +106,7 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 		final Map<CUnit, Integer> attackersPerTarget = new HashMap<>();
 		for (final Iterator<Locust> iterator = this.locusts.values().iterator(); iterator.hasNext();) {
 			final Locust locust = iterator.next();
-			if (locust.unit.isDead()) {
+			if (locust.unit.isDead() || locust.unit.isRemovedFromGame() || simulation.isRemovalPending(locust.unit)) {
 				iterator.remove();
 				continue;
 			}

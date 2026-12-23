@@ -27,6 +27,8 @@ import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
@@ -44,6 +46,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -67,14 +70,20 @@ import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
 import net.warsmash.lan.maps.LanMapIndex;
+import com.etheller.warsmash.input.touch.FirstFinger;
+import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.input.touch.ScreenEdges;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.launcher.LauncherPages;
+import com.etheller.warsmash.launcher.NamedPlaces;
 import com.etheller.warsmash.launcher.ProfileProgress;
 import com.etheller.warsmash.launcher.ProgressDelta;
 import com.etheller.warsmash.launcher.ScenePlacement;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.SkinChoice;
+import com.etheller.warsmash.launcher.UnloggedGames;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.viewer5.FogSettings;
 
@@ -102,26 +111,30 @@ public class LauncherActivity extends AndroidApplication {
 	/** No rail entry is pressed (the profile page). */
 	static final int RAIL_NONE = RAIL.length;
 
-	static final int PAGE_PREP = -1;
-	static final int PAGE_HOME = 0;
-	static final int PAGE_OPTIONS = 1;
-	static final int PAGE_CUSTOM_CAMPAIGNS = 2;
-	static final int PAGE_CAMPAIGN = 3;
-	static final int PAGE_MISSIONS = 4;
-	static final int PAGE_CUSTOM = 5;
-	static final int PAGE_LOAD = 6;
-	static final int PAGE_PROFILE = 7;
-	static final int PAGE_REPLAY = 8;
-	static final int PAGE_LAN = 9;
-	/** Only a page to return to: the profile on its Matches tab, where a replay started from a game's card ends. */
-	static final int PAGE_PROFILE_MATCHES = 10;
-	/** Get maps, reached from Custom Games; the rail shows Custom Games pressed. */
-	static final int PAGE_MAPS = 11;
+	private static final String STATE_PAGE = "page";
+	private static final String STATE_OPTIONS_TAB = "optionsTab";
+	private static final String STATE_PROFILE_TAB = "profileTab";
+
+	static final int PAGE_PREP = LauncherPages.PREP;
+	static final int PAGE_HOME = LauncherPages.HOME;
+	static final int PAGE_OPTIONS = LauncherPages.OPTIONS;
+	static final int PAGE_CUSTOM_CAMPAIGNS = LauncherPages.CUSTOM_CAMPAIGNS;
+	static final int PAGE_CAMPAIGN = LauncherPages.CAMPAIGN;
+	static final int PAGE_MISSIONS = LauncherPages.MISSIONS;
+	static final int PAGE_CUSTOM = LauncherPages.CUSTOM;
+	static final int PAGE_LOAD = LauncherPages.LOAD;
+	static final int PAGE_PROFILE = LauncherPages.PROFILE;
+	static final int PAGE_REPLAY = LauncherPages.REPLAY;
+	static final int PAGE_LAN = LauncherPages.LAN;
+	static final int PAGE_PROFILE_MATCHES = LauncherPages.PROFILE_MATCHES;
+	static final int PAGE_MAPS = LauncherPages.MAPS;
 
 	/** The layer of the live scene: the page's backdrop. */
 	static final int LAYER_PAGE = 0;
 
 	LauncherBoard board;
+	private Point displaySize;
+	private final FirstFinger firstFinger = new FirstFinger();
 	float scale;
 	FrameLayout root;
 	private FrameLayout page;
@@ -213,6 +226,14 @@ public class LauncherActivity extends AndroidApplication {
 		}
 	};
 
+	/** The process and its LAN session outlive the activity, so the lobby is left first. */
+	void leaveLauncher() {
+		if (lanModel != null) {
+			lanModel.launcherClosed();
+		}
+		finish();
+	}
+
 	/** The LAN pages' model: one for the process, as the LAN session is. */
 	LanLauncherModel lan() {
 		synchronized (LauncherActivity.class) {
@@ -222,6 +243,15 @@ public class LauncherActivity extends AndroidApplication {
 			}
 			lanModel.attention().setReducedMotion(!ValueAnimator.areAnimatorsEnabled());
 			return lanModel;
+		}
+	}
+
+	/** The app was swiped away: the lobby or game of the LAN pages ends, and they must not show it when opened again. */
+	static void taskRemoved() {
+		synchronized (LauncherActivity.class) {
+			if (lanModel != null) {
+				lanModel.gameEnded();
+			}
 		}
 	}
 
@@ -285,8 +315,9 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		this.preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
 		this.profiles = new Profiles(this, this.preferences);
+		LauncherDisk.WORK.run(this.profiles::look);
 		new Thread(() -> CrashLogs.clearLegacyCopies(getApplicationContext(), this.preferences), "crash-copies").start();
-		DataPackage.restoreInterrupted(new File(EngineResources.appFolder(this), "data"));
+		DataPackage.recover(new File(EngineResources.appFolder(this), "data"));
 		final File iniFile = SkinCache.iniFile(this);
 		try {
 			this.ini = iniFile.isFile() ? AndroidLauncher.loadWarsmashIni(iniFile) : null;
@@ -309,6 +340,7 @@ public class LauncherActivity extends AndroidApplication {
 		getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
 		final float screenW = Math.max(metrics.widthPixels, metrics.heightPixels);
 		final float screenH = Math.min(metrics.widthPixels, metrics.heightPixels);
+		this.displaySize = new Point((int) screenW, (int) screenH);
 		this.board = LauncherBoard.device(screenW, screenH);
 		this.scale = this.board.scale;
 		final FrameLayout outer = new FrameLayout(this);
@@ -320,6 +352,12 @@ public class LauncherActivity extends AndroidApplication {
 		setContentView(outer);
 		this.dialogs.trackOnscreenKeyboard();
 		this.catalog = newCatalog();
+		if (savedInstanceState != null) {
+			// The system closed the launcher in the background: it opens where it was.
+			this.afterPrep = LauncherPages.restored(savedInstanceState.getInt(STATE_PAGE, PAGE_HOME));
+			this.optionsPage.optionsTab = savedInstanceState.getInt(STATE_OPTIONS_TAB, OptionsPage.TAB_GENERAL);
+			this.profilePage.openTab(savedInstanceState.getInt(STATE_PROFILE_TAB, ProfileSummaryPage.TAB_SUMMARY));
+		}
 		takeReturn();
 		if (this.cache.isCurrent()) {
 			showAfterPrep();
@@ -327,6 +365,14 @@ public class LauncherActivity extends AndroidApplication {
 		else {
 			this.prepPage.showPrep();
 		}
+	}
+
+	@Override
+	protected void onSaveInstanceState(final Bundle state) {
+		super.onSaveInstanceState(state);
+		state.putInt(STATE_PAGE, LauncherPages.kept(this.shown, this.afterPrep));
+		state.putInt(STATE_OPTIONS_TAB, this.optionsPage.optionsTab);
+		state.putInt(STATE_PROFILE_TAB, this.profilePage.shownTab());
 	}
 
 	/**
@@ -375,6 +421,20 @@ public class LauncherActivity extends AndroidApplication {
 		return opened;
 	}
 
+	/** Puts the games in the match log that are not there yet: the one just over, and one a stopped program left. */
+	private void logGames() {
+		final int chosen = this.preferences.getInt(KEY_LAUNCH_RACE, 0);
+		final CampaignCatalog catalog = this.campaigns == null ? null : this.campaigns.catalog;
+		final UnloggedGames unlogged = LaunchContract.unlogged(this);
+		LauncherDisk.WORK.run(() -> {
+			for (final GameResult result : unlogged.games()) {
+				if (this.profiles.recordGame(result, chosen, catalog)) {
+					unlogged.logged(result);
+				}
+			}
+		});
+	}
+
 	/**
 	 * After a game started from here: the page it was started from comes back, and a game that crashed closed
 	 * unexpectedly. A game without a result was stopped from outside unless Android says it crashed.
@@ -382,13 +442,24 @@ public class LauncherActivity extends AndroidApplication {
 	private void takeReturn() {
 		final long launched = this.preferences.getLong(KEY_LAUNCHED, 0);
 		if (launched == 0) {
-			LaunchContract.takeResult(this);
+			LaunchContract.dropResult(this);
+			logGames();
 			return;
 		}
 		this.returned = LaunchContract.takeResult(this);
 		this.returnedUnexpectedly = this.returned == null ? LaunchContract.crashedSince(this, launched)
 				: this.returned.crashed();
 		this.returnedLaunched = launched;
+		if ((this.returned != null) || this.returnedUnexpectedly) {
+			// Late enough for the game's activity to be gone, so that what is still held is held by mistake.
+			new Handler(Looper.getMainLooper()).postDelayed(() -> new Thread(() -> {
+				System.gc();
+				final Runtime runtime = Runtime.getRuntime();
+				AndroidSessionLog.line(com.etheller.warsmash.launcher.ReportNotes.heapLine(
+						runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(),
+						android.os.Debug.getNativeHeapAllocatedSize()));
+			}, "heap-after-return").start(), 5000);
+		}
 		if ((this.returned != null) && this.returned.crashed()) {
 			this.returned = null;
 		}
@@ -412,39 +483,23 @@ public class LauncherActivity extends AndroidApplication {
 			this.afterPrep = PAGE_MISSIONS;
 		}
 		final GameResult result = this.returned;
-		final boolean lanSource = (result != null) && LaunchRequest.SOURCE_LAN.equals(result.source);
-		final CampaignCatalog catalog = this.campaigns == null ? null : this.campaigns.catalog;
-		if ((result != null) && (LaunchRequest.SOURCE_CUSTOM.equals(result.source) || lanSource) && !result.failed()
-				&& !"exit".equals(result.result) && !result.profile.isEmpty()) {
-			// A LAN game counts too; a random race is counted as the race it drew.
-			final int played = (result.race > 0) && (result.race < RACES.length) ? result.race
-					: lanSource ? 0 : this.preferences.getInt(KEY_LAUNCH_RACE, 0);
-			if (!lanSource) {
-				// The Random series of the achievements counts the lobby's choice, not the race the game drew.
-				result.chosenRace = this.preferences.getInt(KEY_LAUNCH_RACE, 0);
-			}
-			// The match log first: its first game takes over the older statistics, which must not hold this game yet.
-			this.profiles.recordMatch(result, played, catalog);
-			if (!result.cheat) {
-				// The older statistics, which an older launcher reads, count no game after a cheat.
-				this.profiles.record(result.profile, result.result, played);
-			}
-		}
-		else if (result != null) {
-			this.profiles.recordMatch(result, result.race, catalog);
-		}
+		logGames();
 		this.returnDelta = null;
 		this.returnData = null;
 		this.returnDeltaOf = com.etheller.warsmash.launcher.Profiles.logs(result) ? result.profile : null;
 		this.toasts.markDirty();
-		final SharedPreferences.Editor editor = this.preferences.edit().remove(KEY_LAUNCHED);
+		final SharedPreferences.Editor editor = this.preferences.edit();
+		if (!LaunchContract.hasResult(this)) {
+			// A result the disk did not give or put aside is taken at the next start.
+			editor.remove(KEY_LAUNCHED);
+		}
 		if (CampaignResult.returnsToCampaign(this.returned) && (this.returned.campaign >= 0)
 				&& (this.preferences.getInt(KEY_CAMPAIGN, -1) != this.returned.campaign)) {
 			// The result is of the campaign the game played, which a save loaded in the game may have changed.
 			editor.putInt(KEY_CAMPAIGN, this.returned.campaign).remove(KEY_MISSION);
 		}
 		if (CampaignResult.returnsToCampaign(this.returned) && (this.returned.customCampaign != null)) {
-			editor.putString(KEY_CUSTOM_CAMPAIGN, CampaignChoice.customChoice(this.returned.customCampaign));
+			editor.putString(KEY_CUSTOM_CAMPAIGN, this.returned.customCampaign);
 		}
 		if ((this.returned != null) && "victory".equals(this.returned.result)
 				&& LaunchRequest.SOURCE_CAMPAIGN.equals(this.returned.source)) {
@@ -471,7 +526,7 @@ public class LauncherActivity extends AndroidApplication {
 				for (final ProgressDelta.Toast toast : delta.toasts()) {
 					data.progress.pending.add(toast.encode());
 				}
-				data.progress.write(new File(this.profiles.folder(name), ProfileProgress.FILE));
+				this.profiles.progressWriter(name, data.progress).run();
 				this.toasts.markDirty();
 			}
 		}
@@ -506,6 +561,7 @@ public class LauncherActivity extends AndroidApplication {
 		final GameCatalog.Campaigns known = this.campaigns;
 		final com.etheller.warsmash.launcher.GameCatalog gameCatalog = this.catalog;
 		new Thread(() -> {
+			LauncherDisk.WORK.finish();
 			// Waits for the catalog's worker, which may still be reading the campaigns: not for the interface thread.
 			final com.etheller.warsmash.launcher.AchievementDefs defs = gameCatalog.achievementDefs();
 			final ProfileData data = ProfileData.load(this.profiles, name, known, defs);
@@ -514,7 +570,7 @@ public class LauncherActivity extends AndroidApplication {
 				for (final ProgressDelta.Toast toast : delta.toasts()) {
 					data.progress.pending.add(toast.encode());
 				}
-				data.progress.write(new File(this.profiles.folder(name), ProfileProgress.FILE));
+				this.profiles.progressWriter(name, data.progress).run();
 			}
 			runOnUiThread(() -> {
 				this.returnData = data;
@@ -573,13 +629,12 @@ public class LauncherActivity extends AndroidApplication {
 			}
 			else {
 				// Said in plain words with what to do, the technical line below it, and the bug report offered.
-				final String plain = getString(result.dataFilesProblem() ? R.string.game_not_started_data
-						: R.string.game_not_started_plain);
+				final String plain = result.dataFilesProblem()
+						? NamedPlaces.gameFilesNotFound(this.homePage.glue("KEY_OPTIONS")) : NamedPlaces.gameNotStarted();
 				this.dialogs.showQuestion(getString(R.string.game_not_started), plain + "\n\n" + result.failureText(),
 						new CharSequence[] { this.dialogs.glueLabel("OK", getString(R.string.game_ok)),
 							getString(R.string.options_report) },
-						new Runnable[] { null, () -> this.optionsPage.showOptions(OptionsPage.TAB_DEV) }, null, 9,
-						true);
+						new Runnable[] { null, () -> this.optionsPage.showOptions(OptionsPage.TAB_DEV) }, null);
 			}
 		}
 	}
@@ -601,6 +656,33 @@ public class LauncherActivity extends AndroidApplication {
 		}
 	}
 
+	/** The window in pixels, which the game gets too; the board only has the shape of the design it was drawn on. */
+	Point windowSize() {
+		final View decor = getWindow().getDecorView();
+		return (decor.getWidth() > 0) && (decor.getHeight() > 0) ? new Point(decor.getWidth(), decor.getHeight())
+				: this.displaySize;
+	}
+
+	/** Where a view stands on the board. */
+	Rect placeOf(final View view) {
+		final Rect place = new Rect(0, 0, view.getWidth(), view.getHeight());
+		this.root.offsetDescendantRectToMyCoords(view, place);
+		return place;
+	}
+
+	/** The board is shown as large as the cut-outs and the corners of the screen leave room for, in both turns. */
+	void fitScreenEdges(final View decor, final WindowInsets insets) {
+		SystemBars.publishScreenEdges(decor, insets);
+		final Point window = windowSize();
+		final float height = Math.max(1, window.y);
+		// The rail's captions and the portrait stay clear; the pages' rims may lie under a camera or a corner.
+		final float size = ScreenEdges.current().pageSize(window.x / height, px(this.board.width) / height,
+				px(this.board.height) / height, px(66) / height, px(30) / height, px(6) / height,
+				px(18) / height);
+		this.root.setScaleX(size);
+		this.root.setScaleY(size);
+	}
+
 	private void hideSystemBars() {
 		SystemBars.hide(getWindow().getDecorView());
 	}
@@ -619,6 +701,24 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		updateMusic();
 		logMenuState();
+		if (!this.launching && !this.checkingMap) {
+			switch (this.shown) {
+			case PAGE_CUSTOM:
+				this.customPage.refresh();
+				break;
+			case PAGE_LOAD:
+				this.loadPage.refresh();
+				break;
+			case PAGE_REPLAY:
+				this.replayPage.refresh();
+				break;
+			case PAGE_CUSTOM_CAMPAIGNS:
+				this.campaignPage.refresh();
+				break;
+			default:
+				break;
+			}
+		}
 	}
 
 	/** What decides whether the menu moves and plays music, so that a bug report tells why one of them is missing. */
@@ -761,11 +861,11 @@ public class LauncherActivity extends AndroidApplication {
 			// A lobby is left with its own button, which asks a host once more.
 			this.lobbyPage.leave();
 		}
-		else if ((this.shown == PAGE_OPTIONS) || (this.shown == PAGE_CUSTOM_CAMPAIGNS) || (this.shown == PAGE_CAMPAIGN)
-				|| (this.shown == PAGE_LAN)
-				|| (this.shown == PAGE_CUSTOM) || (this.shown == PAGE_LOAD) || (this.shown == PAGE_PROFILE)
-				|| (this.shown == PAGE_REPLAY)) {
-			this.homePage.showHome();
+		else if ((this.shown == PAGE_PROFILE) && this.profilePage.leaveList()) {
+			return;
+		}
+		else if (LauncherPages.back(this.shown) != LauncherPages.NONE) {
+			showPage(LauncherPages.back(this.shown));
 		}
 		else if (this.shown == PAGE_HOME) {
 			this.dialogs.showExit();
@@ -780,7 +880,53 @@ public class LauncherActivity extends AndroidApplication {
 		if (this.launching) {
 			return true;
 		}
-		return super.dispatchTouchEvent(event);
+		final int action = event.getActionMasked();
+		final PointerEvent.Action told;
+		switch (action) {
+		case MotionEvent.ACTION_DOWN:
+		case MotionEvent.ACTION_POINTER_DOWN:
+			told = PointerEvent.Action.DOWN;
+			break;
+		case MotionEvent.ACTION_UP:
+		case MotionEvent.ACTION_POINTER_UP:
+			// A hand the system has found out about since.
+			told = (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0 ? PointerEvent.Action.CANCEL
+					: PointerEvent.Action.UP;
+			break;
+		case MotionEvent.ACTION_MOVE:
+			told = PointerEvent.Action.MOVE;
+			break;
+		case MotionEvent.ACTION_CANCEL:
+			told = PointerEvent.Action.CANCEL;
+			break;
+		default:
+			return super.dispatchTouchEvent(event);
+		}
+		// The system ends the gesture of all fingers at once.
+		final int finger = action == MotionEvent.ACTION_CANCEL ? this.firstFinger.first()
+				: event.getPointerId(event.getActionIndex());
+		switch (this.firstFinger.take(told, finger, action == MotionEvent.ACTION_DOWN)) {
+		case FIRST: {
+			final int index = event.findPointerIndex(this.firstFinger.first());
+			return (index < 0) || dispatchAs(event, MotionEvent.ACTION_MOVE, index);
+		}
+		case CANCEL:
+			return dispatchAs(event, MotionEvent.ACTION_CANCEL, event.getActionIndex());
+		case NOTHING:
+			return true;
+		default:
+			return super.dispatchTouchEvent(event);
+		}
+	}
+
+	/** Passes on what one finger of the event does, as the only one there is. */
+	private boolean dispatchAs(final MotionEvent event, final int action, final int index) {
+		final MotionEvent one = MotionEvent.obtain(event.getDownTime(), event.getEventTime(), action, event.getX(index),
+				event.getY(index), event.getMetaState());
+		one.setSource(event.getSource());
+		final boolean taken = super.dispatchTouchEvent(one);
+		one.recycle();
+		return taken;
 	}
 
 	/** The glue click sounds of the skin's art, loaded once the art is prepared. */
@@ -813,13 +959,16 @@ public class LauncherActivity extends AndroidApplication {
 		setPage(view, kind, false);
 	}
 
-	/** A black screen in place of the missions page while the mission after a cinematic is started. */
-	void showGoingOn() {
+	/**
+	 * A black screen in place of the missions page while a mission's result is made ready, or while the mission after a
+	 * cinematic is started.
+	 */
+	void showBlack(final boolean nextMission) {
 		// The other pages read the skin's art with their rail, which this one has not.
 		this.art = new SkinCache.Art(this.cache);
 		final FrameLayout black = new FrameLayout(this);
 		black.setBackgroundColor(Color.BLACK);
-		setPage(black, PAGE_MISSIONS, true);
+		setPage(black, PAGE_MISSIONS, nextMission);
 	}
 
 	/** The mission after a cinematic cannot start: its campaign's page shows, for the message that tells why. */
@@ -831,8 +980,8 @@ public class LauncherActivity extends AndroidApplication {
 		}
 	}
 
-	private void setPage(final FrameLayout view, final int kind, final boolean black) {
-		this.goingOn = black;
+	private void setPage(final FrameLayout view, final int kind, final boolean nextMission) {
+		this.goingOn = nextMission;
 		for (final BackdropView backdrop : this.backdrops) {
 			backdrop.stop();
 		}
@@ -914,9 +1063,9 @@ public class LauncherActivity extends AndroidApplication {
 		this.preferences.edit().putBoolean(KEY_SESSION_LOG_NOTICE, true).apply();
 		if (AndroidSessionLog.enabled(this)) {
 			this.dialogs.showQuestion(getString(R.string.session_logs_notice_title),
-					getString(R.string.session_logs_notice_line),
+					NamedPlaces.sessionLogNotice(this.homePage.glue("KEY_OPTIONS")),
 					new CharSequence[] { this.dialogs.glueLabel("OK", getString(R.string.game_ok)) },
-					new Runnable[] { null }, null, 12, true);
+					new Runnable[] { null }, null);
 		}
 	}
 
@@ -947,7 +1096,7 @@ public class LauncherActivity extends AndroidApplication {
 			this.replayPage.showReplays();
 			break;
 		case PAGE_PROFILE:
-			this.profilePage.showProfile();
+			this.profilePage.showOpenTab();
 			break;
 		case PAGE_PROFILE_MATCHES:
 			this.profilePage.showTab(ProfileSummaryPage.TAB_MATCHES);
@@ -1075,34 +1224,63 @@ public class LauncherActivity extends AndroidApplication {
 			return;
 		}
 		final GameCatalog asked = this.catalog;
-		if ((request.mapFile == null) || request.mapChecked || (asked == null)) {
+		if (!request.needsCheck() || (asked == null)) {
 			beginLaunch(request, returnPage);
 			return;
 		}
 		this.checkingMap = true;
-		asked.mapIssue(request.mapFile, issue -> {
+		asked.launchCheck(request, check -> {
 			this.checkingMap = false;
 			if (isFinishing()) {
 				return;
 			}
-			if (issue == null) {
+			if (check == null) {
 				// the catalog was closed during the check: the lobby must not wait for a game that never starts
 				if (request.lan) {
 					lan().launchFailed();
 				}
 				stopGoingOn();
 			}
-			else if (issue == MapIssue.NONE) {
+			else if (check.ready()) {
 				beginLaunch(request, returnPage);
 			}
 			else if (request.lan) {
-				lan().launchRefused(issue);
+				lan().launchRefused(check.issue);
+			}
+			else if (check.gone || check.changed) {
+				stopGoingOn();
+				launchAnew(request, returnPage, check.gone);
 			}
 			else {
 				stopGoingOn();
-				this.dialogs.showMessage(getString(R.string.game_not_started), this.customPage.issueText(issue, false));
+				this.dialogs.showMessage(getString(R.string.game_not_started),
+						this.customPage.issueText(check.issue, false));
 			}
 		});
+	}
+
+	/**
+	 * The file of a list's entry is gone or another one since the list was read: the list is read again, and what was
+	 * started is started as the list has it now, or the reason told why it cannot be.
+	 */
+	private void launchAnew(final LaunchRequest request, final int returnPage, final boolean gone) {
+		if (request.saveFile != null) {
+			this.loadPage.launchAnew(request.saveFile);
+		}
+		else if (request.replayFile != null) {
+			this.replayPage.launchAnew(request.replayFile, returnPage);
+		}
+		else if (request.customMap != null) {
+			this.customPage.launchAnew(gone);
+		}
+		else {
+			this.campaigns = null;
+			if (this.shown == PAGE_MISSIONS) {
+				this.campaignPage.showMissions();
+			}
+			this.dialogs.showMessage(getString(R.string.game_not_started),
+					this.customPage.issueText(MapIssue.MISSING, false));
+		}
 	}
 
 	private void beginLaunch(final LaunchRequest request, final int returnPage) {
@@ -1126,16 +1304,13 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		final Intent intent = new Intent(this, AndroidLauncher.class);
 		LaunchContract.put(intent, request);
-		LaunchContract.takeResult(this);
-		intent.putExtra(LaunchContract.EXTRA_TOKEN, LaunchContract.newToken(this));
-		final SharedPreferences.Editor editor = this.preferences.edit().putInt(KEY_RETURN_PAGE, returnPage)
-				.putLong(KEY_LAUNCHED, System.currentTimeMillis());
+		final SharedPreferences.Editor editor = this.preferences.edit().putInt(KEY_RETURN_PAGE, returnPage);
 		if ((request.saveFile != null) && (request.campaign >= 0)) {
 			// A campaign mission's save ends on its campaign's result, over that campaign as a mission started from
 			// its list does.
 			editor.putInt(KEY_CAMPAIGN, request.campaign);
 			if (request.customCampaign != null) {
-				editor.putString(KEY_CUSTOM_CAMPAIGN, CampaignChoice.customChoice(request.customCampaign));
+				editor.putString(KEY_CUSTOM_CAMPAIGN, request.customCampaign);
 			}
 			if (request.mission >= 0) {
 				editor.putInt(KEY_MISSION, request.mission);
@@ -1144,10 +1319,25 @@ public class LauncherActivity extends AndroidApplication {
 				editor.remove(KEY_MISSION);
 			}
 		}
-		editor.commit();
-		startActivity(intent);
-		finish();
-		cutTo();
+		editor.apply();
+		// What was pressed before is in the files before the game starts, which may end by a crash.
+		LauncherDisk.WORK.run(() -> {
+			// One that could not be put aside when the last game returned is not lost to the next game's.
+			LaunchContract.takeResult(this);
+			intent.putExtra(LaunchContract.EXTRA_TOKEN, LaunchContract.newToken(this));
+			AndroidStore.written(getSharedPreferences(Profiles.ENGINE_PREFERENCES, MODE_PRIVATE));
+			AndroidStore.written(this.preferences);
+			return null;
+		}, nothing -> {
+			if (isFinishing() || isDestroyed()) {
+				return;
+			}
+			// Only now: a launcher left before this has started no game that could have crashed.
+			this.preferences.edit().putLong(KEY_LAUNCHED, System.currentTimeMillis()).apply();
+			startActivity(intent);
+			finish();
+			cutTo();
+		});
 	}
 
 	/**

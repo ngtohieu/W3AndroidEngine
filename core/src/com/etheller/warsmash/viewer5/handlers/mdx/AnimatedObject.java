@@ -40,7 +40,7 @@ public class AnimatedObject {
 		return findTimeline(name) != null;
 	}
 
-	private Sd<?> findTimeline(final War3ID name) {
+	Sd<?> findTimeline(final War3ID name) {
 		final int id = name.getValue();
 		final int[] ids = this.timelineIds;
 		for (int i = 0; i < ids.length; i++) {

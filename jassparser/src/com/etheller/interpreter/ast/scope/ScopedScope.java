@@ -102,6 +102,11 @@ public class ScopedScope implements Scope {
 	}
 
 	@Override
+	public void noteNumberReadAsHandle() {
+		this.globalScope.noteNumberReadAsHandle();
+	}
+
+	@Override
 	public NativeJassFunction getNative(final String functionName) {
 		final Integer nativeId = this.globalScope.getNativeId(functionName);
 		if (nativeId == null) {

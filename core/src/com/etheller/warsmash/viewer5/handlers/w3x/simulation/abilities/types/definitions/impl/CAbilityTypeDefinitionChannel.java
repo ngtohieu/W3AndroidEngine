@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -25,7 +26,7 @@ public class CAbilityTypeDefinitionChannel implements CAbilityTypeDefinition {
 	@Override
 	public CAbilityType<?> createAbilityType(final War3ID alias, final GameObject abilityEditorData) {
 		final List<CAbilityTypeLevelData> emptyLevelDatas = new ArrayList<>();
-		final int levels = abilityEditorData.getFieldAsInteger(AbilityFields.LEVELS, 0);
+		final int levels = LevelFieldNames.abilityLevels(abilityEditorData);
 		for (int i = 0; i < levels; i++) {
 			emptyLevelDatas.add(null);
 		}

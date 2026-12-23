@@ -88,6 +88,8 @@ final class GameOptionsDialog {
 	private UIFrame bottomPanel;
 	private UIFrame activePanel;
 	private UIFrame gameplayPanel;
+	private UIFrame videoPanel;
+	private UIFrame soundPanel;
 	private boolean touchRows;
 	private int optionButtons;
 	private GlueTextButtonFrame schemeButton;
@@ -101,6 +103,8 @@ final class GameOptionsDialog {
 	private final List<UIFrame> hiddenForArena = new ArrayList<>();
 	private boolean arenaMode;
 	private int arenaPage;
+	/** While the page is filled: each slider set would write the texts of every row, which are written once at the end. */
+	private boolean arenaFilling;
 	private ArenaSettings arenaBase = ArenaSettings.DEFAULTS;
 	private ArenaSettings arenaPending = ArenaSettings.DEFAULTS;
 	private GlueTextButtonFrame debuggingButton;
@@ -158,10 +162,32 @@ final class GameOptionsDialog {
 		return this.showing;
 	}
 
+	/** Makes the panel's frames and lays every page out once, so none of it is left to the first opening. */
+	void prepare() {
+		if (this.panel != null) {
+			return;
+		}
+		create();
+		openGameplay();
+		if ((this.arenaButton != null) && this.arenaButton.isVisible()) {
+			enterArena();
+			leaveArena();
+		}
+		this.gameplayPanel.setVisible(false);
+		openVideo();
+		this.videoPanel.setVisible(false);
+		openSound();
+		showOptionsPanel();
+		this.panel.setVisible(false);
+	}
+
 	void show() {
 		if (this.panel == null) {
 			create();
 		}
+		// a keyboard may have been connected since
+		enable(this.keyScroll,
+				!TouchInputRouter.isActive() || Gdx.input.isPeripheralAvailable(Input.Peripheral.HardwareKeyboard));
 		this.showing = true;
 		this.panel.setVisible(true);
 		this.backdrop.setVisible(true);
@@ -234,18 +260,18 @@ final class GameOptionsDialog {
 
 		final UIFrame gameplayPanel = frame("GameplayPanel");
 		this.gameplayPanel = gameplayPanel;
-		final UIFrame videoPanel = frame("VideoPanel");
-		final UIFrame soundPanel = frame("SoundPanel");
+		this.videoPanel = frame("VideoPanel");
+		this.soundPanel = frame("SoundPanel");
 		final UIFrame networkPanel = frame("NetworkPanel");
 		networkPanel.setVisible(false);
 		gameplayPanel.setVisible(false);
-		videoPanel.setVisible(false);
-		soundPanel.setVisible(false);
+		this.videoPanel.setVisible(false);
+		this.soundPanel.setVisible(false);
 		this.bottomPanel.setVisible(false);
 
-		button("GameplayButton", () -> showPanel(gameplayPanel, this::readGameplay, this::writeGameplay));
-		button("VideoButton", () -> showPanel(videoPanel, this::readVideo, this::writeVideo));
-		button("SoundButton", () -> showPanel(soundPanel, this::readSound, this::writeSound));
+		button("GameplayButton", this::openGameplay);
+		button("VideoButton", this::openVideo);
+		button("SoundButton", this::openSound);
 		if (DebugPaths.isAvailable() && (networkPanel instanceof AbstractUIFrame)) {
 			// A test build has no network game to apply a latency to, so the button and its panel hold the debugging
 			// switches.
@@ -285,8 +311,6 @@ final class GameOptionsDialog {
 		// A finger scrolls by dragging, so this slider sets that speed; only the edge scrolling can be turned off.
 		enable(this.mouseScroll, this.catchCursor || TouchInputRouter.isActive());
 		enable(this.mouseScrollDisable, this.catchCursor || TouchInputRouter.isActive());
-		enable(this.keyScroll,
-				!TouchInputRouter.isActive() || Gdx.input.isPeripheralAvailable(Input.Peripheral.HardwareKeyboard));
 		disableCheckBox("SubgroupCheckBox");
 		this.formationToggle = (CheckBoxFrame) frame("FormationToggleCheckBox");
 		hide("CustomKeysLabel", "CustomKeysValue", "DifficultyLabel", "DifficultyValue");
@@ -747,6 +771,7 @@ final class GameOptionsDialog {
 		this.arenaBase = settings;
 		this.arenaPending = settings;
 		this.arenaPage = 0;
+		this.arenaFilling = true;
 		for (final ArenaRow row : this.arenaRows) {
 			if (row.box != null) {
 				row.box.setChecked(settings.on(row.setting));
@@ -777,6 +802,7 @@ final class GameOptionsDialog {
 
 	private void showArenaPage() {
 		final ArenaOptions[] groups = ArenaOptions.values();
+		this.arenaFilling = true;
 		for (final ArenaRow row : this.arenaRows) {
 			final boolean visible = row.page == this.arenaPage;
 			setVisible(row.box, visible);
@@ -798,6 +824,7 @@ final class GameOptionsDialog {
 		setVisible(this.arenaNext, true);
 		this.rootFrame.setText(this.arenaTitle, LauncherText.get(groups[this.arenaPage].label) + " ("
 				+ (this.arenaPage + 1) + "/" + groups.length + ")");
+		this.arenaFilling = false;
 		showArenaEnabled();
 	}
 
@@ -806,6 +833,9 @@ final class GameOptionsDialog {
 			0.5f, 1);
 
 	private void showArenaEnabled() {
+		if (this.arenaFilling) {
+			return;
+		}
 		for (final ArenaRow row : this.arenaRows) {
 			final ArenaSetting setting = row.setting;
 			final boolean live = ArenaOptions.shown(setting, this.arenaPending);
@@ -1161,6 +1191,18 @@ final class GameOptionsDialog {
 		this.optionsPanel.setVisible(true);
 		showDebuggingLabel();
 		fit();
+	}
+
+	private void openGameplay() {
+		showPanel(this.gameplayPanel, this::readGameplay, this::writeGameplay);
+	}
+
+	private void openVideo() {
+		showPanel(this.videoPanel, this::readVideo, this::writeVideo);
+	}
+
+	private void openSound() {
+		showPanel(this.soundPanel, this::readSound, this::writeSound);
 	}
 
 	private void showPanel(final UIFrame subPanel, final Runnable read, final Runnable write) {

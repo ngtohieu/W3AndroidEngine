@@ -15,6 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class KeyEditorTest {
+	@TempDir
+	Path temp;
+
 	private static HotkeyCatalog.Command command(final String section, final String key, final int x, final int y) {
 		return new HotkeyCatalog.Command(section, CustomKeys.HOTKEY, section, key, x, y, null, "", "");
 	}
@@ -127,5 +130,47 @@ class KeyEditorTest {
 		assertNull(KeyEditor.keyOfAndroidCode(62));
 		assertNull(KeyEditor.keyOfAndroidCode(28));
 		assertNull(KeyEditor.keyOfAndroidCode(55));
+	}
+
+	private CustomKeys file(final String text) throws IOException {
+		final Path file = this.temp.resolve("CustomKeys.txt");
+		Files.write(file, text.getBytes(StandardCharsets.UTF_8));
+		return CustomKeys.read(file.toFile(), false);
+	}
+
+	@Test
+	void aFileOfOtherToolsIsReadWhateverItsLineEndsAndNotes() throws IOException {
+		final String text = "\uFEFF// my keys\n[AHhb] // Holy Light\nHotkey=G,G,G // was T\nTip=Holy (|cffffcc00G|r)\n"
+				+ "; other\n\n [CmdMove]\nhotkey = / // slash\n[Hpal]//Paladin\nHotkey=512//Escape\n";
+		for (final String end : new String[] { "\n", "\r\n", "\r" }) {
+			final CustomKeys keys = file(text.replace("\n", end));
+			assertEquals("G", keys.own("AHhb", CustomKeys.HOTKEY));
+			assertEquals("/", keys.own("CmdMove", CustomKeys.HOTKEY));
+			assertEquals("512", keys.own("Hpal", CustomKeys.HOTKEY));
+		}
+	}
+
+	@Test
+	void aNumberThatIsNoCharacterIsNoKey() {
+		assertEquals("", CustomKeys.shown("99999999999"));
+		assertEquals("", CustomKeys.shown("70000"));
+		assertEquals("ESC", CustomKeys.shown("512"));
+		assertEquals(",", CustomKeys.shown("44"));
+	}
+
+	@Test
+	void commandsLeftWithoutAKeyShareNone() {
+		final HotkeyCatalog.Card card = new HotkeyCatalog.Card("card");
+		final HotkeyCatalog.Command one = new HotkeyCatalog.Command("Aaaa", CustomKeys.HOTKEY, "One", "Q", 0, 0, null, "", "");
+		final HotkeyCatalog.Command two = new HotkeyCatalog.Command("Abbb", CustomKeys.HOTKEY, "Two", "W", 1, 0, null, "", "");
+		card.commands.add(one);
+		card.commands.add(two);
+		final CustomKeys keys = new CustomKeys(false);
+		keys.set("Aaaa", CustomKeys.HOTKEY, "");
+		keys.set("Abbb", CustomKeys.HOTKEY, "");
+		assertTrue(HotkeyCatalog.conflicts(card, keys).isEmpty());
+		keys.set("Aaaa", CustomKeys.HOTKEY, "w");
+		keys.remove("Abbb", CustomKeys.HOTKEY);
+		assertEquals(2, HotkeyCatalog.conflicts(card, keys).size());
 	}
 }

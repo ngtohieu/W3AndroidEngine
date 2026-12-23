@@ -16,6 +16,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
@@ -43,6 +44,8 @@ public class AIController {
 
 	final List<AITown> towns = new ArrayList<>();
 	AITown pendingExpansion;
+	/** When the next expansion was chosen. */
+	int expansionTick;
 	final List<AIBuildJob> buildJobs = new ArrayList<>();
 	final List<int[]> harvestRequests = new ArrayList<>();
 	final Map<CUnit, int[]> harvestJobs = new LinkedHashMap<>();
@@ -64,6 +67,8 @@ public class AIController {
 	boolean unitsSeen;
 	boolean gatheringStopped;
 	final List<AIZepWave> zepWaves = new ArrayList<>();
+	/** The laboratory the attack group goes to for zeppelins, once one was found. */
+	CUnit zeppelinShop;
 	boolean stagePointSet;
 	float stageX;
 	float stageY;
@@ -73,7 +78,14 @@ public class AIController {
 	final Set<CUnit> unreachable = new LinkedHashSet<>();
 	final Map<CUnit, CUnit> orderedTargets = new LinkedHashMap<>();
 	final Set<CUnit> gatherOrdered = new LinkedHashSet<>();
+	/**
+	 * The newest commands of the map that the script has not taken yet. More than these a script that reads them does not
+	 * leave waiting: a map that sends one in every step of the game needs the better part of an hour for them.
+	 */
+	static final int MAX_COMMANDS = 1 << 16;
 	private final Deque<int[]> commands = new ArrayDeque<>();
+	/** How many older ones wait besides, only counted. */
+	private int commandsForgotten;
 	@SavedTransient
 	final Map<War3ID, int[]> countCache = new HashMap<>();
 	@SavedTransient
@@ -90,6 +102,12 @@ public class AIController {
 	CUnit levelingHero;
 	int levelingHeroLevel;
 	CUnit threat;
+	/** The enemy whose hit on the town the captains were last sent against; null once that is over. */
+	CUnit hitThreat;
+	/** The defense has answered a hit and answers the next one only after the coming pulse. */
+	boolean defenseSpent;
+	/** This step's calls for help. */
+	private final List<CallForHelp> callsForHelp = new ArrayList<>();
 	int retreatTick;
 	int fightGeneration = -1;
 	/** The player a SuicidePlayer wave goes on against after each target it kills; null for any other attack. */
@@ -99,6 +117,20 @@ public class AIController {
 	int goalProgressGeneration = -1;
 	float bestGoalDistance;
 	int goalProgressTick;
+	/** How many looks in a row found the attack group with a goal but neither fighting nor getting on. */
+	int stuckLooks;
+	boolean groupActive;
+	/** The members of the attack group that are out of the ring around it, and the goal it is looked at for. */
+	final Set<CUnit> stragglers = new LinkedHashSet<>();
+	/** Units with a place of their own (there from the start, or trained anew for one of those) rather than a guard post. */
+	final Set<CUnit> ownPlaces = new LinkedHashSet<>();
+	/** Units the attack group has had; one that is let go stands in no place any more. */
+	final Set<CUnit> withoutPlace = new LinkedHashSet<>();
+	/** How far from home each defender was when it was last sent back there. */
+	final Map<CUnit, Float> defenderReturns = new LinkedHashMap<>();
+	/** When a member of the attack group that stood idle was last sent home. */
+	final Map<CUnit, Integer> homeWalks = new LinkedHashMap<>();
+	int ringGeneration = -1;
 	int ticks;
 	@SavedTransient
 	private final AITrace trace = new AITrace();
@@ -106,6 +138,7 @@ public class AIController {
 	private boolean campaign;
 	boolean targetHeroes;
 	boolean peonsRepair;
+	private boolean defendPlayer;
 	boolean heroesFlee;
 	boolean unitsFlee;
 	boolean groupsFlee;
@@ -120,18 +153,21 @@ public class AIController {
 	final Set<CUnit> ignoredHeroes = new LinkedHashSet<>();
 	final Set<CUnit> itemFetchers = new LinkedHashSet<>();
 	final Map<CUnit, float[]> itemHomes = new LinkedHashMap<>();
+	/** The item each hero was last sent to fetch. */
+	final Map<CUnit, CItem> itemsSought = new LinkedHashMap<>();
+	/** When an item was last left lying by a hero that could not get to it. */
+	final Map<CItem, Integer> missedItems = new LinkedHashMap<>();
 	int replacementCount = 3;
 	boolean amphibious;
-	@SavedTransient
 	AILand land;
-	@SavedTransient
 	AIWalking walking;
 	/** The search that will take the place of {@link #walking}, settled ahead in the background. */
-	@SavedTransient
 	AIWalking walkingNext;
+	/** Only arrays to use again. */
 	@SavedTransient
 	AIWalking walkingSpare;
-	@SavedTransient
+	/** The last search from a place that is not the attack captain's home, which has {@link #walking} to itself. */
+	AIWalking walkingElsewhere;
 	boolean walkingAsked;
 
 	static final class AIGuardPost {
@@ -157,12 +193,25 @@ public class AIController {
 		CUnit unit;
 		int used;
 		boolean pending;
+		int nextAskTick;
 
 		AIReplacement(final CUnit unit) {
 			this.typeId = unit.getTypeId();
 			this.x = unit.getX();
 			this.y = unit.getY();
 			this.unit = unit;
+		}
+	}
+
+	static final class CallForHelp {
+		final CUnit victim;
+		final CUnit attacker;
+		final float radius;
+
+		CallForHelp(final CUnit victim, final CUnit attacker, final float radius) {
+			this.victim = victim;
+			this.attacker = attacker;
+			this.radius = radius;
 		}
 	}
 
@@ -187,6 +236,58 @@ public class AIController {
 		this.player = simulation.getPlayer(playerIndex);
 	}
 
+	/** What was read off the terrain over time a save holds as it is, packed while it is written. */
+	public void beginSave() {
+		for (final AIWalking search : searches()) {
+			search.beginSave();
+		}
+		if (this.land != null) {
+			this.land.beginSave();
+		}
+	}
+
+	public void endSave() {
+		for (final AIWalking search : searches()) {
+			search.endSave();
+		}
+		if (this.land != null) {
+			this.land.endSave();
+		}
+	}
+
+	public void finishLoad() {
+		// Read off the terrain, so one that the save does not hold packed is made anew.
+		if ((this.walking != null) && !this.walking.isPacked()) {
+			this.walking = null;
+		}
+		if ((this.walkingNext != null) && !this.walkingNext.isPacked()) {
+			this.walkingNext = null;
+		}
+		if ((this.land != null) && !this.land.isPacked()) {
+			this.land = null;
+		}
+		for (final AIWalking search : searches()) {
+			search.finishLoad();
+		}
+		if (this.land != null) {
+			this.land.finishLoad();
+		}
+	}
+
+	private List<AIWalking> searches() {
+		final List<AIWalking> searches = new ArrayList<>();
+		if (this.walking != null) {
+			searches.add(this.walking);
+		}
+		if (this.walkingNext != null) {
+			searches.add(this.walkingNext);
+		}
+		for (AIWalking search = this.walkingElsewhere; search != null; search = search.older()) {
+			searches.add(search);
+		}
+		return searches;
+	}
+
 	public CPlayer getPlayer() {
 		return this.player;
 	}
@@ -201,6 +302,10 @@ public class AIController {
 		AILand.warm(this);
 		if (this.towns.isEmpty()) {
 			AITowns.initTowns(this);
+		}
+		if ((this.ticks % AIDefense.PULSE_TICKS) == 0) {
+			AIDefense.pulse(this);
+			AIDefense.placeIdleUnits(this);
 		}
 		if ((this.ticks % 10) == 0) {
 			AIConstruction.updateBuildJobs(this);
@@ -221,6 +326,19 @@ public class AIController {
 			AITowns.refreshTowns(this);
 			AIHarvest.assignHarvesters(this);
 		}
+		if (!this.callsForHelp.isEmpty()) {
+			for (final CallForHelp call : this.callsForHelp) {
+				AIDefense.answerCall(this, call);
+			}
+			this.callsForHelp.clear();
+		}
+	}
+
+	/** One of our units, or of an ally we defend, was hit; answered at the end of this step, when no unit is in the middle of its own. */
+	public void onCallForHelp(final CUnit victim, final CUnit attacker, final float radius) {
+		if (!this.defenseSpent) {
+			this.callsForHelp.add(new CallForHelp(victim, attacker, radius));
+		}
 	}
 
 	private void traceCaptains() {
@@ -238,6 +356,11 @@ public class AIController {
 		return this.campaign;
 	}
 
+	/** With SetTargetHeroes the members of the attack group take a hero before any other enemy. */
+	public boolean isSentAtHeroes(final CUnit unit) {
+		return this.targetHeroes && this.attackCaptain.isMember(unit);
+	}
+
 	public void setTargetHeroes(final boolean targetHeroes) {
 		this.targetHeroes = targetHeroes;
 	}
@@ -246,8 +369,25 @@ public class AIController {
 		this.peonsRepair = peonsRepair;
 	}
 
+	public void setDefendPlayer(final boolean defendPlayer) {
+		this.defendPlayer = defendPlayer;
+	}
+
+	/** Whether the calls for help of allied players reach this computer player too. */
+	public boolean isDefendingAllies() {
+		return this.defendPlayer;
+	}
+
 	public void setHeroesFlee(final boolean heroesFlee) {
 		this.heroesFlee = heroesFlee;
+	}
+
+	public boolean isHeroesFlee() {
+		return this.heroesFlee;
+	}
+
+	public boolean isUnitsFlee() {
+		return this.unitsFlee;
 	}
 
 	public void setUnitsFlee(final boolean unitsFlee) {
@@ -350,11 +490,16 @@ public class AIController {
 	}
 
 	public void command(final int command, final int data) {
+		// A save made before there was a limit can hold more.
+		while (this.commands.size() >= MAX_COMMANDS) {
+			this.commands.pollFirst();
+			this.commandsForgotten++;
+		}
 		this.commands.addLast(new int[] { command, data });
 	}
 
 	public int getCommandsWaiting() {
-		return this.commands.size();
+		return this.commands.size() + this.commandsForgotten;
 	}
 
 	/** Measured: the commands come out newest first. */
@@ -367,7 +512,9 @@ public class AIController {
 	}
 
 	public void popLastCommand() {
-		this.commands.pollLast();
+		if ((this.commands.pollLast() == null) && (this.commandsForgotten > 0)) {
+			this.commandsForgotten--;
+		}
 	}
 
 	/** A reference kept between ticks is stale once its unit has died or been removed from the game. */
@@ -376,7 +523,7 @@ public class AIController {
 	}
 
 	boolean isOurs(final CUnit unit) {
-		return (unit.getPlayerIndex() == this.playerIndex) && !unit.isDead();
+		return (unit.getPlayerIndex() == this.playerIndex) && !isGone(unit);
 	}
 
 	boolean isBuildJobWorker(final CUnit unit) {
@@ -394,11 +541,11 @@ public class AIController {
 	}
 
 	/**
-	 * Workers and the units harvesting for us stay out of the captains.
+	 * Workers and the units harvesting for us stay out of the captains, and a zeppelin while it carries a wave.
 	 */
 	boolean isArmyUnit(final CUnit unit) {
 		return isGuardCandidate(unit) && !this.harvestJobs.containsKey(unit) && !isBuildJobWorker(unit)
-				&& !this.ignoredUnits.contains(unit);
+				&& !this.ignoredUnits.contains(unit) && !AIZeppelins.isZeppelinBusy(this, unit);
 	}
 
 	boolean isEnemyPlayer(final int otherIndex) {
@@ -583,6 +730,7 @@ public class AIController {
 	}
 
 	public void teleportCaptain(final float x, final float y) {
+		AIAttack.dropLostMembers(this);
 		for (final CUnit unit : this.attackCaptain.getMembers()) {
 			unit.setPointAndCheckUnstuck(x, y, this.simulation);
 		}
@@ -686,6 +834,15 @@ public class AIController {
 		this.stageY = y;
 	}
 
+	public void purchaseZeppelin() {
+		AIZeppelins.purchase(this);
+	}
+
+	/** Called by the shop that has just picked our hero as the one to buy there. */
+	public void heroAtShop(final CUnit shop) {
+		AIZeppelins.heroAtShop(this, shop);
+	}
+
 	public void loadZepWave(final int x, final int y) {
 		AIZeppelins.loadZepWave(this, x, y);
 	}
@@ -694,6 +851,7 @@ public class AIController {
 		this.suicideTarget = null;
 		this.departTick = Integer.MIN_VALUE;
 		this.attackCaptain.clearGoal();
+		this.attackCaptain.clearFight();
 	}
 
 	public boolean suicidePlayer(final CPlayer target, final boolean checkFull, final boolean buildings) {

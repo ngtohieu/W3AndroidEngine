@@ -26,7 +26,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  */
 final class CameraNatives extends CommonNatives {
 	private static final float FOLLOW_SECONDS = 30f;
-	private boolean cameraAllowsHotkeyTargetLock = true;
 
 	CameraNatives(final CommonEnvironment environment) {
 		super(environment);
@@ -37,27 +36,6 @@ final class CameraNatives extends CommonNatives {
 		registerCamera();
 		registerCameraSetups();
 		registerCineFilter();
-	}
-
-	/**
-	 * The setup the camera is given. The camera keeps the object it is handed and the script goes on changing its own,
-	 * so a camera on another thread gets a copy; the same thread keeps getting the object itself.
-	 */
-	private CustomCameraSetup appliedSetup(final CustomCameraSetup setup) {
-		if ((setup == null) || !this.link.isQueued()) {
-			return setup;
-		}
-		final CustomCameraSetup copy = new CustomCameraSetup(setup.getAoa(), setup.getFov(), setup.getRotation(),
-				setup.getRoll(), setup.getDistance(), setup.getFarZ(), setup.getNearZ(), setup.getHeight());
-		copy.setField(CCameraField.LOCAL_PITCH, setup.getLocalPitch());
-		copy.setField(CCameraField.LOCAL_YAW, setup.getLocalYaw());
-		copy.setField(CCameraField.LOCAL_ROLL, setup.getLocalRoll());
-		copy.setField(CCameraField.ZABSOLUTE, setup.getZAbsolute());
-		copy.setDestPositionX(setup.getDestPositionX());
-		copy.setDestPositionY(setup.getDestPositionY());
-		copy.setLabel(setup.getLabel());
-		copy.setCameraType(setup.getCameraType());
-		return copy;
 	}
 
 	/** Until a script sets them, the camera bounds are the map's own. */
@@ -257,8 +235,8 @@ final class CameraNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraFieldControlledByInput",
 				(arguments, globalScope, triggerScope) -> {
 					final CCameraField field = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					return BooleanJassValue
-							.of((field == null) || this.link.view().fieldControlledByInput(field));
+					return BooleanJassValue.of((field == null)
+							|| war3MapViewer.replayedLocalFlag(this.link.view().fieldControlledByInput(field)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraSetCameraType",
 				(arguments, globalScope, triggerScope) -> {
@@ -267,16 +245,22 @@ final class CameraNatives extends CommonNatives {
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("BlzCameraGetCameraType",
-				(arguments, globalScope, triggerScope) -> IntegerJassValue.of(this.link.view().cameraType()));
+				(arguments, globalScope, triggerScope) -> IntegerJassValue
+						.of(war3MapViewer.replayedLocalInt(this.link.view().cameraType())));
 		jassProgramVisitor.getJassNativeManager().createNative("BlzSetCameraAllowsHotkeyTargetLock",
 				(arguments, globalScope, triggerScope) -> {
-					this.cameraAllowsHotkeyTargetLock = arguments.get(0)
+					war3MapViewer.scriptUiState.getSwitches().cameraAllowsHotkeyTargetLock = arguments.get(0)
 							.visit(BooleanJassValueVisitor.getInstance());
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGetCameraAllowsHotkeyTargetLock",
 				(arguments, globalScope, triggerScope) -> BooleanJassValue
-						.of(this.cameraAllowsHotkeyTargetLock));
+						.of(war3MapViewer.scriptUiState.getSwitches().cameraAllowsHotkeyTargetLock));
+	}
+
+	/** The camera takes the values the setup has in the call: the script goes on changing its own. */
+	static CustomCameraSetup copyOf(final CustomCameraSetup setup) {
+		return setup == null ? null : new CustomCameraSetup(setup);
 	}
 
 	private void registerCameraSetups() {
@@ -392,7 +376,7 @@ final class CameraNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final boolean doPan = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					final boolean panTimed = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
-					final CustomCameraSetup applied = appliedSetup(cameraSetup);
+					final CustomCameraSetup applied = copyOf(cameraSetup);
 					this.link
 							.sendCameraUntilSettled(() -> meleeUI.getCameraManager().applyCameraSetup(applied, doPan, panTimed));
 					return null;
@@ -402,7 +386,7 @@ final class CameraNatives extends CommonNatives {
 					final CustomCameraSetup cameraSetup = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final float zOffset = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final CustomCameraSetup applied = appliedSetup(cameraSetup);
+					final CustomCameraSetup applied = copyOf(cameraSetup);
 					this.link.sendCameraUntilSettled(() -> {
 						meleeUI.getCameraManager().applyCameraSetup(applied, true, true);
 						meleeUI.getCameraManager().setTargetZOffset(zOffset);
@@ -416,7 +400,7 @@ final class CameraNatives extends CommonNatives {
 					final boolean doPan = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					final float forceDuration = arguments.get(2).visit(RealJassValueVisitor.getInstance())
 							.floatValue();
-					final CustomCameraSetup applied = appliedSetup(cameraSetup);
+					final CustomCameraSetup applied = copyOf(cameraSetup);
 					this.link.sendCamera(() -> meleeUI.getCameraManager().applyCameraSetupForceDuration(applied, doPan,
 							forceDuration), forceDuration);
 					return null;
@@ -428,7 +412,7 @@ final class CameraNatives extends CommonNatives {
 					final float zOffset = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float forceDuration = arguments.get(2).visit(RealJassValueVisitor.getInstance())
 							.floatValue();
-					final CustomCameraSetup applied = appliedSetup(cameraSetup);
+					final CustomCameraSetup applied = copyOf(cameraSetup);
 					this.link.sendCamera(() -> {
 						meleeUI.getCameraManager().applyCameraSetupForceDuration(applied, true, forceDuration);
 						meleeUI.getCameraManager().setTargetZOffset(zOffset, forceDuration);
@@ -499,7 +483,7 @@ final class CameraNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsCineFilterDisplayed",
 				(arguments, globalScope, triggerScope) -> BooleanJassValue
-						.of(this.link.view().cineFilterDisplayed()));
+						.of(war3MapViewer.replayedLocalFlag(this.link.view().cineFilterDisplayed())));
 	}
 
 	/**

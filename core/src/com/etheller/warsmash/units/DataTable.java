@@ -1,6 +1,7 @@
 package com.etheller.warsmash.units;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -10,23 +11,35 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.StreamBytes;
 import com.etheller.warsmash.util.StringBundle;
 
 public class DataTable implements ObjectData {
 	public static final boolean DEBUG = false;
+	/** Hundreds of times what any table has; a damaged file can name a column two billions. */
+	private static final int MAX_COLUMNS = 1 << 16;
 
 	private static final Set<String> ACCUMULATED_LIST_FIELDS = new HashSet<>(
 			Arrays.asList("researches", "trains", "builds", "sellunits", "sellitems", "makeitems", "upgrade", "requires"));
 
 	Map<StringKey, Element> dataTable = new LinkedHashMap<>();
 
+	/**
+	 * The rows whose id differs only in case from one in the table: "Hpal" and "hpal" are two objects. A name that is
+	 * written in no row's case still finds the row in the table, as the game's own files are not strict about it.
+	 */
+	private final Map<String, Element> twins = new LinkedHashMap<>();
+	/** Counts the files, so that a row knows whether its own id stands in the file being read. */
+	private int filesRead;
 	private final StringBundle worldEditStrings;
 
 	public DataTable(final StringBundle worldEditStrings) {
@@ -38,15 +51,44 @@ public class DataTable implements ObjectData {
 		return this.worldEditStrings.getString(key);
 	}
 
+	/** A table of its own with the same rows, as if the same files had been read into it. */
+	DataTable copy() {
+		final DataTable copy = new DataTable(this.worldEditStrings);
+		for (final Map.Entry<StringKey, Element> row : this.dataTable.entrySet()) {
+			copy.dataTable.put(row.getKey(), copy.copyOf(row.getValue()));
+		}
+		for (final Map.Entry<String, Element> twin : this.twins.entrySet()) {
+			copy.twins.put(twin.getKey(), copy.copyOf(twin.getValue()));
+		}
+		return copy;
+	}
+
+	private Element copyOf(final Element row) {
+		final Element copy = row instanceof LMUnit ? new LMUnit(row.getId(), this) : new Element(row.getId(), this);
+		copy.copyFieldsOf(row);
+		return copy;
+	}
+
 	/** Packs the fields of every object, once the tables are final. */
-	void compactFields() {
+	void compactFields(final Map<FieldMap.SameElements, FieldMap.SameElements> known) {
 		for (final Element element : this.dataTable.values()) {
 			element.fields.compact();
+			element.fields.share(known);
+		}
+		for (final Element element : this.twins.values()) {
+			element.fields.compact();
+			element.fields.share(known);
 		}
 	}
 
 	void retainRows(final Set<StringKey> ids) {
 		this.dataTable.keySet().retainAll(ids);
+		final Iterator<String> twinIds = this.twins.keySet().iterator();
+		while (twinIds.hasNext()) {
+			if (!ids.contains(new StringKey(twinIds.next()))) {
+				twinIds.remove();
+			}
+		}
 	}
 
 	@Override
@@ -56,6 +98,7 @@ public class DataTable implements ObjectData {
 		for (final StringKey key : internalKeySet) {
 			outputKeySet.add(key.getString());
 		}
+		outputKeySet.addAll(this.twins.keySet());
 		return outputKeySet;
 	}
 
@@ -94,7 +137,12 @@ public class DataTable implements ObjectData {
 		if (txt == null) {
 			return;
 		}
-		final BufferedReader reader = new BufferedReader(new InputStreamReader(txt, "utf-8"));
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(txt, "utf-8"))) {
+			readTXTLines(reader, canProduce);
+		}
+	}
+
+	private void readTXTLines(final BufferedReader reader, final boolean canProduce) throws IOException {
 		// BOM marker will only appear on the very beginning
 		reader.mark(4);
 		if ('\ufeff' != reader.read()) {
@@ -105,6 +153,7 @@ public class DataTable implements ObjectData {
 		Element currentUnit = null;
 		final boolean first = true;
 		final Set<String> listFieldsRead = new HashSet<>();
+		this.filesRead++;
 		while ((input = reader.readLine()) != null) {
 			if (DEBUG) {
 				Log.info(input);
@@ -117,12 +166,13 @@ public class DataTable implements ObjectData {
 				final int end = input.indexOf("]");
 				final String newKey = input.substring(start, end);
 				final String newKeyBase = newKey;
-				currentUnit = this.dataTable.get(new StringKey(newKey));
+				final StringKey rowKey = new StringKey(newKey);
+				currentUnit = rowRead(rowKey);
 				if (currentUnit == null) {
 					currentUnit = new Element(newKey, this);
 					if (canProduce) {
 						currentUnit = new LMUnit(newKey, this);
-						this.dataTable.put(new StringKey(newKey), currentUnit);
+						putRead(rowKey, currentUnit);
 					}
 				}
 			}
@@ -180,8 +230,68 @@ public class DataTable implements ObjectData {
 				currentUnit.setField(fieldName, values);
 			}
 		}
+	}
 
-		reader.close();
+	/**
+	 * Reads the table the data has under a path; nothing when it has none. A table that does not parse is left out and
+	 * the one below it is read, so that a map with a damaged table of its own plays with the game's.
+	 *
+	 * @return false when the table that wins in the data was damaged and another one was read
+	 */
+	public boolean readSLK(final DataSource data, final String path) throws IOException {
+		final IOException damage;
+		try {
+			if (this.dataTable.isEmpty() || (data.sourcesOf(path).size() > 1)) {
+				readWholeSLK(data.getResourceAsStream(path));
+			}
+			else {
+				readSLK(data.getResourceAsStream(path));
+			}
+			return true;
+		}
+		catch (final IOException e) {
+			damage = e;
+		}
+		data.leaveOut(path, "the game's own table is used", damage);
+		final List<DataSource> sources = data.sourcesOf(path);
+		for (int i = 1; i < sources.size(); i++) {
+			final InputStream next = sources.get(i).getResourceAsStream(path);
+			if (next == null) {
+				continue;
+			}
+			try {
+				readWholeSLK(next);
+			}
+			catch (final IOException e) {
+				damage.addSuppressed(e);
+				continue;
+			}
+			return false;
+		}
+		throw new IOException(path + ": " + damage.getMessage(), damage);
+	}
+
+	/** Reads a table wholly or, when it is damaged, not at all. */
+	private void readWholeSLK(final InputStream txt) throws IOException {
+		if (this.dataTable.isEmpty()) {
+			try {
+				readSLK(txt);
+			}
+			catch (final IOException e) {
+				this.dataTable.clear();
+				this.twins.clear();
+				throw e;
+			}
+		}
+		else if (txt != null) {
+			// Its rows go into those of the tables read before it, so it is tried in a table of its own first.
+			final byte[] content;
+			try (InputStream file = txt) {
+				content = StreamBytes.readAll(file);
+			}
+			new DataTable(this.worldEditStrings).readSLK(new ByteArrayInputStream(content));
+			readSLK(new ByteArrayInputStream(content));
+		}
 	}
 
 	public void readSLK(final InputStream txt) throws IOException {
@@ -238,8 +348,9 @@ public class DataTable implements ObjectData {
 			colCount = Integer.parseInt(input.substring(xIndex, yIndex - 2));
 			flipMode = true;
 		}
+		this.filesRead++;
 		int rowStartCount = 0;
-		String[] dataNames = new String[colCount];
+		String[] dataNames = new String[Math.min(colCount, MAX_COLUMNS)];
 		int col = 0;
 		int lastFieldId = 0;
 		int lastColumn = 0;
@@ -292,7 +403,7 @@ public class DataTable implements ObjectData {
 
 					final int quotationIndex = kInput.indexOf("\"");
 					if ((fieldId - 1) >= dataNames.length) {
-						dataNames = Arrays.copyOf(dataNames, fieldId);
+						dataNames = withColumn(dataNames, fieldId);
 					}
 					if (quotationIndex == -1) {
 						dataNames[fieldId - 1] = kInput.substring(eIndex + 1);
@@ -330,7 +441,7 @@ public class DataTable implements ObjectData {
 
 					final int quotationIndex = kInput.indexOf("\"");
 					if ((fieldId - 1) >= dataNames.length) {
-						dataNames = Arrays.copyOf(dataNames, fieldId);
+						dataNames = withColumn(dataNames, fieldId);
 					}
 					if (quotationIndex == -1) {
 						dataNames[fieldId - 1] = kInput.substring(eIndex + 1, kInput.length());
@@ -356,10 +467,11 @@ public class DataTable implements ObjectData {
 				final int end = kInput.lastIndexOf("\"");
 				if ((start - 1) != end) {
 					final String newKey = kInput.substring(start, end);
-					currentUnit = this.dataTable.get(new StringKey(newKey));
+					final StringKey rowKey = new StringKey(newKey);
+					currentUnit = rowRead(rowKey);
 					if (currentUnit == null) {
 						currentUnit = new Element(newKey, this);
-						this.dataTable.put(new StringKey(newKey), currentUnit);
+						putRead(rowKey, currentUnit);
 					}
 				}
 			}
@@ -406,6 +518,13 @@ public class DataTable implements ObjectData {
 		}
 
 		reader.close();
+	}
+
+	private static String[] withColumn(final String[] dataNames, final int column) throws IOException {
+		if (column > MAX_COLUMNS) {
+			throw new IOException("The SLK table is damaged: it names a column " + column);
+		}
+		return Arrays.copyOf(dataNames, column);
 	}
 
 	/**
@@ -551,15 +670,17 @@ public class DataTable implements ObjectData {
 				cells.put(position[0], value);
 			}
 		}
+		this.filesRead++;
 		for (final Map<Integer, String> cells : rows.values()) {
 			final String key = cells.containsKey(1) ? unquote(cells.get(1)) : "";
 			if (key.isEmpty()) {
 				continue;
 			}
-			Element element = this.dataTable.get(new StringKey(key));
+			final StringKey rowKey = new StringKey(key);
+			Element element = rowRead(rowKey);
 			if (element == null) {
 				element = new Element(key, this);
-				this.dataTable.put(new StringKey(key), element);
+				putRead(rowKey, element);
 			}
 			for (final Map.Entry<Integer, String> cell : cells.entrySet()) {
 				final String name = columnNames.get(cell.getKey());
@@ -610,13 +731,77 @@ public class DataTable implements ObjectData {
 		return -1;
 	}
 
+	/**
+	 * The row a file being read goes on with, null for a new one. Rows of one file that differ only in case are two
+	 * objects when they are rawcodes; a later file that writes an id in another case means the row there is.
+	 */
+	private Element rowRead(final StringKey key) {
+		final String id = key.getString();
+		final Element row = get(id, key);
+		if (row == null) {
+			return null;
+		}
+		if (row.getId().equals(id)) {
+			row.lastFileRead = this.filesRead;
+			return row;
+		}
+		return (id.length() == 4) && (row.lastFileRead == this.filesRead) ? null : row;
+	}
+
+	/** Puts in the new row of a file that {@link #rowRead} has none for. */
+	private void putRead(final StringKey key, final Element row) {
+		row.lastFileRead = this.filesRead;
+		put(key, row);
+	}
+
+	/**
+	 * Of two rows that differ only in case, one whose id no object has is the other one written differently: the game's
+	 * skin files have "AChV" and "AChv" for the one ability there is.
+	 */
+	void joinTwins(final DataTable objects) {
+		final Iterator<Map.Entry<String, Element>> all = this.twins.entrySet().iterator();
+		while (all.hasNext()) {
+			final Map.Entry<String, Element> twin = all.next();
+			final Element row = this.dataTable.get(new StringKey(twin.getKey()));
+			if ((objects.getExact(twin.getKey()) != null) && (objects.getExact(row.getId()) != null)) {
+				continue;
+			}
+			for (final String field : twin.getValue().keySet()) {
+				row.takeField(twin.getValue(), field);
+			}
+			all.remove();
+		}
+	}
+
 	@Override
 	public Element get(final String id) {
-		return this.dataTable.get(new StringKey(id));
+		return get(id, new StringKey(id));
+	}
+
+	private Element get(final String id, final StringKey key) {
+		final Element row = this.dataTable.get(key);
+		if (!this.twins.isEmpty() && (row != null) && !row.getId().equals(id)) {
+			final Element twin = this.twins.get(id);
+			return twin == null ? row : twin;
+		}
+		return row;
+	}
+
+	/** The row with the id in just this case, or null. */
+	Element getExact(final String id) {
+		final Element row = get(id);
+		return (row != null) && row.getId().equals(id) ? row : null;
+	}
+
+	Element get(final StringKey id) {
+		return this.dataTable.get(id);
 	}
 
 	public void applyQualitySuffixes(final String[] preferred, final String[] fallbacks) {
 		for (final Element element : this.dataTable.values()) {
+			element.applyQualitySuffixes(preferred, fallbacks);
+		}
+		for (final Element element : this.twins.values()) {
 			element.applyQualitySuffixes(preferred, fallbacks);
 		}
 	}
@@ -625,27 +810,31 @@ public class DataTable implements ObjectData {
 		for (final Element element : this.dataTable.values()) {
 			element.applyQualityOverrides(qualities, baseNames);
 		}
+		for (final Element element : this.twins.values()) {
+			element.applyQualityOverrides(qualities, baseNames);
+		}
 	}
 
 	@Override
 	public void cloneUnit(final String parentId, final String cloneId) {
-		final Element parentEntry = get(parentId);
+		cloneRow(get(parentId), new StringKey(cloneId));
+	}
+
+	void cloneRow(final Element parentEntry, final StringKey cloneId) {
 		if (parentEntry != null) {
-			final LMUnit cloneUnit = new LMUnit(cloneId, this);
-			for (final String key : parentEntry.keySet()) {
-				final List<String> fieldList = parentEntry.getFieldAsList(key);
-				for (int i = 0; i < fieldList.size(); i++) {
-					cloneUnit.setField(key, fieldList.get(i), i);
-				}
-			}
+			final LMUnit cloneUnit = new LMUnit(cloneId.getString(), this);
+			cloneUnit.fields = parentEntry.fields.copy();
+			cloneUnit.takeAllClassic(parentEntry);
 			put(cloneId, cloneUnit);
 		}
 	}
 
 	@Override
 	public void inheritFrom(String childKey, String parentKey) {
-		final Element childEntry = get(childKey);
-		final Element parentEntry = get(parentKey);
+		inheritRow(get(childKey), childKey, get(parentKey));
+	}
+
+	void inheritRow(final Element childEntry, final String childKey, final Element parentEntry) {
 		if (parentEntry != null) {
 			if (childEntry != null) {
 				for (final String key : parentEntry.keySet()) {
@@ -654,15 +843,15 @@ public class DataTable implements ObjectData {
 					if (!childEntry.hasField(key) && !childEntry.isBlankField(key)
 							&& !"Requires".equalsIgnoreCase(key)
 							&& !"Requiresamount".equalsIgnoreCase(key)) {
-						final List<String> fieldList = parentEntry.getFieldAsList(key);
-						for (int i = 0; i < fieldList.size(); i++) {
-							childEntry.setField(key, fieldList.get(i), i);
-						}
+						childEntry.takeField(parentEntry, key);
+					}
+					else if (!childEntry.isBlankField(key)) {
+						childEntry.takeMissingClassic(parentEntry, key);
 					}
 				}
 			}
 			else {
-				cloneUnit(parentKey, childKey);
+				cloneRow(parentEntry, new StringKey(childKey));
 			}
 		}
 	}
@@ -673,6 +862,20 @@ public class DataTable implements ObjectData {
 	}
 
 	public void put(final String id, final Element e) {
-		this.dataTable.put(new StringKey(id), e);
+		put(new StringKey(id), e);
+	}
+
+	private void put(final StringKey key, final Element e) {
+		final String id = key.getString();
+		final Element row = this.dataTable.putIfAbsent(key, e);
+		if (row == null) {
+			return;
+		}
+		if (row.getId().equals(id)) {
+			this.dataTable.put(key, e);
+		}
+		else {
+			this.twins.put(id, e);
+		}
 	}
 }

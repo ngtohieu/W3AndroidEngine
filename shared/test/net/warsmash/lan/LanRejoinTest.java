@@ -193,6 +193,36 @@ class LanRejoinTest {
 	}
 
 	@Test
+	void aGamePlayedFromItsStartIsPlayedAgainUntilItReachesThePresentWhateverTheLinkDoes() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		waitFor("a few turns", () -> a.client.lastTurn() > 30);
+		final RejoinKey key = b.client.rejoinKey();
+		b.client.close();
+		final LanClient.Config config = LanTestSupport.clientConfig("B");
+		config.rejoinKey = key;
+		config.autoCaughtUp = false;
+		final Recorder rec = new Recorder();
+		final Node again = this.env.join(config, rec);
+		waitFor("rejoined", () -> rec.rejoins == 1);
+		waitFor("the archive", () -> again.client.lastTurn() > 20);
+		assertTrue(again.client.isPlayingAgain());
+		final LanFaultInjector f = new LanFaultInjector(8);
+		again.loop.setFaultInjector(f);
+		f.cut();
+		waitFor("cut seen", () -> !rec.disconnects.isEmpty());
+		again.client.reconnect();
+		waitFor("rejoined after the cut", () -> rec.rejoins == 2);
+		assertTrue(again.client.isCatchingUp());
+		assertTrue(again.client.isPlayingAgain());
+		again.client.caughtUp();
+		waitFor("caught up", () -> rec.caughtUp > 0);
+		assertTrue(!again.client.isPlayingAgain());
+	}
+
+	@Test
 	void aLongArchiveComesInBlocksAndTheTurnsAfterItFollowWithoutAGap() throws Exception {
 		final net.warsmash.lan.host.LanHost.Config hc = LanTestSupport.hostConfig();
 		hc.turnIntervalMs = 1;
@@ -301,5 +331,161 @@ class LanRejoinTest {
 		assertTrue(rec.caughtUp > 0);
 		final List<Integer> none = new ArrayList<Integer>();
 		assertTrue(none.isEmpty());
+	}
+
+	@Test
+	void theOthersDoNotStandStillForAPausedGameThatIsPlayedThrough() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final LanClient.Config config = LanTestSupport.clientConfig("B");
+		config.autoCaughtUp = false;
+		final Node b = this.env.join(config);
+		waitFor("welcome B", () -> b.rec.welcome != null);
+		this.env.startGame(a, b);
+		// a pause is one of the game: every player's client tells of it
+		a.client.simPaused(true);
+		b.client.simPaused(true);
+		waitFor("turns without steps", () -> !a.rec.turns.isEmpty()
+				&& a.rec.turns.get(a.rec.turns.size() - 1).steps == 0);
+		b.client.rejoinFromStart();
+		waitFor("coming back", () -> b.rec.rejoins > 0);
+		b.client.simPaused(true);
+		// somebody else resumed the game meanwhile, and B has not come to that turn yet
+		a.client.simPaused(false);
+		final int from = a.rec.turns.size();
+		waitFor("turns", () -> a.rec.turns.size() > from + 40);
+		assertEquals(LanProtocol.PRESENCE_REJOINING, this.env.host.presenceOf(b.client.participantId()));
+		assertTrue(a.rec.turns.get(a.rec.turns.size() - 1).steps > 0, "the others stand still");
+	}
+
+	@Test
+	void commandsLostWithADroppedGameLeaveNoGapInTheNumbers() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		b.client.sendCommand(command(1, 1));
+		waitFor("the first command", () -> b.client.pendingCommands() == 0);
+		final LanFaultInjector faults = new LanFaultInjector(1);
+		b.loop.setFaultInjector(faults);
+		faults.freeze(60000);
+		b.client.sendCommand(command(1, 2));
+		b.client.sendCommand(command(1, 3));
+		waitFor("commands on their way", () -> b.client.pendingCommands() == 2);
+		// what is held stays held; the next link is a good one
+		faults.thaw();
+		b.client.rejoinFromStart();
+		assertEquals(0, b.client.pendingCommands());
+		b.client.sendCommand(command(1, 4));
+		waitFor("the command given to the new game", () -> holdsCommand(a.rec.turns, command(1, 4)));
+		waitFor("caught up", () -> b.rec.caughtUp > 0);
+		assertTrue(b.rec.disconnects.isEmpty(), "the host closed the link: " + b.rec.disconnects);
+	}
+
+	@Test
+	void aCommandGivenJustBeforeTheNumbersAreClosedUpIsNotLost() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final LanClient.Config config = LanTestSupport.clientConfig("B");
+		final Node[] b = new Node[1];
+		final java.util.concurrent.atomic.AtomicBoolean armed = new java.util.concurrent.atomic.AtomicBoolean();
+		config.events = task -> {
+			task.run();
+			if (armed.getAndSet(false)) {
+				// On the network's thread, at the welcome: the rejoin is there as well by the end of the wait and is
+				// handled right after it, before the thread comes to the commands.
+				b[0].client.sendCommand(command(1, 3));
+				b[0].client.sendCommand(command(1, 4));
+				try {
+					Thread.sleep(300);
+				}
+				catch (final InterruptedException e) {
+					throw new IllegalStateException(e);
+				}
+			}
+		};
+		b[0] = this.env.join(config);
+		waitFor("welcome B", () -> b[0].rec.welcome != null);
+		this.env.startGame(a, b[0]);
+		final LanFaultInjector faults = new LanFaultInjector(1);
+		b[0].loop.setFaultInjector(faults);
+		faults.freeze(60000);
+		b[0].client.sendCommand(command(1, 1));
+		b[0].client.sendCommand(command(1, 2));
+		waitFor("commands on their way", () -> b[0].client.pendingCommands() == 2);
+		faults.setDelay(100, 0);
+		faults.thaw();
+		b[0].client.rejoinFromStart();
+		assertEquals(0, b[0].client.pendingCommands());
+		armed.set(true);
+		waitFor("caught up", () -> b[0].rec.caughtUp > 0);
+		waitFor("the commands given to the new game",
+				() -> holdsCommand(a.rec.turns, command(1, 3)) && holdsCommand(a.rec.turns, command(1, 4)));
+		assertTrue(b[0].rec.disconnects.isEmpty(), "the host closed the link: " + b[0].rec.disconnects);
+	}
+
+	private static boolean holdsCommand(final List<TurnData> turns, final byte[] bytes) {
+		for (final TurnData t : turns) {
+			for (final LanData.CmdEntry e : t.cmds) {
+				if (java.util.Arrays.equals(e.bytes, bytes)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	@Test
+	void aCommandGivenWhileTheNumbersMoveUpIsNotLost() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		for (int round = 1; round <= 9; round++) {
+			waitFor("the last command back", () -> b.client.pendingCommands() == 0);
+			final LanFaultInjector faults = new LanFaultInjector(1);
+			b.loop.setFaultInjector(faults);
+			faults.freeze(60000);
+			b.client.sendCommand(command(1, 1000 + round));
+			waitFor("a command on its way", () -> b.client.pendingCommands() == 1);
+			faults.thaw();
+			final int caughtUp = b.rec.caughtUp;
+			b.client.rejoinFromStart();
+			// at some moment or other of the coming back
+			final long until = System.nanoTime() + round * 200000L;
+			while (System.nanoTime() < until) {
+				Thread.yield();
+			}
+			final byte[] given = command(1, round);
+			b.client.sendCommand(given);
+			waitFor("command " + round, 1000, () -> holdsCommand(a.rec.turns, given));
+			waitFor("caught up", () -> b.rec.caughtUp > caughtUp);
+		}
+		assertTrue(b.rec.disconnects.isEmpty(), "the host closed the link: " + b.rec.disconnects);
+	}
+
+	@Test
+	void theHostHearsOfALeaveGivenWhileTheLinkWasBroken() throws Exception {
+		this.env.timings.silenceMs = 400;
+		this.env.timings.reconnectRetryMs = 30;
+		this.env.timings.absentAfterMs = 60000;
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final LanClient.Config config = LanTestSupport.clientConfig("B");
+		config.reconnectMs = 30000;
+		final Node b = this.env.join(config);
+		waitFor("welcome B", () -> b.rec.welcome != null);
+		this.env.startGame(a, b);
+		final LanFaultInjector faults = new LanFaultInjector(1);
+		b.loop.setFaultInjector(faults);
+		faults.freeze(60000);
+		waitFor("the loss", () -> b.rec.reconnecting > 0);
+		b.client.leave(LanProtocol.LEAVE_QUIT);
+		final boolean[] told = new boolean[1];
+		assertTrue(b.client.leaveWaits(() -> told[0] = true));
+		faults.thaw();
+		waitFor("the leave", () -> this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_LEFT);
+		waitFor("the end of the link", () -> told[0]);
+		assertEquals(java.util.Arrays.asList(LanClient.LEFT_REASON), b.rec.disconnects);
 	}
 }

@@ -16,6 +16,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -39,7 +40,10 @@ final class DestructableNatives extends CommonNatives {
 		// TODO past this point things are inconsistent about ordering
 		jassProgramVisitor.getJassNativeManager().createNative("EnumDestructablesInRect",
 				(arguments, globalScope, triggerScope) -> {
-					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					final Rectangle rect = nullable(arguments, 0, ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
@@ -47,8 +51,11 @@ final class DestructableNatives extends CommonNatives {
 						if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
 								|| filter.evaluate(globalScope,
 										CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
-							globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
-									CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
+							// Without an action only the filter runs, which is what many maps use the call for.
+							if (actionFunc != null) {
+								globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
+										CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
+							}
 						}
 						return false;
 					});
@@ -131,14 +138,14 @@ final class DestructableNatives extends CommonNatives {
 								scale, variation);
 				if (hasColor) {
 					final Object color = arguments.get(index++).visit(ObjectJassValueVisitor.getInstance());
-					applyColor(destructable, color);
+					applyColor(war3MapViewer, destructable, color);
 				}
 				return new HandleJassValue(destructableType, destructable);
 			});
 		}
 		jassProgramVisitor.getJassNativeManager().createNative("SetDestructableColor",
 				(arguments, globalScope, triggerScope) -> {
-					applyColor(inGame(nullable(arguments, 0, ObjectJassValueVisitor.getInstance())),
+					applyColor(war3MapViewer, inGame(nullable(arguments, 0, ObjectJassValueVisitor.getInstance())),
 							arguments.get(1).visit(ObjectJassValueVisitor.getInstance()));
 					return null;
 				});
@@ -224,10 +231,11 @@ final class DestructableNatives extends CommonNatives {
 					final String animation = this.gameUI
 							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					if (whichDestructable != null) {
+						final float shownLife = whichDestructable.getLife();
 						render.post(RenderSide.WORLD, () -> {
 							final RenderDestructable renderPeer = war3MapViewer.getRenderPeer(whichDestructable);
 							if (renderPeer != null) {
-								renderPeer.setAnimation(animation);
+								renderPeer.setAnimation(animation, shownLife);
 							}
 						});
 					}
@@ -251,10 +259,11 @@ final class DestructableNatives extends CommonNatives {
 					final float restoredLife = (life == 0) ? maxLife : Math.min(maxLife, Math.max(0.5f, life));
 					whichDestructable.setLife(this.simulation, restoredLife);
 					if (!birth) {
+						final float shownLife = whichDestructable.getLife();
 						render.post(RenderSide.WORLD, () -> {
 							final RenderDestructable renderPeer = war3MapViewer.getRenderPeer(whichDestructable);
 							if (renderPeer != null) {
-								renderPeer.notifyLifeRestored();
+								renderPeer.notifyLifeRestored(shownLife);
 							}
 						});
 					} // else birth plays automatically
@@ -262,13 +271,14 @@ final class DestructableNatives extends CommonNatives {
 				});
 	}
 
-	private void applyColor(final CDestructable destructable, final Object color) {
+	static void applyColor(final War3MapViewer viewer, final CDestructable destructable, final Object color) {
 		if ((destructable == null) || !(color instanceof CPlayerColor)) {
 			return;
 		}
 		final int playerColor = ((CPlayerColor) color).ordinal();
-		render.post(RenderSide.WORLD, () -> {
-			final RenderDestructable renderPeer = war3MapViewer.getRenderPeer(destructable);
+		destructable.setScriptPlayerColor(playerColor);
+		RenderSide.of(viewer).post(RenderSide.WORLD, () -> {
+			final RenderDestructable renderPeer = viewer.getRenderPeer(destructable);
 			if (renderPeer != null) {
 				renderPeer.setPlayerColor(playerColor);
 			}

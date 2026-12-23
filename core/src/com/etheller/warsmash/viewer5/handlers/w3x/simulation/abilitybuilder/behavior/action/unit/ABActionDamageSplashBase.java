@@ -72,7 +72,7 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 		CAttackType theAttackType = CAttackType.SPELLS;
 		CDamageType theDamageType = CDamageType.MAGIC;
 
-		float theDamage = baseDamageCallback().callback(game, caster, localStore, castId);
+		final float baseDamage = baseDamageCallback().callback(game, caster, localStore, castId);
 		final CDamageFlags flags = ABDamageFlagsBuilder.build(game, caster, localStore, castId, isAttack, isRanged,
 				damageInvulnerable, explodeOnDeath, onlyDamageSummons, nonlethal);
 
@@ -82,7 +82,7 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 		if (this.damageType != null) {
 			theDamageType = this.damageType.callback(game, caster, localStore, castId);
 		}
-		if (theDamage > 0 || ignoreLTEZero == null || !ignoreLTEZero.callback(game, caster, localStore, castId)) {
+		if (baseDamage > 0 || ignoreLTEZero == null || !ignoreLTEZero.callback(game, caster, localStore, castId)) {
 			final AbilityPointTarget loc = target.callback(game, caster, localStore, castId);
 			final int tiers = tierCount();
 			float pfullRad = 0;
@@ -117,7 +117,6 @@ public abstract class ABActionDamageSplashBase implements ABAction {
 			final CAttackType ftheAttackType = theAttackType;
 			final CDamageType ftheDamageType = theDamageType;
 			final CUnit ftheSource = theSource;
-			final float baseDamage = baseDamageCallback().callback(game, caster, localStore, castId);
 			float maxRad = pfullRad;
 			for (int i = 0; i < tiers; i++) {
 				maxRad = Math.max(maxRad, tierRad[i]);

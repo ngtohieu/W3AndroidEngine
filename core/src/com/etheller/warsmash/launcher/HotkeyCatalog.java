@@ -9,7 +9,6 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -22,6 +21,7 @@ import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.units.StandardObjectData;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.TooltipText;
 
 /**
  * The command cards of the melee races as the game data has them, for the hotkey editor: each race's units, heroes
@@ -433,54 +433,10 @@ public final class HotkeyCatalog {
 
 	/** The tooltip text's references to the data, such as &lt;AHhb,DataA1&gt;, with their values. */
 	private String resolve(final String text) {
-		final StringBuilder out = new StringBuilder();
-		int at = 0;
-		while (at < text.length()) {
-			final int open = text.indexOf('<', at);
-			final int close = open < 0 ? -1 : text.indexOf('>', open);
-			if ((open < 0) || (close < 0)) {
-				out.append(text, at, text.length());
-				break;
-			}
-			out.append(text, at, open);
-			final String[] parts = text.substring(open + 1, close).split(",");
-			if ((parts.length == 2) || (parts.length == 3)) {
-				GameObject object = null;
-				// A custom object is written "custom:base" (<A03X:ACnr,DataA1>).
-				for (final String rawcode : parts[0].split(":")) {
-					object = this.units.get(rawcode);
-					if (object == null) {
-						object = this.abilities.get(rawcode);
-					}
-					if (object != null) {
-						break;
-					}
-				}
-				if (object != null) {
-					if ((parts.length == 3) && "%".equals(parts[2])) {
-						out.append((int) (object.readSLKTagFloat(parts[1]) * 100f));
-					}
-					else {
-						out.append(number(object.readSLKTag(parts[1])));
-					}
-				}
-			}
-			at = close + 1;
-		}
-		return out.toString();
-	}
-
-	private static String number(final String value) {
-		try {
-			final float number = Float.parseFloat(value);
-			if (number == Math.rint(number)) {
-				return Integer.toString((int) number);
-			}
-			return String.format(Locale.ROOT, "%.2f", number).replaceAll("0+$", "");
-		}
-		catch (final NumberFormatException e) {
-			return value;
-		}
+		return TooltipText.resolve(text, rawcode -> {
+			final GameObject unit = this.units.get(rawcode);
+			return unit == null ? this.abilities.get(rawcode) : unit;
+		}, false);
 	}
 
 	private static List<String> list(final GameObject object, final String field) {
@@ -500,7 +456,8 @@ public final class HotkeyCatalog {
 
 	/**
 	 * The commands of a card that share a key with another of its commands. Buttons of one place are never shown
-	 * together (a unit and the one it becomes), and the turn-off keys are not compared.
+	 * together (a unit and the one it becomes), and the turn-off keys are not compared; nor are commands
+	 * left without a key.
 	 */
 	public static Set<String> conflicts(final Card card, final CustomKeys keys) {
 		final Map<String, List<Command>> byKey = new HashMap<>();
@@ -510,6 +467,9 @@ public final class HotkeyCatalog {
 			}
 			final String key = CustomKeys.shown(keys.key(command.section, command.field, command.dataKey, command.x,
 					command.y));
+			if (key.isEmpty()) {
+				continue;
+			}
 			byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(command);
 		}
 		final Set<String> conflicts = new LinkedHashSet<>();

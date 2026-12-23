@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.Test;
@@ -16,13 +18,18 @@ import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconTexture;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.OrderButtonUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.COrderButton;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass.CAbilityOrderButtonJass;
@@ -39,6 +46,7 @@ class OrderButtonNullTextTest {
 	private final COrderButton button = new COrderButton(852000);
 	private final OrderButtonUI peer = new OrderButtonUI();
 	private final List<String> failures = new ArrayList<>();
+	private final Map<War3ID, ItemUI> items = new HashMap<>();
 
 	OrderButtonNullTextTest() throws Exception {
 		final GlobalScope globals = this.program.getGlobalScope();
@@ -46,6 +54,7 @@ class OrderButtonNullTextTest {
 		final ConcurrentHashMap<COrderButton, OrderButtonUI> peers = new ConcurrentHashMap<>();
 		peers.put(this.button, this.peer);
 		TestObjects.set(abilityDataUI, "buttonToRenderPeer", peers);
+		TestObjects.set(abilityDataUI, "rawcodeToItemUI", this.items);
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "abilityDataUI", abilityDataUI);
 		final CommonEnvironment environment = TestObjects.allocate(CommonEnvironment.class);
@@ -71,13 +80,18 @@ class OrderButtonNullTextTest {
 
 	/** Calls the native with the button and a script string that is null, empty or a text. */
 	private void call(final String name, final Object target, final JassValue text) {
+		callNative(name, new HandleJassValue(this.handle, target), text);
+	}
+
+	private JassValue callNative(final String name, final JassValue... values) {
 		final JassFunction function = this.program.getJassNativeManager().getUndeclaredNative(name);
-		final List<JassValue> arguments = new ArrayList<>(Arrays.asList(new HandleJassValue(this.handle, target), text));
+		final List<JassValue> arguments = new ArrayList<>(Arrays.asList(values));
 		try {
-			function.call(arguments, this.program.getGlobalScope(), TestObjects.allocate(TriggerExecutionScope.class));
+			return function.call(arguments, this.program.getGlobalScope(), TestObjects.allocate(TriggerExecutionScope.class));
 		}
 		catch (final RuntimeException exc) {
 			this.failures.add(name + " " + exc);
+			return null;
 		}
 	}
 
@@ -95,6 +109,26 @@ class OrderButtonNullTextTest {
 		assertEquals("Tip", this.button.getTip());
 		assertEquals("Tip", this.peer.getTip());
 		assertEquals(List.of(), this.failures);
+	}
+
+	@Test
+	void theIconOfAnItemTypeIsOneAButtonTakes() {
+		final IconTexture icon = new IconTexture(null, "");
+		this.items.put(War3ID.fromString("I000"),
+				new ItemUI(new IconUI(icon, icon, 2, 1, "Buy it", "It helps", 'B'), "Item", "", ""));
+		final JassValue itemIcon = callNative("GetItemIconUI", IntegerJassValue.of(War3ID.fromString("I000").getValue()));
+		callNative("SetOrderButtonByIconUI", new HandleJassValue(this.handle, this.button), itemIcon);
+		assertEquals(List.of(), this.failures);
+		assertEquals("Buy it", this.button.getTip());
+		assertEquals("It helps", this.button.getUberTip());
+		assertEquals('B', this.button.getHotkey());
+		assertEquals(2, this.button.getButtonPositionX());
+		assertEquals("Buy it", this.peer.getTip());
+		// an item type there is none of has no icon, and the button stays as it is
+		callNative("SetOrderButtonByIconUI", new HandleJassValue(this.handle, this.button),
+				callNative("GetItemIconUI", IntegerJassValue.of(War3ID.fromString("I001").getValue())));
+		assertEquals(List.of(), this.failures);
+		assertEquals("Buy it", this.button.getTip());
 	}
 
 	@Test

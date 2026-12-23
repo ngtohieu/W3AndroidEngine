@@ -100,6 +100,11 @@ class SavedCastTest {
 				.without(CBehaviorNoTargetSpellBase.class, "castEventTick", "channeled")
 				.loadInto(new CBehaviorNoTargetSpellBase(null, null), "cast");
 		TestObjects.set(loaded, "ability", new LastingSpell());
+		final CUnit caster = TestObjects.allocate(CUnit.class);
+		TestObjects.set(caster, "orders",
+				TestObjects.allocate(Class.forName(CUnit.class.getPackageName() + ".CUnitOrderState")));
+		TestObjects.set(caster, "life", 1f);
+		TestObjects.set(loaded, "unit", caster);
 		assertTrue(loaded.leavesAnimation());
 
 		TestObjects.call(loaded, "effect", new Class<?>[] { CSimulation.class }, new Object[] { null });

@@ -12,7 +12,7 @@ sourceSets.test.java.srcDirs = [ "test/" ]
 // The achievements the engine carries for game data that has none.
 sourceSets.main.resources.srcDir("resources/")
 // The launcher's words are the Android strings file; the desktop launcher reads it from its class path, and so do the tests.
-sourceSets.test.resources.srcDirs = [ "../android/res/values" ]
+sourceSets.test.resources.srcDirs = [ "../android/res/values", "test-resources/" ]
 
 // The build's identity (version, commit, whether it is official) is the Android app's version plus the git state; every
 // platform reads it from this resource, so replays and updates of one platform are known to another.
@@ -94,6 +94,10 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // The tests that build whole worlds and interfaces run beside each other in one process.
+    maxHeapSize = '1g'
+    // Every test fails on an error the game would log and survive, see NoSurvivedErrors.
+    systemProperty "junit.jupiter.extensions.autodetection.enabled", "true"
     // The null-argument tests need the line of every NullPointerException, also after the JIT would drop the trace.
     jvmArgs '-XX:-OmitStackTraceInFastThrow'
     // Tests of the Lua bridge load the library the lua module builds for this machine.

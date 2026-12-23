@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
@@ -68,6 +69,17 @@ public class CAbilityMoonWell extends CAbilitySpellBase implements CAutocastAbil
 		removeWaterRenderComponent();
 	}
 
+	/** The unit has the regeneration of its new type now. */
+	@Override
+	public void onSetUnitType(final CSimulation game, final CUnit unit) {
+		if (!isDisabled()) {
+			this.baseManaRegen = unit.getManaRegen();
+			if (!this.manaRegenActive) {
+				unit.setManaRegen(0);
+			}
+		}
+	}
+
 	private void disableManaRegen(final CUnit unit) {
 		if (this.manaRegenActive) {
 			unit.setManaRegen(0);
@@ -99,8 +111,8 @@ public class CAbilityMoonWell extends CAbilitySpellBase implements CAutocastAbil
 				this.waterRenderComponent.setHeight(this.waterHeight * (unit.getMana() / unit.getMaximumMana()));
 			}
 		}
-		if (this.regenerateOnlyAtNight) {
-			if (game.isNight()) {
+		if (!isDisabled()) {
+			if (!this.regenerateOnlyAtNight || game.isNight()) {
 				enableManaRegen(unit);
 			}
 			else {
@@ -149,8 +161,10 @@ public class CAbilityMoonWell extends CAbilitySpellBase implements CAutocastAbil
 			final int maximumLife = unitTarget.getMaximumLife();
 			final float mana = unitTarget.getMana();
 			final int maximumMana = unitTarget.getMaximumMana();
-			final float lifeWanted = life > maximumLife ? 0 : maximumLife - life;
-			final float manaWanted = mana > maximumMana ? 0 : maximumMana - mana;
+			final float lifeWanted = (life > maximumLife) || !CIllusionRules.canRestoreLife(game, unitTarget) ? 0
+					: maximumLife - life;
+			final float manaWanted = (mana > maximumMana) || !CIllusionRules.canRestoreMana(game, unitTarget) ? 0
+					: maximumMana - mana;
 			float availableCasterMana = caster.getMana();
 			if ((lifeWanted > 0) && (availableCasterMana > 0)) {
 				final float availableLifeOffered = availableCasterMana / this.hitPointsGained;
@@ -209,6 +223,9 @@ public class CAbilityMoonWell extends CAbilitySpellBase implements CAutocastAbil
 				// Measured (1.29): a unit with full life and no mana to fill is refused.
 				receiver.targetCheckFailed(CommandStringErrorKeys.ALREADY_AT_FULL_MANA_AND_HEALTH);
 			}
+			else if (!canFill(game, target)) {
+				receiver.targetCheckFailed(CommandStringErrorKeys.UNABLE_TO_TARGET_ILLUSIONS);
+			}
 			else if (!unit.isMovementDisabled() || unit.canReach(target, getCastRange())) {
 				receiver.targetOk(target);
 			}
@@ -220,8 +237,22 @@ public class CAbilityMoonWell extends CAbilitySpellBase implements CAutocastAbil
 
 	private static boolean needsNothing(final CWidget target) {
 		final CUnit unitTarget = target.visit(AbilityTargetVisitor.UNIT);
-		return (unitTarget != null) && (unitTarget.getLife() >= unitTarget.getMaximumLife())
-				&& ((unitTarget.getMaximumMana() <= 0) || (unitTarget.getMana() >= unitTarget.getMaximumMana()));
+		return (unitTarget != null) && !needsLife(unitTarget) && !needsMana(unitTarget);
+	}
+
+	private static boolean needsLife(final CUnit target) {
+		return target.getLife() < target.getMaximumLife();
+	}
+
+	private static boolean needsMana(final CUnit target) {
+		return (target.getMaximumMana() > 0) && (target.getMana() < target.getMaximumMana());
+	}
+
+	/** Whether the constants let the well give the target any of what it needs. */
+	private static boolean canFill(final CSimulation game, final CWidget target) {
+		final CUnit unitTarget = target.visit(AbilityTargetVisitor.UNIT);
+		return (unitTarget == null) || (needsLife(unitTarget) && CIllusionRules.canRestoreLife(game, unitTarget))
+				|| (needsMana(unitTarget) && CIllusionRules.canRestoreMana(game, unitTarget));
 	}
 
 	@Override

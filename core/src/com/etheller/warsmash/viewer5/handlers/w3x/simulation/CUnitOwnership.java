@@ -5,6 +5,9 @@ import java.util.List;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilitySoulTrap;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementEffectPriority;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -19,13 +22,28 @@ final class CUnitOwnership {
 	private CUnitOwnership() {
 	}
 
+	/** The owner of a trapped soul sees what its holder sees. */
+	private static void moveSightOfSoulTrap(final CUnit self, final CSimulation simulation) {
+		for (final CUnit holder : simulation.getUnits()) {
+			for (final CUnitDeathReplacementEffect effect : holder.deathReplacementEffects
+					.get(CUnitDeathReplacementEffectPriority.GENERALONDEATHACTIONS)) {
+				CAbilitySoulTrap.moveSightToOwner(simulation, effect, self);
+			}
+		}
+	}
+
 	/**
 	 * Gives the unit to another player as SetUnitOwner, Charm, Possession and Control Magic do. Measured on 1.29
-	 * (unit-change-owner): food used and food made move with the unit, the order is dropped, and the change fires
+	 * (unit-change-owner): food used and food made move with the unit, the order is dropped, its price and that of the
+	 * queue of a building go back to the previous owner, and the change fires
 	 * EVENT_UNIT_CHANGE_OWNER and the new owner's EVENT_PLAYER_UNIT_CHANGE_OWNER at once; giving a unit to its own
 	 * player fires nothing.
 	 */
 	static void changeOwner(final CUnit self, final CSimulation simulation, final int newPlayerIndex, final boolean changeColor) {
+		if (newPlayerIndex != self.playerIndex) {
+			// First of all: a script that waits for the gold or the food may give the unit away itself.
+			CUnitProduction.refundQueue(self, simulation);
+		}
 		final int previousPlayerIndex = self.playerIndex;
 		if (newPlayerIndex == previousPlayerIndex) {
 			if (changeColor) {
@@ -36,6 +54,7 @@ final class CUnitOwnership {
 		final CPlayer previousPlayer = simulation.getPlayer(previousPlayerIndex);
 		final CPlayer newPlayer = simulation.getPlayer(newPlayerIndex);
 		final boolean alive = !self.isDead();
+		final boolean counted = CUnitProduction.isCounted(self);
 		if (alive) {
 			for (final War3ID upgradeUsed : self.unitType.getUpgradesUsed()) {
 				final CUpgradeType upgradeType = simulation.getUpgradeData().getType(upgradeUsed);
@@ -48,50 +67,55 @@ final class CUnitOwnership {
 			}
 		}
 		simulation.getUnitData().unapplyPlayerUpgradesToUnit(simulation, previousPlayerIndex, self.unitType, self);
-		final int foodUsed = self.food.foodUsed;
-		final int foodMade = self.food.foodMade;
-		previousPlayer.setUnitFoodUsed(self, 0);
-		previousPlayer.setUnitFoodMade(self, 0);
+		// before the food changes: the previous owner's food no longer starts what it has queued
+		final Runnable foodRetry = previousPlayer.removeFoodWaiter(self);
 		final boolean hero = simulation.getPlayerHeroes(previousPlayerIndex).remove(self);
-		if (alive) {
-			if (self.production.constructing) {
-				previousPlayer.removeTechtreeInProgress(simulation, self.unitType.getTypeId());
-			}
-			else {
-				previousPlayer.removeTechtreeUnlocked(simulation, self.unitType.getTypeId());
-				for (final War3ID upgradedFromTypeId : self.production.upgradedFromTypeIds) {
-					previousPlayer.removeTechtreeUnlocked(simulation, upgradedFromTypeId);
-				}
-			}
+		if (counted) {
+			CUnitProduction.removeFromTechtree(self, simulation, previousPlayer);
 		}
+		simulation.leaveCreepCamps(self);
 		self.setPlayerIndex(simulation, newPlayerIndex, changeColor);
-		if (self.aggro.guarding && simulation.isNeutralAggressive(previousPlayerIndex)
-				&& !simulation.isNeutralAggressive(newPlayerIndex)) {
-			releaseCreep(self, simulation);
+		simulation.joinCreepCamps(self);
+		if (self.isHidden()) {
+			moveSightOfSoulTrap(self, simulation);
 		}
-		if (alive) {
-			if (self.production.constructing) {
-				newPlayer.addTechtreeInProgress(simulation, self.unitType.getTypeId());
-			}
-			else {
-				newPlayer.addTechtreeUnlocked(simulation, self.unitType.getTypeId());
-				for (final War3ID upgradedFromTypeId : self.production.upgradedFromTypeIds) {
-					newPlayer.addTechtreeUnlocked(simulation, upgradedFromTypeId);
-				}
-			}
+		if (counted) {
+			CUnitProduction.addToTechtree(self, simulation, newPlayer);
+		}
+		final int queueFoodUsed = CUnitProduction.moveQueueToOwner(self, simulation, previousPlayer, newPlayer);
+		if (foodRetry != null) {
+			newPlayer.addFoodWaiter(self, foodRetry);
 		}
 		if (hero) {
 			simulation.getPlayerHeroes(newPlayerIndex).add(self);
 		}
 		simulation.getUnitData().applyPlayerUpgradesToUnit(simulation, newPlayerIndex, self.unitType, self);
-		newPlayer.setUnitFoodUsed(self, foodUsed);
-		newPlayer.setUnitFoodMade(self, foodMade);
+		self.notifyUpgradesChanged();
+		if (self.getHeroData() != null) {
+			self.getHeroData().updateAttributeRegen(simulation, self);
+		}
+		previousPlayer.giveFoodTo(newPlayer, self.food.foodUsed, self.food.foodMade, queueFoodUsed);
+		if (foodRetry != null) {
+			// the new owner may have had the food all along, then no change of it would start the waiting item
+			CUnitProduction.retryQueuedFood(self, simulation);
+		}
 		if (alive && !self.isChannelOrdersLocked()) {
 			// 1.29 (unit-change-owner): the unit is idle at once, GetUnitCurrentOrder reads 0 and not stop. A channel that
 			// disables the caster's other orders goes on under the new owner, as it does through a stop.
 			self.orderIdleByEngine(simulation);
 		}
 		CUnitEvents.fireChangeOwnerEvents(self, simulation, previousPlayer, newPlayer);
+	}
+
+	static void creepOwnerChanged(final CUnit self, final CSimulation simulation, final int previousPlayerIndex) {
+		final boolean wasCreep = simulation.isNeutralAggressive(previousPlayerIndex);
+		if (wasCreep == simulation.isNeutralAggressive(self.playerIndex)) {
+			return;
+		}
+		if (wasCreep) {
+			releaseCreep(self, simulation);
+		}
+		CUnitAggro.updateCreepCamp(self, simulation);
 	}
 
 	/**
@@ -101,6 +125,9 @@ final class CUnitOwnership {
 	private static void releaseCreep(final CUnit self, final CSimulation simulation) {
 		SimThreadGuard.assertSim();
 		CUnitUpdate.wakeFromNaturalSleep(self, simulation);
+		if (!self.aggro.guarding) {
+			return;
+		}
 		self.aggro.guarding = false;
 		self.aggro.guardReturn = CUnit.GUARD_RETURN_NONE;
 		self.aggro.guardEngaged = false;

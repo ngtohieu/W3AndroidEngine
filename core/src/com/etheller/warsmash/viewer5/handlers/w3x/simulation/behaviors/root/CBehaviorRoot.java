@@ -5,18 +5,25 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityRoot;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 public class CBehaviorRoot extends CAbstractRangedBehavior {
 	private final CAbilityRoot abilityRoot;
 	private int rootStartTick;
 	private int rootFinishTick;
+	/** The gold mine it takes when it has taken root, null after an order that only roots it. */
+	private CUnit mine;
+	private CAbilityEntangleGoldMine entangle;
 
 	public CBehaviorRoot(final CUnit unit, final CAbilityRoot abilityRoot) {
 		super(unit);
@@ -24,8 +31,18 @@ public class CBehaviorRoot extends CAbstractRangedBehavior {
 	}
 
 	public CBehavior reset(final CSimulation game, final AbilityPointTarget pointTarget) {
+		return reset(game, pointTarget, null, null);
+	}
+
+	public CBehavior reset(final CSimulation game, final AbilityPointTarget pointTarget, final CUnit mine,
+			final CAbilityEntangleGoldMine entangle) {
+		this.mine = mine;
+		this.entangle = entangle;
+		// Ordered once more while it takes root: the ground it has closed must not stand in its own way.
+		this.unit.killPathingInstance();
 		this.rootStartTick = -1;
 		this.rootFinishTick = -1;
+		AbstractCAbilityBuild.roundTargetPoint(pointTarget, this.unit.getUnitType());
 		return this.innerReset(game, pointTarget);
 	}
 
@@ -43,22 +60,48 @@ public class CBehaviorRoot extends CAbstractRangedBehavior {
 	public void begin(final CSimulation game) {
 	}
 
+	/** A stun in the last part, and an order that replaces the rest of it, end this here. */
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
+		this.unit.setAcceptingOrders(true);
+		if (this.unit.isUprooted()) {
+			this.unit.killPathingInstance();
+		}
+	}
+
+	private boolean isPlaceTaken(final CSimulation simulation) {
+		final CUnitType type = this.unit.getUnitType();
+		return AbstractCAbilityBuild.isBuildLocationObstructed(simulation, type, type.getBuildingPathingPixelMap(), false,
+				this.target.getX(), this.target.getY(), this.unit, null);
 	}
 
 	@Override
 	public int getHighlightOrderId() {
-		return OrderIds.root;
+		return this.mine != null ? OrderIds.entangle : OrderIds.root;
 	}
 
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		final float duration = this.abilityRoot.getDuration();
 		if (this.rootStartTick == -1) {
+			// The point of a game saved earlier may not be on the grid.
+			AbstractCAbilityBuild.roundTargetPoint((AbilityPointTarget) this.target, this.unit.getUnitType());
+			if ((this.mine != null) && !this.entangle.isFreeMine(this.mine)) {
+				simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(),
+						CommandStringErrorKeys.MUST_TARGET_A_GOLD_MINE);
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
+			if (isPlaceTaken(simulation)) {
+				simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(),
+						CommandStringErrorKeys.UNABLE_TO_BUILD_THERE);
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
 			// plus one half sec of animation cheese, short delay
 			this.unit.setPoint(this.target.getX(), this.target.getY(), simulation.getWorldCollision(),
 					simulation.getRegionManager());
+			// The ground is its own from here on, so that nothing else is built or takes root there meanwhile.
+			this.unit.regeneratePathingInstance(simulation, this.unit.getUnitType().getBuildingPathingPixelMap());
+			AbstractCAbilityBuild.moveControlledUnitsAside(simulation, this.unit, this.unit, true);
 			this.rootStartTick = simulation.getGameTurnTick()
 					+ CTimer.wholeSteps(duration);
 		}
@@ -77,6 +120,9 @@ public class CBehaviorRoot extends CAbstractRangedBehavior {
 				this.unit.getUnitAnimationListener().playAnimation(false, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f,
 						true);
 				this.unit.setAcceptingOrders(true);
+				if (this.mine != null) {
+					return this.entangle.takeMineAfterRooting(simulation, this.unit, this.mine);
+				}
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
 		}
@@ -96,6 +142,8 @@ public class CBehaviorRoot extends CAbstractRangedBehavior {
 
 	@Override
 	protected void resetBeforeMoving(final CSimulation simulation) {
+		// Moved away while it took root: it looks at the place again when it is back.
+		this.rootStartTick = -1;
 	}
 
 	@Override

@@ -10,6 +10,9 @@ public interface CAllocatedHandle extends CHandle {
 	/** @return true the first time only, so a handle destroyed twice gives its id back once */
 	boolean releaseHandle();
 
+	/** Whether the handle was destroyed; a script may still hold it. */
+	boolean isHandleReleased();
+
 	/**
 	 * A local variable still pointed at the handle when its function returned. 1.29 then never gives the id again,
 	 * not even after the handle is destroyed (parameters do not count).
@@ -26,4 +29,9 @@ public interface CAllocatedHandle extends CHandle {
 	int changeReferenceCount(int delta);
 
 	int getReferenceCount();
+
+	/** Set while the destroyed handle's id waits for the references; null otherwise. */
+	void setHandleWait(HandleWait wait);
+
+	HandleWait getHandleWait();
 }

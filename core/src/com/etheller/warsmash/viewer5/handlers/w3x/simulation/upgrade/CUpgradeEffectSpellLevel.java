@@ -24,6 +24,9 @@ public class CUpgradeEffectSpellLevel implements CUpgradeEffect {
 		final CAbilityType<?> abilityType = simulation.getAbilityData().getAbilityType(rawcode);
 		if (abilityType != null) {
 			for (CAbility ability : unit.getAbilities()) {
+				if (ability.isSwitchedOff()) {
+					continue;
+				}
 				CLevelingAbility abilityByRawcode = ability
 						.visit(GetAbilityByRawcodeVisitor.getInstance().reset(rawcode));
 				if (abilityByRawcode != null) {
@@ -38,10 +41,13 @@ public class CUpgradeEffectSpellLevel implements CUpgradeEffect {
 		final CAbilityType<?> abilityType = simulation.getAbilityData().getAbilityType(rawcode);
 		if (abilityType != null) {
 			for (CAbility ability : unit.getAbilities()) {
+				if (ability.isSwitchedOff()) {
+					continue;
+				}
 				CLevelingAbility abilityByRawcode = ability
 						.visit(GetAbilityByRawcodeVisitor.getInstance().reset(rawcode));
 				if (abilityByRawcode != null) {
-					abilityType.setLevel(simulation, unit, abilityByRawcode, clampLevel(abilityType, level));
+					abilityType.setLevel(simulation, unit, abilityByRawcode, 1);
 				}
 			}
 		}

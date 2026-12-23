@@ -25,6 +25,9 @@ public class ABActionCreateTemporarySpellEffectAtLocation implements ABSingleAct
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
 		final AbilityPointTarget loc = this.location.callback(game, caster, localStore, castId);
+		if (loc == null) {
+			return;
+		}
 		float dir = 0;
 		if (this.facing != null) {
 			dir = this.facing.callback(game, caster, localStore, castId);

@@ -95,6 +95,9 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	 * "TEXT" without a template), in the 0.6 high screen, so it keeps its size at every resolution (Reforged).
 	 */
 	private static final float DEFAULT_TEXT_FONT_HEIGHT = 0.0104f;
+	private static final int MIN_FONT_PIXELS = 2;
+	/** Floating text is drawn from glyphs of one size, a twentieth of the screen's height. */
+	private static final float TEXT_TAG_GLYPH_HEIGHT = 0.05f * 0.6f;
 	public static final boolean DEBUG = false;
 	public static final boolean DEBUG_LOG = false;
 	/**
@@ -115,19 +118,23 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	private final List<String> loadedTocs = new ArrayList<>();
 	private final List<DataSource> loadedTocSources = new ArrayList<>();
 	private final Map<String, Texture> pathToTexture = new HashMap<>();
+	/** The same textures by file, see {@link #fileKey}. */
+	private final Map<String, Texture> fileToTexture = new HashMap<>();
 	/** Paths with no texture in the data, each with the file name to report for it or null. */
 	private final Map<String, String> missingTextures = new HashMap<>();
 	private boolean autoPosition = true;
 	private final FontGeneratorHolder fontGenerator;
+	private final FontGeneratorHolder textTagFontGenerator;
 	private final FreeTypeFontParameter fontParam;
 	private final Map<String, UIFrame> nameToFrame = new HashMap<>();
 	/** The frames of one name by the create context the script gave, as a script's own frames of one name differ by it. */
 	private final Map<String, Map<Integer, UIFrame>> namedByContext = new HashMap<>();
 	/**
-	 * How often a frame was registered under a name in a create context, or taken out, for a copy of what a lookup by
-	 * that name and context gave; read by the simulation thread.
+	 * The number of the last registration of a frame under a name in a create context, none while no frame has them,
+	 * for a copy of what a lookup by that name and context gave; read by the simulation thread.
 	 */
 	private final Map<String, Integer> nameStamps = new java.util.concurrent.ConcurrentHashMap<>();
+	private int nameRegistrations;
 	private Map<String, UIFrame> nameLog;
 	private UIFrame addUnder;
 	private int renderedFrom;
@@ -148,6 +155,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	// Their models are drawn by the interface scene, so each frame follows what the batch does to its frame.
 	private final List<SpriteFrame> spriteFrames = new ArrayList<>();
 	private boolean wideRoot;
+	private float wideRootInset;
 	// The menu switches the game version while a game keeps its interface.
 	private final int gameVersion;
 
@@ -174,6 +182,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 		this.dynamicFontGeneratorHolder = new DynamicFontGeneratorHolder(this.modelViewer.dataSource, this.skin);
 		this.fontGenerator = this.dynamicFontGeneratorHolder.getFontGenerator("MasterFont");
+		this.textTagFontGenerator = this.dynamicFontGeneratorHolder.getFontGenerator("TextTagFont");
 		final FreeTypeFontParameter fontParam = new FreeTypeFontParameter();
 		fontParam.size = 32;
 		this.font = this.fontGenerator.generateFont(fontParam);
@@ -204,12 +213,18 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		updateRootBounds();
 	}
 
+	/** How far a wide root stays from the screen's sides, clear of its cut-outs and corners. */
+	public void setWideRootInset(final float wideRootInset) {
+		this.wideRootInset = wideRootInset;
+	}
+
 	public void updateRootBounds() {
 		if (this.viewport instanceof ExtendViewport) {
 			final float minWorldWidth = ((ExtendViewport) this.viewport).getMinWorldWidth();
 			final float minWorldHeight = ((ExtendViewport) this.viewport).getMinWorldHeight();
 			if (this.wideRoot) {
-				final float worldWidth = Math.max(minWorldWidth, this.viewport.getWorldWidth());
+				final float worldWidth = Math.max(minWorldWidth,
+						this.viewport.getWorldWidth() - (2 * this.wideRootInset));
 				this.renderBounds.set((minWorldWidth - worldWidth) / 2, 0, worldWidth,
 						Math.min(minWorldHeight, this.viewport.getWorldHeight()));
 			}
@@ -377,7 +392,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		final DataSourceFDFParserBuilder dataSourceFDFParserBuilder = new DataSourceFDFParserBuilder(dataSource);
 		final FrameDefinitionVisitor fdfVisitor = new FrameDefinitionVisitor(templates, dataSourceFDFParserBuilder);
 		Log.warn("Loading TOC file: " + tocFilePath);
-		final InputStream tocStream = dataSource.getResourceAsStream(tocFilePath);
+		final String tocFile = AssetPathFallback.findExact(dataSource, tocFilePath);
+		final InputStream tocStream = dataSource.getResourceAsStream(tocFile == null ? tocFilePath : tocFile);
 		if (tocStream == null) {
 			throw new FileNotFoundException(tocFilePath);
 		}
@@ -392,13 +408,14 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			if (line.isEmpty()) {
 				continue;
 			}
-			if (!dataSource.has(line)) {
+			if (AssetPathFallback.findExact(dataSource, line) == null) {
 				// The files that are there are still read and the TOC counts as loaded.
 				Log.warn("TOC file " + tocFilePath + " names a file that is not there: " + line);
 				continue;
 			}
-			fdfVisitor.visit(dataSourceFDFParserBuilder.buildProgram(line));
-			tocLines++;
+			if (fdfVisitor.readFile(line)) {
+				tocLines++;
+			}
 		}
 		Log.info("TOC file loaded " + tocLines + " lines");
 	}
@@ -459,6 +476,16 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		return file;
 	}
 
+	/** What a name of music stands for: the skin's entry for the game version, else its plain one, else the name. */
+	public String musicField(final String name) {
+		return musicField(this.skin, name, this.gameVersion);
+	}
+
+	static String musicField(final Element skin, final String name, final int gameVersion) {
+		final String versioned = name + "_V" + gameVersion;
+		return skin.hasField(versioned) ? skin.getField(versioned) : skin.hasField(name) ? skin.getField(name) : name;
+	}
+
 	public DataTable getSkinData() {
 		return this.skinData;
 	}
@@ -486,7 +513,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 	/**
 	 * The key of a scripted dialog button string: UI\MiscUI.txt [Hotkeys] holds it under the string's name, as 'C',
-	 * since the string itself only paints the letter white.
+	 * since the string itself only paints the letter white. An entry with the game's language after a colon
+	 * ("KEY:deDE") goes before the plain one.
 	 */
 	public int getLocalizedHotkey(final String key) {
 		if (this.localizedHotkeys == null) {
@@ -500,12 +528,16 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			this.localizedHotkeys = miscUI;
 		}
 		final Element hotkeys = this.localizedHotkeys.get("Hotkeys");
-		final String value = hotkeys == null ? "" : hotkeys.getField(key);
-		if ((value.length() == 3) && (value.charAt(0) == '\'') && (value.charAt(2) == '\'')) {
-			return value.charAt(1);
+		if (hotkeys != null) {
+			for (final String name : new String[] { key + ":" + GameLanguage.inGame(), key }) {
+				final String value = hotkeys.getField(name);
+				if ((value.length() == 3) && (value.charAt(0) == '\'') && (value.charAt(2) == '\'')) {
+					return value.charAt(1);
+				}
+			}
 		}
 		final String text = this.templates.getDecoratedString(key);
-		if (text.equals(key)) {
+		if (text.equals(key) || key.startsWith(WTS.KEY_PREFIX)) {
 			// No string has this key; map string keys are not looked up here either.
 			return 0;
 		}
@@ -720,20 +752,29 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 	@Override
 	public void remove(UIFrame childFrame) {
-		this.nameToFrame.remove(childFrame.getName());
-		final Map<Integer, UIFrame> byContext = this.namedByContext.get(childFrame.getName());
+		// The name may be a later frame's by now.
+		forgetName(childFrame);
+		super.remove(childFrame);
+	}
+
+	/** No lookup by name finds the frame any more; for a frame that goes with the one it is in too. */
+	public void forgetName(final UIFrame frame) {
+		final String name = frame.getName();
+		this.nameToFrame.remove(name, frame);
+		final Map<Integer, UIFrame> byContext = this.namedByContext.get(name);
 		if (byContext != null) {
-			for (final Map.Entry<Integer, UIFrame> named : byContext.entrySet()) {
-				if (named.getValue() == childFrame) {
-					stampName(childFrame.getName(), named.getKey());
+			for (final Iterator<Map.Entry<Integer, UIFrame>> iterator = byContext.entrySet().iterator(); iterator
+					.hasNext();) {
+				final Map.Entry<Integer, UIFrame> named = iterator.next();
+				if (named.getValue() == frame) {
+					iterator.remove();
+					this.nameStamps.remove(stampKey(name, named.getKey()));
 				}
 			}
-			byContext.values().remove(childFrame);
 			if (byContext.isEmpty()) {
-				this.namedByContext.remove(childFrame.getName());
+				this.namedByContext.remove(name);
 			}
 		}
-		super.remove(childFrame);
 	}
 
 	public BitmapFont generateFont(final float fdfFontSize) {
@@ -749,6 +790,11 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	public BitmapFont generateFontPixels(final int pixels) {
 		this.fontParam.size = Math.max(1, pixels);
 		return this.fontGenerator.generateFont(this.fontParam);
+	}
+
+	/** The same font at a part of its size, for a text too long for its place. */
+	public BitmapFont smallerFont(final BitmapFont font, final float share) {
+		return FontGeneratorHolder.smaller(font, share, this.fontParam);
 	}
 
 	/** A font of the given file at the given FDF size; the interface's own font when the file is not in the data. */
@@ -1811,8 +1857,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 				if (this.fontParam.size == 0) {
 					this.fontParam.size = 24;
 				}
-				frameFont = this.dynamicFontGeneratorHolder.getFontGenerator(font.getFontName())
-						.generateFont(this.fontParam);
+				frameFont = this.dynamicFontGeneratorHolder
+						.getFontGenerator(font == null ? "MasterFont" : font.getFontName()).generateFont(this.fontParam);
 				controlFrame.setFrameFont(frameFont);
 
 				Color fontHighlightColor;
@@ -1866,8 +1912,9 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			}
 			else if ("HIGHLIGHT".equals(frameDefinition.getFrameType())) {
 				final String highlightType = frameDefinition.getString("HighlightType");
-				if ("SHADE".equals(highlightType)) {
-					// Only marks lobby and loading "ready" states, which single player never shows.
+				if ((highlightType == null) || "SHADE".equals(highlightType)) {
+					// Only marks lobby and loading "ready" states, which single player never shows. A script makes one by
+					// its type alone, which names nothing to draw.
 					return new SimpleFrame(frameDefinition.getName(), parent);
 				}
 				if (!"FILETEXTURE".equals(highlightType)) {
@@ -2175,8 +2222,12 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 	private void stampName(final String name, final int createContext) {
 		if (name != null) {
-			this.nameStamps.merge(createContext + ":" + name, 1, Integer::sum);
+			this.nameStamps.put(stampKey(name, createContext), ++this.nameRegistrations);
 		}
+	}
+
+	private static String stampKey(final String name, final int createContext) {
+		return createContext + ":" + name;
 	}
 
 	/**
@@ -2184,7 +2235,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	 * context gave the same until then.
 	 */
 	public int getNameStamp(final String name, final int createContext) {
-		final Integer stamp = this.nameStamps.get(createContext + ":" + name);
+		final Integer stamp = this.nameStamps.get(stampKey(name, createContext));
 		return stamp == null ? 0 : stamp;
 	}
 
@@ -2203,7 +2254,29 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 	/** The nearest whole pixel size; cutting the fraction off made text up to a pixel smaller than its height. */
 	private static int fontPixelSize(final Viewport viewport, final float fdfHeight) {
-		return Math.round(convertY(viewport, fdfHeight));
+		return fontPixelSize(convertY(viewport, fdfHeight));
+	}
+
+	/** At least two pixels; 0 for a text whose definition gives no height. */
+	static int fontPixelSize(final float height) {
+		return height > 0 ? Math.max(MIN_FONT_PIXELS, Math.round(height)) : 0;
+	}
+
+	/**
+	 * Draws the letters of the map's texts outside of ASCII into the fonts of the interface until the time is up: the
+	 * first text in another script otherwise makes each of its letters in the frame that shows it, and the first letter
+	 * the interface's font lacks opens a font of the device.
+	 */
+	public void prepareMapLetters(final long nanos) {
+		if (this.mapStrings != null) {
+			this.fontGenerator.prepareLetters(this.mapStrings.foreignLetters(), System.nanoTime() + nanos);
+		}
+	}
+
+	/** The font of floating text on the screen, scaled for a text this high (in the interface's 0.8 x 0.6 units). */
+	public BitmapFont textTagFont(final float fdfHeight) {
+		this.fontParam.size = Math.max(MIN_FONT_PIXELS, fontPixelSize(this.viewport, TEXT_TAG_GLYPH_HEIGHT));
+		return this.textTagFontGenerator.scaledFont(this.fontParam, Math.max(1, convertY(this.viewport, fdfHeight)));
 	}
 
 	public static float convertY(final Viewport viewport, final float fdfY) {
@@ -2253,9 +2326,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			if (entry.getValue() == texture) {
 				try {
 					final String path = entry.getKey();
-					final int dot = path.lastIndexOf('.');
 					final ImageUtils.RgbaImage image = ImageUtils.getAnyExtensionRgbaImage(this.dataSource,
-							(dot == -1 ? path : path.substring(0, dot)) + ".blp", "texture", false, 64);
+							AssetPathFallback.withExtension(path, ".blp"), "texture", false, 64);
 					opacity = ImageUtils.meanOpacity(image.getPixels(), image.getWidth() * image.getHeight());
 				}
 				catch (final java.io.IOException | RuntimeException ignored) {
@@ -2276,14 +2348,38 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		final String path = trySkinField(skinField);
 		if ((path != null) && !path.isEmpty() && !path.equals(skinField) && !this.pathToTexture.containsKey(path)
 				&& !this.missingTextures.containsKey(path)) {
-			final String blp = path.substring(0, path.lastIndexOf('.') == -1 ? path.length() : path.lastIndexOf('.'))
-					+ ".blp";
-			if (!this.dataSource.has(path) && !this.dataSource.has(blp) && !this.dataSource
-					.has(blp.substring(0, blp.length() - 4) + ".dds")
-					&& (AssetPathFallback.find(this.dataSource, path) == null)) {
+			if (!this.dataSource.has(path)
+					&& (ImageUtils.findPicture(this.dataSource, AssetPathFallback.withExtension(path, ".blp")) == null)) {
 				this.missingTextures.put(path, null);
 			}
 		}
+	}
+
+	/**
+	 * Reads the file of a texture that will be asked for soon and has it decoded on another thread, so that
+	 * {@link #loadTexture(String)} only has to upload it once {@link #isTextureDecoding} is over.
+	 *
+	 * @return false for a texture that is known already or that cannot be decoded ahead
+	 */
+	public boolean readTextureAhead(final String path) {
+		if (this.pathToTexture.containsKey(path) || this.missingTextures.containsKey(path)) {
+			return false;
+		}
+		final String file = blpPath(path);
+		if (this.fileToTexture.containsKey(fileKey(file))) {
+			return false;
+		}
+		ImageUtils.prefetchTexture(this.dataSource, file);
+		return ImageUtils.isPrefetched(this.dataSource, file);
+	}
+
+	public boolean isTextureDecoding(final String path) {
+		return ImageUtils.isDecoding(blpPath(path));
+	}
+
+	private static String blpPath(final String path) {
+		final int lastDotIndex = path.lastIndexOf('.');
+		return (lastDotIndex == -1 ? path : path.substring(0, lastDotIndex)) + ".blp";
 	}
 
 	/**
@@ -2306,12 +2402,13 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 				return null;
 			}
 			final String originalPath = path;
-			final int lastDotIndex = path.lastIndexOf('.');
-			if (lastDotIndex == -1) {
-				path = path + ".blp";
-			}
-			else {
-				path = path.substring(0, lastDotIndex) + ".blp";
+			// scripts read an icon by the name the object data have, which may be one of the skin
+			path = blpPath(this.skin == null ? path : trySkinField(path));
+			final String fileKey = fileKey(path);
+			texture = this.fileToTexture.get(fileKey);
+			if (texture != null) {
+				this.pathToTexture.put(originalPath, texture);
+				return texture;
 			}
 			try {
 				texture = ImageUtils.getAnyExtensionTexture(this.dataSource, path);
@@ -2319,6 +2416,9 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 				this.pathToTexture.put(originalPath, texture);
 				if (texture == null) {
 					this.missingTextures.put(originalPath, null);
+				}
+				else {
+					this.fileToTexture.put(fileKey, texture);
 				}
 			}
 			catch (final Exception exc) {
@@ -2330,6 +2430,46 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			}
 		}
 		return texture;
+	}
+
+	/**
+	 * Has the texture read and decoded on a helper thread, so that {@link #loadTexture} only has to upload it.
+	 *
+	 * @return false when there is nothing to wait for: it is loaded, or its file is one only loadTexture can read
+	 */
+	public boolean prefetchTexture(final String path) {
+		if (path.isEmpty() || this.pathToTexture.containsKey(path) || this.missingTextures.containsKey(path)) {
+			return false;
+		}
+		final String blpPath = blpPath(path);
+		if (this.fileToTexture.containsKey(fileKey(blpPath))) {
+			return false;
+		}
+		ImageUtils.prefetchTexture(this.dataSource, blpPath);
+		return isTexturePrefetching(path) || isTexturePrefetched(path);
+	}
+
+	/** Whether the texture of a {@link #prefetchTexture} is still being read or decoded. */
+	public boolean isTexturePrefetching(final String path) {
+		return ImageUtils.isPrefetchRunning(this.dataSource, blpPath(path));
+	}
+
+	/** Whether {@link #loadTexture} only has to upload the texture. */
+	public boolean isTexturePrefetched(final String path) {
+		return ImageUtils.isDecodedAhead(this.dataSource, blpPath(path));
+	}
+
+	/** Lets go of the textures prefetched and not loaded; the game is over. */
+	public void dropPrefetchedTextures() {
+		ImageUtils.dropPrefetched(this.dataSource);
+	}
+
+	/**
+	 * The data sources find a file whatever the case or the slashes of its name, and the tables name the same icon in
+	 * several spellings, each of which would otherwise be decoded and held on its own.
+	 */
+	private static String fileKey(final String path) {
+		return path.replace('/', '\\').toLowerCase(Locale.ROOT);
 	}
 
 	@Override

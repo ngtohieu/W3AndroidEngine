@@ -106,17 +106,12 @@ public final class Warcraft3MapRuntimeObjectData {
 		return this.wts;
 	}
 
-	private static WTS loadWTS(final DataSource dataSource, final String name) throws IOException {
-		final WTS wts = dataSource.has(name) ? new WTSFile(dataSource.getResourceAsStream(name)) : WTS.DO_NOTHING;
-		return wts;
-	}
-
 	public static WTS loadWTS(final DataSource dataSource) throws IOException {
-		return loadWTS(dataSource, "war3map.wts");
+		return WTSFile.read(dataSource, "war3map.wts");
 	}
 
 	public static WTS loadCampaignWTS(final DataSource dataSource) throws IOException {
-		return loadWTS(dataSource, "war3campaign.wts");
+		return WTSFile.read(dataSource, "war3campaign.wts");
 	}
 
 	public static Warcraft3MapRuntimeObjectData load(final DataSource dataSource, final boolean inlineWTS)
@@ -223,20 +218,21 @@ public final class Warcraft3MapRuntimeObjectData {
 				standard[0], standard[1]));
 
 		final WorldEditStrings worldEditStrings = standardObjectData.getWorldEditStrings();
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.UNITS, standard[0],
-				meta[0], changesets[0].units));
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.ITEM, standard[1],
-				meta[0], changesets[0].items));
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.DOODADS, standard[2],
-				meta[1], changesets[0].doodads));
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.DESTRUCTIBLES,
-				standard[3], meta[2], changesets[0].destructables));
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.ABILITIES, standard[4],
-				meta[3], changesets[0].abilities, mapAbilityData));
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.BUFFS_EFFECTS,
-				standard[5], meta[4], changesets[0].buffs));
-		loading.steps.add(() -> CollapsedObjectData.apply(worldEditStrings, WorldEditorDataType.UPGRADES, standard[6],
-				meta[5], changesets[0].upgrades));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.UNITS, standard[0],
+				meta[0], changesets[0].units, false));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.ITEM, standard[1],
+				meta[0], changesets[0].items, false));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.DOODADS, standard[2],
+				meta[1], changesets[0].doodads, false));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.DESTRUCTIBLES,
+				standard[3], meta[2], changesets[0].destructables, false));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.ABILITIES, standard[4],
+				meta[3], changesets[0].abilities,
+				mapAbilityData && !standardObjectData.isLeftOut("Units\\AbilityData.slk")));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.BUFFS_EFFECTS,
+				standard[5], meta[4], changesets[0].buffs, false));
+		loading.steps.add(() -> CollapsedObjectData.applyAndRelease(worldEditStrings, WorldEditorDataType.UPGRADES, standard[6],
+				meta[5], changesets[0].upgrades, false));
 		loading.steps.add(() -> {
 			for (final WarcraftData data : standard) {
 				// The item text files also hold the tech equivalents, which are read from the table.

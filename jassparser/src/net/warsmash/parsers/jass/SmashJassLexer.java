@@ -547,6 +547,60 @@ class SmashJassLexer {
 		return yycolumn;
 	}
 
+	/* The names read so far, each once: a script uses the same few thousand names again and again. */
+	private String[] names = new String[1024];
+	private int nameCount;
+
+	/* The current match ends no line, so the scanner need not look through it for the next one's line and column. */
+	private boolean plainMatch;
+
+	/* The text of the current match, the same string for the same name. */
+	private String name() {
+		plainMatch = true;
+		final int length = zzMarkedPos - zzStartRead;
+		int hash = 0; /* that of the string */
+		for (int i = zzStartRead; i < zzMarkedPos; i++) {
+			hash = (hash * 31) + zzBuffer[i];
+		}
+		int slot = nameSlot(hash);
+		for (; names[slot] != null; slot = (slot + 1) & (names.length - 1)) {
+			final String known = names[slot];
+			if ((known.hashCode() == hash) && (known.length() == length) && matches(known)) {
+				return known;
+			}
+		}
+		final String name = yytext();
+		names[slot] = name;
+		if ((++nameCount * 2) > names.length) {
+			final String[] all = names;
+			names = new String[all.length * 2];
+			for (final String moved : all) {
+				if (moved != null) {
+					slot = nameSlot(moved.hashCode());
+					while (names[slot] != null) {
+						slot = (slot + 1) & (names.length - 1);
+					}
+					names[slot] = moved;
+				}
+			}
+		}
+		return name;
+	}
+
+	private int nameSlot(final int hash) {
+		final int spread = hash * 0x9E3779B9;
+		return (spread ^ (spread >>> 16)) & (names.length - 1);
+	}
+
+	private boolean matches(final String text) {
+		for (int i = 0; i < text.length(); i++) {
+			if (text.charAt(i) != zzBuffer[zzStartRead + i]) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/* The next input character after the current match, or -1 at the end of the input. */
 	private int peekNext() throws java.io.IOException {
 		if ((zzMarkedPos >= zzEndRead) && (zzAtEOF || zzRefill())) {
@@ -565,15 +619,14 @@ class SmashJassLexer {
 
 	/* Literals keep their low 32 bits, as in the original game, which also refuses a prefix without digits ("0x"). */
 	private int parseLiteral(final int prefixLength, final int radix) {
-		final String text = yytext();
-		if (text.length() == prefixLength) {
-			throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Missing digits in '" + text + "'");
+		if (yylength() == prefixLength) {
+			throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Missing digits in '" + yytext() + "'");
 		}
 		int value = 0;
-		for (int i = prefixLength; i < text.length(); i++) {
-			final int digit = Character.digit(text.charAt(i), radix);
+		for (int i = prefixLength; i < yylength(); i++) {
+			final int digit = Character.digit(yycharat(i), radix);
 			if (digit == -1) {
-				throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid digit in '" + text + "'");
+				throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid digit in '" + yytext() + "'");
 			}
 			value = (value * radix) + digit;
 		}
@@ -970,9 +1023,23 @@ class SmashJassLexer {
       boolean zzR = false;
       int zzCh;
       int zzCharCount;
-      for (zzCurrentPosL = zzStartRead  ;
+      zzCurrentPosL = zzStartRead;
+      if (plainMatch) {
+        plainMatch = false;
+        yycolumn += zzMarkedPosL - zzCurrentPosL;
+        zzCurrentPosL = zzMarkedPosL;
+      }
+      for (;
            zzCurrentPosL < zzMarkedPosL ;
            zzCurrentPosL += zzCharCount ) {
+        /* nearly all characters are plain ones that end no line */
+        zzCh = zzBufferL[zzCurrentPosL];
+        if ((zzCh > '\r') && (zzCh < '\u0080')) {
+          zzCharCount = 1;
+          zzR = false;
+          yycolumn++;
+          continue;
+        }
         zzCh = Character.codePointAt(zzBufferL, zzCurrentPosL, zzMarkedPosL);
         zzCharCount = Character.charCount(zzCh);
         switch (zzCh) {
@@ -1040,8 +1107,14 @@ class SmashJassLexer {
         while (true) {
     
           if (zzCurrentPosL < zzEndReadL) {
-            zzInput = Character.codePointAt(zzBufferL, zzCurrentPosL, zzEndReadL);
-            zzCurrentPosL += Character.charCount(zzInput);
+            zzInput = zzBufferL[zzCurrentPosL];
+            if (zzInput < Character.MIN_SURROGATE) {
+              zzCurrentPosL++;
+            }
+            else {
+              zzInput = Character.codePointAt(zzBufferL, zzCurrentPosL, zzEndReadL);
+              zzCurrentPosL += Character.charCount(zzInput);
+            }
           }
           else if (zzAtEOF) {
             zzInput = YYEOF;
@@ -1112,13 +1185,13 @@ class SmashJassLexer {
             // fall through
           case 89: break;
           case 5: 
-            { yylval = yytext();
+            { yylval = name();
 	return SmashJassParser.Lexer.ID;
             } 
             // fall through
           case 90: break;
           case 6: 
-            { if (yytext().equals("0")) {
+            { if ((yylength() == 1) && (yycharat(0) == '0')) {
 		return zeroPrefixedLiteral();
 	}
 	yylval = parseLiteral(0, 10);
@@ -1140,7 +1213,7 @@ class SmashJassLexer {
             // fall through
           case 93: break;
           case 9: 
-            { /* skip this */
+            { plainMatch = zzBuffer[zzStartRead] != '/'; /* skip this, a comment may have lines */
             } 
             // fall through
           case 94: break;
@@ -1230,9 +1303,7 @@ class SmashJassLexer {
             // fall through
           case 111: break;
           case 27: 
-            { final String stringLiteralText = yytext();
-	final String parsedString = unescapeStringLiteral(stringLiteralText.substring(1, stringLiteralText.length() - 1));
-	yylval = parsedString;
+            { yylval = unescapeStringLiteral(new String(zzBuffer, zzStartRead + 1, yylength() - 2));
 	return SmashJassParser.Lexer.STRING_LITERAL;
             } 
             // fall through

@@ -22,17 +22,22 @@ public final class CEventLists {
 	 * way); a registration removed while firing does not run.
 	 */
 	public static <E> Iterable<E> firingNewestFirst(final List<E> registered) {
+		if (registered.isEmpty()) {
+			return Collections.emptyList();
+		}
 		final List<E> atFiring = new ArrayList<>(registered);
-		Collections.reverse(atFiring);
 		return () -> new Iterator<E>() {
-			private int index;
+			private int index = atFiring.size();
 			private E upcoming;
 
 			@Override
 			public boolean hasNext() {
-				while ((this.upcoming == null) && (this.index < atFiring.size())) {
-					final E candidate = atFiring.get(this.index++);
-					if (registered.contains(candidate)) {
+				while ((this.upcoming == null) && (this.index > 0)) {
+					final int position = --this.index;
+					final E candidate = atFiring.get(position);
+					// unchanged lists are the rule: the entry is still where it was
+					if (((position < registered.size()) && (registered.get(position) == candidate))
+							|| registered.contains(candidate)) {
 						this.upcoming = candidate;
 					}
 				}

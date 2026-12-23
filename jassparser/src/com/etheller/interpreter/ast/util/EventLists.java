@@ -1,6 +1,7 @@
 package com.etheller.interpreter.ast.util;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -15,6 +16,9 @@ public final class EventLists {
 	}
 
 	public static <E> Iterable<E> firing(final List<E> registered) {
+		if (registered.isEmpty()) {
+			return Collections.emptyList();
+		}
 		final List<E> atFiring = new ArrayList<>(registered);
 		return () -> new Iterator<E>() {
 			private int index;

@@ -7,6 +7,7 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCheck;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCodec;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderExecutor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
@@ -21,10 +22,14 @@ public final class CReplayPlayer {
 	private final CSimulation game;
 	private final ChecksumSteps checksum;
 	private final CPlayerUnitOrderListener[] executors;
+	private final CPlayerCommandCheck check;
 	private int nextCommand;
 	private int nextChecksum;
 	private int nextCacheRead;
 	private int nextLocalValue;
+	private int nextLocalInt;
+	private int nextLocalText;
+	private int nextLocalFile;
 	private boolean localValuesRanOut;
 	private ChatListener chatListener;
 	private int checksumsCompared;
@@ -41,6 +46,7 @@ public final class CReplayPlayer {
 		this.game = game;
 		this.executors = new CPlayerUnitOrderListener[game.getGameData().getMaxPlayers()];
 		this.checksum = checksum;
+		this.check = new CPlayerCommandCheck(game.getGameData().getMaxPlayers());
 	}
 
 	/** Told of each chat line a recorded player sent, as the playback applies it. */
@@ -71,11 +77,17 @@ public final class CReplayPlayer {
 			if (executor == null) {
 				continue;
 			}
+			if (!this.check.accepts(command.bytes())) {
+				// As the host of a network game: a command no interface makes is nobody's.
+				Log.error("Replay: broken command at step " + command.getTick());
+				continue;
+			}
+			final boolean before = this.game.setAtWork(true);
 			try {
 				CPlayerCommandCodec.decode(command.bytes(), executor);
 			}
-			catch (final IllegalArgumentException e) {
-				Log.error("Replay: broken command at step " + command.getTick() + ": " + e.getMessage());
+			finally {
+				this.game.setAtWork(before);
 			}
 		}
 	}
@@ -135,16 +147,46 @@ public final class CReplayPlayer {
 	 * ones the playback's own value is the best there is.
 	 */
 	public float localValue(final float value) {
-		final List<CReplay.LocalValue> values = this.replay.getLocalValues();
-		if (this.nextLocalValue >= values.size()) {
-			if (!this.localValuesRanOut) {
-				this.localValuesRanOut = true;
-				Log.warn("Replay: the scripts read more local values than recorded, from step "
-						+ this.game.getGameTurnTick());
-			}
+		if (this.nextLocalValue >= this.replay.getLocalValueCount()) {
+			localValuesRanOut();
 			return value;
 		}
-		return values.get(this.nextLocalValue++).getValue();
+		return this.replay.getLocalValue(this.nextLocalValue++);
+	}
+
+	/** As {@link #localValue}, a whole number or a flag. */
+	public int localInt(final int value) {
+		if (this.nextLocalInt >= this.replay.localIntCount()) {
+			localValuesRanOut();
+			return value;
+		}
+		return this.replay.localInt(this.nextLocalInt++);
+	}
+
+	/** As {@link #localValue}, a text. */
+	public String localText(final String text) {
+		if (this.nextLocalText >= this.replay.getLocalTexts().size()) {
+			localValuesRanOut();
+			return text;
+		}
+		return this.replay.getLocalTexts().get(this.nextLocalText++);
+	}
+
+	/** As {@link #localValue}, a file of the player's, null when there was none. */
+	public byte[] localFile(final byte[] bytes) {
+		if (this.nextLocalFile >= this.replay.getLocalFiles().size()) {
+			localValuesRanOut();
+			return bytes;
+		}
+		return this.replay.getLocalFiles().get(this.nextLocalFile++).getBytes();
+	}
+
+	private void localValuesRanOut() {
+		if (!this.localValuesRanOut) {
+			this.localValuesRanOut = true;
+			Log.warn("Replay: the scripts read more local values than recorded, from step "
+					+ this.game.getGameTurnTick());
+		}
 	}
 
 	private CPlayerUnitOrderListener executor(final int playerIndex) {

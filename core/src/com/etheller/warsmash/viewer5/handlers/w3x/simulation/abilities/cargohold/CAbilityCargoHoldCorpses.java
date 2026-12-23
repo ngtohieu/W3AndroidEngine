@@ -31,6 +31,7 @@ public class CAbilityCargoHoldCorpses extends CAbilityCargoHold {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		super.onTick(game, unit);
 		for (int i = 0; i < getCargoCount(); i++) {
 			getUnit(i).resetCorpseDecay(game);
 		}

@@ -7,6 +7,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -47,18 +48,26 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 	private CWidget lastHarvestTarget;
 	private boolean cycleForgotten;
 	private CBehaviorAttack behaviorTreeAttack;
-	// Measured in 1.29: at every mine entry a gold worker's speed is set so that its trip from the mine and back
-	// takes the target cycle minus the time inside (the mean of its last two trips), between half and 1.2 times its
-	// own speed. A cycle twice the target or any other order clears it.
+	// Measured in 1.29: at every arrival at the mine a gold worker's speed is set so that its next round, from one
+	// arrival to the next, takes the target cycle: the way it went in the round without the time inside but with the
+	// wait for a place (the mean of the last two rounds) in the target cycle minus the time inside, and the speed stays
+	// between half and 1.2 times its own. A cycle twice the target or any other order clears it.
 	private static final float MINE_CYCLE_TARGET = 5.0f;
 	private static final float MINE_SPEED_MIN = 0.5f;
 	private static final float MINE_SPEED_MAX = 1.2f;
 	private static final float MINE_SPEED_IDLE_RESET = 0.5f;
+	/** Not used any more, only saved. */
 	private int mineExitTick = -1;
 	private float lastTripSpeed;
+	@SavedDefault("-1")
+	private int mineArrivalTick = -1;
+	/** The worker is at the mine or in it, and this trip's arrival is behind it. */
+	private boolean arrivalCounted;
 	private NonStackingStatBuff mineSpeedBuff;
 	private int lastTick;
 	private int idleSinceTick = -1;
+	/** Taken from the unit (another type, a script): the work it was doing with it ends. */
+	private boolean lost;
 
 	public CAbilityHarvest(final int handleId, final War3ID code, final War3ID alias, final int damageToTree,
 			final int goldCapacity, final int lumberCapacity, final float castRange, final float duration) {
@@ -72,6 +81,7 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
+		this.lost = false;
 
 		this.behaviorTreeAttack = new CBehaviorAttack(unit);
 		this.behaviorHarvest = new CBehaviorHarvest(unit, this);
@@ -97,6 +107,11 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		this.lost = true;
+	}
+
+	public boolean isLost() {
+		return this.lost;
 	}
 
 	@Override
@@ -104,7 +119,7 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 		final int tick = game.getGameTurnTick();
 		final int skipped = tick - this.lastTick;
 		this.lastTick = tick;
-		if ((this.mineExitTick < 0) && (this.mineSpeedBuff == null)) {
+		if ((this.mineArrivalTick < 0) && (this.mineSpeedBuff == null)) {
 			return;
 		}
 		final int resetTicks = CTimer.wholeSteps(MINE_SPEED_IDLE_RESET);
@@ -128,37 +143,47 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 		}
 	}
 
-	public void onMineExit(final CSimulation game) {
-		this.mineExitTick = game.getGameTurnTick();
+	public void onMineExit() {
+		this.arrivalCounted = false;
 	}
 
-	public void onMineEntry(final CSimulation game, final CUnit unit, final float miningDuration) {
-		if (this.mineExitTick < 0) {
+	/** Whether the worker came to a mine and has not been in it yet, or is in it. */
+	public boolean isArrivalCounted() {
+		return this.arrivalCounted;
+	}
+
+	/** Called while the worker stands at the mine, whether it goes in or waits; only the first call of a trip counts. */
+	public void onMineArrival(final CSimulation game, final CUnit unit, final float miningDuration) {
+		if (this.arrivalCounted) {
 			return;
 		}
-		final float tripTime = (game.getGameTurnTick() - this.mineExitTick) * WarsmashConstants.SIMULATION_STEP_TIME;
-		this.mineExitTick = -1;
+		final int tick = game.getGameTurnTick();
+		final int previousArrivalTick = this.mineArrivalTick;
+		final float roundTime = (tick - previousArrivalTick) * WarsmashConstants.SIMULATION_STEP_TIME;
 		final float tripTarget = MINE_CYCLE_TARGET - miningDuration;
-		if (((tripTime + miningDuration) > (2 * MINE_CYCLE_TARGET)) || (tripTarget <= 0)) {
+		if ((previousArrivalTick < 0) || (roundTime > (2 * MINE_CYCLE_TARGET)) || (tripTarget <= 0)) {
 			resetMineSpeed(game, unit);
-			return;
 		}
-		final float tripSpeed = (unit.getSpeed() * tripTime) / tripTarget;
-		final float wantedSpeed = this.lastTripSpeed > 0 ? (this.lastTripSpeed + tripSpeed) / 2 : tripSpeed;
-		this.lastTripSpeed = tripSpeed;
-		removeMineSpeedBuff(game, unit);
-		final int ownSpeed = unit.getSpeed();
-		if (ownSpeed <= 0) {
-			return;
+		else {
+			final float tripSpeed = (unit.getSpeed() * (roundTime - miningDuration)) / tripTarget;
+			final float wantedSpeed = this.lastTripSpeed > 0 ? (this.lastTripSpeed + tripSpeed) / 2 : tripSpeed;
+			this.lastTripSpeed = tripSpeed;
+			removeMineSpeedBuff(game, unit);
+			final float ownSpeed = unit.getSpeed();
+			if (ownSpeed > 0) {
+				final float factor = Math.max(MINE_SPEED_MIN, Math.min(MINE_SPEED_MAX, wantedSpeed / ownSpeed));
+				this.mineSpeedBuff = new NonStackingStatBuff(NonStackingStatBuffType.MVSPDPCT, "harvestMineSpeed",
+						factor - 1);
+				unit.addNonStackingStatBuff(game, this.mineSpeedBuff);
+			}
 		}
-		final float factor = Math.max(MINE_SPEED_MIN, Math.min(MINE_SPEED_MAX, wantedSpeed / ownSpeed));
-		this.mineSpeedBuff = new NonStackingStatBuff(NonStackingStatBuffType.MVSPDPCT, "harvestMineSpeed",
-				factor - 1);
-		unit.addNonStackingStatBuff(game, this.mineSpeedBuff);
+		this.mineArrivalTick = tick;
+		this.arrivalCounted = true;
 	}
 
 	public void resetMineSpeed(final CSimulation game, final CUnit unit) {
-		this.mineExitTick = -1;
+		this.mineArrivalTick = -1;
+		this.arrivalCounted = false;
 		this.lastTripSpeed = 0;
 		this.idleSinceTick = -1;
 		removeMineSpeedBuff(game, unit);

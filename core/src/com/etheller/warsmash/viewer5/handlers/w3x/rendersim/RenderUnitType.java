@@ -24,6 +24,7 @@ public class RenderUnitType implements RenderWidgetType {
 	private final float maxPitch;
 	private final float maxRoll;
 	private final float sampleRadius;
+	private final int elevationPoints;
 	private final boolean allowCustomTeamColor;
 	private final int teamColor;
 	private final float animationRunSpeed;
@@ -37,6 +38,8 @@ public class RenderUnitType implements RenderWidgetType {
 	private final RenderShadowType renderShadowType;
 	private final UnitSoundset soundset;
 	private final Vector3 tintingColor;
+	/** Null when it is the one the type is drawn with. */
+	private Vector3 simulationTint;
 	private final float selectScale;
 	private final float selectHeight;
 	private final int orientationInterpolation;
@@ -45,7 +48,7 @@ public class RenderUnitType implements RenderWidgetType {
 
 	public RenderUnitType(MdxModel model, Supplier<MdxModel> modelLoader, Supplier<MdxModel> portraitLoader, MdxModel specialArtModel,
 			ArgbImage buildingPathingPixelMap, final float maxPitch, final float maxRoll, final float sampleRadius,
-			final boolean allowCustomTeamColor, final int teamColor, final float animationRunSpeed,
+			final int elevationPoints, final boolean allowCustomTeamColor, final int teamColor, final float animationRunSpeed,
 			final float animationWalkSpeed, final float scalingValue, final String buildingShadow,
 			final String uberSplat, final float uberSplatScaleValue,
 			final EnumSet<SecondaryTag> requiredAnimationNamesForAttachments,
@@ -61,6 +64,7 @@ public class RenderUnitType implements RenderWidgetType {
 		this.maxPitch = maxPitch;
 		this.maxRoll = maxRoll;
 		this.sampleRadius = sampleRadius;
+		this.elevationPoints = elevationPoints;
 		this.allowCustomTeamColor = allowCustomTeamColor;
 		this.teamColor = teamColor;
 		this.animationRunSpeed = animationRunSpeed;
@@ -180,6 +184,11 @@ public class RenderUnitType implements RenderWidgetType {
 		return this.sampleRadius;
 	}
 
+	/** At how many points around a unit the ground is looked at for its height; with 0 or 1 it stands on its centre. */
+	public int getElevationPoints() {
+		return this.elevationPoints;
+	}
+
 	public boolean isAllowCustomTeamColor() {
 		return this.allowCustomTeamColor;
 	}
@@ -226,6 +235,20 @@ public class RenderUnitType implements RenderWidgetType {
 
 	public UnitSoundset getSoundset() {
 		return this.soundset;
+	}
+
+	/** The tint the simulation gives units of the type, where a graphics package draws them in another one. */
+	public void setSimulationTint(final Vector3 tint) {
+		this.simulationTint = tint;
+	}
+
+	/** The color a unit is drawn with: the package's own tint for one that has the tint of its type. */
+	public float[] drawnColor(final float r, final float g, final float b, final float a) {
+		final Vector3 tint = this.simulationTint;
+		if ((tint != null) && (tint.x == r) && (tint.y == g) && (tint.z == b)) {
+			return new float[] { this.tintingColor.x, this.tintingColor.y, this.tintingColor.z, a };
+		}
+		return new float[] { r, g, b, a };
 	}
 
 	public Vector3 getTintingColor() {

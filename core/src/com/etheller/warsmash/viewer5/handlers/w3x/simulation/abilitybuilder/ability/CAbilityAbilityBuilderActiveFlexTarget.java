@@ -7,6 +7,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.AbstractCAbilityItemInstantUse;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -53,7 +54,7 @@ public class CAbilityAbilityBuilderActiveFlexTarget extends CAbilityAbilityBuild
 		}
 	}
 	protected void determineCastless(CUnit unit) {
-		if (this.item != null || this.config.getDisplayFields() != null && this.config.getDisplayFields().getCastlessNoTarget() != null
+		if ((this.item != null && !waitsForItemCastTime(unit)) || this.config.getDisplayFields() != null && this.config.getDisplayFields().getCastlessNoTarget() != null
 				&& this.config.getDisplayFields().getCastlessNoTarget().callback(null, unit, localStore, castId)) {
 			this.castless = true;
 			this.behavior = null;
@@ -64,6 +65,29 @@ public class CAbilityAbilityBuilderActiveFlexTarget extends CAbilityAbilityBuild
 			}
 		}
 	}
+
+	/**
+	 * Measured on 1.29: the spell of a carried item that has a casting time is an ordinary cast, which takes the unit's
+	 * order and waits. One without acts inside the order, and so does an item that is used as it is picked up.
+	 */
+	private boolean waitsForItemCastTime(CUnit unit) {
+		final boolean carried = isOfCarriedItem();
+		final boolean instant = this.config.getDisplayFields() != null
+				&& this.config.getDisplayFields().getInstantCast() != null
+				&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId);
+		return carried && !instant && (this.castTime > 0) && !ignoreCastTime();
+	}
+
+	private boolean isOfCarriedItem() {
+		final Object slot = this.localStore.get(ABLocalStoreKeys.ITEMSLOT);
+		return (slot != null) && (((Integer) slot) >= 0);
+	}
+
+	/** Whether a carried item does all of its cast, its cooldown included, inside the order. */
+	public boolean isCastInOrder() {
+		return !this.targetedSpell && this.castless && isOfCarriedItem();
+	}
+
 	private void setBehavior(final CUnit unit) {
 		if (this.targetedSpell) {
 			if (this.behavior == null || !(this.behavior instanceof CBehaviorAbilityBuilderBase)) {
@@ -104,11 +128,27 @@ public class CAbilityAbilityBuilderActiveFlexTarget extends CAbilityAbilityBuild
 
 	@Override
 	public void onAdd(CSimulation game, CUnit unit) {
-		this.behavior = new CBehaviorAbilityBuilderBase(unit, localStore, this);
+		// The spell of an item has no cast point and no backswing.
+		this.behavior = (this.item != null) ? createRangedBehavior(unit)
+				: new CBehaviorAbilityBuilderBase(unit, localStore, this);
 		this.setTargeted(game, unit);
 		this.setPointTarget(game, unit);
 		this.setBehavior(unit);
 		super.onAdd(game, unit);
+		if (this.item != null) {
+			// Only now the casting time is known.
+			this.setBehavior(unit);
+		}
+	}
+
+	@Override
+	public void onRemove(CSimulation game, CUnit unit) {
+		super.onRemove(game, unit);
+		if ((this.item != null) && (this.behavior instanceof CBehaviorAbilityBuilderNoTarget)
+				&& !((CBehaviorAbilityBuilderNoTarget) this.behavior).isEffectDone()) {
+			// Measured on 1.29: a hero that loses the item during the casting time stops casting.
+			unit.releaseBehaviors(game, this.behavior);
+		}
 	}
 
 	@Override
@@ -116,8 +156,17 @@ public class CAbilityAbilityBuilderActiveFlexTarget extends CAbilityAbilityBuild
 			boolean autoOrder, final AbilityTarget target) {
 		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId), autoOrder);
 		if (!this.isTargetedSpell() && castless && orderId == this.getBaseOrderId()) {
-			this.runBeginCastingActions(game, caster, orderId);
-			this.runEndCastingActions(game, caster, orderId);
+			final Runnable effect = () -> {
+				this.runBeginCastingActions(game, caster, orderId);
+				this.runEndCastingActions(game, caster, orderId);
+			};
+			if (isCastInOrder()) {
+				AbstractCAbilityItemInstantUse.castCarried(game, caster, this, this.getChargedManaCost(),
+						CBehaviorAbilityBuilderBase.cooldownKey(this), getCooldown(), effect);
+			}
+			else {
+				effect.run();
+			}
 			return false;
 		}
 		return super.checkBeforeQueue(game, caster, playerIndex, orderId, autoOrder, target);

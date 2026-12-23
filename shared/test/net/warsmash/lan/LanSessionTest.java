@@ -271,6 +271,26 @@ class LanSessionTest {
 	}
 
 	@Test
+	void whoComesWhileTheCountdownRunsIsNotStartedUnready() throws Exception {
+		final LanHost.Config cfg = LanTestSupport.hostConfig();
+		cfg.countdownMs = 600;
+		this.env.startHost(cfg);
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		b.client.setReady(true);
+		waitFor("ready", () -> a.rec.lobby.slots.get(1).ready);
+		a.client.requestStart();
+		waitFor("countdown", () -> !b.rec.countdowns.isEmpty());
+		final Node c = this.env.joinAndWait("C");
+		Thread.sleep(1000);
+		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state());
+		c.client.setReady(true);
+		waitFor("ready", () -> a.rec.lobby.slots.get(2).ready);
+		a.client.requestStart();
+		waitFor("go", () -> a.rec.go && b.rec.go && c.rec.go);
+	}
+
+	@Test
 	void changingTheOptionsClearsReadyAndLateLobbyMessagesAreHarmless() throws Exception {
 		this.env.startHost();
 		final Node a = this.env.joinAndWait("A");

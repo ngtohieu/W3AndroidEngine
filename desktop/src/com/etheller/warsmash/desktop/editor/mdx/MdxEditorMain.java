@@ -4,6 +4,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 import com.etheller.warsmash.desktop.DesktopLauncher;
+import com.etheller.warsmash.desktop.LaunchArguments;
 import com.etheller.warsmash.desktop.editor.mdx.ui.YseraFrame;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.Log;
@@ -12,7 +13,8 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxViewer;
 
 public class MdxEditorMain {
 
-	public static void main(final String[] args) {
+	public static void main(final String[] arguments) {
+		final String[] args = LaunchArguments.of(arguments);
 		DesktopLauncher.loadExtensions();
 		MdxViewer.DEFAULT_SHADER_ENV = ShaderEnvironmentType.GAME;
 

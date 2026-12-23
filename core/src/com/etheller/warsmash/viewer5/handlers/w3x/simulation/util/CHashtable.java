@@ -14,6 +14,7 @@ import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 
 /**
  * As in the original game, one key pair holds five separate values: an integer, a real, a boolean, a string and a
@@ -43,6 +44,9 @@ public class CHashtable extends AllocatedHandle {
 	private HandleJassType[] handleTypes;
 	private int handleTypeCount;
 	private boolean destroyed;
+	/** False for a table of a save from before {@link #slotOf}: its arrays are laid out anew when it is next used. */
+	@SavedDefault("false")
+	private boolean spreadKeys = true;
 
 	/**
 	 * The entries of one parent key, in open-addressing arrays; an entry exists while at least one of its five slots
@@ -71,7 +75,7 @@ public class CHashtable extends AllocatedHandle {
 		private int find(final int key) {
 			final int capacity = capacity();
 			final int mask = capacity - 1;
-			int i = hash(key) & mask;
+			int i = slotOf(key, mask);
 			for (int probes = 0; probes < capacity; probes++, i = (i + 1) & mask) {
 				if (this.data[(i * STRIDE) + 1] == 0) {
 					return -1;
@@ -87,7 +91,7 @@ public class CHashtable extends AllocatedHandle {
 		private int findOrAdd(final int key) {
 			int capacity = capacity();
 			int mask = capacity - 1;
-			int i = hash(key) & mask;
+			int i = slotOf(key, mask);
 			for (int probes = 0; probes < capacity; probes++, i = (i + 1) & mask) {
 				if (this.data[(i * STRIDE) + 1] == 0) {
 					break;
@@ -97,10 +101,10 @@ public class CHashtable extends AllocatedHandle {
 				}
 			}
 			if (this.size + 1 > Math.max((capacity * 3) / 4, Math.min(capacity, 2))) {
-				grow();
+				resize(capacity << 1);
 				capacity = capacity();
 				mask = capacity - 1;
-				i = hash(key) & mask;
+				i = slotOf(key, mask);
 				while (this.data[(i * STRIDE) + 1] != 0) {
 					i = (i + 1) & mask;
 				}
@@ -110,14 +114,13 @@ public class CHashtable extends AllocatedHandle {
 			return i;
 		}
 
-		private void grow() {
+		private void resize(final int capacity) {
 			final int[] oldData = this.data;
 			final int oldCapacity = capacity();
 			final double[] oldReals = this.reals;
 			final Object[] oldStrings = this.strings;
 			final Object[] oldHandles = this.handles;
 			final short[] oldHandleTypeIds = this.handleTypeIds;
-			final int capacity = oldCapacity << 1;
 			this.data = new int[capacity * STRIDE];
 			this.reals = oldReals == null ? null : new double[capacity];
 			this.strings = oldStrings == null ? null : new Object[capacity];
@@ -126,7 +129,7 @@ public class CHashtable extends AllocatedHandle {
 			final int mask = capacity - 1;
 			for (int i = 0; i < oldCapacity; i++) {
 				if (oldData[(i * STRIDE) + 1] != 0) {
-					int j = hash(oldData[i * STRIDE]) & mask;
+					int j = slotOf(oldData[i * STRIDE], mask);
 					while (this.data[(j * STRIDE) + 1] != 0) {
 						j = (j + 1) & mask;
 					}
@@ -155,7 +158,7 @@ public class CHashtable extends AllocatedHandle {
 				if (this.data[(next * STRIDE) + 1] == 0) {
 					break;
 				}
-				final int home = hash(this.data[next * STRIDE]) & mask;
+				final int home = slotOf(this.data[next * STRIDE], mask);
 				if (((next - home) & mask) >= ((next - gap) & mask)) {
 					System.arraycopy(this.data, next * STRIDE, this.data, gap * STRIDE, STRIDE);
 					if (this.reals != null) {
@@ -408,7 +411,7 @@ public class CHashtable extends AllocatedHandle {
 			return null;
 		}
 		final int mask = this.parentKeys.length - 1;
-		for (int i = hash(parentKey) & mask;; i = (i + 1) & mask) {
+		for (int i = slotOf(parentKey, mask);; i = (i + 1) & mask) {
 			final Children table = this.children[i];
 			if (table == null) {
 				return null;
@@ -425,7 +428,7 @@ public class CHashtable extends AllocatedHandle {
 			this.children = new Children[4];
 		}
 		int mask = this.parentKeys.length - 1;
-		int i = hash(parentKey) & mask;
+		int i = slotOf(parentKey, mask);
 		while (this.children[i] != null) {
 			if (this.parentKeys[i] == parentKey) {
 				return this.children[i];
@@ -433,9 +436,9 @@ public class CHashtable extends AllocatedHandle {
 			i = (i + 1) & mask;
 		}
 		if ((this.parentCount + 1) * 4 > this.parentKeys.length * 3) {
-			growParents();
+			resizeParents(this.parentKeys.length << 1);
 			mask = this.parentKeys.length - 1;
-			i = hash(parentKey) & mask;
+			i = slotOf(parentKey, mask);
 			while (this.children[i] != null) {
 				i = (i + 1) & mask;
 			}
@@ -447,16 +450,15 @@ public class CHashtable extends AllocatedHandle {
 		return table;
 	}
 
-	private void growParents() {
+	private void resizeParents(final int capacity) {
 		final int[] oldKeys = this.parentKeys;
 		final Children[] oldChildren = this.children;
-		final int capacity = oldKeys.length << 1;
 		this.parentKeys = new int[capacity];
 		this.children = new Children[capacity];
 		final int mask = capacity - 1;
 		for (int i = 0; i < oldKeys.length; i++) {
 			if (oldChildren[i] != null) {
-				int j = hash(oldKeys[i]) & mask;
+				int j = slotOf(oldKeys[i], mask);
 				while (this.children[j] != null) {
 					j = (j + 1) & mask;
 				}
@@ -468,14 +470,14 @@ public class CHashtable extends AllocatedHandle {
 
 	private void removeParent(final int parentKey) {
 		final int mask = this.parentKeys.length - 1;
-		int i = hash(parentKey) & mask;
+		int i = slotOf(parentKey, mask);
 		while (this.parentKeys[i] != parentKey || this.children[i] == null) {
 			i = (i + 1) & mask;
 		}
 		int gap = i;
 		int next = (i + 1) & mask;
 		while (this.children[next] != null) {
-			final int home = hash(this.parentKeys[next]) & mask;
+			final int home = slotOf(this.parentKeys[next], mask);
 			if (((next - home) & mask) >= ((next - gap) & mask)) {
 				this.parentKeys[gap] = this.parentKeys[next];
 				this.children[gap] = this.children[next];
@@ -491,8 +493,24 @@ public class CHashtable extends AllocatedHandle {
 		}
 	}
 
+	private void layOutAnew() {
+		this.spreadKeys = true;
+		if (this.children == null) {
+			return;
+		}
+		for (final Children table : this.children) {
+			if (table != null) {
+				table.resize(table.capacity());
+			}
+		}
+		resizeParents(this.parentKeys.length);
+	}
+
 	/** Moves the entries of a save from before the arrays into them. */
 	private void migrate() {
+		if (!this.spreadKeys) {
+			layOutAnew();
+		}
 		final Map<Integer, Map<Integer, Object[]>> legacy = this.parentKeyToChildTable;
 		if (legacy == null) {
 			return;
@@ -513,7 +531,12 @@ public class CHashtable extends AllocatedHandle {
 		}
 	}
 
-	private static int hash(final int key) {
-		return key ^ (key >>> 16);
+	/**
+	 * Where the search for a key starts. Scripts use runs of numbers (handle ids), rows of a wide table (id * 8192 + n)
+	 * and letters of type ids as keys: the product spreads each of them over the whole array, where the low bits alone
+	 * would put them on few places or in one unbroken run that a removal walks to its end.
+	 */
+	private static int slotOf(final int key, final int mask) {
+		return (((key ^ (key >>> 15)) * 0x9E3779B9) >>> Integer.numberOfLeadingZeros(mask)) & mask;
 	}
 }

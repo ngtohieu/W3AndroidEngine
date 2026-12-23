@@ -83,6 +83,7 @@ public final class CPlayerCommandLog {
 			case CPlayerCommandCodec.SELECT_UNITS:
 			case CPlayerCommandCodec.CLICK_DIALOG_BUTTON:
 			case CPlayerCommandCodec.SET_ALLIANCE:
+			case CPlayerCommandCodec.SET_ALLIED_VICTORY:
 			case CPlayerCommandCodec.TRANSFER_RESOURCES:
 			case CPlayerCommandCodec.MINIMAP_SIGNAL:
 				return true;

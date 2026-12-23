@@ -177,6 +177,18 @@ class LanPlayTest {
 	}
 
 	@Test
+	void theHostBeforeIsClaimableOnlyAMinuteAfterAnotherOneTookOver() {
+		final LanPlay play = play(setup(1, false), 2);
+		play.onHostChanged(2);
+		play.onPresence(1, LanProtocol.PRESENCE_ABSENT);
+		assertNull(play.window());
+		this.now += 59000;
+		assertNull(play.window());
+		this.now += 1000;
+		assertTrue(play.window().canClaim());
+	}
+
+	@Test
 	void anAbsentOpponentThatIsStillLoadingIsWaitedForNotClaimable() {
 		final LanPlay play = play(setup(1, false), 2);
 		play.onLoadProgress(1, 40);
@@ -335,5 +347,14 @@ class LanPlayTest {
 		play.onMigrating();
 		play.onHostChanged(2);
 		assertNull(play.pollMessage());
+	}
+
+	@Test
+	void theOldHostsReturnEndsTheSearchForANewOne() {
+		final LanPlay play = play(setup(1, false), 2);
+		play.onMigrating();
+		assertTrue(play.window().migrating);
+		play.onReconnected();
+		assertNull(play.window());
 	}
 }

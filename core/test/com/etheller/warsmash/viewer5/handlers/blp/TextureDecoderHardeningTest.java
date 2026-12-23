@@ -50,25 +50,25 @@ class TextureDecoderHardeningTest {
 
 	@Test
 	void truncatedTgaIsRejected() {
-		assertThrows(RuntimeException.class, () -> readTga(new byte[10]));
-		assertThrows(RuntimeException.class, () -> readTga(tga(2, 4, 4, 32, new byte[8])));
-		assertThrows(RuntimeException.class, () -> readTga(tga(10, 4, 4, 32, new byte[3])));
+		assertThrows(IOException.class, () -> readTga(new byte[10]));
+		assertThrows(IOException.class, () -> readTga(tga(2, 4, 4, 32, new byte[8])));
+		assertThrows(IOException.class, () -> readTga(tga(10, 4, 4, 32, new byte[3])));
 	}
 
 	@Test
 	void tgaWithNoPixelsIsRejected() {
-		assertThrows(IllegalStateException.class, () -> readTga(tga(2, 0, 4, 24, new byte[0])));
-		assertThrows(IllegalStateException.class, () -> readTga(tga(2, 4, 0, 24, new byte[0])));
+		assertThrows(IOException.class, () -> readTga(tga(2, 0, 4, 24, new byte[0])));
+		assertThrows(IOException.class, () -> readTga(tga(2, 4, 0, 24, new byte[0])));
 	}
 
 	@Test
 	void hugeTgaSizeWithLittleDataDoesNotAllocateTheImage() {
 		// 65535 x 65535 overflows an int pixel count; run length data sized its buffer before looking at the file
-		assertThrows(IllegalStateException.class,
+		assertThrows(IOException.class,
 				() -> readTga(tga(10, 65535, 65535, 32, new byte[] { (byte) 0xFF, 1, 2, 3, 4 })));
-		assertThrows(IllegalStateException.class,
+		assertThrows(IOException.class,
 				() -> readTga(tga(10, 30000, 30000, 24, new byte[] { (byte) 0xFF, 1, 2, 3 })));
-		assertThrows(IllegalStateException.class, () -> readTga(tga(2, 30000, 30000, 24, new byte[16])));
+		assertThrows(IOException.class, () -> readTga(tga(2, 30000, 30000, 24, new byte[16])));
 	}
 
 	@Test
@@ -77,7 +77,7 @@ class TextureDecoderHardeningTest {
 		file[1] = 1;
 		file[5] = 1;
 		file[7] = 24;
-		assertThrows(IllegalStateException.class, () -> readTga(file));
+		assertThrows(IOException.class, () -> readTga(file));
 	}
 
 	@Test
@@ -253,6 +253,40 @@ class TextureDecoderHardeningTest {
 				}
 			}
 		}
+	}
+
+	/** A size field of a tiny file must not reserve the memory of an image of that size. */
+	@Test
+	void imagesOfWhichTheFileHoldsNextToNothingAreRefused() {
+		final byte[] frame = { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xC2, 0, 11, 8, 0x1F, (byte) 0xFF, 0x1F,
+				(byte) 0xFF, 1, 1, 0x11, 0 };
+		final com.sun.management.ThreadMXBean memory = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory
+				.getThreadMXBean();
+		final long before = memory.getThreadAllocatedBytes(Thread.currentThread().getId());
+		assertThrows(IOException.class, () -> DdsDecoder.decode(ByteBuffer.wrap(dds("DXT1", 8192, 8192))));
+		assertThrows(IOException.class, () -> DdsDecoder.decode(ByteBuffer.wrap(dds("DXT5", 8192, 8192)), 0, true, true));
+		assertThrows(IOException.class,
+				() -> BlpDecoder.decode(ByteBuffer.wrap(blp2(1, 2, 8, 7, 4096, 4096, 64, 64))));
+		assertThrows(IOException.class,
+				() -> BlpDecoder.decode(ByteBuffer.wrap(blp2(1, 3, 8, 0, 4096, 4096, 64, 64))));
+		assertThrows(IOException.class, () -> BlpDecoder.decode(ByteBuffer.wrap(blp1Paletted(4096, 4096, 0, 16))));
+		assertThrows(IOException.class, () -> JpegDecoder.decode(frame));
+		final long used = memory.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+		assertTrue(used < 4_000_000, "took " + used + " bytes");
+	}
+
+	/** Half of a large image is a file cut short, which still shows what it holds. */
+	@Test
+	void aLargeImageCutInHalfStillDecodes() throws IOException {
+		final byte[] file = Arrays.copyOf(dds("DXT1", 4096, 2048), 128 + (1024 * 512 * 8 / 2));
+		assertEquals(4096, DdsDecoder.decode(ByteBuffer.wrap(file)).getWidth());
+	}
+
+	@Test
+	void aJpegBlpThatEndsAtItsHeaderIsRefusedAsCut() {
+		final ByteBuffer file = ByteBuffer.allocate(156).order(ByteOrder.LITTLE_ENDIAN);
+		file.putInt(0, 0x31504C42).putInt(12, 4).putInt(16, 4);
+		assertThrows(IOException.class, () -> BlpDecoder.decode(file));
 	}
 
 	@Test

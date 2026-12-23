@@ -8,6 +8,9 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.launcher.GameResult;
+import com.etheller.warsmash.launcher.LauncherText;
+import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
@@ -89,6 +92,7 @@ final class MeleeUIMenus {
 		this.ui.questsButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarQuestsButton", 0);
 		this.ui.questDialog = new MeleeQuestDialog(this.ui.rootFrame, this.ui.uiViewport,
 				this.ui.war3MapViewer.simulation.getQuestLog(), this.ui.war3MapViewer::whileSimulationHeld);
+		this.ui.questDialog.setIdleHold(this.ui.war3MapViewer::tryWhileSimulationHeld);
 		this.ui.questsButton.setOnClick(this::toggleQuestDialog);
 		this.menuButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarMenuButton", 0);
 		this.alliesButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarAlliesButton", 0);
@@ -135,6 +139,11 @@ final class MeleeUIMenus {
 					public void sendChatMessage(final int recipient, final int recipientPlayerIndex,
 							final String message) {
 						MeleeUIMenus.this.ui.unitOrderListener.chatMessage(recipient, recipientPlayerIndex, message);
+					}
+
+					@Override
+					public boolean isChatReturned() {
+						return MeleeUIMenus.this.ui.war3MapViewer.isLanGame();
 					}
 
 					@Override
@@ -503,7 +512,20 @@ final class MeleeUIMenus {
 
 	}
 
-	void toggleAllianceDialog() {
+	/** The key of an upper button does what the button does, so nothing while it is greyed out. */
+	void allianceKeyPressed() {
+		if (this.alliesButton.isEnabled()) {
+			toggleAllianceDialog();
+		}
+	}
+
+	void questKeyPressed() {
+		if (this.ui.questsButton.isEnabled()) {
+			toggleQuestDialog();
+		}
+	}
+
+	private void toggleAllianceDialog() {
 		if (this.ui.allianceDialog.isVisible()) {
 			this.ui.allianceDialog.setVisible(false);
 		}
@@ -512,9 +534,12 @@ final class MeleeUIMenus {
 		}
 	}
 
-	/** With a dialog on the screen the upper bar is greyed out and does not answer, like under the game menu. */
+	/**
+	 * With a dialog on the screen the upper bar is greyed out and does not answer, like under the game menu. A dialog
+	 * without buttons leaves it on: such a dialog stops a single player game, and only the menu leads out of it.
+	 */
 	boolean isUpperBarLocked() {
-		return this.ui.cinematics.isScriptDialogDim();
+		return this.ui.cinematics.isScriptDialogDim() && this.ui.hasScriptDialogButton();
 	}
 
 	void updateAlliesButton() {
@@ -640,14 +665,6 @@ final class MeleeUIMenus {
 
 	/** With the menu up the keys are its own: the game behind it takes no orders. */
 	boolean menuKeyDown(final int keycode) {
-		final FocusableFrame focusBefore = this.ui.menuFocus;
-		final boolean handled = menuKeyDownInner(keycode);
-		// A key that opened a panel with a text box (S for Save Game) also arrives as a typed letter.
-		this.ui.swallowNextTypedChar = (this.ui.menuFocus != null) && (this.ui.menuFocus != focusBefore);
-		return handled;
-	}
-
-	private boolean menuKeyDownInner(final int keycode) {
 		if (this.ui.menuFocus != null) {
 			if ((keycode == Input.Keys.ESCAPE) || (keycode == Input.Keys.ENTER)) {
 				if (keycode == Input.Keys.ENTER) {
@@ -849,7 +866,7 @@ final class MeleeUIMenus {
 		this.ui.messages.showChatMessage(line, MeleeUI.CHAT_MESSAGE_SECONDS);
 	}
 
-	void toggleQuestDialog() {
+	private void toggleQuestDialog() {
 		this.ui.questButtonFlashTime = -1;
 		this.ui.questsButton.setLit(false);
 		this.ui.questDialog.setVisible(!this.ui.questDialog.isVisible());
@@ -866,9 +883,9 @@ final class MeleeUIMenus {
 	}
 
 	/** A loaded game is the map started again with the saved state put in place of its main function. */
-	private void loadSavedGame(final FileHandle file, final boolean byScript) {
+	private void loadSavedGame(final FileHandle file, final boolean byScript, final boolean showScoreScreen) {
 		// The script LoadGame comes here without the list, and leaving the game cannot be taken back.
-		final SavedGame.Loadability state = SavedGame.loadability(file, this.ui.war3MapViewer);
+		final SavedGame.Loadability state = SavedGame.wholeLoadability(file, this.ui.war3MapViewer);
 		if (state != SavedGame.Loadability.LOADABLE) {
 			if (byScript) {
 				// The map's scene already holds the game in cinematic mode waiting for this load; the game ends to the
@@ -884,10 +901,19 @@ final class MeleeUIMenus {
 		}
 		try {
 			final SavedGame.Header header = SavedGame.readHeader(file);
+			// A mission of a custom campaign is in the campaign's file and not among the maps.
+			if (!byScript && (header.customCampaign == null) && (MapIssue
+					.ofRecordedMap(this.ui.war3MapViewer.dataSource, header.mapFile) == MapIssue.MISSING)) {
+				this.ui.messages.displayTimedText(0, 0, 10, LauncherText.get(MapIssue.MISSING.message));
+				return;
+			}
 			this.ui.war3MapViewer.getGameExit().setNextLevel(header.mapFile, null);
 			this.ui.war3MapViewer.getGameExit().setSavedGame(file, byScript);
+			this.ui.war3MapViewer.getGameExit().setSavedGameOfThisGame(
+					(header.gameSeed == this.ui.war3MapViewer.getGameSeed())
+							&& GameResult.sameMap(header.mapFile, this.ui.war3MapViewer.getMapFileName()));
 			this.ui.war3MapViewer.setGamePaused(War3MapViewer.PauseSource.MENU, false);
-			this.ui.quitMission();
+			this.ui.endGame(showScoreScreen);
 		}
 		catch (final IOException exc) {
 			Log.error(exc);

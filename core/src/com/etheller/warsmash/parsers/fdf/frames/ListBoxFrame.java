@@ -73,6 +73,7 @@ public class ListBoxFrame extends ControlFrame
 	}
 
 	public void setScrollBarFrame(final ScrollBarFrame scrollBarFrame) {
+		scriptChild(this.scrollBarFrame, scrollBarFrame);
 		this.scrollBarFrame = scrollBarFrame;
 		// TODO might be a better place to add these set points, but we definitely need
 		// them
@@ -489,7 +490,7 @@ public class ListBoxFrame extends ControlFrame
 	public UIFrame touchUp(final float screenX, final float screenY, final int button) {
 		if (isVisible() && this.renderBounds.contains(screenX, screenY)) {
 			if (this.scrollBarFrame != null) {
-				final UIFrame sliderFrameChildUnderMouse = this.scrollBarFrame.touchDown(screenX, screenY, button);
+				final UIFrame sliderFrameChildUnderMouse = this.scrollBarFrame.touchUp(screenX, screenY, button);
 				if (sliderFrameChildUnderMouse != null) {
 					return sliderFrameChildUnderMouse;
 				}

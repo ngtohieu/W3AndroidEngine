@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,12 +20,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Random;
+import java.util.zip.DeflaterOutputStream;
 import java.util.function.ToIntFunction;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.lan.LanCommandSender;
 import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
@@ -39,6 +43,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCheck;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandHost;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandRecorder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerScore;
@@ -228,6 +233,119 @@ public class CReplayTest {
 		assertEquals(3, player.getChecksumsCompared());
 	}
 
+	/** Where the header of a file of this format ends. */
+	private static int headerLength(final byte[] file) throws IOException {
+		final ByteArrayOutputStream header = new ByteArrayOutputStream();
+		CReplay.readHeader(new ByteArrayInputStream(file)).write(new DataOutputStream(header));
+		return 8 + header.size();
+	}
+
+	/** A file as formats before 12 were written: no checksum of the header or the records, whole step numbers. */
+	private static byte[] oldFile(final byte[] header, final int format) throws IOException {
+		final ByteArrayOutputStream file = new ByteArrayOutputStream();
+		file.write(header);
+		try (DeflaterOutputStream body = new DeflaterOutputStream(file)) {
+			body.write(new byte[] { CReplay.COMMAND, 3, 0, 3, 9, 8, 7, CReplay.END, 40 });
+		}
+		final byte[] bytes = file.toByteArray();
+		bytes[7] = (byte) format;
+		return bytes;
+	}
+
+	/** Every byte changed, and every length, of a file. */
+	private static void assertRefusedOrTold(final byte[] file, final boolean checked) throws IOException {
+		final CReplay whole = CReplay.read(new ByteArrayInputStream(file));
+		for (int i = 0; i < file.length; i++) {
+			assertStartOf(whole, readOrNull(Arrays.copyOf(file, i)), "cut at " + i);
+			for (final int change : new int[] { 1, 0x80, 0xFF }) {
+				final byte[] changed = file.clone();
+				changed[i] ^= change;
+				final CReplay read = readOrNull(changed);
+				if (checked) {
+					// Some bits between the blocks of the packed records mean nothing, and some read as an early end.
+					assertStartOf(whole, read, "byte " + i + " changed by " + change);
+				}
+				else if (read != null) {
+					assertTrue(read.getLastTick() <= (whole.getLastTick() + (2 * INTERVAL)), "byte " + i);
+				}
+			}
+		}
+	}
+
+	private static void assertStartOf(final CReplay whole, final CReplay read, final String what) {
+		if (read == null) {
+			return;
+		}
+		assertTrue(read.getLastTick() <= whole.getLastTick(), what);
+		assertEquals(whole.getHeader().getSeed(), read.getHeader().getSeed(), what);
+		assertEquals(whole.getCommands().stream().filter(command -> command.getTick() < read.getLastTick()).count(),
+				read.getCommands().size(), what);
+		for (int i = 0; i < read.getCommands().size(); i++) {
+			assertEquals(whole.getCommands().get(i).getTick(), read.getCommands().get(i).getTick(), what);
+			assertArrayEquals(whole.getCommands().get(i).getBytes(), read.getCommands().get(i).getBytes(), what);
+		}
+	}
+
+	/** The replay, or null when it is refused with a reason. */
+	private static CReplay readOrNull(final byte[] file) {
+		try {
+			final CReplay read = CReplay.read(new ByteArrayInputStream(file));
+			final CReplay summary = CReplay.readSummary(new ByteArrayInputStream(file));
+			assertEquals(read.getLastTick(), summary.getLastTick());
+			assertEquals(read.isComplete(), summary.isComplete());
+			return read;
+		}
+		catch (final CReplayException e) {
+			assertNotNull(e.getMessage());
+			return null;
+		}
+		catch (final IOException e) {
+			throw new AssertionError(e);
+		}
+	}
+
+	@Test
+	void aFileCutOrChangedAtAnyByteIsRefusedOrPlaysOnlyWhatWasRecorded() throws IOException {
+		assertRefusedOrTold(record(gameWithPlayers(300), null, true), true);
+	}
+
+	/** What a power loss leaves: the length is that of the file, the last blocks never reached the disk. */
+	@Test
+	void aFileWithZerosFromAnyByteToItsEndPlaysAsOneCutThere() throws IOException {
+		final byte[] now = record(gameWithPlayers(300), null, true);
+		final byte[] header = Arrays.copyOf(now, headerLength(now) - 1);
+		for (final byte[] file : new byte[][] { now, oldFile(header, 11) }) {
+			final CReplay whole = CReplay.read(new ByteArrayInputStream(file));
+			// The checksum of the header follows it in a file of format 12.
+			final int body = file == now ? headerLength(now) + 4 : header.length;
+			for (int i = body; i < file.length; i++) {
+				for (final int more : new int[] { 0, 3, 20000 }) {
+					final byte[] zeroed = Arrays.copyOf(Arrays.copyOf(file, i), file.length + more);
+					final CReplay read = readOrNull(zeroed);
+					assertNotNull(read, "zeros from " + i + ", " + more + " more");
+					final CReplay cut = readOrNull(Arrays.copyOf(file, i));
+					assertEquals(cut.getLastTick(), read.getLastTick());
+					assertEquals(cut.isComplete(), read.isComplete());
+					assertEquals(cut.getCommands().size(), read.getCommands().size());
+					assertStartOf(whole, read, "zeros from " + i);
+				}
+			}
+			// Zeros with more of the file behind them are no end.
+			final byte[] hole = file.clone();
+			Arrays.fill(hole, body, body + 6, (byte) 0);
+			assertNull(readOrNull(hole));
+		}
+	}
+
+	@Test
+	void anOlderFileCutOrChangedAtAnyByteIsRefusedOrEndsAroundItsLastStep() throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		new CReplayWriter(bytes, header()).close();
+		final byte[] now = bytes.toByteArray();
+		// Format 12 put the mark of a network game last.
+		assertRefusedOrTold(oldFile(Arrays.copyOf(now, headerLength(now) - 1), 11), false);
+	}
+
 	@Test
 	void aReplayOfFormat7HasItsChecksumsMadeAllAtOnce() throws IOException {
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -283,6 +401,56 @@ public class CReplayTest {
 	}
 
 	@Test
+	public void commandsNoInterfaceMakesAreLeftOutAndTheRestIsPlayed() throws IOException {
+		final CSimulation recorded = gameWithPlayers(300);
+		final CReplay good = CReplay.read(new ByteArrayInputStream(record(recorded, new HostLog(recorded), true)));
+		final List<byte[]> bad = new ArrayList<>();
+		final LanCommandSender sender = new LanCommandSender(bad::add);
+		sender.minimapSignal(Float.NaN, 0f);
+		sender.minimapSignal(0f, Float.POSITIVE_INFINITY);
+		sender.transferResources(-1, 10, 0);
+		sender.transferResources(200, 10, 0);
+		sender.minimapSignal(1f, 2f);
+		final byte[] one = bad.remove(bad.size() - 1);
+		final byte[] two = Arrays.copyOf(one, one.length * 2);
+		System.arraycopy(one, 0, two, one.length, one.length);
+		bad.add(two);
+		bad.add(Arrays.copyOf(one, one.length - 1));
+		bad.add(new byte[0]);
+		bad.add(new byte[] { 127, 1, 2 });
+		final Random random = new Random(1);
+		while (bad.size() < 500) {
+			final byte[] bytes = new byte[random.nextInt(4)];
+			random.nextBytes(bytes);
+			if (!new CPlayerCommandCheck(WarsmashConstants.MAX_PLAYERS).accepts(bytes)) {
+				bad.add(bytes);
+			}
+		}
+
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final CReplayWriter writer = new CReplayWriter(bytes, header());
+		int next = 0;
+		for (final CReplay.Command command : good.getCommands()) {
+			for (int i = 0; (i < 60) && (next < bad.size()); i++) {
+				writer.command(command.getTick(), i % 2 == 0 ? 3 : 255, bad.get(next++));
+			}
+			writer.command(command.getTick(), command.getPlayerIndex(), command.bytes());
+		}
+		for (final CReplay.Checksum checksum : good.getChecksums()) {
+			writer.checksum(checksum.getTick(), checksum.getValue());
+		}
+		writer.end(75);
+		writer.close();
+
+		final CSimulation played = gameWithPlayers(300);
+		final HostLog host = new HostLog(played);
+		final CReplayPlayer player = play(bytes.toByteArray(), played, host);
+		assertEquals(Arrays.asList("10 dialog 3 1048600 1048601", "33 signal 3 -64.0 128.5"), host.calls);
+		assertEquals(-1, player.getDesyncTick(), player.report());
+		assertTrue(player.getChecksumsCompared() > 0);
+	}
+
+	@Test
 	public void aDifferentGameIsReportedAtTheFirstChecksumThatDiffers() throws IOException {
 		final byte[] bytes = record(gameWithPlayers(300), null, true);
 		final CSimulation played = gameWithPlayers(300);
@@ -319,7 +487,7 @@ public class CReplayTest {
 		final byte[] whole = record(gameWithPlayers(300), null, false);
 		final CReplay unfinished = CReplay.read(new ByteArrayInputStream(whole));
 		assertFalse(unfinished.isComplete());
-		assertEquals(75, unfinished.getLastTick());
+		assertEquals(60, unfinished.getLastTick());
 
 		// The process ended between two checksums: the bytes after the last flush never reached the file.
 		final CSimulation recorded = gameWithPlayers(300);
@@ -353,6 +521,12 @@ public class CReplayTest {
 		assertEquals(-1, player.getDesyncTick());
 		assertEquals(2, player.getChecksumsCompared());
 		writer.close();
+
+		// A power loss: the file system had made room for more than was written.
+		final CReplay zeros = CReplay.read(new ByteArrayInputStream(Arrays.copyOf(cut, cut.length + 4096)));
+		assertFalse(zeros.isComplete());
+		assertEquals(40, zeros.getLastTick());
+		assertEquals(2, zeros.getChecksums().size());
 	}
 
 	@Test
@@ -549,9 +723,7 @@ public class CReplayTest {
 		recorder.finish();
 
 		final CReplay replay = CReplay.read(new ByteArrayInputStream(bytes.toByteArray()));
-		assertEquals(2, replay.getLocalValues().size());
-		assertEquals(0, replay.getLocalValues().get(0).getTick());
-		assertEquals(1, replay.getLocalValues().get(1).getTick());
+		assertEquals(2, replay.getLocalValueCount());
 		final CReplayPlayer player = new CReplayPlayer(replay, gameWithPlayers(0), GOLD_CHECKSUM);
 		assertEquals(-1024.5f, player.localValue(5f));
 		assertEquals(3e7f, player.localValue(6f));
@@ -654,12 +826,10 @@ public class CReplayTest {
 		}
 		assertTrue(at > 0);
 		// The campaign game mark of format 7 sits right before the line, the simulation version of format 9 and the
-		// start time of format 10 after it.
-		final int cut = lineBytes.length + 4 + 12;
-		final byte[] old = new byte[now.length - cut - 1];
-		System.arraycopy(now, 0, old, 0, at - 1);
-		System.arraycopy(now, at + cut, old, at - 1, now.length - at - cut);
-		old[7] = 5;
+		// start time of format 10 and the network game mark of format 12 after it.
+		final int cut = lineBytes.length + 4 + 12 + 1;
+		assertEquals(headerLength(now), at + cut);
+		final byte[] old = oldFile(Arrays.copyOf(now, at - 1), 5);
 		assertEquals("test", CReplay.read(new ByteArrayInputStream(old)).getHeader().getEngineVersion());
 		assertEquals("test", CReplay.read(new ByteArrayInputStream(now)).getHeader().getEngineVersion());
 	}
@@ -685,10 +855,10 @@ public class CReplayTest {
 			}
 		}
 		assertTrue(at > 0);
-		final byte[] old = new byte[now.length - 1];
-		System.arraycopy(now, 0, old, 0, at - 1);
-		System.arraycopy(now, at, old, at - 1, now.length - at);
-		old[7] = 6;
+		final byte[] headerOnly = new byte[at - 1 + lineBytes.length];
+		System.arraycopy(now, 0, headerOnly, 0, at - 1);
+		System.arraycopy(lineBytes, 0, headerOnly, at - 1, lineBytes.length);
+		final byte[] old = oldFile(headerOnly, 6);
 		assertFalse(CReplay.readHeader(new ByteArrayInputStream(old)).isCampaignGame());
 	}
 
@@ -717,10 +887,7 @@ public class CReplayTest {
 		}
 		assertTrue(at > 0);
 		final int end = at + lineBytes.length;
-		final byte[] old = new byte[now.length - 16];
-		System.arraycopy(now, 0, old, 0, end);
-		System.arraycopy(now, end + 16, old, end, now.length - end - 16);
-		old[7] = 8;
+		final byte[] old = oldFile(Arrays.copyOf(now, end), 8);
 		final CReplay older = CReplay.read(new ByteArrayInputStream(old));
 		assertEquals(CReplayHeader.NO_SIMULATION_VERSION, older.getHeader().getSimulationVersion());
 		assertEquals(40, older.getLastTick(), "the body after the header still reads");
@@ -731,6 +898,13 @@ public class CReplayTest {
 		// Refused before the map or the game data are looked at.
 		assertEquals(GameReplays.unsupportedReason(older.getHeader()),
 				GameReplays.unplayableReason(older.getHeader(), null, null));
+		final CReplay listed = CReplay.ofSummaryBytes(
+				new DataInputStream(new ByteArrayInputStream(older.toSummaryBytes())));
+		assertEquals(40, listed.getLastTick());
+		assertEquals(older.isComplete(), listed.isComplete());
+		assertEquals(CReplayHeader.NO_SIMULATION_VERSION, listed.getHeader().getSimulationVersion());
+		assertEquals(older.getHeader().getMapPath(), listed.getHeader().getMapPath());
+		assertEquals(older.getHeader().getSlots().size(), listed.getHeader().getSlots().size());
 	}
 
 	@Test
@@ -760,10 +934,7 @@ public class CReplayTest {
 		}
 		assertTrue(at > 0);
 		final int end = at + lineBytes.length + 4;
-		final byte[] old = new byte[now.length - 12];
-		System.arraycopy(now, 0, old, 0, end);
-		System.arraycopy(now, end + 12, old, end, now.length - end - 12);
-		old[7] = 9;
+		final byte[] old = oldFile(Arrays.copyOf(now, end), 9);
 		final CReplay older = CReplay.read(new ByteArrayInputStream(old));
 		assertEquals(CGameStartTime.BEFORE_KEPT, older.getHeader().getStartTime());
 		assertEquals(CReplay.SIMULATION_VERSION, older.getHeader().getSimulationVersion());

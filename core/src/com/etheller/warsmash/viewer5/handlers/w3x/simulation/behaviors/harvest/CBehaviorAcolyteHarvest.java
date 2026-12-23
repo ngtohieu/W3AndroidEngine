@@ -38,6 +38,11 @@ public class CBehaviorAcolyteHarvest extends CAbstractRangedBehavior {
 	public CBehavior reset(CSimulation game, final CWidget target) {
 		this.nextNotifyTick = 0;
 		this.entryTick = NOT_ARRIVED;
+		if (this.harvesting && (target != this.target)) {
+			// The mine left behind is only known until the new target takes its place.
+			onStopHarvesting(game);
+			this.harvesting = false;
+		}
 		return innerReset(game, target, false);
 	}
 
@@ -91,16 +96,22 @@ public class CBehaviorAcolyteHarvest extends CAbstractRangedBehavior {
 		return this;
 	}
 
+	@Override
+	public boolean showsWork() {
+		return this.harvesting;
+	}
+
 	private boolean isMineEmpty() {
 		if (!(this.target instanceof CUnit)) {
 			return false;
 		}
 		for (final CAbility ability : ((CUnit) this.target).getAbilities()) {
-			if ((ability instanceof CAbilityBlightedGoldMine) && ((CAbilityBlightedGoldMine) ability).isEmpty()) {
-				return true;
+			if (ability instanceof CAbilityBlightedGoldMine) {
+				return ((CAbilityBlightedGoldMine) ability).isEmpty();
 			}
 		}
-		return false;
+		// a script took the ability from it
+		return true;
 	}
 
 	private HarvestStartResult onStartHarvesting(final CSimulation simulation) {
@@ -145,7 +156,12 @@ public class CBehaviorAcolyteHarvest extends CAbstractRangedBehavior {
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
-		return this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+		return !this.abilityAcolyteHarvest.isLost() && this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+	}
+
+	@Override
+	public boolean isTargetTaken(final CSimulation simulation) {
+		return this.abilityAcolyteHarvest.isLost();
 	}
 
 	@Override

@@ -6,7 +6,6 @@ import com.etheller.warsmash.parsers.jass.JassTextGenerator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.abilitycallbacks.ABAbilityCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
@@ -22,13 +21,14 @@ public class ABActionEnableAbility implements ABSingleAction {
 		if (this.ability != null) {
 			final CAbility abil = ability.callback(game, caster, localStore, castId);
 			if (abil != null) {
-				abil.setDisabled(false, CAbilityDisableType.ABILITYINTERNAL);
+				caster.enableAfterOwnSpell(game, abil);
 			}
 		}
 		else {
 			final AbilityBuilderAbility abil = (AbilityBuilderAbility) localStore.get(ABLocalStoreKeys.ABILITY);
-			abil.setDisabled(false, CAbilityDisableType.ABILITYINTERNAL);
+			caster.enableAfterOwnSpell(game, abil);
 		}
+		caster.restoreEnabledAbilities(game);
 	}
 
 	@Override

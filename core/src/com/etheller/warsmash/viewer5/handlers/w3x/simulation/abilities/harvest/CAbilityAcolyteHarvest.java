@@ -20,6 +20,8 @@ public class CAbilityAcolyteHarvest extends AbstractGenericSingleIconActiveAbili
 	private float castRange;
 	private float duration;
 	private CBehaviorAcolyteHarvest behaviorAcolyteHarvest;
+	/** Taken from the unit (another type, a script): the work it was doing with it ends. */
+	private boolean lost;
 
 	public CAbilityAcolyteHarvest(final int handleId, final War3ID code, final War3ID alias, final float castRange,
 			final float duration) {
@@ -30,11 +32,23 @@ public class CAbilityAcolyteHarvest extends AbstractGenericSingleIconActiveAbili
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
+		this.lost = false;
 		this.behaviorAcolyteHarvest = new CBehaviorAcolyteHarvest(unit, this);
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		this.lost = true;
+	}
+
+	public boolean isLost() {
+		return this.lost;
+	}
+
+	/** An Acolyte that is gone gives its place at the mine back, as one that is ordered away or dies. */
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		this.behaviorAcolyteHarvest.end(game, true);
 	}
 
 	@Override

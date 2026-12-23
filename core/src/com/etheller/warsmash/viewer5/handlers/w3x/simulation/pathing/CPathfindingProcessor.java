@@ -10,22 +10,25 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
+import java.util.Set;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 
-public class CPathfindingProcessor {
+public class CPathfindingProcessor implements SavedAddedFields {
 	/** The flags of a cell any movement type reads. */
 	private static final int PATHING_FLAGS_MASK = PathingGrid.PathingFlags.UNWALKABLE
 			| PathingGrid.PathingFlags.UNFLYABLE | PathingGrid.PathingFlags.UNSWIMABLE;
+	private static final int CROSSINGS = 64;
 	/** For each movement type whether a cell is pathable for it, by the flags of the cell it reads. */
 	private static final boolean[][] MOVEMENT_PATHABLE = new boolean[MovementType.values().length][];
 	static {
@@ -40,7 +43,9 @@ public class CPathfindingProcessor {
 	private final Rectangle tempRect = new Rectangle();
 	private final Rectangle segmentRect = new Rectangle();
 	private int footprintCells = 1;
-	private float[] crossings = new float[64];
+	/** Where the line segmentClearOfTerrain found clear comes to an edge of a cell, and its end. */
+	private float[] crossings = new float[CROSSINGS];
+	private int crossingCount;
 	private int gameTurnTick;
 	private final PathingGrid pathingGrid;
 	private final CWorldCollision worldCollision;
@@ -67,6 +72,7 @@ public class CPathfindingProcessor {
 	private static final float NEAREST_PATHABLE_FINE_STEP = 16f;
 	private static final float NEAREST_PATHABLE_STEP = 32f;
 	private static final float NEAREST_PATHABLE_RADIUS = 1024f;
+	private static final int MAX_NEAREST_RINGS = (int) (NEAREST_PATHABLE_RADIUS / NEAREST_PATHABLE_FINE_STEP);
 	private static final float BESIDE_UNIT_CELL = 32f;
 	private static final float BESIDE_GOAL_REACH = 48f;
 	/**
@@ -115,6 +121,12 @@ public class CPathfindingProcessor {
 	private int[] enclosedSeen;
 	@SavedTransient
 	private int[] enclosedQueue;
+	/** The cells of the queue still to look at by their distance from the unit: the last of each, and the one before. */
+	private static final int ENCLOSED_DISTANCES = 128;
+	@SavedTransient
+	private int[] enclosedAt;
+	@SavedTransient
+	private int[] enclosedNext;
 	/** Stamp and pathable epoch of the warm-up search; a real search's are counted up from one, so never these. */
 	private static final int WARM_UP_STAMP = Integer.MAX_VALUE;
 	private static final int WARM_UP_EPOCH = Integer.MAX_VALUE - 1;
@@ -134,8 +146,18 @@ public class CPathfindingProcessor {
 	/** Ticks a computer player's search may keep waiting for the shared graph while human orders go before it. */
 	private static final int HUMAN_PRIORITY_MAX_WAIT = 200;
 	private static final double DETOUR_MIN_DISTANCE = 1024;
+	/**
+	 * Whether a search can still meet terrain a script changed, which every blocked step it looks at tells it: then
+	 * none is left out.
+	 */
 	@SavedTransient
-	private int[] nodeMemo;
+	private boolean meetsScriptedTerrain;
+	/** The open gates the job being worked on may take, null for none. */
+	@SavedTransient
+	private WayGateEdges wayGates;
+	/** The same ones when only they lead to the goal of the job, else null. */
+	@SavedTransient
+	private WayGateEdges gatesToGoal;
 	/** Set by tests that compare searches with the ones of a build that has no chain of clusters. */
 	@SavedTransient
 	boolean regionCorridorsOff;
@@ -145,6 +167,14 @@ public class CPathfindingProcessor {
 	 */
 	@SavedTransient
 	private RegionGraph regionCorridor;
+	/**
+	 * With a chain of clusters: the gates it leads through, and how far on, with the straight way left counted in, a
+	 * search over the whole map would have reached the goal on foot before it comes to a gate.
+	 */
+	@SavedTransient
+	private boolean[] chainedGates;
+	@SavedTransient
+	private double gatesEnd;
 	@SavedTransient
 	private int regionCorridorJob;
 	@SavedTransient
@@ -164,11 +194,32 @@ public class CPathfindingProcessor {
 	private int[] terrainRows;
 	@SavedTransient
 	private boolean[] terrainPathable;
+	/**
+	 * The parts of the map for the size and movement of the job, which keep the answer for each point; null when the
+	 * cache has none. Only held during an update, so that the cache can still give them up.
+	 */
+	@SavedTransient
+	private Reachability terrainKnown;
 	@SavedTransient
 	private FootprintUnits footprintUnits;
+	/** The points of the way a search found, from its end to its start, while the path is made of them. */
+	@SavedTransient
+	private int[] chain;
+	/** The columns and rows of the points looked at for a free one near a goal. */
+	@SavedTransient
+	private int[] ringColumns;
+	@SavedTransient
+	private int[] ringRows;
 	private int totalIterations = 0;
 	private long jobNanos;
 	private final int pathingGridCellCount;
+
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("crossings")) {
+			this.crossings = new float[CROSSINGS];
+		}
+	}
 
 	public CPathfindingProcessor(final PathingGrid pathingGrid, final CWorldCollision worldCollision,
 			final SharedGraph graph) {
@@ -184,8 +235,14 @@ public class CPathfindingProcessor {
 	 * time holds a started search; the others wait, and the first one that waited goes next.
 	 */
 	public static final class SharedGraph {
+		/** Searches are counted up from one. */
+		private static final int NO_JOB = 0;
 		private SearchGrid cells;
 		private SearchGrid corners;
+		@SavedTransient
+		private SearchGrid unsavedCells;
+		@SavedTransient
+		private SearchGrid unsavedCorners;
 		private int lastJobId = 0;
 		/** Counts the combinations of search and tick the pathable tests were made in; a test holds for one of them. */
 		private int pathableEpoch;
@@ -201,7 +258,7 @@ public class CPathfindingProcessor {
 		private SoftReference<Reachability>[] reachability;
 		/**
 		 * The region graphs of the ground sizes searched on, held outright: what a search is charged and how far it
-		 * looks depend on them, so they must be there whatever the heap is (they are small: a byte for each point).
+		 * looks depend on them, so they must be there whatever the heap is (some five bytes for each point once all is made).
 		 */
 		@SavedTransient
 		private RegionGraph[] regionGraphs;
@@ -229,6 +286,10 @@ public class CPathfindingProcessor {
 			SearchGrid grid = corner ? this.corners : this.cells;
 			if (grid == null) {
 				final SearchGrid other = corner ? this.cells : this.corners;
+				if (other != null) {
+					// one from a save has to unpack its arrays before they are shared
+					other.ensureRegularity(pathingGrid);
+				}
 				grid = new SearchGrid(pathingGrid, corner, other);
 				if (corner) {
 					this.corners = grid;
@@ -237,9 +298,8 @@ public class CPathfindingProcessor {
 					this.cells = grid;
 				}
 			}
-			else {
-				grid.ensureRegularity(pathingGrid);
-			}
+			// also a new one: the other it shares arrays with may just have been loaded, without its places
+			grid.ensureRegularity(pathingGrid);
 			return grid;
 		}
 
@@ -262,13 +322,37 @@ public class CPathfindingProcessor {
 		}
 
 		/**
-		 * Lets go of the search arrays when no search is under way, so that a saved game does not hold them. A search
-		 * that was never finished keeps them: its open set is in them.
+		 * Sets the search arrays aside until {@link #endSave}, so that a saved game does not hold them. A search that was
+		 * never finished keeps the points it has touched: its open set is in them.
 		 */
-		public void dropStaleNodes() {
-			if (this.owner == null) {
+		public void beginSave() {
+			this.unsavedCells = this.cells;
+			this.unsavedCorners = this.corners;
+			final PathfindingJob running = this.owner == null ? null : this.owner.moveQueue.peek();
+			final SearchGrid used = running == null ? null : running.searchGrid;
+			if (this.cells != used) {
 				this.cells = null;
+			}
+			if (this.corners != used) {
 				this.corners = null;
+			}
+			for (final SearchGrid grid : new SearchGrid[] { this.unsavedCells, this.unsavedCorners }) {
+				if (grid != null) {
+					grid.beginSave(grid == used ? this.owner.pathfindJobId : SharedGraph.NO_JOB);
+				}
+			}
+		}
+
+		public void endSave() {
+			this.cells = this.unsavedCells;
+			this.corners = this.unsavedCorners;
+			this.unsavedCells = null;
+			this.unsavedCorners = null;
+			if (this.cells != null) {
+				this.cells.endSave();
+			}
+			if (this.corners != null) {
+				this.corners.endSave();
 			}
 		}
 
@@ -405,6 +489,10 @@ public class CPathfindingProcessor {
 		private static final int SEARCH_BYTES_PER_POINT = 32;
 		/** A byte for the pathing and two for the part number; the changes list and the rows are small beside them. */
 		private static final int REACH_BYTES_PER_POINT = 3;
+		/** A byte for the region of each point; the regions and their links are the rest, in arrays that double. */
+		private static final int REGION_BYTES_PER_POINT = 6;
+		/** The regions are held as long as the game, so with them made this share of the heap's limit must be free. */
+		private static final int REGION_FREE_SHARE = 3;
 		/** The entries together may take this share of the heap's limit. */
 		private static final int REACH_CACHE_SHARE = 8;
 		/** The cache leaves this share of the heap's limit free for the rest of the game. */
@@ -423,6 +511,12 @@ public class CPathfindingProcessor {
 			final long max = heap.max();
 			final long free = max - heap.used();
 			return free > ((points * bytesPerPoint) + (max / 8));
+		}
+
+		private boolean regionsFit(final long points) {
+			final Heap heap = heap();
+			final long max = heap.max();
+			return ((max - heap.used()) - (points * REGION_BYTES_PER_POINT)) > (max / REGION_FREE_SHARE);
 		}
 
 		/** The heap's limit and what is in use of it. */
@@ -487,6 +581,9 @@ public class CPathfindingProcessor {
 			if (corner && (reachabilities() < (REACHABILITY_CACHE - 2)) && heapFits(points, REACH_BYTES_PER_POINT)) {
 				// canReach asks about the cell points of every size; room is left for what the first orders ask
 				findAllParts(pathingGrid, reachability(pathingGrid, movementType, collisionSize, false));
+			}
+			if (regionsFit(points)) {
+				regionGraph(pathingGrid, movementType, collisionSize, corner).makeAll(pathingGrid);
 			}
 		}
 
@@ -563,6 +660,28 @@ public class CPathfindingProcessor {
 			entry.lastUse = this.lastJobId;
 			entries()[slot] = new SoftReference<>(entry);
 			return entry;
+		}
+
+		/** The entry of a footprint and movement when the cache holds it, brought up to date, else null. */
+		private Reachability knownReachability(final PathingGrid pathingGrid, final MovementType movementType,
+				final int footprintCells, final boolean corners) {
+			final MovementType ground = Reachability.ground(movementType);
+			for (int i = 0; i < REACHABILITY_CACHE; i++) {
+				final Reachability entry = entry(i);
+				if ((entry != null) && (entry.movementType == ground) && (entry.footprintCells == footprintCells)
+						&& (entry.corners == corners)) {
+					entry.validate(this, pathingGrid);
+					return entry;
+				}
+			}
+			return null;
+		}
+
+		/** The same, for a question about the ground alone: the parts for either kind of point tell of it. */
+		private Reachability knownReachability(final PathingGrid pathingGrid, final MovementType movementType,
+				final int footprintCells) {
+			final Reachability cells = knownReachability(pathingGrid, movementType, footprintCells, false);
+			return (cells != null) ? cells : knownReachability(pathingGrid, movementType, footprintCells, true);
 		}
 
 		/** The region graph of a ground size, brought up to date with the pathing; the one used longest ago makes room. */
@@ -706,22 +825,8 @@ public class CPathfindingProcessor {
 
 		/** PathingGrid.isPathable at a grid point, by the footprint cells worked out up front. */
 		final boolean samplesPathable(final PathingGrid grid, final int x, final int y) {
-			final int firstX = this.firstColumns[x];
-			final int firstY = this.firstRows[y];
-			final int cells = this.footprintCells;
-			if ((firstX < 0) || (firstY < 0) || ((firstX + cells) > grid.getWidth())
-					|| ((firstY + cells) > grid.getHeight())) {
-				return false;
-			}
-			final boolean[] pathableFlags = MOVEMENT_PATHABLE[this.movementType.ordinal()];
-			for (int cellY = firstY; cellY < (firstY + cells); cellY++) {
-				for (int cellX = firstX; cellX < (firstX + cells); cellX++) {
-					if (!pathableFlags[grid.getCellPathing(cellX, cellY) & PATHING_FLAGS_MASK]) {
-						return false;
-					}
-				}
-			}
-			return true;
+			return grid.isFootprintPathable(this.firstColumns[x], this.firstRows[y], this.footprintCells,
+					this.movementType);
 		}
 
 		final float worldX(final PathingGrid grid, final int x) {
@@ -814,6 +919,11 @@ public class CPathfindingProcessor {
 			return (this.visited[index >>> 6] & (1L << (index & 63))) != 0;
 		}
 
+		/** Starts another question over the same ground. */
+		void forgetVisited() {
+			Arrays.fill(this.visited, 0);
+		}
+
 		private void visit(final int index) {
 			this.visited[index >>> 6] |= 1L << (index & 63);
 		}
@@ -851,6 +961,70 @@ public class CPathfindingProcessor {
 		}
 	}
 
+	/** The ground met so far by the question a search asks before it starts; other units are left aside. */
+	private final class ReachedGround {
+		private final Reachability reach;
+		/** Without room for the parts of the whole map, the points reached are found for the one job: a bit each. */
+		private final LocalParts local;
+		private final PointGrid points;
+		private final int[] parts;
+		private int partCount;
+
+		ReachedGround(final PathfindingJob job, final int gates) {
+			final boolean corners = job.searchGrid == CPathfindingProcessor.this.graph.corners;
+			this.reach = CPathfindingProcessor.this.graph.reachability(CPathfindingProcessor.this.pathingGrid,
+					job.movementType, job.collisionSize, corners);
+			this.local = (this.reach != null) ? null
+					: new LocalParts(CPathfindingProcessor.this.pathingGrid, Reachability.ground(job.movementType),
+							job.collisionSize, corners);
+			this.points = (this.reach != null) ? this.reach : this.local;
+			this.parts = new int[9 + gates];
+		}
+
+		void forget() {
+			this.partCount = 0;
+			if (this.local != null) {
+				this.local.forgetVisited();
+			}
+		}
+
+		boolean isOpen(final int x, final int y) {
+			return (this.reach != null)
+					? (this.reach.part(CPathfindingProcessor.this.graph, CPathfindingProcessor.this.pathingGrid, x, y) != 0)
+					: this.local.open(CPathfindingProcessor.this.pathingGrid, x, y);
+		}
+
+		/** Adds all the ground an open point is part of; true, with only some of it added, once that meets the area. */
+		boolean add(final int x, final int y, final int minX, final int minY, final int maxX, final int maxY) {
+			if (contains(x, y)) {
+				return false;
+			}
+			if (this.reach != null) {
+				this.parts[this.partCount++] = this.reach.label(x, y);
+				return contains(minX, minY, maxX, maxY);
+			}
+			return this.local.flood(CPathfindingProcessor.this.pathingGrid,
+					CPathfindingProcessor.this.graph.fillQueue(), x, y, minX, maxX, minY, maxY);
+		}
+
+		boolean contains(final int x, final int y) {
+			return (this.reach != null)
+					? CPathfindingProcessor.contains(this.parts, this.partCount, this.reach.label(x, y))
+					: this.local.visited(x, y);
+		}
+
+		boolean contains(final int minX, final int minY, final int maxX, final int maxY) {
+			for (int x = minX; x <= maxX; x++) {
+				for (int y = minY; y <= maxY; y++) {
+					if (contains(x, y)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+	}
+
 	/**
 	 * Which grid points of a search graph a unit can walk between, ignoring other units: the parts of the map apart
 	 * from each other, found once and kept until buildings or destructables change the pathing. A search for a point in
@@ -866,6 +1040,8 @@ public class CPathfindingProcessor {
 		private short[] part16;
 		private int[] part32;
 		private int parts;
+		/** Whether {@link #testAll} has run since everything was forgotten; what changed after it is tested point by point. */
+		private boolean allTested;
 		private int version;
 		private int lastUse;
 		/** The cells changed since the version, as the grid hands them out; a longer list finds everything again. */
@@ -913,6 +1089,7 @@ public class CPathfindingProcessor {
 					Arrays.fill(this.part32, 0);
 				}
 				this.parts = 0;
+				this.allTested = false;
 			}
 			else if (PathingProfile.ENABLED) {
 				PathingProfile.count(PathingProfile.Count.GRAPH_REPAIRS);
@@ -925,6 +1102,8 @@ public class CPathfindingProcessor {
 		/** Repairs only look this far past the changed points, and no larger a patch than this. */
 		private static final int WINDOW = 6;
 		private static final int MAX_PATCH_POINTS = 4096;
+		/** Points of a part filled from which on the rest of the map is tested at once; a small pocket never needs it. */
+		private static final int TEST_ALL_FROM = 2048;
 
 		/**
 		 * Brings the points near changed cells up to date and keeps the parts found so far where the change cannot have
@@ -1222,6 +1401,30 @@ public class CPathfindingProcessor {
 			return true;
 		}
 
+		/** No grid point has the footprint. */
+		private static final int NO_POINT = -2;
+
+		/**
+		 * The column of points whose footprints have the same columns of cells as one at x, -1 when they are not all
+		 * inside the map, NO_POINT when no point has them.
+		 */
+		private int column(final PathingGrid grid, final float x) {
+			return point(this.firstColumns, grid.getFootprintCellX(x, this.footprintCells), grid.getWidth());
+		}
+
+		private int row(final PathingGrid grid, final float y) {
+			return point(this.firstRows, grid.getFootprintCellY(y, this.footprintCells), grid.getHeight());
+		}
+
+		private int point(final int[] firsts, final int first, final int cells) {
+			if ((first < 0) || ((first + this.footprintCells) > cells)) {
+				return -1;
+			}
+			// the first cells rise by one from point to point
+			final int point = first - firsts[0];
+			return ((point >= 0) && (point < firsts.length) && (firsts[point] == first)) ? point : NO_POINT;
+		}
+
 		private boolean open(final PathingGrid grid, final int x, final int y) {
 			if ((x < 0) || (y < 0) || (x >= this.width) || (y >= this.height)) {
 				return false;
@@ -1300,48 +1503,39 @@ public class CPathfindingProcessor {
 			if ((id > 0xFFFF) && (this.part16 != null)) {
 				widen();
 			}
+			// A diagonal step needs both straight ones beside it, so the points of a part are the ones straight steps
+			// lead to, and a run of open points along a row is filled at once: each run asks the rows beside it.
 			final IntRing queue = graph.fillQueue();
-			setPart(start, id);
 			queue.add(start);
-			int filled = 1;
+			int filled = 0;
 			final int width = this.width;
 			while (!queue.isEmpty()) {
 				final int index = queue.poll();
-				final int cy = index / width;
-				final int cx = index - (cy * width);
-				if ((cx > 0) && (cy > 0) && (cx < (width - 1)) && (cy < (this.height - 1))) {
-					// a point with a part is open and tested already; the ones a diagonal step also reads are next to
-					// the point, so they are tested here or by their own step, whichever comes first
-					for (int d = 0; d < 8; d++) {
-						final int stepX = STEP_X[d];
-						final int stepY = STEP_Y[d];
-						final int next = index + stepX + (stepY * width);
-						if ((partAt(next) != 0) || !openAt(grid, cx + stepX, cy + stepY, next)) {
-							continue;
-						}
-						if (((d & 1) == 0) && (!openAt(grid, cx, cy + stepY, index + (stepY * width))
-								|| !openAt(grid, cx + stepX, cy, index + stepX))) {
-							continue;
-						}
-						setPart(next, id);
-						queue.add(next);
-						filled++;
-					}
+				if (partAt(index) != 0) {
 					continue;
 				}
-				for (final Direction direction : Direction.VALUES) {
-					final int nx = cx + direction.xOffset;
-					final int ny = cy + direction.yOffset;
-					if (!open(grid, nx, ny)) {
-						continue;
-					}
-					final int next = (ny * width) + nx;
-					if ((partAt(next) != 0) || !open(grid, cx, ny) || !open(grid, nx, cy)) {
-						continue;
-					}
-					setPart(next, id);
-					queue.add(next);
-					filled++;
+				final int row = index / width;
+				final int rowStart = row * width;
+				int first = index - rowStart;
+				int last = first;
+				while ((first > 0) && joins(grid, first - 1, row, (rowStart + first) - 1)) {
+					first--;
+				}
+				while ((last < (width - 1)) && joins(grid, last + 1, row, rowStart + last + 1)) {
+					last++;
+				}
+				for (int column = first; column <= last; column++) {
+					setPart(rowStart + column, id);
+				}
+				filled += (last - first) + 1;
+				if (!this.allTested && (filled > TEST_ALL_FROM)) {
+					testAll(grid);
+				}
+				if (row > 0) {
+					addRuns(grid, queue, first, last, row - 1);
+				}
+				if (row < (this.height - 1)) {
+					addRuns(grid, queue, first, last, row + 1);
 				}
 			}
 			if (PathingProfile.ENABLED) {
@@ -1349,6 +1543,61 @@ public class CPathfindingProcessor {
 				PathingProfile.exit();
 			}
 			return id;
+		}
+
+		/** Whether a point is open and in no part yet. */
+		private boolean joins(final PathingGrid grid, final int x, final int y, final int index) {
+			return (partAt(index) == 0) && openAt(grid, x, y, index);
+		}
+
+		/** Queues the first point of each run of points to fill between two columns of a row. */
+		private void addRuns(final PathingGrid grid, final IntRing queue, final int first, final int last,
+				final int row) {
+			final int rowStart = row * this.width;
+			boolean inRun = false;
+			for (int column = first; column <= last; column++) {
+				final boolean joins = joins(grid, column, row, rowStart + column);
+				if (joins && !inRun) {
+					queue.add(rowStart + column);
+				}
+				inRun = joins;
+			}
+		}
+
+		/**
+		 * samplesPathable for every point at once, reading each cell of the map a single time: a part that spans the
+		 * map has nearly all of its points tested, each of them by all the cells of its footprint.
+		 */
+		private void testAll(final PathingGrid grid) {
+			this.allTested = true;
+			final boolean[] pathableFlags = MOVEMENT_PATHABLE[this.movementType.ordinal()];
+			final int cells = this.footprintCells;
+			final int gridWidth = grid.getWidth();
+			final int gridHeight = grid.getHeight();
+			// by the first cell column of a footprint: the rows in a row, up to the last read, its cells are all open in
+			final int[] openRows = new int[gridWidth];
+			int nextRow = 0;
+			for (int y = 0; y < this.height; y++) {
+				final int firstY = this.firstRows[y];
+				final int point = y * this.width;
+				if ((firstY < 0) || ((firstY + cells) > gridHeight)) {
+					Arrays.fill(this.pathable, point, point + this.width, BLOCKED);
+					continue;
+				}
+				for (; nextRow < (firstY + cells); nextRow++) {
+					int openCells = 0;
+					for (int cellX = gridWidth - 1; cellX >= 0; cellX--) {
+						openCells = pathableFlags[grid.getCellPathingInside(cellX, nextRow) & PATHING_FLAGS_MASK]
+								? (openCells + 1) : 0;
+						openRows[cellX] = (openCells >= cells) ? (openRows[cellX] + 1) : 0;
+					}
+				}
+				for (int x = 0; x < this.width; x++) {
+					final int firstX = this.firstColumns[x];
+					this.pathable[point + x] = ((firstX >= 0) && ((firstX + cells) <= gridWidth)
+							&& (openRows[firstX] >= cells)) ? OPEN : BLOCKED;
+				}
+			}
 		}
 	}
 
@@ -1364,17 +1613,83 @@ public class CPathfindingProcessor {
 		return !job.nearSideStays || !job.queueItem.isFirstSearch();
 	}
 
-	private void finishOnNearSide(final PathfindingJob job, final CSimulation simulation) {
+	private void finishOnNearSide(final PathfindingJob job, final int epoch, final CSimulation simulation) {
 		final LinkedList<CPathPoint> path;
 		if (job.nearSideStays) {
 			path = new LinkedList<>();
 			path.add(new CPathPoint(job.startX, job.startY));
 		}
 		else {
-			path = buildPath(job, job.nearSideCell, false);
+			path = buildPath(job, epoch, job.nearSideCell, false);
 		}
 		finishJob();
 		job.queueItem.pathFound(job.goal, path, false, simulation);
+	}
+
+	/**
+	 * What a step costs that is not free. The way to a point that units have taken may lead through units, those can be
+	 * gone by then, but not through ground the unit cannot cross.
+	 */
+	private float weightOfStep(final PathfindingJob job, final float fromX, final float fromY, final float x,
+			final float y) {
+		if (job.groundIsWall && !(this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)
+				&& this.pathingGrid.isPathable(fromX, y, job.movementType, job.collisionSize)
+				&& this.pathingGrid.isPathable(x, fromY, job.movementType, job.collisionSize))) {
+			return 1E9f;
+		}
+		return job.weightForHittingWalls;
+	}
+
+	/** Whether the way found, for want of a free one, leads through a unit that is held up on its own way. */
+	private boolean crossesHeldUpUnit(final PathfindingJob job, final int end) {
+		final SearchGrid grid = job.searchGrid;
+		if (grid.g(end) < job.weightForHittingWalls) {
+			return false;
+		}
+		int steps = 0;
+		for (int node = end; (grid.cameFrom(node) >= 0) && (steps <= this.pathingGridCellCount);) {
+			steps++;
+			final int from = grid.cameFrom(node);
+			if ((grid.g(node) - grid.g(from)) >= job.weightForHittingWalls) {
+				final float nodeX = grid.xs[node % grid.width];
+				final float nodeY = grid.ys[node / grid.width];
+				if (isHeldUpUnitAt(job, nodeX, nodeY) || isHeldUpUnitAt(job, grid.xs[from % grid.width], nodeY)
+						|| isHeldUpUnitAt(job, nodeX, grid.ys[from / grid.width])) {
+					return true;
+				}
+			}
+			node = from;
+		}
+		return false;
+	}
+
+	private boolean isHeldUpUnitAt(final PathfindingJob job, final float x, final float y) {
+		this.worldCollision.leaveOutHeldUpUnits(false);
+		isPathableDynamically(x, y, job.ignoreIntersectionsWithThisUnit, secondUnitAt(job, x, y), job.movementType);
+		final boolean met = this.worldCollision.hasMetHeldUpUnit();
+		if (!met) {
+			return false;
+		}
+		this.worldCollision.leaveOutHeldUpUnits(true);
+		final boolean free = isPathableDynamically(x, y, job.ignoreIntersectionsWithThisUnit, secondUnitAt(job, x, y),
+				job.movementType);
+		this.worldCollision.leaveOutHeldUpUnits(false);
+		return free && !isPathableDynamically(x, y, job.ignoreIntersectionsWithThisUnit, secondUnitAt(job, x, y),
+				job.movementType);
+	}
+
+	private boolean mayLeadThroughHeldUp(final CSimulation simulation, final PathfindingJob job) {
+		job.metHeldUp |= this.worldCollision.hasMetHeldUpUnit();
+		return !job.throughHeldUp && job.metHeldUp && !job.shortSearch
+				&& (job.queueItem != null) && job.queueItem.waitsBehindOthers(simulation);
+	}
+
+	private void searchThroughHeldUp(final PathfindingJob job) {
+		job.throughHeldUp = true;
+		job.regionOff = false;
+		job.jobStarted = false;
+		this.regionCorridor = null;
+		this.regionCorridorJob = 0;
 	}
 
 	private void finishJob() {
@@ -1393,7 +1708,10 @@ public class CPathfindingProcessor {
 								| (job.goalNodesBlocked ? PathingProfile.F_BLOCKED : 0));
 			}
 		}
-		this.moveQueue.poll();
+		final PathfindingJob job = this.moveQueue.poll();
+		if ((job != null) && (job.queueItem != null)) {
+			job.queueItem.pathLeadsBehindOthers(job.throughHeldUp);
+		}
 		this.regionCorridor = null;
 		this.regionCorridorJob = 0;
 		if (this.graph.owner == this) {
@@ -1479,18 +1797,21 @@ public class CPathfindingProcessor {
 		return this.moveQueue.size();
 	}
 
-	public void removeFromPathfindingQueue(final CBehaviorMove behaviorMove) {
+	/** Returns whether a search of the unit was in the queue. */
+	public boolean removeFromPathfindingQueue(final CBehaviorMove behaviorMove) {
 		// TODO because of silly java things, this remove is O(N) for now,
 		// we could do some refactors to make it O(1) but do we care?
+		boolean removed = false;
 		final Iterator<PathfindingJob> iterator = this.moveQueue.iterator();
 		while (iterator.hasNext()) {
 			final PathfindingJob job = iterator.next();
 			if (job.queueItem == behaviorMove) {
+				removed = true;
 				this.withdrawnTurns.put(behaviorMove, new int[] { job.turn, WITHDRAWN_TURN_UPDATES });
 				iterator.remove();
 			}
 		}
-
+		return removed;
 	}
 
 	private boolean pathableBetween(final CUnit ignoreIntersectionsWithThisUnit,
@@ -1542,8 +1863,20 @@ public class CPathfindingProcessor {
 				|| (movementType == PathingGrid.MovementType.AMPHIBIOUS);
 	}
 
+	/**
+	 * Tells apart the kinds of unit whose first search makes data of its own (the parts of the map they walk between);
+	 * -1 for one that needs none.
+	 */
+	public static int groundKind(final MovementType movementType, final float collisionSize) {
+		if ((movementType == MovementType.FLY) || (movementType == MovementType.DISABLED)) {
+			return -1;
+		}
+		return (Reachability.ground(movementType).ordinal() * 8) + PathingGrid.getFootprintCells(collisionSize);
+	}
+
+	/** A footprint of an even number of cells has its middle on a cell corner. */
 	public static boolean isCollisionSizeBetterSuitedForCorners(final float collisionSize) {
-		return (((2 * (int) collisionSize) / 32) % 2) == 1;
+		return (PathingGrid.getFootprintCells(collisionSize) % 2) == 0;
 	}
 
 	/**
@@ -1553,70 +1886,87 @@ public class CPathfindingProcessor {
 	 */
 	private void relaxNeighbors(final PathfindingJob job, final SearchGrid grid, final int epoch, final int current,
 			final int gridX, final int gridY, final double currentG) {
-		if (this.nodeMemo == null) {
-			this.nodeMemo = new int[9];
-		}
-		final int[] memo = this.nodeMemo;
-		memo[0] = -1;
-		memo[1] = -1;
-		memo[2] = -1;
-		memo[3] = -1;
-		memo[4] = -1;
-		memo[5] = -1;
-		memo[6] = -1;
-		memo[7] = -1;
-		memo[8] = -1;
-		final int currentDirection = grid.direction(current);
+		// the points round this one whose test was asked for, and those of them that are free, a bit each
+		int asked = 0;
+		int free = 0;
+		final int costs = grid.direction(current) << 3;
 		final boolean[] insideX = grid.insideX;
 		final boolean[] insideY = grid.insideY;
+		final boolean inner = insideX[gridX] && insideX[gridX + 2] && insideY[gridY] && insideY[gridY + 2];
 		final RegionGraph corridor = this.regionCorridor;
+		final int width = grid.width;
+		final int pageShift = grid.pageShift;
+		final int pageMask = grid.pageMask;
+		final int jobId = this.pathfindJobId;
+		int page = current >> pageShift;
+		int[] states = grid.statePage(current);
+		double[] scores = grid.scorePage(current);
 		for (int d = 0; d < 8; d++) {
-			final int stepX = STEP_X[d];
-			final int stepY = STEP_Y[d];
-			final int neighborX = gridX + stepX;
-			final int neighborY = gridY + stepY;
-			if (!insideX[neighborX + 1] || !insideY[neighborY + 1]) {
+			final int neighborX = gridX + STEP_X[d];
+			final int neighborY = gridY + STEP_Y[d];
+			if (!inner && (!insideX[neighborX + 1] || !insideY[neighborY + 1])) {
 				continue;
 			}
 			if ((corridor != null) && !corridor.inCorridor(neighborX, neighborY)) {
 				continue;
 			}
-			double tentativeScore = currentG
-					+ (((currentDirection != 0) && ((d + 1) != currentDirection)) ? STEP_COST_TURN[d] : STEP_COST[d]);
-			final int neighbor = (neighborY * grid.width) + neighborX;
-			if (!pathableAround(job, grid, epoch, gridX, gridY, stepX, stepY)
-					|| !pathableAround(job, grid, epoch, gridX, gridY, 0, stepY)
-					|| !pathableAround(job, grid, epoch, gridX, gridY, stepX, 0)) {
-				tentativeScore += STEP_LENGTH[d] * job.weightForHittingWalls;
-				if (!job.metScriptedTerrain && this.pathingGrid.isTerrainScripted(grid.xs[neighborX],
-						grid.ys[neighborY], SCRIPTED_TERRAIN_CELLS)) {
+			double tentativeScore = currentG + STEP_COSTS[costs + d];
+			final int neighbor = (neighborY * width) + neighborX;
+			if ((neighbor >> pageShift) != page) {
+				page = neighbor >> pageShift;
+				states = grid.statePage(neighbor);
+				scores = grid.scorePage(neighbor);
+			}
+			// touch, g, setCameFrom and setScores in one, with one look for the pages of the point
+			final int stateAt = (neighbor & pageMask) << 2;
+			final int scoreAt = (neighbor & pageMask) << 1;
+			if (states[stateAt] != jobId) {
+				scores[scoreAt] = Float.POSITIVE_INFINITY;
+				scores[scoreAt + 1] = Float.POSITIVE_INFINITY;
+				states[stateAt] = jobId;
+				states[stateAt + 1] = -1;
+				states[stateAt + 2] = 0;
+			}
+			else if ((tentativeScore >= scores[scoreAt]) && !this.meetsScriptedTerrain) {
+				// not a better way to the point even if the step is free
+				continue;
+			}
+			final int needed = STEP_NEEDS[d];
+			boolean blocked = (needed & asked & ~free) != 0;
+			for (int open = needed & ~asked; !blocked && (open != 0); open &= open - 1) {
+				final int slot = Integer.numberOfTrailingZeros(open);
+				asked |= 1 << slot;
+				if (nodePathableAt(job, grid, epoch, (gridX + (slot & 3)) - 1, (gridY + (slot >> 2)) - 1)) {
+					free |= 1 << slot;
+				}
+				else {
+					blocked = true;
+				}
+			}
+			if (blocked) {
+				tentativeScore += STEP_LENGTH[d] * weightOfStep(job, grid.xs[gridX], grid.ys[gridY],
+						grid.xs[neighborX], grid.ys[neighborY]);
+				if (this.meetsScriptedTerrain && !job.metScriptedTerrain && this.pathingGrid.isTerrainScripted(
+						grid.xs[neighborX], grid.ys[neighborY], SCRIPTED_TERRAIN_CELLS)) {
 					job.metScriptedTerrain = true;
 				}
 			}
-			grid.touch(neighbor, this.pathfindJobId);
-			if (tentativeScore < grid.g(neighbor)) {
-				grid.setCameFrom(neighbor, current, d + 1);
-				grid.setScores(neighbor, tentativeScore,
-						tentativeScore + hSearch(corridor, grid.xs[neighborX], grid.ys[neighborY], neighborX, neighborY));
-				if (!grid.isOpen(neighbor)) {
+			if (tentativeScore < scores[scoreAt]) {
+				final int above = states[stateAt + 2] & SearchGrid.OPEN_FLAG;
+				final double f = tentativeScore
+						+ hSearch(corridor, grid.xs[neighborX], grid.ys[neighborY], neighborX, neighborY);
+				states[stateAt + 1] = current;
+				states[stateAt + 2] = above | (d + 1);
+				scores[scoreAt] = tentativeScore;
+				scores[scoreAt + 1] = f;
+				if (above == 0) {
 					openAdd(grid, neighbor);
+				}
+				else {
+					grid.rescore(neighbor, f);
 				}
 			}
 		}
-	}
-
-	/** Whether the point at an offset from a grid point is free; the answer is kept for the other steps of the point. */
-	private boolean pathableAround(final PathfindingJob job, final SearchGrid grid, final int epoch, final int gridX,
-			final int gridY, final int offsetX, final int offsetY) {
-		final int slot = ((offsetY + 1) * 3) + offsetX + 1;
-		int answer = this.nodeMemo[slot];
-		if (answer < 0) {
-			final int x = gridX + offsetX;
-			final int y = gridY + offsetY;
-			answer = nodePathableAt(job, grid, epoch, x, y) ? 1 : 0;
-			this.nodeMemo[slot] = answer;
-		}
-		return answer != 0;
 	}
 
 	/** relaxNeighbors for search arrays whose points do not lie exactly one step apart. */
@@ -1645,7 +1995,7 @@ public class CPathfindingProcessor {
 								y)
 						|| !nodePathable(job, grid, epoch, (currentMappedY * grid.width) + neighborX, x,
 								currentY)) {
-					tentativeScore += (direction.length) * job.weightForHittingWalls;
+					tentativeScore += (direction.length) * weightOfStep(job, currentX, currentY, x, y);
 					if (!job.metScriptedTerrain
 							&& this.pathingGrid.isTerrainScripted(x, y, SCRIPTED_TERRAIN_CELLS)) {
 						job.metScriptedTerrain = true;
@@ -1655,7 +2005,7 @@ public class CPathfindingProcessor {
 				if (tentativeScore < grid.g(neighbor)) {
 					grid.setCameFrom(neighbor, current, direction.ordinal() + 1);
 					grid.setScores(neighbor, tentativeScore,
-							tentativeScore + h(grid.xs[neighborX], grid.ys[neighborY]));
+							tentativeScore + hSearch(null, grid.xs[neighborX], grid.ys[neighborY], neighborX, neighborY));
 					if (!grid.isOpen(neighbor)) {
 						openAdd(grid, neighbor);
 					}
@@ -1664,11 +2014,166 @@ public class CPathfindingProcessor {
 		}
 	}
 
+	/** A point in the area of a gate has one more neighbour: the point where the gate leads. */
+	private void relaxWayGate(final PathfindingJob job, final SearchGrid grid, final int current, final float currentX,
+			final float currentY, final double currentG) {
+		final int edge = this.wayGates.edgeAt(this.pathingGrid, currentX, currentY);
+		if ((edge < 0) || ((this.regionCorridor != null) && (!this.chainedGates[edge]
+				|| ((currentG + h(currentX, currentY)) >= this.gatesEnd)))) {
+			return;
+		}
+		final int far = farEnd(job, grid, edge);
+		final int farX = far % grid.width;
+		final int farY = far / grid.width;
+		final double tentativeScore = currentG + WayGateEdges.COST;
+		grid.touch(far, this.pathfindJobId);
+		if (tentativeScore < grid.g(far)) {
+			grid.setCameFrom(far, current, 0);
+			grid.setScores(far, tentativeScore,
+					tentativeScore + hSearch(this.regionCorridor, grid.xs[farX], grid.ys[farY], farX, farY));
+			if (!grid.isOpen(far)) {
+				openAdd(grid, far);
+			}
+		}
+	}
+
+	/** The grid point a gate leads to. */
+	private int farEnd(final PathfindingJob job, final SearchGrid grid, final int edge) {
+		final int x = Math.min(Math.max(0, job.gridMapping.getX(this.pathingGrid, job.wayGates.toX[edge])),
+				grid.width - 1);
+		final int y = Math.min(Math.max(0, job.gridMapping.getY(this.pathingGrid, job.wayGates.toY[edge])),
+				grid.height - 1);
+		return (y * grid.width) + x;
+	}
+
+	/** The point at which the way found enters the gate that leads to a grid point, though it may be gone by now. */
+	private CPathPoint gatePoint(final PathfindingJob job, final float x, final float y, final int far) {
+		int edge = 0;
+		while (!job.wayGates.isInArea(edge, x, y) || (farEnd(job, job.searchGrid, edge) != far)) {
+			edge++;
+		}
+		return job.wayGates.point(edge, x, y);
+	}
+
+	private WayGateEdges openGates(final PathfindingJob job, final CSimulation simulation) {
+		if (job.shortSearch || ((job.queueItem != null) && !job.queueItem.mayTakeWayGates())) {
+			return null;
+		}
+		return WayGateEdges.of(simulation.getWayGates(), this.pathingGrid, job.movementType, job.goalX, job.goalY);
+	}
+
+	/**
+	 * Whether only gates join the start with the goal. Where nothing joins them, a goal on ground nobody reaches (the
+	 * free point nearest a building may lie between the points of the search, or be walled in) moves to the nearest
+	 * point the gates lead to, if that is nearer than all the start can walk to.
+	 */
+	private boolean isReachedOnlyThroughGates(final PathfindingJob job, final ReachedGround ground) {
+		final WayGateEdges gates = job.wayGates;
+		if (gates == null) {
+			return false;
+		}
+		final int startX = job.gridMapping.getX(this.pathingGrid, job.startX);
+		final int startY = job.gridMapping.getY(this.pathingGrid, job.startY);
+		final int goalX = job.gridMapping.getX(this.pathingGrid, job.goalX);
+		final int goalY = job.gridMapping.getY(this.pathingGrid, job.goalY);
+		for (int x = startX - 1; x <= (startX + 1); x++) {
+			for (int y = startY - 1; y <= (startY + 1); y++) {
+				if (ground.isOpen(x, y) && ground.add(x, y, goalX - 1, goalY - 1, goalX + 1, goalY + 1)) {
+					return false;
+				}
+			}
+		}
+		// by the grid points the search goes from and to: a unit may start from those round it, but a gate leads to one
+		final SearchGrid grid = job.searchGrid;
+		final int minGoalX = nearestPoint(grid.xs, job.goalX, true);
+		final int minGoalY = nearestPoint(grid.ys, job.goalY, true);
+		final int maxGoalX = nearestPoint(grid.xs, job.goalX, false);
+		final int maxGoalY = nearestPoint(grid.ys, job.goalY, false);
+		final boolean[] entered = new boolean[gates.count];
+		boolean leadsOn = false;
+		double onFoot = 0;
+		int partsOnFoot = 0;
+		boolean more = true;
+		while (more) {
+			more = false;
+			for (int i = 0; i < gates.count; i++) {
+				if (entered[i] || !ground.contains(firstPoint(grid.xs, gates.minX[i]),
+						firstPoint(grid.ys, gates.minY[i]), lastPoint(grid.xs, gates.maxX[i]),
+						lastPoint(grid.ys, gates.maxY[i]))) {
+					continue;
+				}
+				entered[i] = true;
+				more = true;
+				final int far = farEnd(job, grid, i);
+				final int farX = far % grid.width;
+				final int farY = far / grid.width;
+				if (!ground.isOpen(farX, farY) || ground.contains(farX, farY)) {
+					continue;
+				}
+				if (!leadsOn) {
+					leadsOn = true;
+					partsOnFoot = ground.partCount;
+					if (ground.reach == null) {
+						onFoot = findNearestReached(job, ground);
+					}
+				}
+				if (ground.add(farX, farY, minGoalX, minGoalY, maxGoalX, maxGoalY)) {
+					return true;
+				}
+			}
+		}
+		if (!leadsOn) {
+			return false;
+		}
+		if (ground.reach != null) {
+			// only a gate that does not lead to the goal itself is compared with the way on foot
+			final int partsReached = ground.partCount;
+			ground.partCount = partsOnFoot;
+			onFoot = findNearestReached(job, ground);
+			ground.partCount = partsReached;
+		}
+		if (findNearestReached(job, ground) >= onFoot) {
+			return false;
+		}
+		aimAt(job, ground);
+		return true;
+	}
+
+	/** The first of the columns or rows that is not before a place. */
+	private static int firstPoint(final float[] points, final float from) {
+		int point = 0;
+		while ((point < points.length) && (points[point] < from)) {
+			point++;
+		}
+		return point;
+	}
+
+	private static int lastPoint(final float[] points, final float to) {
+		int point = points.length - 1;
+		while ((point >= 0) && (points[point] > to)) {
+			point--;
+		}
+		return point;
+	}
+
+	/** The column or row nearest to a place; the lower or the upper one of two that are as near. */
+	private static int nearestPoint(final float[] points, final float place, final boolean lower) {
+		final int before = Math.max(0, lastPoint(points, place));
+		final int after = Math.min(before + 1, points.length - 1);
+		final float past = place - points[before];
+		final float left = points[after] - place;
+		return ((past < left) || (lower && (past == left))) ? before : after;
+	}
+
 	/**
 	 * The tables the terrain test of a job on a search grid reads (the footprint cells under each column and row), none
 	 * for a unit too big for them, which PathingGrid.isPathable tests itself.
 	 */
 	private void prepareTerrain(final PathfindingJob job, final SearchGrid grid) {
+		this.terrainKnown = grid.regular
+				? this.graph.knownReachability(this.pathingGrid, job.movementType, this.footprintCells,
+						grid == this.graph.corners)
+				: null;
 		if (grid.regular && (this.footprintCells <= SearchGrid.MAX_FOOTPRINT_CELLS)) {
 			this.terrainColumns = grid.footprintColumns(this.pathingGrid, this.footprintCells);
 			this.terrainRows = grid.footprintRows(this.pathingGrid, this.footprintCells);
@@ -1681,14 +2186,17 @@ public class CPathfindingProcessor {
 
 	/** PathingGrid.isPathable at a grid point of the job's search grid, from the cells under it. */
 	private boolean terrainPathable(final PathfindingJob job, final SearchGrid grid, final int column, final int row) {
+		if (this.terrainKnown != null) {
+			return this.terrainKnown.openAt(this.pathingGrid, column, row, (row * grid.width) + column);
+		}
 		if (this.terrainColumns == null) {
 			return this.pathingGrid.isPathable(grid.xs[column], grid.ys[row], job.movementType, job.collisionSize);
 		}
 		final int cells = this.footprintCells;
 		final int firstX = this.terrainColumns[column];
 		final int firstY = this.terrainRows[row];
-		if ((firstX < 0) || (firstY < 0) || ((firstX + cells) > this.pathingGrid.getWidth())
-				|| ((firstY + cells) > this.pathingGrid.getHeight())) {
+		if ((firstX < 0) || (firstY < 0) || (firstX > (this.pathingGrid.getWidth() - cells))
+				|| (firstY > (this.pathingGrid.getHeight() - cells))) {
 			return false;
 		}
 		final boolean[] pathable = this.terrainPathable;
@@ -1707,7 +2215,9 @@ public class CPathfindingProcessor {
 	private boolean nodePathableAt(final PathfindingJob job, final SearchGrid grid, final int epoch, final int column,
 			final int row) {
 		final int index = (row * grid.width) + column;
-		final int cached = grid.pathable(index);
+		final int[] states = grid.statePage(index);
+		final int cachedAt = ((index & grid.pageMask) << 2) + 3;
+		final int cached = states[cachedAt];
 		if (PathingProfile.ENABLED) {
 			PathingProfile.count(PathingProfile.Count.NODE_TESTS);
 		}
@@ -1732,7 +2242,7 @@ public class CPathfindingProcessor {
 			else {
 				pathable = terrainPathable(job, grid, column, row) && isPathableDynamically(job, epoch, x, y);
 			}
-			grid.setPathable(index, epoch | (pathable ? 1 : 0));
+			states[cachedAt] = epoch | (pathable ? 1 : 0);
 			return pathable;
 		}
 		return (cached & 1) != 0;
@@ -1821,15 +2331,20 @@ public class CPathfindingProcessor {
 		return (float) Math.sqrt(farthest);
 	}
 
+	/** Only for a goal that nothing but a gate leads to, where the straight line tells nothing. */
+	private float hThroughGates(final float straight, final float x, final float y) {
+		return (float) Math.min(straight, this.gatesToGoal.estimate(x, y));
+	}
+
 	/** The estimate of the distance left: the straight one, or the region graph's when that is larger. */
 	private float hSearch(final RegionGraph corridor, final float x, final float y, final int gridX,
 			final int gridY) {
 		final float straight = h(x, y);
 		if (corridor == null) {
-			return straight;
+			return (this.gatesToGoal == null) ? straight : hThroughGates(straight, x, y);
 		}
 		final double regional = corridor.estimate(gridX, gridY);
-		return (regional > straight) ? (float) regional : straight;
+		return ((regional > straight) || (corridor.isJoined() && (regional > 0))) ? (float) regional : straight;
 	}
 
 	/**
@@ -1843,7 +2358,7 @@ public class CPathfindingProcessor {
 		this.regionCorridorVersion = this.pathingGrid.getOverlayVersion();
 		this.regionCorridor = null;
 		final SearchGrid grid = job.searchGrid;
-		if (job.regionOff || this.regionCorridorsOff || (job.weightForHittingWalls < 1E9f) || job.shortSearch || !grid.regular
+		if (job.throughGates || job.regionOff || this.regionCorridorsOff || (job.weightForHittingWalls < 1E9f) || job.shortSearch || !grid.regular
 				|| (this.footprintCells > SearchGrid.MAX_FOOTPRINT_CELLS) || (this.goals == 0)
 				|| (job.movementType == MovementType.FLY) || (job.movementType == MovementType.DISABLED)) {
 			return 0;
@@ -1905,8 +2420,161 @@ public class CPathfindingProcessor {
 		if (pops < 0) {
 			return 0;
 		}
+		final int gatePops = (job.wayGates == null) ? 0 : joinChainsThroughGates(job, grid, regions, starts);
 		this.regionCorridor = regions;
-		return pops * REGION_POP_COST;
+		return (pops + gatePops) * REGION_POP_COST;
+	}
+
+	/** A way through gates may be this much longer than the one on foot, by the chains, to be looked at all the same. */
+	private static final double GATE_CHAIN_SLACK = 1.1;
+
+	/**
+	 * Adds the chains that lead through gates to the one on foot, where a search over the whole map would come to a gate
+	 * before the goal and the way through it is not clearly the longer one. Returns the regions looked at for it.
+	 */
+	private int joinChainsThroughGates(final PathfindingJob job, final SearchGrid grid, final RegionGraph regions,
+			final int starts) {
+		final WayGateEdges gates = job.wayGates;
+		int start = 0;
+		double onFoot = 0;
+		for (int i = 0; i < starts; i++) {
+			final double length = regions.estimate(this.corridorStartX[i], this.corridorStartY[i]);
+			if (length > onFoot) {
+				onFoot = length;
+				start = i;
+			}
+		}
+		this.gatesEnd = onFoot * GATE_CHAIN_SLACK;
+		final boolean[] behind = new boolean[gates.count];
+		this.chainedGates = behind;
+		int pops = 0;
+		double[] toGate = null;
+		boolean any = false;
+		for (int i = 0; i < gates.count; i++) {
+			if (gates.mayShorten(i, job.startX, job.startY, job.goalX, job.goalY, onFoot)) {
+				if (toGate == null) {
+					toGate = new double[gates.count];
+					Arrays.fill(toGate, RegionGraph.NO_WAY);
+					regions.joinFirst();
+				}
+				toGate[i] = legToGate(grid, regions, gates, this.corridorStartX[start], this.corridorStartY[start], i,
+						onFoot - gates.distanceToArea(i, job.goalX, job.goalY));
+				pops += regions.settled();
+				if ((toGate[i] + gates.distanceToArea(i, job.goalX, job.goalY)) < onFoot) {
+					any = true;
+				}
+				else {
+					toGate[i] = RegionGraph.NO_WAY;
+				}
+			}
+		}
+		if (!any) {
+			return pops;
+		}
+		final double most = (onFoot * GATE_CHAIN_SLACK) + 32;
+		// the least it takes to come to each gate, through others too
+		final double[] reach = toGate.clone();
+		boolean nearer = true;
+		while (nearer) {
+			nearer = false;
+			for (int i = 0; i < gates.count; i++) {
+				for (int to = 0; (reach[i] < most) && (to < gates.count); to++) {
+					final double length = reach[i] + WayGateEdges.COST
+							+ gates.distanceToArea(to, gates.toX[i], gates.toY[i]);
+					if ((length < reach[to]) && ((length + gates.distanceToArea(to, job.goalX, job.goalY)) < onFoot)) {
+						reach[to] = length;
+						nearer = true;
+					}
+				}
+			}
+		}
+		// what is left to the goal from behind each gate and the gate it leads through next, the nearest one first
+		final double[] rest = new double[gates.count];
+		final int[] next = new int[gates.count];
+		final boolean[] settled = new boolean[gates.count];
+		for (int i = 0; i < gates.count; i++) {
+			next[i] = -1;
+			rest[i] = RegionGraph.NO_WAY;
+			if ((reach[i] + WayGateEdges.COST + gates.estimateBehind(i)) < most) {
+				rest[i] = legToGoal(job, grid, regions, i, most - reach[i] - WayGateEdges.COST);
+				pops += regions.settled();
+			}
+			else {
+				settled[i] = true;
+			}
+		}
+		while (true) {
+			int nearest = -1;
+			for (int i = 0; i < gates.count; i++) {
+				if (!settled[i] && (rest[i] < ((nearest < 0) ? most : rest[nearest]))) {
+					nearest = i;
+				}
+			}
+			if (nearest < 0) {
+				break;
+			}
+			settled[nearest] = true;
+			final double through = WayGateEdges.COST + rest[nearest];
+			final double goalFromNearest = gates.distanceToArea(nearest, job.goalX, job.goalY);
+			for (int i = 0; i < gates.count; i++) {
+				if (settled[i]) {
+					continue;
+				}
+				final double behindGate = reach[i] + WayGateEdges.COST;
+				// a search over the whole map comes to the nearest gate before the goal, and by a way worth it
+				final double longest = Math.min(Math.min(rest[i], most - behindGate) - through,
+						onFoot - goalFromNearest - behindGate);
+				if (gates.distanceToArea(nearest, gates.toX[i], gates.toY[i]) >= longest) {
+					continue;
+				}
+				final int far = farEnd(job, grid, i);
+				final double length = legToGate(grid, regions, gates, far % grid.width, far / grid.width, nearest,
+						longest);
+				pops += regions.settled();
+				if (length < longest) {
+					rest[i] = length + through;
+					next[i] = nearest;
+				}
+			}
+		}
+		for (int first = 0; first < gates.count; first++) {
+			if ((toGate[first] + WayGateEdges.COST + rest[first]) >= most) {
+				continue;
+			}
+			for (int i = first; (i >= 0) && !behind[i]; i = next[i]) {
+				behind[i] = true;
+				if (next[i] < 0) {
+					legToGoal(job, grid, regions, i, rest[i]);
+					regions.join(0);
+				}
+				else {
+					final int far = farEnd(job, grid, i);
+					legToGate(grid, regions, gates, far % grid.width, far / grid.width, next[i], rest[i]);
+					regions.join(WayGateEdges.COST + rest[next[i]]);
+				}
+				pops += regions.settled();
+			}
+			legToGate(grid, regions, gates, this.corridorStartX[start], this.corridorStartY[start], first,
+					toGate[first]);
+			pops += regions.settled();
+			regions.join(WayGateEdges.COST + rest[first]);
+		}
+		return pops;
+	}
+
+	private double legToGate(final SearchGrid grid, final RegionGraph regions, final WayGateEdges gates, final int fromX,
+			final int fromY, final int gate, final double longest) {
+		final int minX = firstPoint(grid.xs, gates.minX[gate]);
+		final int minY = firstPoint(grid.ys, gates.minY[gate]);
+		return regions.leg(this.pathingGrid, fromX, fromY, minX, minY, lastPoint(grid.xs, gates.maxX[gate]) - minX,
+				lastPoint(grid.ys, gates.maxY[gate]) - minY, longest);
+	}
+
+	private double legToGoal(final PathfindingJob job, final SearchGrid grid, final RegionGraph regions,
+			final int gate, final double longest) {
+		final int far = farEnd(job, grid, gate);
+		return regions.leg(this.pathingGrid, far % grid.width, far / grid.width, this.corridorGoalX[0],
+				this.corridorGoalY[0], 0, 0, longest);
 	}
 
 	/**
@@ -1925,7 +2593,7 @@ public class CPathfindingProcessor {
 		private final float[] xs;
 		private final float[] ys;
 		/** The g and f of each point, side by side. */
-		private final double[][] scores;
+		private double[][] scores;
 		/**
 		 * Four ints for each point, so that what a search reads of a point is in one cache line: the search it was last
 		 * touched by, the point it was reached from (-1 for none), the step to it as the ordinal of the direction plus
@@ -1933,7 +2601,7 @@ public class CPathfindingProcessor {
 		 * the result in bit 0. Entries whose stamp is not the search's are from an earlier search and are reset when
 		 * the search first touches them.
 		 */
-		private final int[][] state;
+		private int[][] state;
 		/**
 		 * The scores and state are kept in pages of points made when a search first reaches one: a search of a big map
 		 * walks a small part of it, and arrays for all of its points were more than the heap of a phone could hold. A
@@ -1941,12 +2609,32 @@ public class CPathfindingProcessor {
 		 */
 		private static final int FLAT_POINTS = 1 << 20;
 		private static final int PAGE_SHIFT = 12;
+		private static final int SAVED_PAGE_SHIFT = 6;
 		private static final int FLAT_SHIFT = 30;
 		private static final int KEPT_PAGES = 64;
-		private final int pageShift;
-		private final int pageMask;
-		private final int pageLength;
+		private int pageShift;
+		private int pageMask;
+		private int pageLength;
+		/** The arrays of the game while a save is written from shorter ones. */
+		@SavedTransient
+		private double[][] unsavedScores;
+		@SavedTransient
+		private int[][] unsavedState;
+		@SavedTransient
+		private int unsavedPageLength;
+		@SavedTransient
+		private int unsavedPageShift;
 		private int[] heap = new int[64];
+		/**
+		 * The f of each point of the heap as the bits of the number, so that keeping the order does not look for them
+		 * all over the map. A score is never negative (it is a sum of lengths), so the bits compare as Double.compare
+		 * does, a NaN after all numbers.
+		 */
+		@SavedTransient
+		private long[] heapKeys = new long[64];
+		/** Where in the heap each point is that is in it, in pages as the scores are; for others it says nothing. */
+		@SavedTransient
+		private int[][] places;
 		private int heapSize;
 		/**
 		 * Whether every point's eight neighbours are the points beside it in the arrays, at exactly the positions the
@@ -2010,18 +2698,15 @@ public class CPathfindingProcessor {
 			final int count = (pathingGrid.getWidth() + 1) * (pathingGrid.getHeight() + 1);
 			if (shared != null) {
 				this.scores = shared.scores;
+				this.places = shared.places;
 				this.state = shared.state;
 				this.pageShift = shared.pageShift;
 				this.pageMask = shared.pageMask;
 				this.pageLength = shared.pageLength;
 			}
 			else {
-				this.pageShift = count <= FLAT_POINTS ? FLAT_SHIFT : PAGE_SHIFT;
-				this.pageMask = (1 << this.pageShift) - 1;
-				this.pageLength = count <= FLAT_POINTS ? count : 1 << PAGE_SHIFT;
-				final int pages = ((count - 1) >> this.pageShift) + 1;
-				this.scores = new double[pages][];
-				this.state = new int[pages][];
+				setPages(count);
+				this.places = new int[this.state.length][];
 			}
 			if (PathingProfile.ENABLED) {
 				Log.info("PATHPROF grid " + this.width + "x" + this.height + " points " + count + " pageShift "
@@ -2057,8 +2742,88 @@ public class CPathfindingProcessor {
 			if (this.insideX == null) {
 				this.footprintColumns = new int[MAX_FOOTPRINT_CELLS + 1][];
 				this.footprintRows = new int[MAX_FOOTPRINT_CELLS + 1][];
+				unpackSavedPages((pathingGrid.getWidth() + 1) * (pathingGrid.getHeight() + 1));
 				deriveRegularity(pathingGrid, this.width != pathingGrid.getWidth());
 			}
+			// a grid made beside one that was just loaded has keys, but the other had no places to share yet
+			if ((this.heapKeys == null) || (this.places == null)) {
+				deriveHeapKeys();
+			}
+		}
+
+		/**
+		 * Puts short pages with only the points the search has touched in place of the arrays: the rest is from earlier
+		 * searches, or how a point tested in the step before, and is worked out anew either way.
+		 */
+		private void beginSave(final int pathfindJobId) {
+			this.unsavedScores = this.scores;
+			this.unsavedState = this.state;
+			this.unsavedPageLength = this.pageLength;
+			this.unsavedPageShift = this.pageShift;
+			final int points = this.state.length * this.pageLength;
+			final int length = 1 << SAVED_PAGE_SHIFT;
+			setPages(points, SAVED_PAGE_SHIFT, length);
+			for (int first = 0; (first < points) && (pathfindJobId != SharedGraph.NO_JOB); first += length) {
+				final int[] fromState = this.unsavedState[first >> this.unsavedPageShift];
+				if (fromState == null) {
+					continue;
+				}
+				final int offset = first % this.unsavedPageLength;
+				final int end = Math.min(offset + length, this.unsavedPageLength);
+				for (int from = offset; from < end; from++) {
+					if (fromState[from << 2] == pathfindJobId) {
+						final int index = first + (from - offset);
+						final int to = index & this.pageMask;
+						System.arraycopy(fromState, from << 2, statePage(index), to << 2, 4);
+						System.arraycopy(this.unsavedScores[first >> this.unsavedPageShift], from << 1, scorePage(index),
+								to << 1, 2);
+					}
+				}
+			}
+		}
+
+		private void endSave() {
+			if (this.unsavedState != null) {
+				setPages(1, this.unsavedPageShift, this.unsavedPageLength);
+				this.scores = this.unsavedScores;
+				this.state = this.unsavedState;
+				this.unsavedScores = null;
+				this.unsavedState = null;
+			}
+		}
+
+		private void setPages(final int points, final int pageShift, final int pageLength) {
+			this.pageShift = pageShift;
+			this.pageMask = (1 << pageShift) - 1;
+			this.pageLength = pageLength;
+			final int pages = ((points - 1) >> pageShift) + 1;
+			this.scores = new double[pages][];
+			this.state = new int[pages][];
+		}
+
+		/** Puts what a save has in short pages into those of the game. */
+		private void unpackSavedPages(final int points) {
+			if (this.pageShift != SAVED_PAGE_SHIFT) {
+				return;
+			}
+			final int[][] savedState = this.state;
+			final double[][] savedScores = this.scores;
+			final int length = this.pageLength;
+			setPages(points);
+			for (int page = 0; page < savedState.length; page++) {
+				if (savedState[page] != null) {
+					final int index = page * length;
+					final int to = index & this.pageMask;
+					final int count = Math.min(length, points - index);
+					System.arraycopy(savedState[page], 0, statePage(index), to << 2, count << 2);
+					System.arraycopy(savedScores[page], 0, scorePage(index), to << 1, count << 1);
+				}
+			}
+		}
+
+		private void setPages(final int points) {
+			final boolean flat = points <= FLAT_POINTS;
+			setPages(points, flat ? FLAT_SHIFT : PAGE_SHIFT, flat ? points : 1 << PAGE_SHIFT);
 		}
 
 		/**
@@ -2081,6 +2846,10 @@ public class CPathfindingProcessor {
 				}
 				Arrays.fill(this.state, null);
 				Arrays.fill(this.scores, null);
+				// those of a loaded game are made when the next search begins
+				if (this.places != null) {
+					Arrays.fill(this.places, null);
+				}
 			}
 		}
 
@@ -2121,6 +2890,7 @@ public class CPathfindingProcessor {
 			final int at = (index & this.pageMask) << 1;
 			page[at] = g;
 			page[at + 1] = f;
+			rescore(index, f);
 		}
 
 		private int cameFrom(final int index) {
@@ -2182,56 +2952,102 @@ public class CPathfindingProcessor {
 		private void add(final int index) {
 			if (this.heapSize >= this.heap.length) {
 				this.heap = Arrays.copyOf(this.heap, this.heap.length * 2);
+				this.heapKeys = Arrays.copyOf(this.heapKeys, this.heap.length);
 			}
-			final double[] flat = flatScores();
-			final double value = f(flat, index);
+			makePlaces(index);
+			final long key = key(f(index));
 			final int[] heap = this.heap;
+			final long[] keys = this.heapKeys;
 			int k = this.heapSize++;
 			while (k > 0) {
 				final int parent = (k - 1) >>> 1;
-				final int e = heap[parent];
-				if (Double.compare(value, f(flat, e)) >= 0) {
+				final long above = keys[parent];
+				if (key >= above) {
 					break;
 				}
+				final int e = heap[parent];
 				heap[k] = e;
+				keys[k] = above;
+				setPlace(e, k);
 				k = parent;
 			}
 			heap[k] = index;
+			keys[k] = key;
+			setPlace(index, k);
 		}
 
-		/** The one page of a map that has only one, so that the heap reads scores without looking for the page. */
-		private double[] flatScores() {
-			return (this.pageShift == FLAT_SHIFT) ? scorePage(0) : null;
+		private static long key(final double f) {
+			return Double.doubleToLongBits(f);
 		}
 
-		private double f(final double[] flat, final int index) {
-			return (flat != null) ? flat[(index << 1) + 1] : f(index);
+		private void setPlace(final int index, final int place) {
+			this.places[index >> this.pageShift][index & this.pageMask] = place;
+		}
+
+		private void makePlaces(final int index) {
+			final int page = index >> this.pageShift;
+			if (this.places[page] == null) {
+				this.places[page] = new int[this.pageLength];
+			}
+		}
+
+		/**
+		 * A point got another score. One that is in the heap keeps its place, as in java.util.PriorityQueue, but is
+		 * compared by the new score from now on.
+		 */
+		private void rescore(final int index, final double f) {
+			final int[] page = this.places[index >> this.pageShift];
+			if (page == null) {
+				return;
+			}
+			final int place = page[index & this.pageMask];
+			if ((place < this.heapSize) && (this.heap[place] == index)) {
+				this.heapKeys[place] = key(f);
+			}
+		}
+
+		/** Works out what the heap keeps beside its points, for a search that was loaded. */
+		private void deriveHeapKeys() {
+			this.heapKeys = new long[this.heap.length];
+			this.places = new int[this.scores.length][];
+			for (int k = 0; k < this.heapSize; k++) {
+				this.heapKeys[k] = key(f(this.heap[k]));
+				makePlaces(this.heap[k]);
+				setPlace(this.heap[k], k);
+			}
 		}
 
 		private int poll() {
 			final int[] heap = this.heap;
+			final long[] keys = this.heapKeys;
 			final int result = heap[0];
 			final int n = --this.heapSize;
-			final int x = heap[n];
 			if (n > 0) {
-				final double[] flat = flatScores();
-				final double xf = f(flat, x);
-				int k = 0;
+				final int x = heap[n];
+				final long key = keys[n];
+				// the last place is empty now, and must not look like the smaller of two
+				keys[n] = Long.MAX_VALUE;
 				final int half = n >>> 1;
+				int k = 0;
 				while (k < half) {
 					int child = (k << 1) + 1;
-					int c = heap[child];
-					final int right = child + 1;
-					if ((right < n) && (Double.compare(f(flat, c), f(flat, heap[right])) > 0)) {
-						c = heap[child = right];
-					}
-					if (Double.compare(xf, f(flat, c)) <= 0) {
+					final long left = keys[child];
+					final long right = keys[child + 1];
+					// no key is negative, so the top bit of the difference is set when the right one is smaller
+					child += (int) ((right - left) >>> 63);
+					final long least = Math.min(left, right);
+					if (least >= key) {
 						break;
 					}
+					final int c = heap[child];
 					heap[k] = c;
+					keys[k] = least;
+					setPlace(c, k);
 					k = child;
 				}
 				heap[k] = x;
+				keys[k] = key;
+				setPlace(x, k);
 			}
 			return result;
 		}
@@ -2249,17 +3065,26 @@ public class CPathfindingProcessor {
 	private static final int[] STEP_X = new int[8];
 	private static final int[] STEP_Y = new int[8];
 	private static final double[] STEP_LENGTH = new double[8];
-	private static final double[] STEP_COST = new double[8];
-	private static final double[] STEP_COST_TURN = new double[8];
+	/** For each direction a point was reached in (as its state holds it, 0 for none) the score of the eight steps. */
+	private static final double[] STEP_COSTS = new double[9 * 8];
+	/** The points a step reads, as bits of those round the point it leaves: four for each row, from below and the left. */
+	private static final int[] STEP_NEEDS = new int[8];
 	static {
 		for (final Direction direction : Direction.VALUES) {
 			final int d = direction.ordinal();
 			STEP_X[d] = direction.xOffset;
 			STEP_Y[d] = direction.yOffset;
 			STEP_LENGTH[d] = direction.length;
-			STEP_COST[d] = (direction.length + 0.0) * 32;
-			STEP_COST_TURN[d] = (direction.length + 0.25) * 32;
+			STEP_NEEDS[d] = stepBit(direction.xOffset, direction.yOffset) | stepBit(0, direction.yOffset)
+					| stepBit(direction.xOffset, 0);
+			for (int from = 0; from <= 8; from++) {
+				STEP_COSTS[(from << 3) + d] = (direction.length + (((from == 0) || (from == (d + 1))) ? 0.0 : 0.25)) * 32;
+			}
 		}
+	}
+
+	private static int stepBit(final int offsetX, final int offsetY) {
+		return 1 << (((offsetY + 1) << 2) + offsetX + 1);
 	}
 
 	private static enum Direction {
@@ -2338,12 +3163,23 @@ public class CPathfindingProcessor {
 	}
 
 	private void timedUpdate(final CSimulation simulation) {
+		try {
+			countedUpdate(simulation);
+		}
+		finally {
+			this.worldCollision.leaveOutHeldUpUnits(false);
+		}
+	}
+
+	private void countedUpdate(final CSimulation simulation) {
 		if (!PerfStats.ENABLED) {
 			update0(simulation);
+			this.terrainKnown = null;
 			return;
 		}
 		final long start = System.nanoTime();
 		update0(simulation);
+		this.terrainKnown = null;
 		this.jobNanos += System.nanoTime() - start;
 	}
 
@@ -2424,7 +3260,12 @@ public class CPathfindingProcessor {
 			}
 			this.tempRect.set(0, 0, job.collisionSize * 2, job.collisionSize * 2);
 			this.footprintCells = PathingGrid.getFootprintCells(job.collisionSize);
+			if (!job.jobStarted && (job.queueItem != null) && job.queueItem.isKnownBehindOthers()) {
+				job.throughHeldUp = true;
+			}
+			this.worldCollision.leaveOutHeldUpUnits(job.throughHeldUp);
 			if (!job.jobStarted) {
+				job.metHeldUp = false;
 				if ((graph.reservedFor != null) && (graph.reservedFor != this)) {
 					PathingProfile.count(PathingProfile.Count.WAIT_RESERVED);
 					break JobsLoop;
@@ -2448,6 +3289,7 @@ public class CPathfindingProcessor {
 				job.goalOutOfReach = false;
 				job.goalOnBlockedGround = false;
 				job.weightForHittingWalls = 1E9f;
+				job.groundIsWall = false;
 				job.bestCell = -1;
 				job.bestDistance = Float.MAX_VALUE;
 				job.bestGLimit = Double.MAX_VALUE;
@@ -2482,11 +3324,13 @@ public class CPathfindingProcessor {
 						}
 					}
 				}
-				if (!job.shortSearch && (!this.pathingGrid.isPathable(job.goalX, job.goalY, job.movementType,
-						job.collisionSize)
+				if (!job.shortSearch && !job.onlyFreeWays && (!this.pathingGrid.isPathable(job.goalX, job.goalY,
+						job.movementType, job.collisionSize)
 						|| !isPathableDynamically(job.goalX, job.goalY, job.ignoreIntersectionsWithThisUnit,
 								job.ignoreIntersectionsWithThisSecondUnit, job.movementType))) {
 					job.weightForHittingWalls = 5E2f;
+					job.groundIsWall = this.pathingGrid.isPathable(job.goalX, job.goalY, job.movementType,
+							job.collisionSize);
 				}
 				if ((job.startX == job.goalX) && (job.startY == job.goalY)) {
 					if (PathingProfile.ENABLED) {
@@ -2508,7 +3352,9 @@ public class CPathfindingProcessor {
 					final CPathPoint cell = job.queueItem.approachCell(simulation, job.startX, job.startY);
 					final boolean approach = (cell != null) && this.pathingGrid.isPathable(cell.x, cell.y,
 							job.movementType, job.collisionSize)
-							&& segmentClear(job, job.startX, job.startY, cell.x, cell.y);
+							&& segmentClear(job,
+									graph.pathableEpoch(this.pathfindJobId, simulation.getGameTurnTick()), job.startX,
+									job.startY, cell.x, cell.y);
 					if (PathingProfile.ENABLED) {
 						PathingProfile.exit();
 					}
@@ -2535,9 +3381,19 @@ public class CPathfindingProcessor {
 					job.searchGrid = graph.searchGrid(this.pathingGrid, false);
 					job.gridMapping = GridMapping.CELLS;
 				}
-				if ((job.weightForHittingWalls >= 1E9f) && !job.shortSearch
-						&& !this.pathingGrid.isTerrainScripted(job.goalX, job.goalY, SCRIPTED_GOAL_CELLS)
-						&& !aimAtReachablePartProfiled(job)) {
+				final boolean keepsToReachable = (job.weightForHittingWalls >= 1E9f) && !job.shortSearch
+						&& !this.pathingGrid.isTerrainScripted(job.goalX, job.goalY, SCRIPTED_GOAL_CELLS);
+				job.wayGates = openGates(job, simulation);
+				final ReachedGround ground = keepsToReachable
+						? new ReachedGround(job, (job.wayGates == null) ? 0 : job.wayGates.count) : null;
+				job.throughGates = keepsToReachable && isReachedOnlyThroughGates(job, ground);
+				if (job.throughGates && job.goalOutOfReach) {
+					// The goal moved: what is left behind each gate is counted from the new one.
+					job.wayGates = openGates(job, simulation);
+				}
+				this.wayGates = job.wayGates;
+				this.gatesToGoal = job.throughGates ? job.wayGates : null;
+				if (keepsToReachable && !job.throughGates && !aimAtReachablePartProfiled(job, ground)) {
 					// Measured: the original walks to the reachable point nearest the target and stops there; with no
 					// such point nearer than where it stands, it stays.
 					final LinkedList<CPathPoint> stay = new LinkedList<>();
@@ -2555,11 +3411,17 @@ public class CPathfindingProcessor {
 				}
 				final double straightCells = StrictMath.hypot(job.goalX - job.startX, job.goalY - job.startY) / 32;
 				job.straightCells = straightCells;
-				job.nearSideDecided = job.shortSearch || !job.goalOnBlockedGround || (job.queueItem == null)
+				job.nearSideDecided = job.shortSearch || job.throughGates || !job.goalOnBlockedGround || (job.queueItem == null)
 						|| !job.queueItem.isOrderedPointMove();
 				job.iterationLimit = job.shortSearch ? SHORT_SEARCH_ITERATIONS
 						: (int) Math.min(this.pathingGridCellCount,
 								Math.max(MIN_SEARCH_ITERATIONS, 4 * straightCells * straightCells));
+				if (job.throughGates) {
+					// the straight way tells nothing of the one through a gate
+					job.limitExtended = true;
+					job.iterationLimit = (int) Math.min(this.pathingGridCellCount,
+							(long) job.iterationLimit * DETOUR_ITERATION_FACTOR);
+				}
 				final SearchGrid grid = job.searchGrid;
 				final int goalCellY = Math.min(Math.max(0, job.gridMapping.getY(this.pathingGrid, job.goalY)),
 						grid.height - 1);
@@ -2610,6 +3472,8 @@ public class CPathfindingProcessor {
 						PathingProfile.enter(PathingProfile.Part.ENCLOSED_FILL);
 						PathingProfile.count(PathingProfile.Count.ENCLOSED_CALLS);
 					}
+					grid.ensureRegularity(this.pathingGrid);
+					prepareTerrain(job, grid);
 					job.enclosedGoalRadius = enclosedGoalRadius(job, grid,
 							graph.pathableEpoch(this.pathfindJobId, simulation.getGameTurnTick()),
 							(startGridY * grid.width) + startGridX);
@@ -2648,6 +3512,7 @@ public class CPathfindingProcessor {
 					job.startGridMaxY = startGridY;
 				}
 				workIterations += refreshRegionCorridor(job);
+				job.startClosed = true;
 				for (int cellX = job.startGridMinX; cellX <= job.startGridMaxX; cellX++) {
 					for (int cellY = job.startGridMinY; cellY <= job.startGridMaxY; cellY++) {
 						if ((cellX >= 0) && (cellX < this.pathingGrid.getWidth()) && (cellY >= 0)
@@ -2660,6 +3525,7 @@ public class CPathfindingProcessor {
 									job.ignoreIntersectionsWithThisSecondUnit, job.startX, job.startY, job.movementType,
 									job.collisionSize, x, y)) {
 
+								job.startClosed = false;
 								final double tentativeScore = distance(x, y, job.startX, job.startY);
 								job.bestGLimit = Math.min(job.bestGLimit, tentativeScore + job.weightForHittingWalls);
 								grid.setScores(possibleNode, tentativeScore,
@@ -2668,7 +3534,7 @@ public class CPathfindingProcessor {
 
 							}
 							else {
-								final double tentativeScore = job.weightForHittingWalls;
+								final double tentativeScore = weightOfStep(job, job.startX, job.startY, x, y);
 								// A unit squeezed among others at its start still looks for the nearest point it
 								// can walk to.
 								job.bestGLimit = Math.min(job.bestGLimit, tentativeScore + job.weightForHittingWalls);
@@ -2682,6 +3548,9 @@ public class CPathfindingProcessor {
 				}
 			}
 
+			final WayGateEdges gates = job.wayGates;
+			this.wayGates = gates;
+			this.gatesToGoal = job.throughGates ? gates : null;
 			final SearchGrid grid = job.searchGrid;
 			grid.ensureRegularity(this.pathingGrid);
 			if ((this.regionCorridorJob != this.pathfindJobId)
@@ -2690,6 +3559,9 @@ public class CPathfindingProcessor {
 			}
 			final int epoch = graph.pathableEpoch(this.pathfindJobId, simulation.getGameTurnTick());
 			prepareTerrain(job, grid);
+			this.meetsScriptedTerrain = !job.metScriptedTerrain
+					&& this.pathingGrid.isTerrainScriptedBetween(grid.xs[0], grid.ys[0], grid.xs[grid.width - 1],
+							grid.ys[grid.height - 1]);
 			if (PathingProfile.ENABLED) {
 				PathingProfile.mark(PathingProfile.Part.SEARCH);
 			}
@@ -2701,19 +3573,32 @@ public class CPathfindingProcessor {
 					if (crossesBlockedGroundProfiled(job, current)) {
 						// Measured on 1.29: a target walled off by destructables (a ship before gates across its
 						// river) cannot be reached; the unit goes to the reachable point nearest to it, not to the wall.
+						if (job.groundIsWall) {
+							// no way even through the units on the target: that point is looked for with both as walls
+							job.onlyFreeWays = true;
+							job.regionOff = false;
+							job.jobStarted = false;
+							this.regionCorridor = null;
+							this.regionCorridorJob = 0;
+							continue JobsLoop;
+						}
 						break;
+					}
+					if (mayLeadThroughHeldUp(simulation, job) && (job.startClosed || crossesHeldUpUnit(job, current))) {
+						searchThroughHeldUp(job);
+						continue JobsLoop;
 					}
 					if (PathingProfile.ENABLED) {
 						PathingProfile.mark(PathingProfile.Part.BUILD_PATH);
 					}
-					final LinkedList<CPathPoint> totalPath = buildPath(job, current, true);
+					final LinkedList<CPathPoint> totalPath = buildPath(job, epoch, current, true);
+					final boolean reachesGoal = (!job.goalMoved || job.goalBesideUnit) && !job.goalOutOfReach;
 					if (PathingProfile.ENABLED) {
 						PathingProfile.outcome(job.profile, PathingProfile.Outcome.GOAL);
 						PathingProfile.mark(PathingProfile.Part.CALLBACK);
 					}
 					finishJob();
-					job.queueItem.pathFound(job.goal, totalPath, (!job.goalMoved || job.goalBesideUnit) && !job.goalOutOfReach,
-							simulation);
+					job.queueItem.pathFound(job.goal, totalPath, reachesGoal, simulation);
 					continue JobsLoop;
 				}
 				final int currentGridY = current / grid.width;
@@ -2728,6 +3613,9 @@ public class CPathfindingProcessor {
 				else {
 					relaxNeighborsAnywhere(job, grid, epoch, current, currentX, currentY, currentG);
 				}
+				if (gates != null) {
+					relaxWayGate(job, grid, current, currentX, currentY, currentG);
+				}
 				workIterations++;
 				this.totalIterations++;
 				PerfStats.pathIteration();
@@ -2737,7 +3625,7 @@ public class CPathfindingProcessor {
 				if (!job.nearSideDecided
 						&& (this.totalIterations >= Math.max(NEAR_SIDE_ITERATIONS, job.iterationLimit / 8))
 						&& staysOnNearSide(job)) {
-					finishOnNearSide(job, simulation);
+					finishOnNearSide(job, epoch, simulation);
 					continue JobsLoop;
 				}
 				// Measured: the original walks across a whole melee map; a fixed cap stopped such paths after a few
@@ -2774,6 +3662,7 @@ public class CPathfindingProcessor {
 					if (PathingProfile.ENABLED) {
 						PathingProfile.count(PathingProfile.Count.BUDGET_PAUSES);
 					}
+					job.metHeldUp |= this.worldCollision.hasMetHeldUpUnit();
 					break JobsLoop;
 				}
 			}
@@ -2786,13 +3675,18 @@ public class CPathfindingProcessor {
 				this.regionCorridorJob = 0;
 				continue JobsLoop;
 			}
+			if (mayLeadThroughHeldUp(simulation, job)) {
+				// the units before a gap are no wall: the way leads on behind them
+				searchThroughHeldUp(job);
+				continue JobsLoop;
+			}
 			if (PathingProfile.ENABLED) {
 				PathingProfile.mark(PathingProfile.Part.PARTIAL_PATH);
 			}
 			// Measured: the original walks to the reachable point nearest the target and stops there.
 			final LinkedList<CPathPoint> partialPath;
 			if (nearerThanStart(job)) {
-				partialPath = buildPath(job, job.bestCell, false);
+				partialPath = buildPath(job, epoch, job.bestCell, false);
 				final float bestX = job.searchGrid.xs[job.bestCell % job.searchGrid.width];
 				final float bestY = job.searchGrid.ys[job.bestCell / job.searchGrid.width];
 				if (job.shortSearch && ((job.bestEndX != bestX) || (job.bestEndY != bestY))) {
@@ -2819,7 +3713,7 @@ public class CPathfindingProcessor {
 							final CPathPoint point = points.next();
 							if (points.hasNext()) {
 								final CPathPoint next = partialPath.get(points.nextIndex());
-								if (segmentClear(job, anchorX, anchorY, next.x, next.y)) {
+								if (segmentClear(job, epoch, anchorX, anchorY, next.x, next.y)) {
 									points.remove();
 									continue;
 								}
@@ -2933,7 +3827,14 @@ public class CPathfindingProcessor {
 						job.nearSideCell = current;
 					}
 				}
-				final float distanceToGoal = (float) distance(currentX, currentY, job.goalX, job.goalY);
+				final double goalDX = (double) job.goalX - currentX;
+				final double goalDY = (double) job.goalY - currentY;
+				final double squared = (goalDX * goalDX) + (goalDY * goalDY);
+				if (squared > ((double) job.bestDistance * job.bestDistance * 1.000001)) {
+					// clearly farther than the best, whatever the root is rounded to
+					return;
+				}
+				final float distanceToGoal = (float) Math.sqrt(squared);
 				// Measured on 1.29: of two points equally near the goal (a unit-ringed goal has such pairs) the one
 				// on the higher row is the end of the partial path, whichever the search met first.
 				if ((distanceToGoal < job.bestDistance)
@@ -2949,7 +3850,7 @@ public class CPathfindingProcessor {
 	 * Whether a straight line of free points leaves the goal cell for a good way in some direction, so the ground round
 	 * it cannot be a pocket and the fill (which most jobs would pay for in full on open ground) is skipped.
 	 */
-	private boolean openAround(final PathfindingJob job, final SearchGrid grid, final int goalCell) {
+	private boolean openAround(final PathfindingJob job, final SearchGrid grid, final int epoch, final int goalCell) {
 		final int goalX = goalCell % grid.width;
 		final int goalY = goalCell / grid.width;
 		for (final Direction direction : Direction.VALUES) {
@@ -2958,9 +3859,7 @@ public class CPathfindingProcessor {
 				final int x = goalX + (direction.xOffset * step);
 				final int y = goalY + (direction.yOffset * step);
 				if ((x < 0) || (y < 0) || (x >= grid.width) || (y >= grid.height)
-						|| !this.pathingGrid.isPathable(grid.xs[x], grid.ys[y], job.movementType, job.collisionSize)
-						|| !isPathableDynamically(grid.xs[x], grid.ys[y], job.ignoreIntersectionsWithThisUnit,
-								secondUnitAt(job, grid.xs[x], grid.ys[y]), job.movementType)) {
+						|| !pointFree(job, grid, epoch, x, y)) {
 					break;
 				}
 			}
@@ -2969,6 +3868,21 @@ public class CPathfindingProcessor {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Whether the job's unit fits at a grid point. On a regular grid the search tests the very same points, so it goes
+	 * on with the answers found here; on another its answers are kept by cell for other points of it.
+	 */
+	private boolean pointFree(final PathfindingJob job, final SearchGrid grid, final int epoch, final int column,
+			final int row) {
+		if (grid.regular) {
+			return nodePathableAt(job, grid, epoch, column, row);
+		}
+		final float x = grid.xs[column];
+		final float y = grid.ys[row];
+		return this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)
+				&& isPathableDynamically(job, epoch, x, y);
 	}
 
 	/**
@@ -2990,7 +3904,7 @@ public class CPathfindingProcessor {
 		if (PathingProfile.ENABLED) {
 			PathingProfile.enter(PathingProfile.Part.OPEN_AROUND);
 		}
-		final boolean open = openAround(job, grid, goalCell);
+		final boolean open = openAround(job, grid, epoch, goalCell);
 		if (PathingProfile.ENABLED) {
 			PathingProfile.exit();
 			if (open) {
@@ -3008,16 +3922,36 @@ public class CPathfindingProcessor {
 		else {
 			Arrays.fill(this.enclosedSeen, 0);
 		}
+		if (this.enclosedNext == null) {
+			this.enclosedNext = new int[ENCLOSED_POCKET_CELLS];
+			this.enclosedAt = new int[ENCLOSED_DISTANCES];
+		}
+		// The cells nearest the unit come first: in most crowds the ground of the goal is the unit's own too, and the
+		// way to it is short. The answer is that of any order.
 		final int[] seen = this.enclosedSeen;
 		final int[] queue = this.enclosedQueue;
-		int head = 0;
+		final int[] next = this.enclosedNext;
+		final int[] at = this.enclosedAt;
+		Arrays.fill(at, -1);
+		final int startX = startCell % grid.width;
+		final int startY = startCell / grid.width;
 		int tail = 0;
+		int waiting = 1;
+		int nearest = enclosedDistance(goalCell % grid.width, goalCell / grid.width, startX, startY);
+		next[tail] = -1;
+		at[nearest] = tail;
 		queue[tail++] = goalCell;
 		seen[(goalCell * 31) % seenSize] = goalCell + 1;
 		float radius = 0;
 		boolean unitsInRing = false;
-		while (head < tail) {
-			final int cell = queue[head++];
+		while (waiting > 0) {
+			while (at[nearest] < 0) {
+				nearest++;
+			}
+			final int place = at[nearest];
+			at[nearest] = next[place];
+			waiting--;
+			final int cell = queue[place];
 			if (cell == startCell) {
 				return 0;
 			}
@@ -3031,21 +3965,11 @@ public class CPathfindingProcessor {
 				if ((nextX < 0) || (nextY < 0) || (nextX >= grid.width) || (nextY >= grid.height)) {
 					continue;
 				}
-				final int next = (nextY * grid.width) + nextX;
-				// Not through nodePathable: its answer is kept by cell for the search, which tests other points of it.
-				if (!this.pathingGrid.isPathable(grid.xs[nextX], grid.ys[nextY], job.movementType,
-						job.collisionSize)) {
-					continue;
-				}
-				if (!isPathableDynamically(grid.xs[nextX], grid.ys[nextY], job.ignoreIntersectionsWithThisUnit,
-						secondUnitAt(job, grid.xs[nextX], grid.ys[nextY]), job.movementType)) {
-					unitsInRing = true;
-					continue;
-				}
-				int slot = (next * 31) % seenSize;
+				final int neighbor = (nextY * grid.width) + nextX;
+				int slot = (neighbor * 31) % seenSize;
 				boolean known = false;
 				while (seen[slot] != 0) {
-					if (seen[slot] == (next + 1)) {
+					if (seen[slot] == (neighbor + 1)) {
 						known = true;
 						break;
 					}
@@ -3054,11 +3978,20 @@ public class CPathfindingProcessor {
 				if (known) {
 					continue;
 				}
+				if (!pointFree(job, grid, epoch, nextX, nextY)) {
+					unitsInRing = unitsInRing || terrainPathable(job, grid, nextX, nextY);
+					continue;
+				}
 				if (tail >= ENCLOSED_POCKET_CELLS) {
 					return 0;
 				}
-				seen[slot] = next + 1;
-				queue[tail++] = next;
+				seen[slot] = neighbor + 1;
+				final int distance = enclosedDistance(nextX, nextY, startX, startY);
+				next[tail] = at[distance];
+				at[distance] = tail;
+				queue[tail++] = neighbor;
+				waiting++;
+				nearest = Math.min(nearest, distance);
 			}
 		}
 		if (PathingProfile.ENABLED) {
@@ -3068,13 +4001,17 @@ public class CPathfindingProcessor {
 		return unitsInRing ? radius : 0;
 	}
 
+	private static int enclosedDistance(final int x, final int y, final int startX, final int startY) {
+		return Math.min(ENCLOSED_DISTANCES - 1, Math.max(Math.abs(x - startX), Math.abs(y - startY)));
+	}
+
 	/**
 	 * Whether the search reached its (pathable) goal only by a step through terrain or destructables the unit cannot
 	 * cross. Steps through standing units do not count: those move away.
 	 */
 	private boolean crossesBlockedGround(final PathfindingJob job, final int end) {
 		final SearchGrid grid = job.searchGrid;
-		if ((job.weightForHittingWalls < 1E9f) || (grid.g(end) < job.weightForHittingWalls)) {
+		if (((job.weightForHittingWalls < 1E9f) && !job.groundIsWall) || (grid.g(end) < 1E9f)) {
 			return false;
 		}
 		int steps = 0;
@@ -3085,7 +4022,7 @@ public class CPathfindingProcessor {
 			final float nodeY = grid.ys[node / grid.width];
 			final float fromX = grid.xs[from % grid.width];
 			final float fromY = grid.ys[from / grid.width];
-			if (((grid.g(node) - grid.g(from)) >= job.weightForHittingWalls) && (!this.pathingGrid.isPathable(nodeX,
+			if (((grid.g(node) - grid.g(from)) >= 1E9f) && (!this.pathingGrid.isPathable(nodeX,
 					nodeY, job.movementType, job.collisionSize)
 					|| !this.pathingGrid.isPathable(fromX, nodeY, job.movementType, job.collisionSize)
 					|| !this.pathingGrid.isPathable(nodeX, fromY, job.movementType, job.collisionSize))) {
@@ -3099,13 +4036,13 @@ public class CPathfindingProcessor {
 	 * When no grid point next to the job's goal can be reached from its start (ignoring units), moves the goal to the
 	 * reachable point nearest to it. Returns false when that point is no nearer to the goal than the start.
 	 */
-	private boolean aimAtReachablePartProfiled(final PathfindingJob job) {
+	private boolean aimAtReachablePartProfiled(final PathfindingJob job, final ReachedGround ground) {
 		if (!PathingProfile.ENABLED) {
-			return aimAtReachablePart(job);
+			return aimAtReachablePart(job, ground);
 		}
 		PathingProfile.enter(PathingProfile.Part.REACH_AIM);
 		try {
-			return aimAtReachablePart(job);
+			return aimAtReachablePart(job, ground);
 		}
 		finally {
 			PathingProfile.exit();
@@ -3125,60 +4062,53 @@ public class CPathfindingProcessor {
 		}
 	}
 
-	private boolean aimAtReachablePart(final PathfindingJob job) {
-		final boolean corners = job.searchGrid == this.graph.corners;
-		final Reachability reach = this.graph.reachability(this.pathingGrid, job.movementType, job.collisionSize,
-				corners);
-		// Without room for the parts of the whole map, the points of the start's parts are found for this question
-		// alone: the same points, in a bit each.
-		final LocalParts local = (reach != null) ? null
-				: new LocalParts(this.pathingGrid, Reachability.ground(job.movementType), job.collisionSize, corners);
-		final PointGrid points = (reach != null) ? reach : local;
+	private boolean aimAtReachablePart(final PathfindingJob job, final ReachedGround ground) {
+		ground.forget();
 		final int startX = job.gridMapping.getX(this.pathingGrid, job.startX);
 		final int startY = job.gridMapping.getY(this.pathingGrid, job.startY);
 		final int goalX = job.gridMapping.getX(this.pathingGrid, job.goalX);
 		final int goalY = job.gridMapping.getY(this.pathingGrid, job.goalY);
-		final int[] startParts = new int[9];
-		int startPartCount = 0;
+		boolean anyStart = false;
 		for (int x = startX - 1; x <= (startX + 1); x++) {
 			for (int y = startY - 1; y <= (startY + 1); y++) {
-				final float worldX = points.worldX(this.pathingGrid, x);
-				final float worldY = points.worldY(this.pathingGrid, y);
+				final float worldX = ground.points.worldX(this.pathingGrid, x);
+				final float worldY = ground.points.worldY(this.pathingGrid, y);
 				if ((Math.abs(worldX - job.startX) >= 32) || (Math.abs(worldY - job.startY) >= 32)) {
 					continue;
 				}
-				if (reach != null) {
-					final int part = reach.part(this.graph, this.pathingGrid, x, y);
-					if ((part != 0) && this.pathingGrid.isPathable(worldX, job.startY, job.movementType,
-							job.collisionSize)
-							&& this.pathingGrid.isPathable(job.startX, worldY, job.movementType, job.collisionSize)) {
-						startParts[startPartCount++] = part;
-					}
-				}
-				else if (local.open(this.pathingGrid, x, y)
+				if (ground.isOpen(x, y)
 						&& this.pathingGrid.isPathable(worldX, job.startY, job.movementType, job.collisionSize)
 						&& this.pathingGrid.isPathable(job.startX, worldY, job.movementType, job.collisionSize)) {
-					startPartCount++;
-					if (!local.visited(x, y) && local.flood(this.pathingGrid, this.graph.fillQueue(), x, y, goalX - 1,
-							goalX + 1, goalY - 1, goalY + 1)) {
+					anyStart = true;
+					if (ground.add(x, y, goalX - 1, goalY - 1, goalX + 1, goalY + 1)) {
 						return true;
 					}
 				}
 			}
 		}
-		if (startPartCount == 0) {
+		if (!anyStart) {
 			// squeezed in among obstacles: the search finds its own way out
 			return true;
 		}
-		for (int x = goalX - 1; x <= (goalX + 1); x++) {
-			for (int y = goalY - 1; y <= (goalY + 1); y++) {
-				if ((reach != null) ? contains(startParts, startPartCount, reach.label(x, y)) : local.visited(x, y)) {
-					return true;
-				}
-			}
+		final double nearest = findNearestReached(job, ground);
+		if (nearest == Double.MAX_VALUE) {
+			return true;
 		}
-		int bestX = -1;
-		int bestY = -1;
+		if (nearest >= (StrictMath.hypot(job.goalX - job.startX, job.goalY - job.startY) - 16)) {
+			return false;
+		}
+		aimAt(job, ground);
+		return true;
+	}
+
+	private int nearestReachedX;
+	private int nearestReachedY;
+
+	/** Finds the point of the ground nearest to the goal and returns how far it is from it. */
+	private double findNearestReached(final PathfindingJob job, final ReachedGround ground) {
+		final PointGrid points = ground.points;
+		final int goalX = job.gridMapping.getX(this.pathingGrid, job.goalX);
+		final int goalY = job.gridMapping.getY(this.pathingGrid, job.goalY);
 		double bestDistance = Double.MAX_VALUE;
 		final int maxRing = Math.max(points.width, points.height);
 		for (int ring = 0; (ring <= maxRing) && (((ring - 1) * 32) <= bestDistance); ring++) {
@@ -3198,26 +4128,26 @@ public class CPathfindingProcessor {
 							* 1.0000001)) {
 						continue;
 					}
+					if (!ground.contains(x, y)) {
+						continue;
+					}
 					final double distance = StrictMath.hypot(offsetX, offsetY);
-					if ((distance < bestDistance) && ((reach != null) ? contains(startParts, startPartCount, reach.label(x, y)) : local.visited(x, y))) {
+					if (distance < bestDistance) {
 						bestDistance = distance;
-						bestX = x;
-						bestY = y;
+						this.nearestReachedX = x;
+						this.nearestReachedY = y;
 					}
 				}
 			}
 		}
-		if (bestX < 0) {
-			return true;
-		}
-		if (bestDistance >= (StrictMath.hypot(job.goalX - job.startX, job.goalY - job.startY) - 16)) {
-			return false;
-		}
-		job.goalX = points.worldX(this.pathingGrid, bestX);
-		job.goalY = points.worldY(this.pathingGrid, bestY);
+		return bestDistance;
+	}
+
+	private void aimAt(final PathfindingJob job, final ReachedGround ground) {
+		job.goalX = ground.points.worldX(this.pathingGrid, this.nearestReachedX);
+		job.goalY = ground.points.worldY(this.pathingGrid, this.nearestReachedY);
 		job.goalMoved = true;
 		job.goalOutOfReach = true;
-		return true;
 	}
 
 	private float slideX;
@@ -3309,58 +4239,68 @@ public class CPathfindingProcessor {
 	 * smoothing, a node is skipped whenever the unit can walk straight past it, so units walk any-angle lines instead
 	 * of the grid's zigzag.
 	 */
-	private LinkedList<CPathPoint> buildPath(final PathfindingJob job, final int endNode, final boolean reachedGoal) {
+	private LinkedList<CPathPoint> buildPath(final PathfindingJob job, final int epoch, final int endNode,
+			final boolean reachedGoal) {
 		final SearchGrid grid = job.searchGrid;
-		final ArrayList<CPathPoint> chain = new ArrayList<>();
-		int node = endNode;
-		while (node >= 0) {
-			chain.add(new CPathPoint(grid.xs[node % grid.width], grid.ys[node / grid.width]));
-			node = grid.cameFrom(node);
-			if (chain.size() > this.pathingGridCellCount) {
-				Log.error(new IllegalStateException("PATHING SYSTEM ERROR: cycle in the path near " + chain.get(0)
+		int nodes = 0;
+		for (int node = endNode; node >= 0; node = grid.cameFrom(node)) {
+			if (nodes > this.pathingGridCellCount) {
+				Log.error(new IllegalStateException("PATHING SYSTEM ERROR: cycle in the path near " + pointAt(grid, endNode)
 						+ ", unit " + CUnit.maybeMeaningfulName(job.ignoreIntersectionsWithThisUnit)));
 				return new LinkedList<>();
 			}
-		}
-		Collections.reverse(chain);
-		if (reachedGoal) {
-			if (!job.goalMoved) {
-				chain.add(job.goal);
+			if ((this.chain == null) || (nodes == this.chain.length)) {
+				this.chain = (this.chain == null) ? new int[256] : Arrays.copyOf(this.chain, nodes * 2);
 			}
-			else {
-				chain.add(new CPathPoint(job.goalX, job.goalY));
-			}
+			this.chain[nodes++] = node;
 		}
+		final CPathPoint end = !reachedGoal ? null : job.goalMoved ? new CPathPoint(job.goalX, job.goalY) : job.goal;
+		// from the start on, the nodes and then the goal; the chain has the last node first
+		final int points = nodes + (reachedGoal ? 1 : 0);
 		final LinkedList<CPathPoint> path = new LinkedList<>();
 		float anchorX = job.startX;
 		float anchorY = job.startY;
 		final CUnit unit = job.ignoreIntersectionsWithThisUnit;
 		if (job.allowSmoothing && (unit != null) && ((unit.getX() != job.startX) || (unit.getY() != job.startY))
-				&& !chain.isEmpty()) {
+				&& (points > 0)) {
 			// The unit walked on toward its target while the search waited its turn. The path is smoothed from where
 			// it stands now; when the first point cannot be walked to straight from there, it goes back to where the
 			// search started.
-			if (segmentClear(job, unit.getX(), unit.getY(), chain.get(0).x, chain.get(0).y)) {
+			final float firstX = (nodes > 0) ? grid.xs[this.chain[nodes - 1] % grid.width] : end.x;
+			final float firstY = (nodes > 0) ? grid.ys[this.chain[nodes - 1] / grid.width] : end.y;
+			if (segmentClear(job, epoch, unit.getX(), unit.getY(), firstX, firstY)) {
 				anchorX = unit.getX();
 				anchorY = unit.getY();
 			}
-			else if (segmentClear(job, unit.getX(), unit.getY(), job.startX, job.startY)) {
+			else if (segmentClear(job, epoch, unit.getX(), unit.getY(), job.startX, job.startY)) {
 				path.add(new CPathPoint(job.startX, job.startY));
 			}
 		}
 		Direction lastDirection = null;
-		for (int i = 0; i < chain.size(); i++) {
-			final CPathPoint point = chain.get(i);
-			if (i < (chain.size() - 1)) {
-				final CPathPoint next = chain.get(i + 1);
+		for (int i = 0; i < points; i++) {
+			final int node = (i < nodes) ? this.chain[nodes - 1 - i] : -1;
+			final float x = (node >= 0) ? grid.xs[node % grid.width] : end.x;
+			final float y = (node >= 0) ? grid.ys[node / grid.width] : end.y;
+			final int nextNode = (i < (nodes - 1)) ? this.chain[nodes - 2 - i] : -1;
+			if ((nextNode >= 0) && (grid.direction(nextNode) == 0)) {
+				final CWayGatePoint gate = (CWayGatePoint) gatePoint(job, x, y, nextNode);
+				path.add(gate);
+				anchorX = gate.toX;
+				anchorY = gate.toY;
+				lastDirection = null;
+				continue;
+			}
+			if (i < (points - 1)) {
+				final float nextX = (nextNode >= 0) ? grid.xs[nextNode % grid.width] : end.x;
+				final float nextY = (nextNode >= 0) ? grid.ys[nextNode / grid.width] : end.y;
 				if (job.allowSmoothing) {
-					if ((next.distance(anchorX, anchorY) <= MAX_SMOOTHED_SEGMENT)
-							&& segmentClear(job, anchorX, anchorY, next.x, next.y)) {
+					if ((distance(nextX, nextY, anchorX, anchorY) <= MAX_SMOOTHED_SEGMENT)
+							&& segmentClear(job, epoch, anchorX, anchorY, nextX, nextY)) {
 						continue;
 					}
 				}
 				else {
-					final Direction direction = Direction.of(next.x - point.x, next.y - point.y);
+					final Direction direction = Direction.of(nextX - x, nextY - y);
 					if ((direction != null) && (direction == lastDirection)) {
 						lastDirection = direction;
 						continue;
@@ -3368,16 +4308,20 @@ public class CPathfindingProcessor {
 					lastDirection = direction;
 				}
 			}
-			path.add(point);
-			anchorX = point.x;
-			anchorY = point.y;
+			path.add((node >= 0) ? new CPathPoint(x, y) : end);
+			anchorX = x;
+			anchorY = y;
 		}
 		return path;
 	}
 
+	private static CPathPoint pointAt(final SearchGrid grid, final int node) {
+		return new CPathPoint(grid.xs[node % grid.width], grid.ys[node / grid.width]);
+	}
+
 	/** Whether the job's unit can walk the straight line between two points: the same tests its movement makes. */
-	private boolean segmentClear(final PathfindingJob job, final float x0, final float y0, final float x1,
-			final float y1) {
+	private boolean segmentClear(final PathfindingJob job, final int epoch, final float x0, final float y0,
+			final float x1, final float y1) {
 		final float dx = x1 - x0;
 		final float dy = y1 - y0;
 		if (!segmentClearOfTerrain(job, x0, y0, dx, dy)) {
@@ -3396,13 +4340,49 @@ public class CPathfindingProcessor {
 				return true;
 			}
 		}
+		if (usesFootprint(job.movementType)) {
+			return segmentClearOfFootprints(job, epoch, x0, y0, dx, dy);
+		}
 		for (int step = 1; step <= steps; step++) {
 			final float x = x0 + ((dx * step) / steps);
 			final float y = y0 + ((dy * step) / steps);
-			if (!isPathableDynamically(x, y, job.ignoreIntersectionsWithThisUnit, secondUnitAt(job, x, y),
-					job.movementType)) {
+			if (!isPathableDynamically(job, epoch, x, y)) {
 				return false;
 			}
+		}
+		return true;
+	}
+
+	/**
+	 * Without gaps, as segmentClearOfTerrain, whose crossings of the same line it goes by: with fixed steps a line could
+	 * pass the corner of a standing unit's cells between two of them, and the unit was held up on its way round it.
+	 */
+	private boolean segmentClearOfFootprints(final PathfindingJob job, final int epoch, final float x0, final float y0,
+			final float dx, final float dy) {
+		float previous = 0f;
+		int testedX = Integer.MIN_VALUE;
+		int testedY = Integer.MIN_VALUE;
+		for (int k = 0; k < this.crossingCount; k++) {
+			final float t = this.crossings[k];
+			if (t <= previous) {
+				continue;
+			}
+			for (int half = 1; half <= 2; half++) {
+				final float at = half == 1 ? (previous + t) / 2 : t;
+				final float x = x0 + (dx * at);
+				final float y = y0 + (dy * at);
+				final int cellX = this.pathingGrid.getFootprintCellX(x, this.footprintCells);
+				final int cellY = this.pathingGrid.getFootprintCellY(y, this.footprintCells);
+				if ((cellX == testedX) && (cellY == testedY) && (job.besideBlocker == null)) {
+					continue;
+				}
+				if (!isPathableDynamically(job, epoch, x, y)) {
+					return false;
+				}
+				testedX = cellX;
+				testedY = cellY;
+			}
+			previous = t;
 		}
 		return true;
 	}
@@ -3424,54 +4404,72 @@ public class CPathfindingProcessor {
 	 */
 	private boolean segmentClearOfTerrain(final PathfindingJob job, final float x0, final float y0, final float dx,
 			final float dy) {
-		int count = 0;
+		if (!this.pathingGrid.contains(x0 + dx, y0 + dy)) {
+			// Nothing stands outside the map; the edges on the way to a far point there would be without number.
+			return false;
+		}
+		final PathingGrid grid = this.pathingGrid;
+		final MovementType movementType = job.movementType;
 		final float collisionSize = job.collisionSize;
-		count = addCellEdgeCrossings(count, x0, dx, true);
-		count = addCellEdgeCrossings(count, y0, dy, false);
-		count = addCrossing(count, 1f);
-		Arrays.sort(this.crossings, 0, count);
+		final float x1 = x0 + dx;
+		final float y1 = y0 + dy;
+		// The edges of the columns and those of the rows, each in the order the line comes to them.
+		final int stepX = (dx < 0f) ? -1 : 1;
+		final int stepY = (dy < 0f) ? -1 : 1;
+		int cornerX = grid.getCornerX(x0);
+		int cornerY = grid.getCornerY(y0);
+		int leftX = (dx == 0f) ? 0 : (((grid.getCornerX(x1) - cornerX) * stepX) + 1);
+		int leftY = (dy == 0f) ? 0 : (((grid.getCornerY(y1) - cornerY) * stepY) + 1);
+		float nextX = 0f;
+		float nextY = 0f;
 		float previous = 0f;
-		for (int k = 0; k < count; k++) {
-			final float t = this.crossings[k];
-			if (t <= previous) {
-				continue;
+		this.crossingCount = 0;
+		final int cells = PathingGrid.getFootprintCells(collisionSize);
+		int testedX = 0;
+		int testedY = 0;
+		boolean tested = false;
+		while (true) {
+			while ((nextX <= previous) && (leftX > 0)) {
+				nextX = (grid.getWorldXFromCorner(cornerX) - x0) / dx;
+				cornerX += stepX;
+				leftX--;
+			}
+			while ((nextY <= previous) && (leftY > 0)) {
+				nextY = (grid.getWorldYFromCorner(cornerY) - y0) / dy;
+				cornerY += stepY;
+				leftY--;
+			}
+			float t = 1f;
+			if ((nextX > previous) && (nextX < t)) {
+				t = nextX;
+			}
+			if ((nextY > previous) && (nextY < t)) {
+				t = nextY;
 			}
 			final float middle = (previous + t) / 2;
-			if (!this.pathingGrid.isPathable(x0 + (dx * middle), y0 + (dy * middle), job.movementType, collisionSize)
-					|| !this.pathingGrid.isPathable(x0 + (dx * t), y0 + (dy * t), job.movementType, collisionSize)) {
-				return false;
+			for (int i = 0; i < 2; i++) {
+				final float at = (i == 0) ? middle : t;
+				final int firstX = grid.getFootprintCellX(x0 + (dx * at), cells);
+				final int firstY = grid.getFootprintCellY(y0 + (dy * at), cells);
+				if (tested && (firstX == testedX) && (firstY == testedY)) {
+					continue;
+				}
+				if (!grid.isFootprintPathable(firstX, firstY, cells, movementType)) {
+					return false;
+				}
+				tested = true;
+				testedX = firstX;
+				testedY = firstY;
+			}
+			if (this.crossingCount == this.crossings.length) {
+				this.crossings = Arrays.copyOf(this.crossings, this.crossingCount * 2);
+			}
+			this.crossings[this.crossingCount++] = t;
+			if (t == 1f) {
+				return true;
 			}
 			previous = t;
 		}
-		return true;
-	}
-
-	private int addCellEdgeCrossings(int count, final float from, final float delta, final boolean xAxis) {
-		if (delta == 0f) {
-			return count;
-		}
-		final float to = from + delta;
-		final int first = xAxis ? this.pathingGrid.getCornerX(Math.min(from, to))
-				: this.pathingGrid.getCornerY(Math.min(from, to));
-		final int last = xAxis ? this.pathingGrid.getCornerX(Math.max(from, to))
-				: this.pathingGrid.getCornerY(Math.max(from, to));
-		for (int corner = first; corner <= last; corner++) {
-			final float edge = xAxis ? this.pathingGrid.getWorldXFromCorner(corner)
-					: this.pathingGrid.getWorldYFromCorner(corner);
-			final float t = (edge - from) / delta;
-			if ((t > 0f) && (t < 1f)) {
-				count = addCrossing(count, t);
-			}
-		}
-		return count;
-	}
-
-	private int addCrossing(final int count, final float t) {
-		if (count == this.crossings.length) {
-			this.crossings = Arrays.copyOf(this.crossings, count * 2);
-		}
-		this.crossings[count] = t;
-		return count + 1;
 	}
 
 	/**
@@ -3492,6 +4490,23 @@ public class CPathfindingProcessor {
 		final float step = job.collisionSize > NEAREST_PATHABLE_FINE_STEP ? NEAREST_PATHABLE_STEP
 				: NEAREST_PATHABLE_FINE_STEP;
 		final int rings = (int) (NEAREST_PATHABLE_RADIUS / step);
+		// Most points of a wide stretch of blocked ground are told by the parts of the map, a byte each.
+		Reachability terrain = this.graph.knownReachability(this.pathingGrid, job.movementType, this.footprintCells);
+		if (terrain != null) {
+			if (this.ringColumns == null) {
+				this.ringColumns = new int[(2 * MAX_NEAREST_RINGS) + 1];
+				this.ringRows = new int[(2 * MAX_NEAREST_RINGS) + 1];
+			}
+			for (int i = -rings; (i <= rings) && (terrain != null); i++) {
+				final int column = terrain.column(this.pathingGrid, job.goalX + (i * step));
+				final int row = terrain.row(this.pathingGrid, job.goalY + (i * step));
+				this.ringColumns[i + rings] = column;
+				this.ringRows[i + rings] = row;
+				if ((column == Reachability.NO_POINT) || (row == Reachability.NO_POINT)) {
+					terrain = null;
+				}
+			}
+		}
 		for (int ring = 1; ring <= rings; ring++) {
 			// a point on the next rings can still be nearer than the corners of this one, its footprint (and so the
 			// distance measured) up to half a cell off the point
@@ -3499,8 +4514,11 @@ public class CPathfindingProcessor {
 				break;
 			}
 			for (int i = -ring; i <= ring; i++) {
-				for (int j = -ring; j <= ring; j++) {
-					if ((Math.abs(i) != ring) && (Math.abs(j) != ring)) {
+				// only the points of the ring itself: the whole row on its two sides, the two ends in between
+				final int jStep = (Math.abs(i) == ring) ? 1 : (2 * ring);
+				for (int j = -ring; j <= ring; j += jStep) {
+					if ((terrain != null) && !terrain.open(this.pathingGrid, this.ringColumns[i + rings],
+							this.ringRows[j + rings])) {
 						continue;
 					}
 					final float x = job.goalX + (i * step);
@@ -3529,8 +4547,8 @@ public class CPathfindingProcessor {
 							continue;
 						}
 					}
-					if (this.pathingGrid.contains(x, y)
-							&& this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)
+					if (((terrain != null) || (this.pathingGrid.contains(x, y)
+							&& this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)))
 							// toward a building the spot must be one the walk can stand on: units beside it take a cell
 							// footprint, so a gap between two of them that only the collision squares allow is no spot
 							&& (!freeOfUnits || !(toBuilding && usesFootprint(job.movementType)
@@ -3747,6 +4765,9 @@ public class CPathfindingProcessor {
 		public float goalY;
 		public float goalX;
 		public float weightForHittingWalls;
+		/** Steps through ground the unit cannot cross keep the full weight where those through units have a small one. */
+		boolean groundIsWall;
+		boolean onlyFreeWays;
 		int iterationLimit;
 		boolean limitExtended;
 		boolean metScriptedTerrain;
@@ -3762,6 +4783,15 @@ public class CPathfindingProcessor {
 		boolean goalNodesBlocked;
 		/** Set when the search that kept to a chain of clusters found no way in it: it then goes by the whole map. */
 		boolean regionOff;
+		/** Set when only units that are held up on their way themselves close the way: it then leads through them. */
+		boolean throughHeldUp;
+		boolean metHeldUp;
+		/** Set when the unit can step on none of the points round it. */
+		boolean startClosed;
+		/** Set when the ground does not join start and goal, but the gates do. */
+		boolean throughGates;
+		/** The open gates the search may take, null for none. */
+		WayGateEdges wayGates;
 		int bestCell;
 		float bestDistance;
 		double bestGLimit;

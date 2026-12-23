@@ -80,6 +80,15 @@ final class PortraitLipSync {
 		this.library.prepare();
 	}
 
+	/** The game is left: a lookup that runs ends by itself, and the thread with it. */
+	void dispose() {
+		this.line = null;
+		if (this.lookups != null) {
+			this.lookups.shutdown();
+			this.lookups = null;
+		}
+	}
+
 	/** A script started the sound file of a line. */
 	void soundStarted(final String path) {
 		if (path == null) {

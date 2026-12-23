@@ -51,6 +51,9 @@ public final class ProfileData {
 	public int missionTotal;
 	/** The victories of the campaigns of the game's list, by the mission's key. */
 	private final Map<String, List<ProfileGame>> gamesByMission = new HashMap<>();
+	/** What the pages ask for in every frame; the games do not change once they are read. */
+	private final Map<Integer, List<ProfileGame>> listed = new HashMap<>();
+	private final Map<String, int[]> counted = new HashMap<>();
 
 	ProfileData(final String name, final long created, final List<ProfileGame> games,
 			final ProfileProgress progress) {
@@ -87,7 +90,7 @@ public final class ProfileData {
 			}
 		}
 		for (final ProfileGame game : this.games) {
-			if (game.campaign() && !game.customCampaign && !game.replay && game.victory()) {
+			if (!game.continued && game.campaign() && !game.customCampaign && !game.replay && game.victory()) {
 				List<ProfileGame> list = this.gamesByMission.get(game.mapKey);
 				if (list == null) {
 					list = new ArrayList<>();
@@ -132,9 +135,14 @@ public final class ProfileData {
 			final AchievementDefs achievements) {
 		final List<ProfileGame> games = profiles.games(name, campaigns == null ? null : campaigns.catalog);
 		final ProfileProgress.Inputs inputs = inputs(campaigns, achievements);
-		final ProfileProgress progress = ProfileProgress.load(new File(profiles.folder(name), ProfileProgress.FILE), games, inputs);
-		// A progress read from its file has not worked the games out, so each game's experience is worked out again.
-		ProfileProgress.rebuild(games, inputs(campaigns, null), null);
+		final ProfileProgress progress = ProfileProgress.load(new File(profiles.folder(name), ProfileProgress.FILE), games, inputs,
+				write -> profiles.whileListed(name, write));
+		if (games.stream().allMatch(game -> game.xp == ProfileGame.NONE)) {
+			// A progress read from its file has not worked the games out, so each game's experience is worked out again.
+			final ProfileProgress.Inputs counting = inputs(campaigns, null);
+			counting.zone = inputs.zone;
+			ProfileProgress.rebuild(games, counting, null);
+		}
 		long created = profiles.created(name);
 		if (created <= 0) {
 			// A profile the engine's menu made has no date of its own; its first game stands in for it.
@@ -150,8 +158,10 @@ public final class ProfileData {
 		data.icon = profiles.icon(name);
 		data.count();
 		// What the Home page shows of the profile without reading its file.
-		profiles.setUnseen(name, progress.unseen.size());
-		profiles.setIconTier(name, data.iconTier());
+		profiles.whileListed(name, () -> {
+			profiles.setUnseen(name, progress.unseen.size());
+			profiles.setIconTier(name, data.iconTier());
+		});
 		int total = 0;
 		for (final int count : inputs.missionCounts.values()) {
 			total += count;
@@ -163,23 +173,33 @@ public final class ProfileData {
 	}
 
 	/**
-	 * What the profile's newest game added: its progress is worked out again without that game and set against the
-	 * progress now. Null for a profile without games.
+	 * What the profile's last game added: its progress is worked out again without that game and set against the
+	 * progress now. The last game is the last one logged, whatever time the clock had. Null for a profile without games.
 	 */
 	public ProgressDelta lastGameDelta() {
 		if (this.games.isEmpty() || (this.inputs == null)) {
 			return null;
 		}
-		int newest = 0;
-		for (int i = 1; i < this.games.size(); i++) {
-			if (this.games.get(i).time >= this.games.get(newest).time) {
-				newest = i;
+		final List<ProfileGame> earlier = this.games.subList(0, this.games.size() - 1);
+		final ProfileProgress before = ProfileProgress.rebuild(earlier, this.inputs, null);
+		for (final ProfileGame game : earlier) {
+			if (game.continued) {
+				// It counted in the progress before the newest game, which is the same game played on.
+				game.xp = 0;
 			}
 		}
-		final List<ProfileGame> earlier = new ArrayList<>(this.games);
-		earlier.remove(newest);
-		return ProgressDelta.between(ProfileProgress.rebuild(earlier, this.inputs, null), this.progress,
-				this.achievements);
+		return ProgressDelta.between(before, this.progress, this.achievements);
+	}
+
+	/** The games a filter of the match list keeps, the newest first; the list is not to be changed. */
+	public List<ProfileGame> listed(final int filter) {
+		return this.listed.computeIfAbsent(filter, key -> ProfileLogic.filtered(this.games, key));
+	}
+
+	/** {@link ProfileLogic#count} of the profile's games. */
+	public int[] counted(final Integer race, final int filterOrRace) {
+		return this.counted.computeIfAbsent(race + ":" + filterOrRace,
+				key -> ProfileLogic.count(this.games, race, filterOrRace));
 	}
 
 	/** The standing of a campaign in the edition it stands highest in; null when it has no game. */

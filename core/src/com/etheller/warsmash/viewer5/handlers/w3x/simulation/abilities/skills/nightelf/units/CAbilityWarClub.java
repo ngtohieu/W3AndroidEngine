@@ -32,6 +32,8 @@ public class CAbilityWarClub extends CAbilityTargetSpellBase {
 	private int attachTick;
 	private int endTick;
 	private boolean attached;
+	/** 0 in a game saved when the range itself was widened. */
+	private float closeEnoughRange;
 
 	public CAbilityWarClub(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -54,11 +56,14 @@ public class CAbilityWarClub extends CAbilityTargetSpellBase {
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		final float closeEnoughRange = game.getGameplayConstants().getCloseEnoughRange();
-		if (getCastRange() < closeEnoughRange) {
-			setCastRange(getCastRange() + closeEnoughRange);
-		}
+		this.closeEnoughRange = game.getGameplayConstants().getCloseEnoughRange();
 		super.onAdd(game, unit);
+	}
+
+	@Override
+	public float getCastRange() {
+		final float castRange = super.getCastRange();
+		return castRange < this.closeEnoughRange ? castRange + this.closeEnoughRange : castRange;
 	}
 
 	/**

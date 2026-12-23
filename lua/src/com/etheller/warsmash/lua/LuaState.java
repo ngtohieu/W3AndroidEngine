@@ -1,5 +1,7 @@
 package com.etheller.warsmash.lua;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -36,12 +38,26 @@ public final class LuaState implements AutoCloseable {
 	private static final int STATUS_FINISHED = 0;
 	private static final int STATUS_YIELDED = 1;
 	private static final int STATUS_NO_ROOM = 100;
+	/** How many arguments cross with the call of a Java function; what is behind them is read from the stack. */
+	private static final int PASSED = 16;
+	/** The type of an integer among the passed ones, which have four bits. */
+	private static final int PASSED_INTEGER = 9;
+	/** What a function returns whose one result is in {@link #values}: this and the type as passed. */
+	private static final int PLAIN_RESULT = Integer.MIN_VALUE + 1;
 
 	private final List<LuaFunction> functions = new ArrayList<>();
 	private final Map<LuaFunction, Integer> functionIds = new IdentityHashMap<>();
 	private long state; // native context
 	private long current; // the Lua thread the Java code is working on: the main thread, or a coroutine during a callback
+	/** The arguments of a Java function by value, or its one result; memory the native side has too. */
+	private final ByteBuffer values;
+	private int argumentCount;
+	private long argumentTypes;
+	private int firstResult;
 	private int depth;
+	private long clockTime;
+	private int clockZone;
+	private double clock = Double.NaN;
 	private Throwable pending;
 	private LuaRandomSource randomSource;
 	private Consumer<String> printHandler;
@@ -72,6 +88,7 @@ public final class LuaState implements AutoCloseable {
 			throw new IllegalStateException("Cannot create a Lua state");
 		}
 		this.current = nMain(this.state);
+		this.values = nValues(this.state).order(ByteOrder.nativeOrder());
 	}
 
 	@Override
@@ -116,7 +133,12 @@ public final class LuaState implements AutoCloseable {
 	 */
 	public void setClock(final long timeSeconds, final int zoneOffsetSeconds, final double clockSeconds) {
 		handle();
-		nSetTime(this.state, timeSeconds, zoneOffsetSeconds, clockSeconds);
+		if ((clockSeconds != this.clock) || (timeSeconds != this.clockTime) || (zoneOffsetSeconds != this.clockZone)) {
+			this.clock = clockSeconds;
+			this.clockTime = timeSeconds;
+			this.clockZone = zoneOffsetSeconds;
+			nSetTime(this.state, timeSeconds, zoneOffsetSeconds, clockSeconds);
+		}
 	}
 
 	public void setMemoryLimit(final long bytes) {
@@ -164,10 +186,54 @@ public final class LuaState implements AutoCloseable {
 		finally {
 			this.depth--;
 		}
+		throwError(error);
+	}
+
+	private void throwError(final byte[] error) {
 		if (error != null) {
 			final Throwable cause = this.pending;
 			this.pending = null;
 			throw new LuaException(new String(error, StandardCharsets.UTF_8), cause);
+		}
+	}
+
+	/** Calls the kept function (see {@link #reference}) with one integer, for no result. */
+	public void callReference(final int reference, final long argument) {
+		final long thread = handle();
+		if (this.depth == 0) {
+			this.pending = null;
+		}
+		this.depth++;
+		final byte[] error;
+		try {
+			error = nCallReference(this.state, thread, reference, argument, this.depth == 1);
+		}
+		finally {
+			this.depth--;
+		}
+		throwError(error);
+	}
+
+	/** Keeps the value on top of the stack for the engine and pops it; {@link #pushReference} pushes it again. */
+	public int reference() {
+		checkStack(2);
+		final int reference = nReference(handle());
+		if (reference == NO_REFERENCE) {
+			throw outOfMemory();
+		}
+		return reference;
+	}
+
+	private static final int NO_REFERENCE = -2;
+
+	public void releaseReference(final int reference) {
+		checkStack(2);
+		nReleaseReference(handle(), reference);
+	}
+
+	public void pushReference(final int reference) {
+		if (!nPushReference(handle(), reference)) {
+			throw new LuaException("stack overflow");
 		}
 	}
 
@@ -189,11 +255,19 @@ public final class LuaState implements AutoCloseable {
 
 	/** Pops the function on top of the stack into a new coroutine; its first resume starts the function. */
 	public LuaCoroutine newCoroutine() {
-		final long[] out = new long[2];
-		if (!nNewCoroutine(this.state, handle(), out)) {
+		return newCoroutine(nNewCoroutine(this.state, handle()));
+	}
+
+	/** A new coroutine of the function at the index of the kept table (see {@link #reference}). */
+	public LuaCoroutine newCoroutineOf(final int tableReference, final long index) {
+		return newCoroutine(nNewCoroutineOf(this.state, handle(), tableReference, index));
+	}
+
+	private LuaCoroutine newCoroutine(final boolean made) {
+		if (!made) {
 			throw new LuaException("cannot create a coroutine (not enough memory, or no function on the stack)");
 		}
-		return new LuaCoroutine(out[0], (int) out[1]);
+		return new LuaCoroutine(this.values.getLong(0), (int) this.values.getLong(8));
 	}
 
 	/**
@@ -203,6 +277,40 @@ public final class LuaState implements AutoCloseable {
 	 * message has the traceback and whose cause is the Java exception that caused it, if there was one.
 	 */
 	public int resume(final LuaCoroutine coroutine, final int argumentCount) {
+		return resume(coroutine, argumentCount, false);
+	}
+
+	/**
+	 * Resumes the coroutine without a value. If it finishes, the first of its results is there for {@link #firstType}
+	 * and the like, until Lua runs again, and nothing is on the stack but one that is a text or an object of Lua; what
+	 * a coroutine yields is on the stack as {@link #resume(LuaCoroutine, int)} has it.
+	 *
+	 * @return how many values are on the stack
+	 */
+	public int resumeForFirstResult(final LuaCoroutine coroutine) {
+		return resume(coroutine, 0, true);
+	}
+
+	/** The type of the first result of the coroutine that finished last. */
+	public int firstType() {
+		return this.firstResult == PASSED_INTEGER ? TYPE_NUMBER : this.firstResult;
+	}
+
+	public boolean isFirstInteger() {
+		return this.firstResult == PASSED_INTEGER;
+	}
+
+	/** The first result that is an integer or a light userdata; a boolean is 1 or 0. */
+	public long firstInteger() {
+		return this.values.getLong(0);
+	}
+
+	/** The first result that is a number but no integer. */
+	public double firstNumber() {
+		return this.values.getDouble(0);
+	}
+
+	private int resume(final LuaCoroutine coroutine, final int argumentCount, final boolean takeFirst) {
 		final long thread = handle();
 		if (coroutine.finished || coroutine.released) {
 			pop(argumentCount);
@@ -214,7 +322,7 @@ public final class LuaState implements AutoCloseable {
 		this.depth++;
 		final long result;
 		try {
-			result = nResume(this.state, thread, coroutine.thread, argumentCount, this.depth == 1);
+			result = nResume(this.state, thread, coroutine.thread, argumentCount, this.depth == 1, takeFirst);
 		}
 		finally {
 			this.depth--;
@@ -222,6 +330,10 @@ public final class LuaState implements AutoCloseable {
 		final int status = (int) (result & 0xFF);
 		if (status == STATUS_FINISHED) {
 			coroutine.finished = true;
+			if (takeFirst) {
+				this.firstResult = (int) (result >> 8);
+				return (this.firstResult >= TYPE_STRING) && (this.firstResult != PASSED_INTEGER) ? 1 : 0;
+			}
 			return (int) (result >> 8);
 		}
 		if (status == STATUS_YIELDED) {
@@ -281,8 +393,13 @@ public final class LuaState implements AutoCloseable {
 	 * Running coroutines, userdata and the memory limit's state are not persisted.
 	 */
 	public byte[] persist(final int valueIndex, final int permanentsIndex) {
+		return persist(valueIndex, permanentsIndex, objectCount());
+	}
+
+	/** @param objects {@link #objectCount} from before the table of the permanents was made */
+	public byte[] persist(final int valueIndex, final int permanentsIndex, final long objects) {
 		final long thread = handle();
-		final byte[] bytes = nPersist(this.state, thread, valueIndex, permanentsIndex);
+		final byte[] bytes = nPersist(this.state, thread, valueIndex, permanentsIndex, objects);
 		if (bytes == null) {
 			throw new LuaException(new String(nTakeError(this.state), StandardCharsets.UTF_8));
 		}
@@ -298,15 +415,52 @@ public final class LuaState implements AutoCloseable {
 	 * the same keys naming the replacement values here (as object to name pairs, like on that side), or 0.
 	 */
 	public void unpersist(final byte[] data, final int permanentsIndex) {
+		unpersist(data, permanentsIndex, objectCount());
+	}
+
+	/** @param objects {@link #objectCount} from before the table of the permanents was made */
+	public void unpersist(final byte[] data, final int permanentsIndex, final long objects) {
 		final long thread = handle();
 		checkStack(1);
-		if (!nUnpersist(this.state, thread, data, permanentsIndex)) {
+		if (!nUnpersist(this.state, thread, data, permanentsIndex, objects)) {
 			throw new LuaException(new String(nTakeError(this.state), StandardCharsets.UTF_8));
 		}
 	}
 
 	public void unpersist(final byte[] data) {
 		unpersist(data, 0);
+	}
+
+	/**
+	 * How many tables, functions and coroutines have been the key of a table. Each has a number by which tables find it, so
+	 * the order of a table depends on it: {@link #persist} takes back those its own tables gave.
+	 */
+	public long objectCount() {
+		return nObjects(handle());
+	}
+
+	/** Pushes a new table with the content of the one at the index, in the same order, and its metatable. */
+	public void copyTable(final int index) {
+		checkStack(3);
+		if (!nCopyTable(handle(), index)) {
+			throw outOfMemory();
+		}
+	}
+
+	/** Each of the two tables gets what the other had, in its order; the metatables stay. */
+	public void exchangeTables(final int one, final int other) {
+		nExchangeTables(handle(), one, other);
+	}
+
+	/** Pushes the metatable of the value; false, and nothing pushed, if it has none. */
+	public boolean getMetatable(final int index) {
+		checkStack(1);
+		return nGetMetatable(handle(), index);
+	}
+
+	/** Gives the value the table (or nil) on top as its metatable and pops it; all strings have one together. */
+	public void setMetatable(final int index) {
+		nSetMetatable(handle(), index);
 	}
 
 	// --- Java functions
@@ -332,9 +486,11 @@ public final class LuaState implements AutoCloseable {
 
 	// called by the native bridge
 	@SuppressWarnings("unused")
-	private int dispatch(final int id, final long thread) {
+	private int dispatch(final int id, final long thread, final int count, final long types) {
 		final long saved = this.current;
 		this.current = thread;
+		this.argumentCount = count;
+		this.argumentTypes = types;
 		try {
 			return this.functions.get(id).call(this);
 		}
@@ -358,6 +514,103 @@ public final class LuaState implements AutoCloseable {
 		finally {
 			this.current = saved;
 		}
+	}
+
+	// --- the arguments of the running Java function, which came with the call. They are there until Lua code or another
+	// Java function runs, or the function changes what lies there on its stack: it reads them first.
+
+	public int argumentCount() {
+		return this.argumentCount;
+	}
+
+	private int passedType(final int index) {
+		return (int) (this.argumentTypes >>> ((index - 1) << 2)) & 0xF;
+	}
+
+	/** As {@link #type} for the argument with this number, counted from 1. */
+	public int argumentType(final int index) {
+		if (index > this.argumentCount) {
+			return TYPE_NONE;
+		}
+		if (index > PASSED) {
+			return type(index);
+		}
+		final int type = passedType(index);
+		return type == PASSED_INTEGER ? TYPE_NUMBER : type;
+	}
+
+	public boolean isIntegerArgument(final int index) {
+		return index > PASSED ? isInteger(index) : passedType(index) == PASSED_INTEGER;
+	}
+
+	/** As {@link #toInteger} for the argument. */
+	public long integerArgument(final int index) {
+		if ((index <= PASSED) && (passedType(index) == PASSED_INTEGER)) {
+			return this.values.getLong((index - 1) << 3);
+		}
+		return toInteger(index);
+	}
+
+	/** As {@link #toNumber} for the argument. */
+	public double numberArgument(final int index) {
+		if (index <= PASSED) {
+			final int type = passedType(index);
+			if (type == PASSED_INTEGER) {
+				// the numbers of this Lua have 32 bits, which a large integer is rounded to
+				return (float) this.values.getLong((index - 1) << 3);
+			}
+			if (type == TYPE_NUMBER) {
+				return this.values.getDouble((index - 1) << 3);
+			}
+		}
+		return toNumber(index);
+	}
+
+	/** As {@link #toBoolean} for the argument. */
+	public boolean booleanArgument(final int index) {
+		if (index > this.argumentCount) {
+			return false;
+		}
+		if (index > PASSED) {
+			return toBoolean(index);
+		}
+		final int type = passedType(index);
+		return (type != TYPE_NIL) && ((type != TYPE_BOOLEAN) || (this.values.getLong((index - 1) << 3) != 0));
+	}
+
+	/** As {@link #toLightUserdata} for the argument. */
+	public long lightUserdataArgument(final int index) {
+		if (index > PASSED) {
+			return toLightUserdata(index);
+		}
+		return (index <= this.argumentCount) && (passedType(index) == TYPE_LIGHTUSERDATA)
+				? this.values.getLong((index - 1) << 3) : 0;
+	}
+
+	// --- for a Java function to end with: its one result, which crosses with the return
+
+	public int returnNil() {
+		return PLAIN_RESULT + TYPE_NIL;
+	}
+
+	public int returnBoolean(final boolean value) {
+		this.values.putLong(0, value ? 1 : 0);
+		return PLAIN_RESULT + TYPE_BOOLEAN;
+	}
+
+	public int returnInteger(final long value) {
+		this.values.putLong(0, value);
+		return PLAIN_RESULT + PASSED_INTEGER;
+	}
+
+	public int returnNumber(final double value) {
+		this.values.putDouble(0, value);
+		return PLAIN_RESULT + TYPE_NUMBER;
+	}
+
+	public int returnLightUserdata(final long id) {
+		this.values.putLong(0, id);
+		return PLAIN_RESULT + TYPE_LIGHTUSERDATA;
 	}
 
 	@SuppressWarnings("unused")
@@ -614,6 +867,8 @@ public final class LuaState implements AutoCloseable {
 
 	private static native long nMain(long state);
 
+	private static native ByteBuffer nValues(long state);
+
 	private static native void nClose(long state);
 
 	private static native void nSetRandomHook(long state, boolean on);
@@ -636,17 +891,39 @@ public final class LuaState implements AutoCloseable {
 
 	private static native byte[] nWhere(long thread);
 
-	private static native boolean nNewCoroutine(long state, long thread, long[] out);
+	private static native boolean nNewCoroutine(long state, long thread);
+
+	private static native boolean nNewCoroutineOf(long state, long thread, int table, long index);
+
+	private static native int nReference(long thread);
+
+	private static native void nReleaseReference(long thread, int reference);
+
+	private static native boolean nPushReference(long thread, int reference);
+
+	private static native byte[] nCallReference(long state, long thread, int reference, long argument,
+			boolean resetBudget);
 
 	private static native void nReleaseCoroutine(long thread, int ref);
 
-	private static native long nResume(long state, long from, long coroutine, int arguments, boolean resetBudget);
+	private static native long nResume(long state, long from, long coroutine, int arguments, boolean resetBudget,
+			boolean takeFirst);
 
 	private static native byte[] nCoroutineError(long from, long coroutine);
 
-	private static native byte[] nPersist(long state, long thread, int index, int permanents);
+	private static native byte[] nPersist(long state, long thread, int index, int permanents, long objects);
 
-	private static native boolean nUnpersist(long state, long thread, byte[] data, int permanents);
+	private static native boolean nUnpersist(long state, long thread, byte[] data, int permanents, long objects);
+
+	private static native long nObjects(long thread);
+
+	private static native boolean nCopyTable(long thread, int index);
+
+	private static native void nExchangeTables(long thread, int one, int other);
+
+	private static native boolean nGetMetatable(long thread, int index);
+
+	private static native void nSetMetatable(long thread, int index);
 
 	private static native byte[] nTakeError(long state);
 

@@ -65,6 +65,12 @@ public class CheckBoxFrame extends GlueButtonFrame {
 		}
 	}
 
+	@Override
+	public void setEnabled(final boolean enabled) {
+		super.setEnabled(enabled);
+		updateCheckHighlight();
+	}
+
 	public void setChecked(final boolean checked) {
 		this.checked = checked;
 		updateCheckHighlight();

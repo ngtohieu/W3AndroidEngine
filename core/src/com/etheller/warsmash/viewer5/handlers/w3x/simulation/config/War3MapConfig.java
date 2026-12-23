@@ -26,6 +26,8 @@ public class War3MapConfig implements CPlayerAPI {
 	private final CBasePlayer[] players;
 	private final EnumMap<CGameType, Boolean> gameTypeToSupported = new EnumMap<>(CGameType.class);
 	private final EnumMap<CMapFlag, Boolean> mapFlagToEnabled = new EnumMap<>(CMapFlag.class);
+	/** The supported game type bits no {@link CGameType} has. */
+	private int unknownGameTypeBits;
 	private CMapPlacement placement;
 	private CGameSpeed gameSpeed;
 	private CMapDifficulty gameDifficulty = CMapDifficulty.NORMAL;
@@ -47,6 +49,28 @@ public class War3MapConfig implements CPlayerAPI {
 				this.players[i].setController(CMapControl.NEUTRAL);
 			}
 		}
+	}
+
+	/** Takes over the settings of a saved game; the numbering of the players is the map's own. */
+	public void restore(final War3MapConfig saved) {
+		this.mapName = saved.mapName;
+		this.mapDescription = saved.mapDescription;
+		this.teamCount = saved.teamCount;
+		this.playerCount = saved.playerCount;
+		System.arraycopy(saved.startLocations, 0, this.startLocations, 0, this.startLocations.length);
+		System.arraycopy(saved.players, 0, this.players, 0, this.players.length);
+		this.gameTypeToSupported.clear();
+		this.gameTypeToSupported.putAll(saved.gameTypeToSupported);
+		this.mapFlagToEnabled.clear();
+		this.mapFlagToEnabled.putAll(saved.mapFlagToEnabled);
+		this.unknownGameTypeBits = saved.unknownGameTypeBits;
+		this.placement = saved.placement;
+		this.gameSpeed = saved.gameSpeed;
+		this.gameDifficulty = saved.gameDifficulty;
+		this.resourceDensity = saved.resourceDensity;
+		this.creatureDensity = saved.creatureDensity;
+		this.gameTypeSelected = saved.gameTypeSelected;
+		this.lobbyTeams = saved.lobbyTeams;
 	}
 
 	public int getMaxPlayers() {
@@ -92,6 +116,29 @@ public class War3MapConfig implements CPlayerAPI {
 		this.gameTypeToSupported.put(gameType, supported);
 	}
 
+	/** Measured on 1.29: game types are bits of one mask, and a script may set and clear any of them. */
+	public void setGameTypeBitsSupported(final int bits, final boolean supported) {
+		int unknownBits = bits;
+		for (final CGameType type : CGameType.VALUES) {
+			if ((bits & type.getId()) != 0) {
+				setGameTypeSupported(type, supported);
+				unknownBits &= ~type.getId();
+			}
+		}
+		this.unknownGameTypeBits = supported ? (this.unknownGameTypeBits | unknownBits)
+				: (this.unknownGameTypeBits & ~unknownBits);
+	}
+
+	/** Whether any of the bits is supported. */
+	public boolean isAnyGameTypeBitSupported(final int bits) {
+		for (final CGameType type : CGameType.VALUES) {
+			if (((bits & type.getId()) != 0) && isGameTypeSupported(type)) {
+				return true;
+			}
+		}
+		return (this.unknownGameTypeBits & bits) != 0;
+	}
+
 	/**
 	 * Before the map's config function, which may still change the supported types. Measured on 1.29: a game started
 	 * with -loadfile is a melee game, on a melee and on a campaign map alike, and only that type is supported.
@@ -99,6 +146,7 @@ public class War3MapConfig implements CPlayerAPI {
 	public void selectGameType(final CGameType gameType) {
 		this.gameTypeSelected = gameType;
 		this.gameTypeToSupported.clear();
+		this.unknownGameTypeBits = 0;
 		this.gameTypeToSupported.put(gameType, true);
 	}
 
@@ -142,7 +190,9 @@ public class War3MapConfig implements CPlayerAPI {
 
 	public void applyMapInformation(final War3MapW3i mapInfo) {
 		this.mapFlagToEnabled.clear();
-		setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, mapInfo.hasFlag(War3MapW3iFlags.USE_CUSTOM_FORCES));
+		final boolean customForces = mapInfo.hasFlag(War3MapW3iFlags.USE_CUSTOM_FORCES);
+		setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, customForces);
+		setMapFlag(CMapFlag.MAP_CUSTOM_FORCES, customForces);
 		setMapFlag(CMapFlag.MAP_LOCK_RANDOM_SEED, true);
 		this.gameSpeed = CGameSpeed.NORMAL;
 	}

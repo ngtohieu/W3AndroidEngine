@@ -188,9 +188,9 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 	public float getCooldownRemainingTicks(CSimulation game, CUnit unit) {
 		War3ID cdID = getCooldownId();
 		if (cdID != War3ID.NONE) {
-			return unit.getCooldownRemainingTicks(game, cdID);
+			return unit.getCooldownRemainingTicks(game, this, cdID);
 		}
-		return unit.getCooldownRemainingTicks(game, this.getCode());
+		return unit.getCooldownRemainingTicks(game, this, this.getCode());
 	}
 
 	@Override
@@ -365,7 +365,7 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 		if (this.levelData.size() > 0) {
 			List<CUnitTypeRequirement> reqs = this.levelData.get(this.getLevel() - 1).getRequirements();
 			CPlayer player = game.getPlayer(unit.getPlayerIndex());
-			boolean requirementsMet = player.isTechtreeAllowedByMax(this.getAlias());
+			boolean requirementsMet = true;
 			if (reqs != null) {
 				for (final CUnitTypeRequirement requirement : reqs) {
 					if (!player.isRequirementMet(requirement.getRequirement(), requirement.getRequiredLevel())) {
@@ -381,10 +381,10 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, int playerIndex,
 			final int orderId, final AbilityActivationReceiver receiver) {
-		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, getCooldownId());
+		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, this, getCooldownId());
 
 		if (cooldownRemaining > 0) {
-			float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownId())
+			float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
 					* WarsmashConstants.SIMULATION_STEP_TIME;
 			receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
 					cooldownLengthDisplay);

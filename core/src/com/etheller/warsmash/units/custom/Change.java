@@ -9,9 +9,6 @@ public final class Change {
 	private float realval;
 	private String strval;
 
-	private boolean boolval;
-	private War3ID junkDNA;
-
 	public War3ID getId() {
 		return this.id;
 	}
@@ -69,19 +66,11 @@ public final class Change {
 	}
 
 	public boolean isBoolval() {
-		return this.boolval;
+		return this.longval == 1;
 	}
 
 	public void setBoolval(final boolean boolval) {
-		this.boolval = boolval;
-	}
-
-	public void setJunkDNA(final War3ID junkDNA) {
-		this.junkDNA = junkDNA;
-	}
-
-	public War3ID getJunkDNA() {
-		return this.junkDNA;
+		this.longval = boolval ? 1 : 0;
 	}
 
 	public void copyFrom(final Change other) {
@@ -92,8 +81,6 @@ public final class Change {
 		this.longval = other.longval;
 		this.realval = other.realval;
 		this.strval = other.strval;
-		this.boolval = other.boolval;
-		this.junkDNA = other.junkDNA;
 	}
 
 	@Override

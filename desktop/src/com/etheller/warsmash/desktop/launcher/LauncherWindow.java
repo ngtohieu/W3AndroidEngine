@@ -64,7 +64,7 @@ public final class LauncherWindow {
 	}
 
 	/** Keeps the window's place and size for the next start; a fullscreen window keeps the last window's. */
-	static void remember(final Preferences preferences) {
+	static void remember(final Preferences preferences, final Runnable write) {
 		if (Gdx.graphics.isFullscreen() || !Display.isCreated()) {
 			return;
 		}
@@ -72,15 +72,15 @@ public final class LauncherWindow {
 				+ Gdx.graphics.getHeight();
 		if (!value.equals(preferences.getString(LauncherScreen.KEY_WINDOW, ""))) {
 			preferences.putString(LauncherScreen.KEY_WINDOW, value);
-			preferences.flush();
+			write.run();
 		}
 	}
 
-	static void setFullscreen(final Preferences preferences, final boolean fullscreen) {
+	static void setFullscreen(final Preferences preferences, final Runnable write, final boolean fullscreen) {
 		preferences.putBoolean(LauncherScreen.KEY_FULLSCREEN, fullscreen);
-		preferences.flush();
+		write.run();
 		if (fullscreen) {
-			remember(preferences);
+			remember(preferences, write);
 			Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
 			return;
 		}

@@ -4,11 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.lan.LanPlay;
+import com.etheller.warsmash.launcher.LauncherStrings;
+import com.etheller.warsmash.launcher.LauncherText;
+import com.etheller.warsmash.launcher.lan.LanText;
 
 import net.warsmash.lan.LanGameSetup;
 import net.warsmash.lan.protocol.LanData.LagEntry;
@@ -43,7 +49,7 @@ class LanOverlayTest {
 	@Test
 	void theTextNamesWhoIsWaitedForWhyAndForHowLong() {
 		final String text = LanOverlay.textOf(window(12500));
-		assertTrue(text.startsWith("Waiting for players..."));
+		assertTrue(text.startsWith("Waiting for players…"));
 		assertTrue(text.contains("Guest|r - app in background - 12 s"), text);
 		assertTrue(text.contains("|cff0042ff"), "in the player's color: " + text);
 	}
@@ -78,7 +84,7 @@ class LanOverlayTest {
 		}, () -> 0L);
 		play.onMigrating();
 		assertNotEquals(LanOverlay.layoutOf(window(1000)), LanOverlay.layoutOf(play.window()));
-		assertEquals("Host migration...", LanOverlay.textOf(play.window()));
+		assertEquals("Host migration…", LanOverlay.textOf(play.window()));
 	}
 
 	@Test
@@ -99,8 +105,33 @@ class LanOverlayTest {
 		play.onLoadProgress(1, 35);
 		play.onPresence(1, LanProtocol.PRESENCE_ABSENT);
 		final String text = LanOverlay.textOf(play.window());
-		assertTrue(text.startsWith("Waiting for players to load..."));
+		assertTrue(text.startsWith("Waiting for players to load…"));
 		assertTrue(text.contains("Host|r - loading - 35 %"));
 		assertNotEquals(LanOverlay.layoutOf(window(1000)), LanOverlay.layoutOf(play.window()));
+	}
+
+	@Test
+	void theWindowAndTheLinesAreInTheLaunchersLanguage() throws IOException {
+		final LauncherStrings polish;
+		try (InputStream in = new FileInputStream("../android/res/values-pl/strings.xml")) {
+			polish = new LauncherStrings(in);
+		}
+		LauncherText.use(polish);
+		try {
+			final String text = LanOverlay.textOf(window(12500));
+			assertTrue(text.startsWith("Oczekiwanie na graczy…|n|cff"), text);
+			assertTrue(text.endsWith("Guest|r - aplikacja w tle - 12 s"), text);
+			assertEquals("Kontynuuj bez nich (18)", LanOverlay.continueLabelOf(window(12000)));
+			assertEquals("Ogłoś zwycięstwo", LanOverlay.claimLabelOf(window(61000)));
+			final LanPlay play = new LanPlay(new LanGameSetup(), 1, new LanTimings(), vote -> {
+			}, () -> 0L);
+			play.onPresence(2, LanProtocol.PRESENCE_LEFT);
+			assertEquals("Gracz opuszcza grę.", play.pollMessage());
+			assertEquals("GOSPODARZ · ty", LanText.tag(true, true));
+			assertEquals("Sędzia · może pauzować, czatuje ze wszystkimi", LanText.watcherRole(LanProtocol.ROLE_REFEREE));
+		}
+		finally {
+			LauncherText.use((LauncherText.Source) null);
+		}
 	}
 }

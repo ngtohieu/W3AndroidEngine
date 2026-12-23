@@ -18,6 +18,7 @@ import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
+import com.etheller.warsmash.NoSurvivedErrors;
 import com.etheller.warsmash.parsers.jass.triggers.BoolExprAnd;
 import com.etheller.warsmash.parsers.jass.triggers.BoolExprNot;
 import com.etheller.warsmash.parsers.jass.triggers.BoolExprOr;
@@ -95,11 +96,13 @@ class JassFailureTest {
 	}
 
 	@Test
+	@NoSurvivedErrors.Expected("A native that fails on purpose")
 	void aThreadThatFailsStopsAloneAndItsCallerGoesOn() throws Exception {
 		assertEquals(2, integer(run("Caller"), "stage"));
 	}
 
 	@Test
+	@NoSurvivedErrors.Expected("A native that reads past its list")
 	void aNativeReadingOutOfRangeGivesItsDefault() throws Exception {
 		assertEquals(0, integer(run("ReadOutOfRange"), "read"));
 	}

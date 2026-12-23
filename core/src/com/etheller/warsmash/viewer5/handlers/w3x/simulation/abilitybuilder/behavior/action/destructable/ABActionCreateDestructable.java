@@ -47,7 +47,7 @@ public class ABActionCreateDestructable implements ABAction {
 		final AbilityPointTarget location = this.location.callback(game, caster, localStore, castId);
 		final CDestructable createdDest = game.createDestructable(this.id.callback(game, caster, localStore, castId),
 				location.getX(), location.getY(), theFacing, theScale, theVariation);
-		if (play) {
+		if (play && (createdDest != null)) {
 			createdDest.getUnitAnimationListener().playAnimation(true, PrimaryTag.BIRTH, SequenceUtils.EMPTY, 1.0f,
 					true);
 		}

@@ -26,6 +26,8 @@ public class WebGL {
 	public GL20 gl;
 	public Map<Integer, ShaderProgram> shaderPrograms;
 	public ShaderProgram currentShaderProgram;
+	/** The program whose vertex attributes are enabled in the vertex array object that all programs share. */
+	private ShaderProgram arraysOf;
 	public String floatPrecision;
 	public final com.badlogic.gdx.graphics.Texture emptyTexture;
 	/** Stands for a texture that is not uploaded yet, so what uses it draws nothing. */
@@ -55,6 +57,7 @@ public class WebGL {
 			}
 		}
 		this.emptyTexture = new com.badlogic.gdx.graphics.Texture(imageData);
+		imageData.dispose();
 		final Pixmap transparentData = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
 		transparentData.setColor(0);
 		transparentData.fill();
@@ -86,8 +89,7 @@ public class WebGL {
 		if (this.neutralNormalTexture == null) {
 			this.neutralNormalTexture = solidTexture(0x8080FFFF);
 		}
-		this.gl.glActiveTexture(GL20.GL_TEXTURE0 + unit);
-		this.neutralNormalTexture.bind();
+		bindPlain(this.neutralNormalTexture, unit);
 	}
 
 	/**
@@ -98,11 +100,21 @@ public class WebGL {
 		if (this.neutralOrmTexture == null) {
 			this.neutralOrmTexture = solidTexture(0xFFCC0000);
 		}
-		this.gl.glActiveTexture(GL20.GL_TEXTURE0 + unit);
-		this.neutralOrmTexture.bind();
+		bindPlain(this.neutralOrmTexture, unit);
+	}
+
+	/** Binds a texture of libGDX to the unit. */
+	public void bindPlain(final com.badlogic.gdx.graphics.Texture texture, final int unit) {
+		if (DrawState.holdsTexture(unit, texture)) {
+			return;
+		}
+		DrawState.activateUnit(this.gl, unit);
+		texture.bind();
+		DrawState.textureBound(unit, texture);
 	}
 
 	private static com.badlogic.gdx.graphics.Texture solidTexture(final int rgba8888) {
+		DrawState.forgetTextures();
 		final Pixmap pixmap = new Pixmap(2, 2, Pixmap.Format.RGBA8888);
 		pixmap.setColor(rgba8888);
 		pixmap.fill();
@@ -200,60 +212,60 @@ public class WebGL {
 		final ShaderProgram currentShaderProgram = this.currentShaderProgram;
 
 		if ((shaderProgram != null) && shaderProgram.isCompiled() && (shaderProgram != currentShaderProgram)) {
-			int oldAttribs = 0;
-			final int newAttribs = shaderProgram.getAttributes().length;
-
-			if (currentShaderProgram != null) {
-				oldAttribs = currentShaderProgram.getAttributes().length;
-			}
-
 			shaderProgram.begin();
-
-			if (newAttribs > oldAttribs) {
-				this.enableVertexAttribs(oldAttribs, newAttribs);
-			}
-			else if (newAttribs < oldAttribs) {
-				this.disableVertexAttribs(newAttribs, oldAttribs);
-			}
-
+			enableArraysOf(shaderProgram);
 			this.currentShaderProgram = shaderProgram;
 		}
 		else if (shaderProgram == null) {
-			int oldAttribs = 0;
-			final int newAttribs = 0;
-
 			if (currentShaderProgram != null) {
-				oldAttribs = currentShaderProgram.getAttributes().length;
 				currentShaderProgram.end();
 			}
+			enableArraysOf(null);
+			this.currentShaderProgram = shaderProgram;
+		}
+	}
 
-			if (newAttribs > oldAttribs) {
-				this.enableVertexAttribs(oldAttribs, newAttribs);
-			}
-			else if (newAttribs < oldAttribs) {
-				this.disableVertexAttribs(newAttribs, oldAttribs);
-			}
+	private void enableArraysOf(final ShaderProgram shaderProgram) {
+		final int oldAttribs = this.arraysOf == null ? 0 : this.arraysOf.getAttributes().length;
+		final int newAttribs = shaderProgram == null ? 0 : shaderProgram.getAttributes().length;
+		if (newAttribs > oldAttribs) {
+			this.enableVertexAttribs(oldAttribs, newAttribs);
+		}
+		else if (newAttribs < oldAttribs) {
+			this.disableVertexAttribs(newAttribs, oldAttribs);
+		}
+		this.arraysOf = shaderProgram;
+	}
 
+	/**
+	 * Uses a program that is drawn with a vertex array object of its own; the arrays of the one that everything else is
+	 * drawn with stay enabled as they are.
+	 */
+	public void useProgramWithOwnArrays(final ShaderProgram shaderProgram) {
+		if (shaderProgram.isCompiled() && (shaderProgram != this.currentShaderProgram)) {
+			shaderProgram.begin();
 			this.currentShaderProgram = shaderProgram;
 		}
 	}
 
 	public void bindTexture(final Texture texture, final int unit) {
-		final GL20 gl = this.gl;
-
-		gl.glActiveTexture(GL20.GL_TEXTURE0 + unit);
-
-		if (texture != null) {
-			texture.markDrawn();
+		if (texture == null) {
+			bindPlain(this.emptyTexture, unit);
+			return;
 		}
-		if ((texture != null) && texture.isPending()) {
+		// What is still on the unit was marked as drawn when it was bound, in this same pass over the models.
+		if (!texture.isPending() && DrawState.holdsTexture(unit, texture)) {
+			return;
+		}
+		DrawState.activateUnit(this.gl, unit);
+		texture.markDrawn();
+		if (texture.isPending()) {
 			this.transparentTexture.bind();
-		}
-		else if (texture != null /* && texture.ok */) {
-			texture.internalBind();
+			DrawState.textureBound(unit, this.transparentTexture);
 		}
 		else {
-			this.emptyTexture.bind();
+			texture.internalBind();
+			DrawState.textureBound(unit, texture);
 		}
 	}
 

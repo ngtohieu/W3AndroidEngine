@@ -58,10 +58,17 @@ public final class CommandButtonModel {
 	public int lumberCost;
 	public int foodCost;
 	public int manaCost;
+	/** The unit has less mana than the button costs; true of a grey button as well. */
+	public boolean shortOfMana;
 	/** Hotkey as a key code, 0 when none. */
 	public int hotkey;
 	/** Tooltip source; the model is on the card so no extra lookup is needed on hover. */
 	public final TooltipModel tooltip = new TooltipModel();
+	/**
+	 * Changes with what the tooltip's body is made of. The lines above a text are joined to it anew every frame, so
+	 * comparing the body itself would read all its letters each time.
+	 */
+	public int bodyVersion;
 
 	public void clear() {
 		slot = -1;
@@ -85,8 +92,10 @@ public final class CommandButtonModel {
 		lumberCost = 0;
 		foodCost = 0;
 		manaCost = 0;
+		shortOfMana = false;
 		hotkey = 0;
 		tooltip.clear();
+		bodyVersion = 0;
 	}
 
 	public void copyFrom(final CommandButtonModel other) {
@@ -111,7 +120,9 @@ public final class CommandButtonModel {
 		lumberCost = other.lumberCost;
 		foodCost = other.foodCost;
 		manaCost = other.manaCost;
+		shortOfMana = other.shortOfMana;
 		hotkey = other.hotkey;
 		tooltip.copyFrom(other.tooltip);
+		bodyVersion = other.bodyVersion;
 	}
 }

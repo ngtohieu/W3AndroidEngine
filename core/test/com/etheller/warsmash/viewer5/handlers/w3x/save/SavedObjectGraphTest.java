@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.etheller.warsmash.testing.AllocatedBytes;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -16,6 +17,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -28,6 +30,11 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+
+import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 
 class SavedObjectGraphTest {
 
@@ -289,6 +296,90 @@ class SavedObjectGraphTest {
 			final Object written = writtenOf.putIfAbsent(read.get(i), root.get(i));
 			assertTrue((written == null) || (written == root.get(i)));
 		}
+	}
+
+	/** The units a group was given since it was last read find their places after a load as they would have before. */
+	@Test
+	public void aUnitGroupSavedBeforeItIsReadComesBackInOrder() throws IOException {
+		final UnitGroup group = new UnitGroup(1);
+		for (final int slot : new int[] { 4, 9, 2, 7, 12, 1, 3, 11, 8, 5, 6, 10 }) {
+			final CUnit unit = TestObjects.allocate(CUnit.class);
+			unit.setSlot(slot);
+			group.add(unit);
+			if (slot == 9) {
+				assertEquals(2, group.size());
+			}
+		}
+		final List<Integer> read = new ArrayList<>();
+		for (final CUnit unit : (UnitGroup) roundTrip(group, new Rules(), new Rules())) {
+			read.add(unit.getSlot());
+		}
+		assertEquals(Arrays.asList(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), read);
+	}
+
+	@Test
+	public void aUnitGroupOfAFewUnitsSavedBeforeItIsReadComesBackInOrder() throws IOException {
+		for (final int count : new int[] { 1, 3, 8 }) {
+			final UnitGroup group = new UnitGroup(1);
+			final List<Integer> slots = new ArrayList<>();
+			for (int i = 0; i < count; i++) {
+				final CUnit unit = TestObjects.allocate(CUnit.class);
+				unit.setSlot((i * 5) % 8);
+				slots.add(unit.getSlot());
+				group.add(unit);
+			}
+			Collections.sort(slots);
+			assertEquals(slots, slots((UnitGroup) roundTrip(group, new Rules(), new Rules())));
+			assertEquals(slots, slots(group));
+		}
+	}
+
+	/** A hero goes in front of what is there, so the units of a group must not be put in their places a second time. */
+	@Test
+	public void heroesOfAUnitGroupKeepTheirOrder() throws IOException {
+		final CUnitType paladin = heroType(true);
+		final CUnitType archmage = heroType(true);
+		final CUnitType footman = heroType(false);
+		for (final CUnitType second : new CUnitType[] { paladin, archmage }) {
+			for (final boolean read : new boolean[] { false, true }) {
+				final UnitGroup group = new UnitGroup(1);
+				group.add(unit(footman, 5));
+				group.add(unit(paladin, 1));
+				group.add(unit(second, 2));
+				group.add(unit(footman, 3));
+				if (read) {
+					assertEquals(4, group.size());
+				}
+				final UnitGroup loaded = (UnitGroup) roundTrip(group, new Rules(), new Rules());
+				assertEquals(Arrays.asList(2, 1, 3, 5), slots(group));
+				assertEquals(Arrays.asList(2, 1, 3, 5), slots(loaded));
+				// and what comes later finds its place
+				loaded.add(unit(loaded.get(2).getUnitType(), 4));
+				assertEquals(Arrays.asList(2, 1, 3, 4, 5), slots(loaded));
+				assertTrue(loaded.contains(loaded.get(4)));
+			}
+		}
+	}
+
+	private static CUnitType heroType(final boolean hero) {
+		final CUnitType type = TestObjects.allocate(CUnitType.class);
+		TestObjects.set(type, "hero", hero);
+		return type;
+	}
+
+	private static CUnit unit(final CUnitType type, final int slot) {
+		final CUnit unit = TestObjects.allocate(CUnit.class);
+		TestObjects.set(unit, "unitType", type);
+		unit.setSlot(slot);
+		return unit;
+	}
+
+	private static List<Integer> slots(final UnitGroup group) {
+		final List<Integer> slots = new ArrayList<>();
+		for (final CUnit unit : group) {
+			slots.add(unit.getSlot());
+		}
+		return slots;
 	}
 
 	private static Thing sample(final External external) {
@@ -796,6 +887,70 @@ class SavedObjectGraphTest {
 	}
 
 	@Test
+	void aClassIsAskedOnceWhetherItsObjectsAreReplacedOrDropped() throws IOException {
+		final int[] asked = new int[4];
+		final Rules rules = new Rules() {
+			@Override
+			public boolean mayReplace(final Class<?> type) {
+				asked[0] += type == int[].class ? 1 : 0;
+				return false;
+			}
+
+			@Override
+			public boolean mayDrop(final Class<?> type) {
+				asked[1] += type == int[].class ? 1 : 0;
+				return false;
+			}
+
+			@Override
+			public Object replace(final Object object) {
+				asked[2]++;
+				return super.replace(object);
+			}
+
+			@Override
+			public boolean isDropped(final Object object) {
+				asked[3]++;
+				return super.isDropped(object);
+			}
+		};
+		final Object[] many = new Object[500];
+		for (int i = 0; i < many.length; i++) {
+			many[i] = new int[] { i };
+		}
+		new SavedObjectGraph.Writer(rules, new DataOutputStream(new ByteArrayOutputStream())).writeRoot(many);
+		assertArrayEquals(new int[] { 1, 1, 0, 0 }, asked);
+	}
+
+	@Test
+	void wholeArraysAreWrittenAsTheirSingleValuesAcrossTheEndsOfChunks() throws IOException {
+		final java.util.Random random = new java.util.Random(9);
+		final ByteArrayOutputStream plain = new ByteArrayOutputStream();
+		final DataOutputStream expected = new DataOutputStream(plain);
+		final SavedObjectGraph.Bytes bytes = new SavedObjectGraph.Bytes(64);
+		final SavedObjectGraph.BytesData written = new SavedObjectGraph.BytesData(bytes);
+		for (int round = 0; round < 60; round++) {
+			final int[] ints = random.ints(random.nextInt(3000)).toArray();
+			final float[] floats = new float[random.nextInt(3000)];
+			for (int i = 0; i < floats.length; i++) {
+				floats[i] = Float.intBitsToFloat(random.nextInt());
+			}
+			for (final int value : ints) {
+				expected.writeInt(value);
+			}
+			expected.writeByte(round);
+			for (final float value : floats) {
+				expected.writeFloat(value);
+			}
+			written.writeInts(ints);
+			written.writeByte(round);
+			written.writeFloats(floats);
+		}
+		assertEquals(plain.size(), bytes.size());
+		assertArrayEquals(plain.toByteArray(), bytes.toByteArray());
+	}
+
+	@Test
 	void tableInChunksIsTheTableInOneArray() throws IOException {
 		final External external = new External("player0");
 		final Thing thing = sample(external);
@@ -837,6 +992,37 @@ class SavedObjectGraphTest {
 		}
 		catch (final java.security.NoSuchAlgorithmException exc) {
 			throw new IllegalStateException(exc);
+		}
+	}
+
+	/** A count that a file with right checksums gives, which its bytes cannot hold. */
+	@Test
+	void aCountTheBodiesCannotHoldIsNotAllocated() throws IOException {
+		for (final Object root : new Object[] { new int[] { 1, 2, 3 }, new HashSet<>(Arrays.asList("a", "b", "c")) }) {
+			final ByteArrayOutputStream bodies = new ByteArrayOutputStream();
+			final byte[] table;
+			try (DataOutputStream out = new DataOutputStream(bodies)) {
+				final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(new Rules(), out);
+				writer.writeRoot(root);
+				table = writer.finishTable();
+			}
+			final byte[] objects = bodies.toByteArray();
+			final byte[] counted = root instanceof int[] ? table : objects;
+			boolean forged = false;
+			for (int i = 0; (i <= (counted.length - 4)) && !forged; i++) {
+				// the length is the last of the table, and the count the first of the bodies after the root's number
+				final int at = root instanceof int[] ? counted.length - 4 - i : i;
+				if ((counted[at] == 0) && (counted[at + 1] == 0) && (counted[at + 2] == 0) && (counted[at + 3] == 3)) {
+					counted[at] = 3;
+					forged = true;
+				}
+			}
+			assertTrue(forged);
+			final long bytes = AllocatedBytes.perRun(() -> assertThrows(IOException.class, () -> SavedObjectGraph.Reader
+					.incremental(new Rules(), new SavedObjectGraph.Table(table, 11), new ByteArrayInputStream(objects),
+							objects.length)
+					.advance(Long.MAX_VALUE)));
+			assertTrue(bytes < 1_000_000L, bytes + " bytes");
 		}
 	}
 }

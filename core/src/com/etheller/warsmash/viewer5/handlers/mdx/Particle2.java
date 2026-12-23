@@ -8,6 +8,7 @@ import com.etheller.warsmash.viewer5.EmittedObject;
 
 public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter2> {
 	private static final Vector3 worldScaleHeap = new Vector3();
+	private static final Vector3 placeHeap = new Vector3();
 	private static final Matrix4 worldMatrixHeap = new Matrix4();
 	private static final Quaternion worldRotationHeap = new Quaternion();
 	private static final Quaternion HALF_PI_Z = new Quaternion().setFromAxisRad(0, 0, 1, (float) (Math.PI / 2));
@@ -28,6 +29,17 @@ public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter
 
 	public Particle2(final ParticleEmitter2 emitter) {
 		super(emitter);
+	}
+
+	/** Puts the particle back as it was made. */
+	void renew() {
+		this.health = 0;
+		this.index = 0;
+		this.tail = 0;
+		this.gravity = 0;
+		this.location.setZero();
+		this.velocity.setZero();
+		this.scale.set(1, 1, 1);
 	}
 
 	@Override
@@ -66,7 +78,14 @@ public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter
 
 		// World location
 		if (emitterObject.modelSpace == 0) {
-			location.prj(node.getWorldMatrix(worldMatrixHeap));
+			final ParticleEmitter2.BirthSource birthSource = this.emitter.getBirthSource();
+			if (birthSource != null) {
+				birthSource.place(placeHeap);
+				location.rot(node.getWorldMatrix(worldMatrixHeap)).add(placeHeap);
+			}
+			else {
+				location.prj(node.getWorldMatrix(worldMatrixHeap));
+			}
 		}
 
 		// Local rotation
@@ -98,7 +117,8 @@ public class Particle2 extends EmittedObject<MdxComplexInstance, ParticleEmitter
 	}
 
 	@Override
-	public void update(final float dt) {
+	public void update(final float frameTime) {
+		final float dt = ParticleEmitter2.frameSeconds(frameTime);
 		this.health -= dt;
 
 		if (this.health > 0) {

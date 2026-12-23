@@ -7,8 +7,9 @@ import java.util.Map;
  * Turns finger and pen pointer events into gestures: tap, long press, one finger drag, two finger pan and smooth
  * zoom, two finger tap. Time comes from the events and from {@link #update(long)}, so the recognizer runs the same
  * in tests as on a device. A long press is reported when its threshold passes, and two finger movement is judged
- * once all fingers of a frame have moved (judging after each single finger would see a distance that never
- * existed), which is why update must be called every frame after the frame's events.
+ * once all fingers of a moment have moved (judging after each single finger would see a distance that never
+ * existed), which is why update must be called every frame after the frame's events. A slow frame brings the events of
+ * many moments at once: before each one the time up to it passes, so they mean what they mean one frame at a time.
  */
 public final class GestureRecognizer {
 	private enum State {
@@ -44,6 +45,7 @@ public final class GestureRecognizer {
 	private boolean zoomActive;
 	private boolean panLocked;
 	private boolean twoFingerDirty;
+	private long twoFingerMoveTime;
 	private int holdTapPointer = -1;
 	private long holdTapDownTime;
 	private float holdTapDownX;
@@ -73,6 +75,10 @@ public final class GestureRecognizer {
 	}
 
 	public void onEvent(final PointerEvent event) {
+		if (this.twoFingerDirty && (event.timeMillis > this.twoFingerMoveTime)) {
+			judgeTwoFingers();
+		}
+		timePassed(event.timeMillis);
 		switch (event.action) {
 		case DOWN:
 			down(event);
@@ -84,7 +90,13 @@ public final class GestureRecognizer {
 			up(event);
 			break;
 		case CANCEL:
-			cancel();
+			// The system may take back one finger alone, a palm for example; the gesture of the others goes on.
+			if (this.pointers.containsKey(event.pointerId)) {
+				cancel();
+			}
+			else if (event.pointerId == this.holdTapPointer) {
+				this.holdTapPointer = -1;
+			}
 			break;
 		default:
 			break;
@@ -92,16 +104,24 @@ public final class GestureRecognizer {
 	}
 
 	public void update(final long nowMillis) {
-		if (this.twoFingerDirty && (this.state == State.TWO_FINGER)) {
-			twoFingerMoved();
-		}
-		this.twoFingerDirty = false;
+		judgeTwoFingers();
 		if (this.cameraOrBox && !this.boxArmed && ((this.state == State.PENDING) || (this.state == State.LONG))
 				&& ((nowMillis - this.downTime) >= this.boxHoldMs)) {
 			// Still inside the slop, so the finger learns by itself that moving it now draws a box.
 			this.boxArmed = true;
 			this.listener.boxReady();
 		}
+		timePassed(nowMillis);
+	}
+
+	private void judgeTwoFingers() {
+		if (this.twoFingerDirty && (this.state == State.TWO_FINGER)) {
+			twoFingerMoved();
+		}
+		this.twoFingerDirty = false;
+	}
+
+	private void timePassed(final long nowMillis) {
 		if ((this.state == State.PENDING) && ((nowMillis - this.downTime) >= this.settings.longPressMs)) {
 			this.state = State.LONG;
 			final float[] position = this.pointers.get(this.primaryId);
@@ -122,13 +142,14 @@ public final class GestureRecognizer {
 			this.downTime = event.timeMillis;
 			this.boxArmed = false;
 			this.onePan = false;
+			this.holdTapPointer = -1;
 			this.cameraOrBox = this.touchLayout.oneFingerCamera() && this.listener.panOnDrag(event.x, event.y);
 			this.state = State.PENDING;
 			this.listener.pressed(event.x, event.y, event.timeMillis);
 			this.listener.pointerAt(event.x, event.y);
 			break;
 		case PENDING:
-			if (!this.pen) {
+			if (!this.pen && this.listener.secondFingerJoins(this.downX, this.downY, false)) {
 				startTwoFinger(event);
 			}
 			break;
@@ -149,7 +170,8 @@ public final class GestureRecognizer {
 			}
 			break;
 		case DRAG:
-			if (!this.pen && ((event.timeMillis - this.downTime) <= this.settings.twoFingerWindowMs)) {
+			if (!this.pen && ((event.timeMillis - this.downTime) <= this.settings.twoFingerWindowMs)
+					&& this.listener.secondFingerJoins(this.downX, this.downY, true)) {
 				this.listener.cancel();
 				startTwoFinger(event);
 			}
@@ -228,6 +250,7 @@ public final class GestureRecognizer {
 			break;
 		case TWO_FINGER:
 			this.twoFingerDirty = true;
+			this.twoFingerMoveTime = event.timeMillis;
 			break;
 		case PAN_REMAINING:
 			this.listener.pan(event.x + this.remainingOffsetX, event.y + this.remainingOffsetY);
@@ -298,9 +321,9 @@ public final class GestureRecognizer {
 
 	private void up(final PointerEvent event) {
 		final float[] position = this.pointers.get(event.pointerId);
-		if (position != null) {
-			position[0] = event.x;
-			position[1] = event.y;
+		if ((position != null) && ((position[0] != event.x) || (position[1] != event.y))) {
+			// The lift can bring the last bit of the way, which counts like any other.
+			move(event);
 		}
 		switch (this.state) {
 		case PENDING:
@@ -324,7 +347,10 @@ public final class GestureRecognizer {
 				if (((event.timeMillis - this.holdTapDownTime) <= this.settings.twoFingerTapMs) && (Math.hypot(
 						event.x - this.holdTapDownX, event.y - this.holdTapDownY) <= this.settings.tapSlopPx)) {
 					final float[] held = this.pointers.get(this.primaryId);
-					this.listener.holdTap(held[0], held[1]);
+					// For the button it was put on, whose tip is up, and not for another one it has slid to.
+					if (Math.hypot(held[0] - this.downX, held[1] - this.downY) <= this.settings.doubleTapSlopPx) {
+						this.listener.holdTap(this.downX, this.downY);
+					}
 				}
 				this.holdTapPointer = -1;
 			}
@@ -356,6 +382,8 @@ public final class GestureRecognizer {
 				this.state = State.PAN_REMAINING;
 			}
 			else {
+				// Two fingers that rested mean nothing, which a tap waiting for this press must learn.
+				this.listener.cancel();
 				this.state = State.IGNORE;
 			}
 			break;
@@ -375,7 +403,8 @@ public final class GestureRecognizer {
 		}
 	}
 
-	private void cancel() {
+	/** Drops the gesture in progress; its fingers mean nothing more until they lift. */
+	void cancel() {
 		if ((this.state == State.PAN_REMAINING) && this.onePan) {
 			final float[] panning = this.pointers.get(this.primaryId);
 			if (panning != null) {

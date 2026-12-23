@@ -16,7 +16,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
  * not move within it); anything that changed the units since, or a different kind of footprint, starts it afresh.
  */
 final class FootprintUnits {
-	private static final float BUCKET = 256f;
+	private static final int BUCKET_CELL_BITS = 3;
+	private static final int BUCKET_CELLS = 1 << BUCKET_CELL_BITS;
+	private static final float CELL = 32f;
+	private static final float BUCKET = BUCKET_CELLS * CELL;
 	/** More than the float rounding of the test area can move its edge. */
 	private static final float MARGIN = 2f;
 	private static final boolean CHECK = Boolean.getBoolean("warsmash.footprintUnitsCheck");
@@ -29,6 +32,10 @@ final class FootprintUnits {
 		/** The square of each unit (x, y, width, height), then its first footprint cell and cell count (x, y, cells). */
 		private float[] squares;
 		private int[] cells;
+		/** A bit for each cell of the square: a footprint around a point in it shares a cell with some unit. */
+		private long blocked;
+		/** For each such cell, one of these units, counted from 1; 0 when none of them surely is in reach too. */
+		private byte[] blockers;
 	}
 
 	private final List<CUnit> found = new ArrayList<>();
@@ -108,14 +115,17 @@ final class FootprintUnits {
 	}
 
 	private boolean lookUp(final float x, final float y, final CUnit firstToIgnore, final CUnit secondToIgnore) {
-		final float column = (x - this.originX) / BUCKET;
-		final float row = (y - this.originY) / BUCKET;
-		if (!(column >= 0f) || !(row >= 0f) || (column >= this.columns) || (row >= this.rows)) {
+		final float cellColumn = (x - this.originX) / CELL;
+		final float cellRow = (y - this.originY) / CELL;
+		if (!(cellColumn >= 0f) || !(cellRow >= 0f) || (cellColumn >= (this.columns * BUCKET_CELLS))
+				|| (cellRow >= (this.rows * BUCKET_CELLS))) {
 			return this.collision.intersectsFootprintOtherThan(this.grid, x, y, this.footprintCells, firstToIgnore,
 					secondToIgnore, this.movementType, this.tick);
 		}
-		final int bucketX = (int) column;
-		final int bucketY = (int) row;
+		final int cellX = (int) cellColumn;
+		final int cellY = (int) cellRow;
+		final int bucketX = cellX >> BUCKET_CELL_BITS;
+		final int bucketY = cellY >> BUCKET_CELL_BITS;
 		final int slot = (bucketY * this.columns) + bucketX;
 		Bucket bucket = this.buckets[slot];
 		if (bucket == null) {
@@ -129,6 +139,25 @@ final class FootprintUnits {
 			}
 			this.filled[this.filledCount++] = slot;
 		}
+		if (bucket.count == 0) {
+			return false;
+		}
+		final int cell = ((cellY & (BUCKET_CELLS - 1)) << BUCKET_CELL_BITS) | (cellX & (BUCKET_CELLS - 1));
+		if ((bucket.blocked & (1L << cell)) == 0) {
+			return false;
+		}
+		final int blocker = bucket.blockers[cell];
+		if (blocker != 0) {
+			final CUnit unit = bucket.units[blocker - 1];
+			if ((unit != firstToIgnore) && (unit != secondToIgnore)) {
+				return true;
+			}
+		}
+		return lookThrough(bucket, x, y, firstToIgnore, secondToIgnore);
+	}
+
+	private boolean lookThrough(final Bucket bucket, final float x, final float y, final CUnit firstToIgnore,
+			final CUnit secondToIgnore) {
 		final int cells = this.footprintCells;
 		final int firstX = this.grid.getFootprintCellX(x, cells);
 		final int firstY = this.grid.getFootprintCellY(y, cells);
@@ -167,6 +196,7 @@ final class FootprintUnits {
 				this.movementType == MovementType.AMPHIBIOUS, this.tick, this.found);
 		bucket.stamp = this.stamp;
 		bucket.count = 0;
+		bucket.blocked = 0L;
 		for (int i = 0; i < this.found.size(); i++) {
 			final CUnit unit = this.found.get(i);
 			final float collisionSize = unit.getUnitType().getCollisionSize();
@@ -188,6 +218,7 @@ final class FootprintUnits {
 				bucket.units = new CUnit[8];
 				bucket.squares = new float[32];
 				bucket.cells = new int[24];
+				bucket.blockers = new byte[BUCKET_CELLS * BUCKET_CELLS];
 			}
 			else if (n == bucket.units.length) {
 				bucket.units = java.util.Arrays.copyOf(bucket.units, n * 2);
@@ -204,7 +235,49 @@ final class FootprintUnits {
 			bucket.cells[n * 3] = this.grid.getFootprintCellX(unit.getX(), cells);
 			bucket.cells[(n * 3) + 1] = this.grid.getFootprintCellY(unit.getY(), cells);
 			bucket.cells[(n * 3) + 2] = cells;
+			block(bucket, n, bucketX * BUCKET_CELLS, bucketY * BUCKET_CELLS);
 		}
 		this.found.clear();
+	}
+
+	/** Marks the cells of the square around whose points a footprint shares a cell with the unit. */
+	private void block(final Bucket bucket, final int n, final int bucketCellX, final int bucketCellY) {
+		final int half = this.footprintCells / 2;
+		final int unitX = (bucket.cells[n * 3] + half) - bucketCellX;
+		final int unitY = (bucket.cells[(n * 3) + 1] + half) - bucketCellY;
+		final int unitCells = bucket.cells[(n * 3) + 2];
+		final int firstX = Math.max(0, (unitX - this.footprintCells) + 1);
+		final int firstY = Math.max(0, (unitY - this.footprintCells) + 1);
+		final int lastX = Math.min(BUCKET_CELLS - 1, (unitX + unitCells) - 1);
+		final int lastY = Math.min(BUCKET_CELLS - 1, (unitY + unitCells) - 1);
+		if ((firstX > lastX) || (firstY > lastY)) {
+			return;
+		}
+		final int at = n * 4;
+		final boolean inReach = (n < Byte.MAX_VALUE)
+				&& inReach(this.originX, bucketCellX + firstX, bucketCellX + lastX, bucket.squares[at],
+						bucket.squares[at + 2])
+				&& inReach(this.originY, bucketCellY + firstY, bucketCellY + lastY, bucket.squares[at + 1],
+						bucket.squares[at + 3]);
+		for (int y = firstY; y <= lastY; y++) {
+			for (int x = firstX; x <= lastX; x++) {
+				final int cell = (y << BUCKET_CELL_BITS) | x;
+				if ((bucket.blocked & (1L << cell)) == 0) {
+					bucket.blocked |= 1L << cell;
+					bucket.blockers[cell] = 0;
+				}
+				if (inReach) {
+					bucket.blockers[cell] = (byte) (n + 1);
+				}
+			}
+		}
+	}
+
+	/** Whether the unit's square overlaps the area around every point of the cells, however the area is rounded. */
+	private boolean inReach(final float origin, final int firstCell, final int lastCell, final float square,
+			final float size) {
+		final float safeReach = this.reach - MARGIN;
+		return (square < ((origin + (firstCell * CELL)) + safeReach))
+				&& ((square + size) > ((origin + ((lastCell + 1) * CELL)) - safeReach));
 	}
 }

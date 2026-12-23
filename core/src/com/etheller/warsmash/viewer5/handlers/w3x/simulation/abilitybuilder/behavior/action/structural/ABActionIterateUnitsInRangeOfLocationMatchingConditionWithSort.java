@@ -53,7 +53,7 @@ public class ABActionIterateUnitsInRangeOfLocationMatchingConditionWithSort impl
 		});
 		if (sort != null) {
 			ABUnitComparator comp = new ABUnitComparator(game, caster, localStore, castId, sort);
-			foundUnits.sort(comp);
+			comp.sort(foundUnits);
 		}
 		
 		for (CUnit unit : foundUnits) {

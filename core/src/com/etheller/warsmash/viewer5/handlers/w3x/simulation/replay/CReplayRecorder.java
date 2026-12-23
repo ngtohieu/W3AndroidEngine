@@ -153,13 +153,57 @@ public final class CReplayRecorder {
 		return value;
 	}
 
+	/** As {@link #localValue}, a whole number or a flag. */
+	public int localInt(final int value) {
+		if (!this.stopped) {
+			try {
+				this.writer.localInt(this.game.getGameTurnTick(), value);
+			}
+			catch (final IOException | RuntimeException e) {
+				fail(e);
+			}
+		}
+		return value;
+	}
+
+	/** As {@link #localValue}, a text; none reads as an empty one. */
+	public String localText(final String text) {
+		if (!this.stopped) {
+			try {
+				this.writer.localText(this.game.getGameTurnTick(), text == null ? "" : text);
+			}
+			catch (final IOException | RuntimeException e) {
+				fail(e);
+			}
+		}
+		return text;
+	}
+
+	/** As {@link #localValue}, a file of the player's, null when there is none. */
+	public byte[] localFile(final byte[] bytes) {
+		if (!this.stopped) {
+			try {
+				this.writer.localFile(this.game.getGameTurnTick(), bytes);
+			}
+			catch (final IOException | RuntimeException e) {
+				fail(e);
+			}
+		}
+		return bytes;
+	}
+
 	public boolean isStopped() {
 		return this.stopped;
 	}
 
+	/** Whether the recording was given up before the game's end, as on a full disk. */
+	public boolean isFailed() {
+		return this.stopped && !this.ended;
+	}
+
 	/** Whether the replay was written to the game's end. */
 	public boolean isEnded() {
-		return this.ended;
+		return this.ended && this.writer.isWritten();
 	}
 
 	/** Ends the replay at the game's current step and closes the file. */

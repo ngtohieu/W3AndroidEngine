@@ -59,6 +59,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		this.castingTime = worldEditorAbility.getFieldAsFloat(AbilityFields.CASTING_TIME + level, 0);
 		final int requiredLevel = worldEditorAbility.getFieldAsInteger(AbilityFields.REQUIRED_LEVEL, 0);
 
+		populateSpellKind(worldEditorAbility, level);
 		this.targetsAllowed = CTargetType
 				.parseTargetTypeSet(worldEditorAbility.getFieldAsList(AbilityFields.TARGETS_ALLOWED + level));
 		if ((requiredLevel < 6) && !isPhysical() && !isUniversal() && isResistedByMagicImmunity()) {
@@ -92,6 +93,10 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 		populateData(worldEditorAbility, level);
 		refreshCostOverrides();
+	}
+
+	/** Reads what decides {@link #isPhysical} and {@link #isUniversal}, which the allowed targets depend on. */
+	protected void populateSpellKind(final GameObject worldEditorAbility, final int level) {
 	}
 
 	@Override
@@ -205,7 +210,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		}
 		final float cooldownRemaining = getCooldownRemaining(game, unit);
 		if (cooldownRemaining > 0) {
-			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownKey())
+			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownKey())
 					* WarsmashConstants.SIMULATION_STEP_TIME;
 			receiver.cooldownNotYetReady(cooldownRemaining, cooldownLengthDisplay);
 		}
@@ -248,7 +253,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	}
 
 	public float getCooldownRemaining(final CSimulation game, final CUnit caster) {
-		return getCooldownRemaining(game, caster, getCooldownKey());
+		return caster.getCooldownRemainingTicks(game, this, getCooldownKey()) * WarsmashConstants.SIMULATION_STEP_TIME;
 	}
 
 	/**
@@ -263,10 +268,6 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		final War3ID group = this.item.getItemType().isIgnoreCooldown() ? null
 				: this.item.getItemType().getCooldownGroup();
 		return (group != null) ? group : getCode();
-	}
-
-	public static float getCooldownRemaining(final CSimulation game, final CUnit caster, final War3ID code) {
-		return caster.getCooldownRemainingTicks(game, code) * WarsmashConstants.SIMULATION_STEP_TIME;
 	}
 
 	public void setManaCost(final int manaCost) {
@@ -312,6 +313,11 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 	public boolean isInstantCast() {
 		return false;
+	}
+
+	/** Seconds from the start of the cast to the effect when the caster casts it itself and not from an item. */
+	public float getCastPoint(final CUnit caster) {
+		return caster.getUnitType().getCastPoint();
 	}
 
 	/** Whether the caster's cast backswing follows the effect; when not, the cast ends at the effect. */

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.SplittableRandom;
 
@@ -17,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
@@ -45,12 +47,21 @@ public class RenderDoodad {
 	/** Whether the doodad keeps animating and emitting while its place is not in sight (data field animInFog). */
 	private final boolean animatesInFog;
 	private boolean fogFrozen;
+	/** Whether the doodad is drawn while its place is not in sight (data field showInFog). */
+	private final boolean shownInFog;
+	private boolean hidden;
+	/** SetDoodadAnimation with "hide", until one with "show". */
+	private boolean scriptHidden;
 
 	/**
 	 * A non-looping sequence a script chose stays on its last frame (a banner that died stays gone); the stand
 	 * animation only takes over again when the script picks one.
 	 */
 	private boolean holdsScriptedEnd;
+	/** Whether a script has chosen an animation, and the colors it has given; for a saved game. */
+	protected boolean scriptAnimated;
+	private float[] scriptColor;
+	private int scriptPlayerColor = -1;
 	/** Picks among a doodad's stand animations; made from the doodad's own place so every run shows the same ones. */
 	private SplittableRandom animationRandom;
 
@@ -101,8 +112,8 @@ public class RenderDoodad {
 		return this.holdsScriptedEnd;
 	}
 
-	public boolean isOfType(final String doodadId) {
-		return doodadId.equals(this.row.getId());
+	public String getTypeName() {
+		return this.row.getId();
 	}
 
 	public float getX() {
@@ -149,10 +160,125 @@ public class RenderDoodad {
 		return War3ID.fromString(this.row.getId()).getValue();
 	}
 
+	/** What scripts have changed in the look, or null for nothing. */
+	public SavedLook captureLook() {
+		if (!hasScriptLook()) {
+			return null;
+		}
+		final SavedLook look = new SavedLook();
+		look.type = this.row.getId();
+		look.color = this.scriptColor;
+		look.playerColor = this.scriptPlayerColor;
+		look.hidden = this.scriptHidden;
+		look.soundOff = ((MdxComplexInstance) this.instance).eventSoundsOff;
+		if (this.scriptAnimated) {
+			captureAnimation(look);
+		}
+		return look;
+	}
+
+	protected boolean hasScriptLook() {
+		return this.scriptAnimated || this.scriptHidden || (this.scriptColor != null) || (this.scriptPlayerColor != -1)
+				|| ((MdxComplexInstance) this.instance).eventSoundsOff;
+	}
+
+	protected void captureAnimation(final SavedLook look) {
+		final MdxComplexInstance mdxInstance = (MdxComplexInstance) this.instance;
+		mdxInstance.settleClock(true);
+		if (mdxInstance.sequence != -1) {
+			final Sequence sequence = ((MdxModel) mdxInstance.model).getSequences().get(mdxInstance.sequence);
+			look.sequence = sequence.getName();
+			look.sequenceIndex = mdxInstance.sequence;
+			look.sequenceTime = mdxInstance.frame - (int) sequence.getInterval()[0];
+			look.held = this.holdsScriptedEnd;
+		}
+	}
+
+	public void restoreLook(final SavedLook look) {
+		if (look.color != null) {
+			setScriptColor(look.color[0], look.color[1], look.color[2], look.color[3]);
+		}
+		if (look.playerColor != -1) {
+			setPlayerColor(look.playerColor);
+		}
+		restoreAnimation(look);
+		((MdxComplexInstance) this.instance).eventSoundsOff = look.soundOff;
+		// A destructable is hidden by its own switch.
+		if (look.hidden && (look.destructable == null)) {
+			setScriptHidden(true);
+		}
+	}
+
+	protected void restoreAnimation(final SavedLook look) {
+		if (look.sequence != null) {
+			this.instance.loadNow();
+			if (showSequence(look)) {
+				this.scriptAnimated = true;
+				this.holdsScriptedEnd = look.held;
+			}
+		}
+	}
+
+	/** False when the model has no such sequence: the game may be loaded with other graphics than it was saved with. */
+	protected final boolean showSequence(final SavedLook look) {
+		final MdxComplexInstance mdxInstance = (MdxComplexInstance) this.instance;
+		final List<Sequence> sequences = ((MdxModel) mdxInstance.model).getSequences();
+		int index = look.sequenceIndex;
+		if ((index >= sequences.size()) || !sequences.get(index).getName().equals(look.sequence)) {
+			index = 0;
+			while ((index < sequences.size()) && !sequences.get(index).getName().equals(look.sequence)) {
+				index++;
+			}
+			if (index == sequences.size()) {
+				return false;
+			}
+		}
+		mdxInstance.settleClock(true);
+		mdxInstance.setSequence(index);
+		mdxInstance.setFrame(mdxInstance.clampFrame((int) sequences.get(index).getInterval()[0] + look.sequenceTime));
+		return true;
+	}
+
+	/** SetDestructableVertexColor. */
+	public void setScriptColor(final float red, final float green, final float blue, final float alpha) {
+		this.scriptColor = new float[] { red, green, blue, alpha };
+		((MdxComplexInstance) this.instance).setVertexColor(red, green, blue, alpha);
+	}
+
 	public void setPlayerColor(final int ordinal) {
+		this.scriptPlayerColor = ordinal;
 		if (this.instance instanceof MdxComplexInstance) {
 			((MdxComplexInstance) this.instance).setTeamColor(ordinal);
 		}
+	}
+
+	/**
+	 * What a script asks of a doodad by an animation's name: "hide", "show", "soundon" and "soundoff" are no
+	 * animations but switches, which leave the animation as it is.
+	 */
+	public void playScriptAnimation(final String animation, final boolean random) {
+		switch (animation.toLowerCase(Locale.ROOT)) {
+		case "hide":
+			setScriptHidden(true);
+			break;
+		case "show":
+			setScriptHidden(false);
+			break;
+		case "soundon":
+			((MdxComplexInstance) this.instance).eventSoundsOff = false;
+			break;
+		case "soundoff":
+			((MdxComplexInstance) this.instance).eventSoundsOff = true;
+			break;
+		default:
+			playAnimation(animation, random);
+			break;
+		}
+	}
+
+	private void setScriptHidden(final boolean scriptHidden) {
+		this.scriptHidden = scriptHidden;
+		applyFogAnimation();
 	}
 
 	/** An animation by name; random picks one of the sequences that share the name (Stand, Stand - 2, ...). */
@@ -179,6 +305,7 @@ public class RenderDoodad {
 		for (int i = 0; i < sequences.length; i++) {
 			if (sequences[i].getName().toLowerCase(Locale.ROOT).startsWith(prefix) && (pick-- == 0)) {
 				mdxInstance.setSequence(i);
+				this.scriptAnimated = true;
 				this.holdsScriptedEnd = sequences[i].getFlags() != 0;
 				return;
 			}
@@ -194,6 +321,7 @@ public class RenderDoodad {
 			for (int i = 0; i < sequences.length; i++) {
 				if (sequences[i].getName().toLowerCase(Locale.ROOT).startsWith(animation.toLowerCase(Locale.ROOT))) {
 					mdxInstance.setSequence(i);
+					this.scriptAnimated = true;
 					this.holdsScriptedEnd = sequences[i].getFlags() != 0;
 					return;
 				}
@@ -254,6 +382,7 @@ public class RenderDoodad {
 		this.yaw = facingRadians;
 		this.variation = doodadVariation;
 		this.animatesInFog = !usesAnimInFog() || row.readSLKTagBoolean("animInFog");
+		this.shownInFog = !usesAnimInFog() || !"0".equals(row.readSLKTag("showInFog").trim());
 		final boolean isSimple = row.readSLKTagBoolean("lightweight");
 		ModelInstance instance;
 
@@ -324,17 +453,28 @@ public class RenderDoodad {
 		applyFogAnimation();
 	}
 
-	/** Destructable data has no animInFog field; they keep animating wherever they stand. */
+	/** Destructable data has neither animInFog nor showInFog; they show and keep animating wherever they stand. */
 	protected boolean usesAnimInFog() {
 		return true;
 	}
 
 	/**
 	 * A doodad that does not animate in fog stands still and stops emitting particles and ribbons while its place is
-	 * out of sight; particles already in the air die out on their own.
+	 * out of sight; particles already in the air die out on their own. One that is not shown in fog is gone there.
 	 */
 	private void applyFogAnimation() {
-		final boolean freeze = !this.animatesInFog && !CFogState.VISIBLE.equals(this.fogState);
+		final boolean outOfSight = !CFogState.VISIBLE.equals(this.fogState);
+		final boolean hide = this.scriptHidden || (!this.shownInFog && outOfSight);
+		if (hide != this.hidden) {
+			this.hidden = hide;
+			if (hide) {
+				this.instance.hide();
+			}
+			else {
+				this.instance.show();
+			}
+		}
+		final boolean freeze = !this.animatesInFog && outOfSight;
 		if (freeze != this.fogFrozen) {
 			this.fogFrozen = freeze;
 			final MdxComplexInstance mdxInstance = (MdxComplexInstance) this.instance;

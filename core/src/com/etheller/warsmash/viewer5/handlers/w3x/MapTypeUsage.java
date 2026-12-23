@@ -4,12 +4,12 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.blp.TextureTranscoder;
@@ -101,9 +101,8 @@ final class MapTypeUsage {
 					}
 				}
 			}
-			final File partial = new File(file.getParentFile(), FILE + ".tmp");
-			Files.write(partial.toPath(), text.toString().getBytes(StandardCharsets.UTF_8));
-			Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			AtomicFileWrite.sweep(file, ".tmp");
+			AtomicFileWrite.write(file, text.toString().getBytes(StandardCharsets.UTF_8));
 		}
 		catch (final IOException | RuntimeException e) {
 			Log.warn("Types a map made not kept: " + e);

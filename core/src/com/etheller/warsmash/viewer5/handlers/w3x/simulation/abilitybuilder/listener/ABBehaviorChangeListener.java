@@ -29,20 +29,21 @@ public class ABBehaviorChangeListener implements CUnitBehaviorChangeListener {
 	
 	@Override
 	public void onChange(CSimulation game, CUnit unit, CBehavior previousBehavior, CBehavior newBehavior, boolean ongoing) {
-		localStore.put(ABLocalStoreKeys.PRECHANGEBEHAVIOR+triggerId, previousBehavior);
-		localStore.put(ABLocalStoreKeys.POSTCHANGEBEHAVIOR+triggerId, newBehavior);
-		localStore.put(ABLocalStoreKeys.BEHAVIORONGOING+triggerId, ongoing);
-		if (actions != null) {
-			for (ABAction action : actions) {
-				action.runAction(game, unit, localStore, triggerId);
-			}
-		}
-		localStore.remove(ABLocalStoreKeys.PRECHANGEBEHAVIOR+triggerId);
-		localStore.remove(ABLocalStoreKeys.POSTCHANGEBEHAVIOR+triggerId);
-		localStore.remove(ABLocalStoreKeys.BEHAVIORONGOING+triggerId);
+		final int id = this.triggerId;
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
+		final Object previousBefore = localStore.put(ABLocalStoreKeys.PRECHANGEBEHAVIOR + id, previousBehavior);
+		final Object nextBefore = localStore.put(ABLocalStoreKeys.POSTCHANGEBEHAVIOR + id, newBehavior);
+		final Object ongoingBefore = localStore.put(ABLocalStoreKeys.BEHAVIORONGOING + id, ongoing);
+		if (actions != null) {
+			for (ABAction action : actions) {
+				action.runAction(game, unit, localStore, id);
+			}
+		}
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.PRECHANGEBEHAVIOR + id, previousBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.POSTCHANGEBEHAVIOR + id, nextBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.BEHAVIORONGOING + id, ongoingBefore);
 	}
 
 }

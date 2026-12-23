@@ -2,10 +2,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -13,9 +15,18 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.NoSurvivedErrors;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.destructable.ABActionCreateDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.idcallbacks.ABIDCallback;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.locationcallbacks.ABLocationCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.integercallbacks.ABIntegerCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.timer.ABActionKillTimer;
@@ -28,6 +39,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABActionGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CDestructableData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.ABTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
@@ -71,6 +84,33 @@ class AbilityBuilderNullSafetyTest {
 		final ABCondition c = (ABCondition) Class.forName(NUMERIC + name).getDeclaredConstructor().newInstance();
 		set(c, "value", a);
 		return c.callback(null, null, new HashMap<>(), 0);
+	}
+
+	@Test
+	void aDestructableOfAnUnknownTypeIsNotMade() throws Exception {
+		final ObjectData none = (ObjectData) Proxy.newProxyInstance(getClass().getClassLoader(),
+				new Class<?>[] { ObjectData.class }, (proxy, method, args) -> null);
+		final CSimulation game = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(game, "destructableData", new CDestructableData(none, null));
+		final ABActionCreateDestructable action = new ABActionCreateDestructable();
+		set(action, "id", new ABIDCallback() {
+			@Override
+			public War3ID callback(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+					final int castId) {
+				return War3ID.fromString("none");
+			}
+		});
+		set(action, "location", new ABLocationCallback() {
+			@Override
+			public AbilityPointTarget callback(final CSimulation game, final CUnit caster,
+					final Map<String, Object> localStore, final int castId) {
+				return new AbilityPointTarget(0, 0);
+			}
+		});
+		final Map<String, Object> localStore = new HashMap<>();
+		localStore.put(ABLocalStoreKeys.LASTCREATEDDESTRUCTABLE, TestObjects.allocate(CDestructable.class));
+		action.runAction(game, null, localStore, 0);
+		assertNull(localStore.get(ABLocalStoreKeys.LASTCREATEDDESTRUCTABLE));
 	}
 
 	@Test
@@ -145,6 +185,7 @@ class AbilityBuilderNullSafetyTest {
 	}
 
 	@Test
+	@NoSurvivedErrors.Expected("An action that fails on purpose")
 	void failingActionStopsItsListButNotTheCaller() {
 		final int[] runs = new int[1];
 		final List<ABAction> actions = new ArrayList<>();
@@ -176,6 +217,7 @@ class AbilityBuilderNullSafetyTest {
 	}
 
 	@Test
+	@NoSurvivedErrors.Expected("An action that fails on purpose")
 	void failingTimerActionDoesNotEscapeTheTimer() {
 		final int[] runs = new int[1];
 		final List<ABAction> actions = new ArrayList<>();

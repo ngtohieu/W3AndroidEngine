@@ -461,8 +461,10 @@ final class HotkeyEditorPage extends LauncherViews {
 		final float keyH = b.tablet ? 130 : 76;
 		final float keyW = b.tablet ? 340 : 190;
 		final float keyY = top + nameH + (b.tablet ? 16 : 8);
-		final TextView key = text(waiting ? getString(R.string.controls_press) : CustomKeys.shown(keys.keyOf(selected)),
-				waiting ? b.body : b.title, bad ? CONFLICT : waiting ? Color.WHITE : this.activity.art.gold());
+		final TextView key = fitWidth(
+				text(waiting ? getString(R.string.controls_press) : CustomKeys.shown(keys.keyOf(selected)),
+						waiting ? b.body : b.title, bad ? CONFLICT : waiting ? Color.WHITE : this.activity.art.gold()),
+				0.6f);
 		key.setGravity(Gravity.CENTER);
 		key.setBackground(waiting ? editFrameWaiting() : editFrame(b.tablet ? 14 : 8));
 		final HotkeyCatalog.Command target = selected;

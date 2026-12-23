@@ -20,6 +20,8 @@ public class SingleStringFrame extends AbstractRenderableFrame {
 	private float fontShadowOffsetX;
 	private float fontShadowOffsetY;
 	private float alpha = 1.0f;
+	private final KeptTextLayout textLayout = new KeptTextLayout();
+	private KeptTextLayout shadowLayout;
 	private float lineX;
 	private float lineY;
 
@@ -90,14 +92,15 @@ public class SingleStringFrame extends AbstractRenderableFrame {
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		glyphLayout.setText(this.frameFont, this.text);
+		this.frameFont.setColor(this.color.r, this.color.g, this.color.b, this.color.a * this.alpha);
+		final GlyphLayout textLayout = this.textLayout.of(this.frameFont, this.text);
 		final float x;
 		switch (this.justifyH) {
 		case CENTER:
-			x = this.renderBounds.x + ((this.renderBounds.width - glyphLayout.width) / 2);
+			x = this.renderBounds.x + ((this.renderBounds.width - textLayout.width) / 2);
 			break;
 		case RIGHT:
-			x = (this.renderBounds.x + this.renderBounds.width) - glyphLayout.width;
+			x = (this.renderBounds.x + this.renderBounds.width) - textLayout.width;
 			break;
 		case LEFT:
 		default:
@@ -121,10 +124,14 @@ public class SingleStringFrame extends AbstractRenderableFrame {
 		if (this.fontShadowColor != null) {
 			this.frameFont.setColor(this.fontShadowColor.r, this.fontShadowColor.g, this.fontShadowColor.b,
 					this.fontShadowColor.a * this.alpha);
-			this.frameFont.draw(batch, this.text, x + this.fontShadowOffsetX, y + this.fontShadowOffsetY);
+			if (this.shadowLayout == null) {
+				this.shadowLayout = new KeptTextLayout();
+			}
+			this.frameFont.draw(batch, this.shadowLayout.of(this.frameFont, this.text), x + this.fontShadowOffsetX,
+					y + this.fontShadowOffsetY);
+			this.frameFont.setColor(this.color.r, this.color.g, this.color.b, this.color.a * this.alpha);
 		}
-		this.frameFont.setColor(this.color.r, this.color.g, this.color.b, this.color.a * this.alpha);
-		this.frameFont.draw(batch, this.text, x, y);
+		this.frameFont.draw(batch, textLayout, x, y);
 	}
 
 	@Override
@@ -135,5 +142,4 @@ public class SingleStringFrame extends AbstractRenderableFrame {
 		this.alpha = alpha;
 
 	}
-
 }

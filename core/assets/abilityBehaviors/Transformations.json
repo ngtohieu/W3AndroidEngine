@@ -786,6 +786,15 @@
 					"type": "getLastCreatedStateModBuff"
 				}
 			}],
+			"onUnTransformExtra": [{
+				"type": "removeStateModBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getLastCreatedStateModBuff"
+				}
+			}],
 			"onUnTransform": [{
 				"type": "removeStateModBuff",
 				"targetUnit": {
@@ -1073,6 +1082,14 @@
 						"value": 8
 					}
 				}
+			}
+		},{
+			"type": "removeStateModBuff",
+			"targetUnit": {
+				"type": "getCastingUnit"
+			},
+			"buff": {
+				"type": "getLastCreatedStateModBuff"
 			}
 		}]
 	},{
@@ -1713,6 +1730,14 @@
 		}],
 		"reuseActions": {
 			"onUnTransform": [{
+				"type": "removeStateModBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getLastCreatedStateModBuff"
+				}
+			},{
 				"type": "addSecondaryAnimationTag",
 				"unit": {
 					"type": "getCastingUnit"

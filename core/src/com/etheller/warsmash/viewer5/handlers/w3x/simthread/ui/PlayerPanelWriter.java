@@ -77,6 +77,10 @@ public final class PlayerPanelWriter {
 			return;
 		}
 		for (final CTimerDialog dialog : dialogs) {
+			if (dialog.isDestroyed()) {
+				// its handle may name the next window already
+				continue;
+			}
 			final float remaining = dialog.getRemainingSeconds(game);
 			out.addTimer(dialog.getHandleId(), remaining < 0 ? -1 : (int) remaining);
 		}

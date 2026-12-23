@@ -37,133 +37,133 @@ public class AbilityDisableWhileUnderConstructionVisitor implements CAbilityVisi
 	@Override
 	public Void accept(final CAbilityAttack ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityMove ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityOrcBuild ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityHumanBuild ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityUndeadBuild ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityNightElfBuild ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityGenericDoNothing ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityColdArrows ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityNagaBuild ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityNeutralBuild ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityBuildInProgress ability) {
 		ability.setDisabled(false, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityQueue ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilitySellItems ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilitySellUnits ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityAwakenHero ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityUpgrade ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityReviveHero ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final AbilityBuilderActiveAbility ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final GenericSingleIconActiveAbility ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
@@ -175,28 +175,28 @@ public class AbilityDisableWhileUnderConstructionVisitor implements CAbilityVisi
 	@Override
 	public Void accept(final CAbilityRoot ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityRally ability) {
 		ability.setDisabled(false, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final GenericNoIconAbility ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityNeutralBuilding ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
@@ -209,14 +209,14 @@ public class AbilityDisableWhileUnderConstructionVisitor implements CAbilityVisi
 	@Override
 	public Void accept(final CAbilityReturnResources ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
 	@Override
 	public Void accept(final CAbilityHero ability) {
 		ability.setDisabled(true, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(false);
+		ability.hideIconWhileBuilding(true);
 		return null;
 	}
 
@@ -224,7 +224,7 @@ public class AbilityDisableWhileUnderConstructionVisitor implements CAbilityVisi
 	public Void accept(final CAbilityJass ability) {
 		final boolean enabledWhileUnderConstruction = ability.isEnabledWhileUnderConstruction();
 		ability.setDisabled(!enabledWhileUnderConstruction, CAbilityDisableType.CONSTRUCTION);
-		ability.setIconShowing(enabledWhileUnderConstruction);
+		ability.hideIconWhileBuilding(!enabledWhileUnderConstruction);
 		return null;
 	}
 }

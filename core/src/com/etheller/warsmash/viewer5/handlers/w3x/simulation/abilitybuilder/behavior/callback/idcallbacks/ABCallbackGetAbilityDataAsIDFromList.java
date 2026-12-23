@@ -37,7 +37,7 @@ public class ABCallbackGetAbilityDataAsIDFromList extends ABIDCallback {
 		if ((tar == null) || "-".equals(tar) || tar.trim().isEmpty() || "_".equals(tar)) {
 			return War3ID.NONE;
 		}
-		return War3ID.fromString(tar);
+		return War3ID.fromFieldValue(tar.trim());
 	}
 
 	@Override

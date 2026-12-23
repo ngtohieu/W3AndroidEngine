@@ -38,6 +38,9 @@ public final class LauncherOptions {
 		}
 	}
 
+	/** The high end of every slider of the table; the low end is 0. */
+	public static final int SLIDER_MAX = 100;
+
 	public static final class Row {
 		public final String label;
 		public final Kind kind;
@@ -145,7 +148,7 @@ public final class LauncherOptions {
 			}
 			final int value = engine.number(this.key,
 					this.fallbackOf != null ? this.fallbackOf.applyAsInt(engine) : this.fallback);
-			return this.kind == Kind.RADIO ? Math.max(0, Math.min(this.choices.size() - 1, value)) : value;
+			return Math.max(0, Math.min(this.kind == Kind.RADIO ? this.choices.size() - 1 : SLIDER_MAX, value));
 		}
 
 		public void set(final EngineSettings engine, final int value) {

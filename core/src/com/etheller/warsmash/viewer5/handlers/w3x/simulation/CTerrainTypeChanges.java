@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Ground type changes: a script's (SetTerrainType), which sets the ground type and variation of the terrain corners in
@@ -29,14 +32,16 @@ public final class CTerrainTypeChanges {
 		final int centerRow = terrain.nearestRow(y);
 		final int radius = area - 1;
 		final List<Corner> brush = new ArrayList<>();
-		for (int row = centerRow - radius; row <= (centerRow + radius); row++) {
-			for (int column = centerColumn - radius; column <= (centerColumn + radius); column++) {
-				if ((column < 0) || (column >= size[0]) || (row < 0) || (row >= size[1])) {
-					continue;
-				}
-				final int dx = column - centerColumn;
-				final int dy = row - centerRow;
-				if ((shape == SHAPE_ROUND) && (((dx * dx) + (dy * dy)) > (radius * radius))) {
+		// Only the terrain's own corners are looked at: a script may ask for any size.
+		final int firstRow = (int) Math.max(0, (long) centerRow - radius);
+		final int lastRow = (int) Math.min(size[1] - 1, (long) centerRow + radius);
+		final int firstColumn = (int) Math.max(0, (long) centerColumn - radius);
+		final int lastColumn = (int) Math.min(size[0] - 1, (long) centerColumn + radius);
+		for (int row = firstRow; row <= lastRow; row++) {
+			for (int column = firstColumn; column <= lastColumn; column++) {
+				final long dx = (long) column - centerColumn;
+				final long dy = (long) row - centerRow;
+				if ((shape == SHAPE_ROUND) && (((dx * dx) + (dy * dy)) > ((long) radius * radius))) {
 					continue;
 				}
 				brush.add(new Corner(column, row, tileType, variation >= 0 ? variation : randomVariation()));
@@ -44,6 +49,7 @@ public final class CTerrainTypeChanges {
 		}
 		apply(simulation, brush);
 		this.changed.addAll(brush);
+		dropReplaced(size[0], size[1]);
 	}
 
 	/**
@@ -63,7 +69,42 @@ public final class CTerrainTypeChanges {
 		}
 		this.changed.add(new Corner(column, row, terrain.getBlightGroundTile(),
 				terrain.getTerrainVariation(cornerX, cornerY)));
+		final int[] size = terrain.getCornerCount();
+		dropReplaced(size[0], size[1]);
 		return true;
+	}
+
+	/**
+	 * A map that keeps changing its ground would fill the memory and its saves: once there are two changes for each
+	 * corner of the terrain, those a later one replaced go. The first of each type stays, as the ground can take only so
+	 * many types and a loaded game must have room for the same ones.
+	 */
+	private void dropReplaced(final int columns, final int rows) {
+		if (this.changed.size() <= (2 * columns * rows)) {
+			return;
+		}
+		final Set<Integer> types = new HashSet<>();
+		final BitSet kept = new BitSet(this.changed.size());
+		for (int i = 0; i < this.changed.size(); i++) {
+			if (types.add(this.changed.get(i).tileType)) {
+				kept.set(i);
+			}
+		}
+		final BitSet corners = new BitSet(columns * rows);
+		for (int i = this.changed.size() - 1; i >= 0; i--) {
+			final Corner corner = this.changed.get(i);
+			final int cell = (corner.row * columns) + corner.column;
+			if (!corners.get(cell)) {
+				corners.set(cell);
+				kept.set(i);
+			}
+		}
+		final List<Corner> last = new ArrayList<>(kept.cardinality());
+		for (int i = kept.nextSetBit(0); i >= 0; i = kept.nextSetBit(i + 1)) {
+			last.add(this.changed.get(i));
+		}
+		this.changed.clear();
+		this.changed.addAll(last);
 	}
 
 	private int randomVariation() {

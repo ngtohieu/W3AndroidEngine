@@ -158,8 +158,11 @@ final class AchievementEngine {
 		for (int version = 0; version < 2; version++) {
 			final String edition = AchievementRules.editionName(version == 1);
 			// The list names the maps of a chapter, which are the chapters of a campaign without its interludes.
-			final int[] listed = this.inputs.catalog == null ? null
+			int[] listed = this.inputs.catalog == null ? null
 					: CampaignKeys.missionsOf(this.inputs.catalog, chapter, this.defs.chapterMaps(chapter));
+			if ((listed == null) && (this.inputs.catalog != null)) {
+				listed = CampaignKeys.playedMissions(this.inputs.catalog, chapter, version == 1);
+			}
 			final Integer counted = this.inputs.missionCounts.get(edition + ":" + chapter);
 			final int total = listed != null ? listed.length : counted != null ? counted : this.defs.missionCount(chapter);
 			if (total <= 0) {

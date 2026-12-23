@@ -14,8 +14,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivat
 public abstract class AbstractCAbility extends CExtensibleHandleAbstract implements CAbility {
 	private final int handleId;
 	private byte disabled = 0;
+	/** Off for as long as the unit lives (an ability of an illusion), whatever else enables and disables it. */
+	private boolean switchedOff;
 	private boolean hero = false;
 	private boolean iconShowing = true;
+	/** What was last asked for, also while a construction or an upgrade hides the icon. */
+	private boolean iconUnwanted;
 	private int containerMenuOrderId;
 	private boolean permanent = false;
 	private int permanentCount = 0;
@@ -85,11 +89,26 @@ public abstract class AbstractCAbility extends CExtensibleHandleAbstract impleme
 
 	@Override
 	public final boolean isDisabled() {
-		return this.disabled != 0;
+		return (this.disabled != 0) || this.switchedOff;
+	}
+
+	@Override
+	public final boolean isSwitchedOff() {
+		return this.switchedOff;
+	}
+
+	@Override
+	public final void switchOff() {
+		this.switchedOff = true;
 	}
 
 	public final boolean isDisabled(final CAbilityDisableType type) {
 		return (this.disabled & type.getMask()) != 0;
+	}
+
+	/** Whether anything but unmet requirements disables it. */
+	public final boolean isSwitchedOffByEffect() {
+		return ((this.disabled & ~CAbilityDisableType.REQUIREMENTS.getMask()) != 0) || this.switchedOff;
 	}
 
 	protected void onSetDisabled(final boolean disabled, final boolean wasDisabled, final CAbilityDisableType type) {
@@ -110,7 +129,7 @@ public abstract class AbstractCAbility extends CExtensibleHandleAbstract impleme
 
 	@Override
 	public boolean isClickDisabled() {
-		return this.disabled != 0;
+		return isDisabled();
 	}
 
 	@Override
@@ -137,8 +156,15 @@ public abstract class AbstractCAbility extends CExtensibleHandleAbstract impleme
 
 	@Override
 	public final void setIconShowing(final boolean iconShowing) {
+		this.iconUnwanted = !iconShowing;
 		this.iconShowing = iconShowing;
 		onSetIconShowing(iconShowing);
+	}
+
+	@Override
+	public final void hideIconWhileBuilding(final boolean hide) {
+		this.iconShowing = !hide && !this.iconUnwanted;
+		onSetIconShowing(this.iconShowing);
 	}
 
 	@Override
@@ -166,6 +192,16 @@ public abstract class AbstractCAbility extends CExtensibleHandleAbstract impleme
 		final boolean permanent = this.permanentCount > 0;
 		this.permanent = permanent;
 		onSetPermanent(permanent);
+	}
+
+	/** Takes over what the unit and scripts made of an ability this one stands in for. */
+	public void continueAs(final AbstractCAbility replaced) {
+		this.disabled = replaced.disabled;
+		this.hero = replaced.hero;
+		this.permanentCount = replaced.permanentCount;
+		this.permanent = replaced.permanent;
+		this.scriptLevel = replaced.scriptLevel;
+		this.scriptFields = replaced.scriptFields;
 	}
 
 	@Override

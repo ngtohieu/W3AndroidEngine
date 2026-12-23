@@ -4,6 +4,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
@@ -13,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffSpellArt;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CStrikeRhythm;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
@@ -25,14 +27,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 
 /**
- * Starfall: while channeled, the stars circle above the caster and every interval a wave of falling stars hits the
- * enemies around it; buildings take a reduced share. Enemies in the area carry the spell's buff, whose art is the
+ * Starfall: while channeled, the stars circle above the caster and stars fall on the
+ * enemies around it, on each to a clock of its own; buildings take a reduced share. Enemies in the area carry the spell's buff, whose art is the
  * falling star.
  */
 public class CAbilityStarfall extends CAbilityNoTargetSpellBase {
-	// The falling star model (StarfallTarget) lands this long after it appears.
-	private static final float STAR_FALL_TIME = 0.767f;
-
 	private float damagePerWave;
 	private float interval;
 	private float buildingFactor;
@@ -40,10 +39,12 @@ public class CAbilityStarfall extends CAbilityNoTargetSpellBase {
 	private War3ID buffId;
 	private War3ID effectId;
 	private int channelEndTick;
+	/** No longer used, like the next one; saved games have them. */
 	private int nextWaveTick;
 	private boolean starsFalling;
 	private SimulationRenderComponentModel sky;
 	private final Map<CUnit, CBuffSpellArt> buffed = new LinkedHashMap<>();
+	private final Map<CUnit, Star> stars = new LinkedHashMap<>();
 
 	public CAbilityStarfall(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -66,12 +67,9 @@ public class CAbilityStarfall extends CAbilityNoTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
-		final int tick = simulation.getGameTurnTick();
-		this.channelEndTick = tick + ticks(getDuration());
-		// The first wave falls one interval after the channel starts, as in the original game.
-		this.nextWaveTick = tick + ticks(this.interval);
-		this.starsFalling = false;
-		// Measured: units step out once the second wave hurts them.
+		this.channelEndTick = simulation.getGameTurnTick() + ticks(getDuration());
+		this.stars.clear();
+		// Measured: units step out about two intervals after the channel starts, when it has hurt them.
 		simulation.getHarmfulAreas().add(simulation, caster, caster.getX(), caster.getY(), this.areaOfEffect,
 				this.interval * 2, getDuration(), true);
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
@@ -96,23 +94,33 @@ public class CAbilityStarfall extends CAbilityNoTargetSpellBase {
 					return false;
 				});
 		updateBuffs(simulation, inArea);
-		if (!this.starsFalling && (tick >= (this.nextWaveTick - ticks(STAR_FALL_TIME)))) {
-			// Stars start falling early so that they land with the wave's damage.
-			this.starsFalling = true;
-			if (isSet(this.buffId)) {
-				for (final CUnit enumUnit : inArea) {
-					simulation.createTemporarySpellEffectOnUnit(enumUnit, this.buffId, CEffectType.TARGET);
-				}
+		// Measured: every unit is hit on a clock of its own, which starts when it enters the area.
+		final Random random = simulation.getSeededRandom();
+		this.stars.keySet().retainAll(inArea);
+		for (final CUnit unit : inArea) {
+			if (!this.stars.containsKey(unit)) {
+				this.stars.put(unit, new Star(tick + CStrikeRhythm.firstMissile(random, this.interval)));
 			}
 		}
-		if (tick >= this.nextWaveTick) {
-			this.nextWaveTick = tick + ticks(this.interval);
-			this.starsFalling = false;
-			for (final CUnit enumUnit : inArea) {
-				final float damage = enumUnit.isBuilding() ? this.damagePerWave * this.buildingFactor
-						: this.damagePerWave;
-				enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
-						CWeaponSoundTypeJass.WHOKNOWS.name(), damage);
+		for (final CUnit unit : inArea) {
+			final Star star = this.stars.get(unit);
+			if (star == null) {
+				// A hit just now ended the channel.
+				break;
+			}
+			if (star.falling && (tick >= star.tick)) {
+				star.falling = false;
+				star.tick = tick + CStrikeRhythm.nextMissile(random, this.interval);
+				unit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
+						CWeaponSoundTypeJass.WHOKNOWS.name(),
+						unit.isBuilding() ? this.damagePerWave * this.buildingFactor : this.damagePerWave);
+			}
+			if (!star.falling && (tick >= star.tick)) {
+				star.falling = true;
+				star.tick = tick + CStrikeRhythm.landing(random);
+				if (isSet(this.buffId)) {
+					simulation.createTemporarySpellEffectOnUnit(unit, this.buffId, CEffectType.TARGET);
+				}
 			}
 		}
 		return tick < this.channelEndTick;
@@ -153,6 +161,7 @@ public class CAbilityStarfall extends CAbilityNoTargetSpellBase {
 			}
 		}
 		this.buffed.clear();
+		this.stars.clear();
 		removeSky();
 	}
 
@@ -169,5 +178,15 @@ public class CAbilityStarfall extends CAbilityNoTargetSpellBase {
 
 	private static int ticks(final float seconds) {
 		return CTimer.ceilSteps(seconds);
+	}
+
+	/** The next star of one unit: when it appears, or when it lands once it is falling. */
+	private static final class Star {
+		private int tick;
+		private boolean falling;
+
+		private Star(final int tick) {
+			this.tick = tick;
+		}
 	}
 }

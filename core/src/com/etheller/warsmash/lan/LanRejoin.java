@@ -8,10 +8,18 @@ package com.etheller.warsmash.lan;
  */
 public final class LanRejoin {
 	/** The game is this close to the host's when a rejoining player is counted in again. */
-	public static final int CAUGHT_UP_TURNS = 2;
+	public static final int CAUGHT_UP_TURNS = 4;
 
 	/** How often (in steps) the progress shown to the player is brought up to date. */
 	public static final int PROGRESS_STEPS = 20;
+
+	/**
+	 * How long a frame plays steps while the game is played through. Nothing is drawn then, and what a frame costs
+	 * besides, the interface's update and the wait for the screen, comes on top: long frames, which end a little
+	 * before the fifth refresh of a 60 Hz screen, leave most of the time to the game, and a tap on the menu or on
+	 * leaving is still answered within 100 ms.
+	 */
+	public static final long FRAME_NANOS = 75_000_000L;
 
 	private LanRejoin() {
 	}

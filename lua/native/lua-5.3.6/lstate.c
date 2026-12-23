@@ -260,6 +260,7 @@ LUA_API lua_State *lua_newthread (lua_State *L) {
   L1 = &cast(LX *, luaM_newobject(L, LUA_TTHREAD, sizeof(LX)))->l;
   L1->marked = luaC_white(g);
   L1->tt = LUA_TTHREAD;
+  L1->wcid = 0;  /* WC-DET: made without luaC_newobj; what the memory held before would be its place in tables */
   /* link it on list 'allgc' */
   L1->next = g->allgc;
   g->allgc = obj2gco(L1);
@@ -325,7 +326,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->twups = NULL;
   g->totalbytes = sizeof(LG);
   g->GCdebt = 0;
-  g->wcobjects = 0;  /* WC-DET */
+  g->wcobjects = g->wcsaved = 0;  /* WC-DET */
   L->wcid = 0;
   g->gcfinnum = 0;
   g->gcpause = LUAI_GCPAUSE;

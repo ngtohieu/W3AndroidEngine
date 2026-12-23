@@ -34,6 +34,17 @@ public class SetupGeosets {
 			this.geosets = new PreparedGeoset[geosetCount];
 		}
 
+		/** Whether the geoset is one of the detail that is drawn. */
+		boolean isKept(final int geoset) {
+			return this.geosets[geoset] != null;
+		}
+
+		/** The skin of an HD geoset as four bones and four weights of a byte each, or null when it has another. */
+		byte[] byteSkin(final int geoset) {
+			final PreparedGeoset prepared = this.geosets[geoset];
+			return (prepared.batchType == SkinningType.Skin) && !prepared.wideSkin ? prepared.skin : null;
+		}
+
 		/** Frees the native memory the geosets hold for picking, for a model that is not built after all. */
 		public void dispose() {
 			for (final PreparedGeoset geoset : this.geosets) {
@@ -53,6 +64,23 @@ public class SetupGeosets {
 		short[] faces;
 		Geoset.PickData pick;
 		ModelTop.Points topPoints;
+	}
+
+	private static final String HD_SHADER = "Shader_HD_DefaultUnit";
+	/** The layers the program of the HD materials takes its maps from. */
+	private static final int HD_LAYERS = 6;
+
+	/**
+	 * Whether the geoset is drawn as an HD one. Its program needs all the maps of the material and a skin of weights;
+	 * a geoset of such a material without them is drawn with its colour map alone, as a Classic one.
+	 */
+	static boolean drawnAsHd(final MdlxGeoset geoset, final String shader, final int layers) {
+		return HD_SHADER.equals(shader) && (layers >= HD_LAYERS) && (geoset.skin != null);
+	}
+
+	/** How many of the layers a geoset that is not drawn as an HD one shows. */
+	static int classicLayers(final String shader, final int layers) {
+		return HD_SHADER.equals(shader) ? Math.min(1, layers) : layers;
 	}
 
 	public static Prepared prepare(final List<MdlxGeoset> geosets, final List<MdlxMaterial> materials,
@@ -77,8 +105,11 @@ public class SetupGeosets {
 					prepared.tangentBytes += vertices * 16;
 				}
 
-				final boolean hd = "Shader_HD_DefaultUnit".equals(materials.get((int) geoset.getMaterialId()).shader);
-				if ((geoset.skin != null) && hd) {
+				final long materialId = geoset.getMaterialId();
+				final MdlxMaterial material = (materialId >= 0) && (materialId < materials.size())
+						? materials.get((int) materialId)
+						: null;
+				if ((material != null) && drawnAsHd(geoset, material.shader, material.layers.size())) {
 					prepared.skinBytes += vertices * (needsWideSkin(geoset) ? WIDE_SKIN_STRIDE : 8);
 
 					out.batchType = SkinningType.Skin;
@@ -214,6 +245,9 @@ public class SetupGeosets {
 		private final MdxModel model;
 		private final List<MdlxGeoset> geosets;
 		private final Prepared prepared;
+		/** The geosets whose vertex attributes serve those after them, and how each is skinned. */
+		private final List<Geoset> layouts = new ArrayList<>();
+		private final List<SkinningType> layoutTypes = new ArrayList<>();
 		private int next;
 		private int positionOffset;
 		private int normalOffset;
@@ -300,22 +334,23 @@ public class SetupGeosets {
 					prepared.faces.length, this.openGLSkinType, skinStride, boneCountOffsetBytes, unselectable, geoset,
 					prepared.pick);
 			vGeoset.wideSkin = prepared.wideSkin;
-			vGeoset.topPoints = ModelTop.drawsSurface(model.materials.get((int) geoset.getMaterialId()))
-					? prepared.topPoints
-					: null;
+			final Material material = model.getMaterialOf(geoset.getMaterialId());
+			vGeoset.topPoints = (material != null) && ModelTop.drawsSurface(material) ? prepared.topPoints : null;
 			prepared.pick = null;
 
+			shareLayout(vGeoset, batchType, prepared.faces);
 			model.getGeosets().add(vGeoset);
 
-			final Material material = model.materials.get((int) geoset.getMaterialId());
-			final boolean isHd = "Shader_HD_DefaultUnit".equals(material.shader);
-
-			if (isHd) {
-				model.batches.add(new Batch(model.batches.size(), vGeoset, material, batchType));
-			}
-			else {
-				for (final Layer layer : model.getMaterials().get((int) geoset.getMaterialId()).layers) {
-					model.batches.add(new Batch(model.batches.size(), vGeoset, layer, batchType));
+			if (material != null) {
+				final List<Layer> layers = material.layers;
+				if (drawnAsHd(geoset, material.shader, layers.size())) {
+					model.batches.add(new Batch(model.batches.size(), vGeoset, material, batchType));
+				}
+				else {
+					final int drawn = classicLayers(material.shader, layers.size());
+					for (int j = 0; j < drawn; j++) {
+						model.batches.add(new Batch(model.batches.size(), vGeoset, layers.get(j), batchType));
+					}
 				}
 			}
 
@@ -347,7 +382,7 @@ public class SetupGeosets {
 
 			// Faces.
 			gl.glBufferSubData(GL20.GL_ELEMENT_ARRAY_BUFFER, this.faceOffset, prepared.faces.length * 2,
-					uploadFaces(prepared.faces));
+					uploadFaces(prepared.faces, vGeoset.firstVertex));
 			this.faceOffset += prepared.faces.length * 2;
 
 			// What was uploaded is kept in the GPU buffers only.
@@ -356,6 +391,37 @@ public class SetupGeosets {
 			if (isDone()) {
 				reportGpuMemory(gl, model);
 			}
+		}
+
+		/**
+		 * Pointing the vertex attributes at another geoset is several calls into the driver for every draw. The geosets
+		 * of a model lie one after the other in the same buffer, so one whose every array is as far behind that of an
+		 * earlier geoset as its vertices are is drawn with the attributes of that one, its faces counting on from there.
+		 */
+		private void shareLayout(final Geoset geoset, final SkinningType batchType, final short[] faces) {
+			int last = 0;
+			for (final short face : faces) {
+				last = Math.max(last, face & 0xFFFF);
+			}
+			for (int i = 0; i < this.layouts.size(); i++) {
+				final Geoset layout = this.layouts.get(i);
+				final int firstVertex = (geoset.positionOffset - layout.positionOffset) / 12;
+				final int skinStride = batchType == SkinningType.Skin ? (geoset.wideSkin ? WIDE_SKIN_STRIDE : 8)
+						: batchType == SkinningType.ExtendedVertexGroups ? this.extendedBatchStride
+								: this.normalBatchStride;
+				if ((this.layoutTypes.get(i) == batchType) && (layout.wideSkin == geoset.wideSkin)
+						&& ((firstVertex + last) < 0xFFFF)
+						&& ((geoset.normalOffset - layout.normalOffset) == (firstVertex * 12))
+						&& ((geoset.uvOffset - layout.uvOffset) == (firstVertex * 8))
+						&& ((geoset.skinOffset - layout.skinOffset) == (firstVertex * skinStride))
+						&& ((batchType != SkinningType.Skin)
+								|| ((geoset.tangentOffset - layout.tangentOffset) == (firstVertex * 16)))) {
+					geoset.shareLayout(layout, firstVertex);
+					return;
+				}
+			}
+			this.layouts.add(geoset);
+			this.layoutTypes.add(batchType);
 		}
 
 		/**
@@ -444,9 +510,15 @@ public class SetupGeosets {
 		return buffer;
 	}
 
-	private static ByteBuffer uploadFaces(final short[] faces) {
+	private static ByteBuffer uploadFaces(final short[] faces, final int firstVertex) {
 		final ByteBuffer buffer = uploadScratch(faces.length * 2);
-		buffer.asShortBuffer().put(faces);
+		if (firstVertex == 0) {
+			buffer.asShortBuffer().put(faces);
+			return buffer;
+		}
+		for (int i = 0; i < faces.length; i++) {
+			buffer.putShort(i * 2, (short) (faces[i] + firstVertex));
+		}
 		return buffer;
 	}
 

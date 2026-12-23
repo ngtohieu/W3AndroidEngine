@@ -14,7 +14,7 @@ public class ABCallbackGetItemSlot extends ABIntegerCallback {
 	
 	@Override
 	public Integer callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		Integer slot = (Integer) localStore.get(ABLocalStoreKeys.ITEMSLOT);
+		final Integer slot = (item == null) ? (Integer) localStore.get(ABLocalStoreKeys.ITEMSLOT) : null;
 		if (slot != null) {
 			return slot;
 		}

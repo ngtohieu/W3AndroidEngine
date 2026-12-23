@@ -48,6 +48,11 @@ public interface TouchTarget {
 		return isOverClickableUi(screenX, screenY);
 	}
 
+	/** What takes a click at the point, in screen pixels, or null: another object is another button. */
+	default Object touchedButtonAt(final int screenX, final int screenY) {
+		return null;
+	}
+
 	/** Whether a command button with autocast is under the point, in screen pixels. */
 	boolean isOverAutocastButton(int screenX, int screenY);
 

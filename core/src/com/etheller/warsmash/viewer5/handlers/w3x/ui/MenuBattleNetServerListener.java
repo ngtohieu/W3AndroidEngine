@@ -210,29 +210,9 @@ final class MenuBattleNetServerListener implements GamingNetworkServerToClientLi
 					final String mapNameOnly = mapName
 							.substring(Math.max(mapName.lastIndexOf('/'), mapName.lastIndexOf('\\')) + 1);
 					final String mapFileLookupName = this.mapDownloadDir + File.separator + mapNameOnly;
-					File mapLookupFile = new File(mapFileLookupName);
-					boolean hasMap = false;
-					final Crc32c checksumCalculator = new Crc32c();
-					War3Map map = null;
-					int tildeIndex = 1;
-					while (mapLookupFile.exists()) {
-						try {
-							map = War3MapViewer.beginLoadingMap(this.dataSource, mapLookupFile.getPath());
-							final long localHDDMapChecksum = map.computeChecksum(checksumCalculator);
-							if (localHDDMapChecksum == mapChecksum) {
-								hasMap = true;
-								break;
-							}
-						}
-						catch (final Exception e) {
-							Log.error(e);
-						}
-						final int dotIndex = mapFileLookupName.lastIndexOf('.');
-						mapLookupFile = new File(mapFileLookupName.substring(0, dotIndex) + "~" + tildeIndex++
-								+ mapFileLookupName.substring(dotIndex));
-					}
+					final File mapLookupFile = findDownloadedMap(this.dataSource, mapFileLookupName, mapChecksum);
 					this.currentNetGameMapLookup = new CurrentNetGameMapLookupFile(mapLookupFile);
-					if (hasMap) {
+					if (mapLookupFile.exists()) {
 						battleNetUI().setJoinGamePreviewMap(mapLookupFile);
 					}
 					else {
@@ -248,6 +228,36 @@ final class MenuBattleNetServerListener implements GamingNetworkServerToClientLi
 			this.battleNet.playCurrentBattleNetGlueSpriteDeath();
 			this.menu.menuState = MenuState.GOING_TO_BATTLE_NET_CUSTOM_GAME_LOBBY;
 		});
+	}
+
+	/**
+	 * The host's map among the downloaded ones, which keep maps of one name apart as "name~1", "name~2" and so on; the
+	 * first of those names that is free when none of them is the host's.
+	 */
+	static File findDownloadedMap(final DataSource dataSource, final String mapFileLookupName, final long mapChecksum) {
+		final Crc32c checksumCalculator = new Crc32c();
+		final int dotIndex = mapFileLookupName.lastIndexOf('.');
+		File mapLookupFile = new File(mapFileLookupName);
+		int tildeIndex = 1;
+		while (mapLookupFile.exists()) {
+			try {
+				final War3Map map = War3MapViewer.beginLoadingMap(dataSource, mapLookupFile.getPath());
+				try {
+					if (map.computeChecksum(checksumCalculator) == mapChecksum) {
+						return mapLookupFile;
+					}
+				}
+				finally {
+					map.close();
+				}
+			}
+			catch (final Exception e) {
+				Log.error(e);
+			}
+			mapLookupFile = new File(mapFileLookupName.substring(0, dotIndex) + "~" + tildeIndex++
+					+ mapFileLookupName.substring(dotIndex));
+		}
+		return mapLookupFile;
 	}
 
 	@Override
@@ -289,6 +299,7 @@ final class MenuBattleNetServerListener implements GamingNetworkServerToClientLi
 	@Override
 	public void gameCreationFailed(final GameCreationFailureReason reason) {
 		Gdx.app.postRunnable(() -> {
+			battleNetUI().customGameNotCreated();
 			switch (reason) {
 			default:
 			case GAME_NAME_ALREADY_USED:
@@ -433,6 +444,7 @@ final class MenuBattleNetServerListener implements GamingNetworkServerToClientLi
 			beginGameInformation.mapSlotToServerSlot = battleNetUI().getGameChatroomMapSlotToServerSlot();
 			beginGameInformation.localPlayerIndex = gameChatroomServerSlotToMapSlot.get(yourServerPlayerSlot, -1);
 			this.menu.currentMapConfig = battleNetUI().getGameChatroomMapConfig();
+			battleNetUI().releaseCustomCreateMap();
 			this.menu.menuState = MenuState.GOING_TO_MAP;
 		});
 	}

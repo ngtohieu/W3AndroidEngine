@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohol
 
 import java.util.Set;
 
+import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -75,6 +76,10 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
+		if (CAbilityCargoHold.isSwitchedOff(unit)) {
+			receiver.disabled();
+			return;
+		}
 		receiver.useOk();
 	}
 
@@ -154,7 +159,8 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	 * off a side of the footprint, as far off a corner each way), not within a circle round the mine's centre.
 	 */
 	public static boolean isAtStandingTransport(final CUnit transport, final CUnit passenger) {
-		if (transport.getUnitType().getBuildingPathingPixelMap() != null) {
+		final ArgbImage footprint = transport.getUnitType().getBuildingPathingPixelMap();
+		if ((footprint != null) && (footprint.getWidth() > 0)) {
 			return passenger.isBesideBuilding(transport);
 		}
 		return transport.canReach(passenger, transport.getCargoData().getCastRange());
@@ -167,21 +173,23 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 
 	/**
 	 * Takes the unit aboard when there is room. Called by the unit's own boarding, which ends it, or by the
-	 * transport, which then ends the unit's boarding too.
+	 * transport, which then ends the unit's order too.
 	 */
 	public static boolean loadUnit(final CSimulation game, final CUnit transport, final CUnit passenger,
 			final boolean byPassenger) {
 		final CAbilityCargoHold cargoData = transport.getCargoData();
-		if (!cargoData.hasCapacity(passenger.getUnitType().getCargoSize())) {
+		if (cargoData.isDisabled() || !cargoData.hasCapacity(passenger.getUnitType().getCargoSize())) {
 			game.getCommandErrorListener().showInterfaceError(transport.getPlayerIndex(),
 					CommandStringErrorKeys.UNABLE_TO_LOAD_TARGET);
 			return false;
 		}
-		final boolean boarding = !byPassenger && CBehaviorBoard.isBoarding(passenger, transport);
+		// Taken up where it stands beside a transport that moves, a unit has no boarding to end but still its own order.
+		final boolean ordered = !byPassenger
+				&& (!transport.isMovementDisabled() || CBehaviorBoard.isBoarding(passenger, transport));
 		game.unitSoundEffectEvent(transport, cargoData.getAlias());
 		cargoData.addUnit(transport, passenger);
 		passenger.setHidden(true);
-		if (boarding) {
+		if (ordered) {
 			passenger.order(game, OrderIds.stop, null);
 		}
 		passenger.setPaused(true);
@@ -216,6 +224,9 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	public static CAbilityLoad getTransportLoad(final CSimulation game, final CUnit caster, final CUnit transport,
 			final boolean ignoreRange, final boolean ignoreDisabled) {
 		for (final CAbility potentialLoadAbility : transport.getAbilities()) {
+			if (potentialLoadAbility.isSwitchedOff()) {
+				continue;
+			}
 			if (potentialLoadAbility instanceof CAbilityLoad) {
 				final CAbilityLoad abilityLoad = (CAbilityLoad) potentialLoadAbility;
 				final BooleanAbilityActivationReceiver transportUnitReceiver = new BooleanAbilityActivationReceiver();

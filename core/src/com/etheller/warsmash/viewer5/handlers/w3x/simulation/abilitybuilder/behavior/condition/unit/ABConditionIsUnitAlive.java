@@ -17,7 +17,8 @@ public class ABConditionIsUnitAlive extends ABCondition {
 			theUnit = unit.callback(game, caster, localStore, castId);
 		}
 		if (theUnit != null) {
-			return !theUnit.isDead();
+			// one a script removed keeps its life; what waits for its death would wait to the end of the game
+			return !theUnit.isDead() && !theUnit.isRemovedFromGame() && !game.isRemovalPending(theUnit);
 		}
 		return true;
 	}

@@ -19,6 +19,7 @@ import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.jass.scope.CDamageEvent;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener;
@@ -28,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CEventLists;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit.QueueItemType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitProduction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitRace;
@@ -35,19 +37,22 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CCrippledPlayerFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
-public class CPlayer extends CBasePlayer {
+public class CPlayer extends CBasePlayer implements SavedAddedFields {
 	private static final War3ID HERO_TECHTREE = War3ID.fromString("HERO");
-	private final CRace race;
+	private static final int MAX_SCRIPT_RESOURCE = 9999999;
+	private CRace race;
 	private final float[] startLocation;
 	private int gold;
 	private int lumber;
@@ -60,11 +65,16 @@ public class CPlayer extends CBasePlayer {
 	private final Map<War3ID, Integer> rawcodeToTechtreeUnlocked = new HashMap<>();
 	private final Map<War3ID, Integer> rawcodeToTechtreeInProgress = new HashMap<>();
 	private final Map<War3ID, Integer> rawcodeToTechtreeMaxAllowed = new HashMap<>();
+	// The levels of an upgrade ever given; lowering it takes none of them back.
+	private final Map<War3ID, Integer> rawcodeToUpgradeLevelsGiven = new HashMap<>();
+	// The level a running research began at, kept only once a lowering made it differ from the present one.
+	private final Map<War3ID, Integer> rawcodeToResearchStartLevel = new HashMap<>();
 	private final List<CUnit> heroes = new ArrayList<>();
 	private List<CUnit> cachedHeroes;
 	private List<Integer> cachedHeroLevels;
 	private final List<CFogModifier> fogModifiers = new ArrayList<>();
 	private final List<CFogModifier> fogModifiersAfterUnits = new ArrayList<>();
+	private CLeaderboard leaderboard;
 	private final EnumMap<JassGameEventsWar3, List<CPlayerEvent>> eventTypeToEvents = new EnumMap<>(
 			JassGameEventsWar3.class);
 
@@ -76,6 +86,8 @@ public class CPlayer extends CBasePlayer {
 	private CPlayerGameResult removedResult;
 	private int placed;
 	private int lastCreepOpeningCastTick = Integer.MIN_VALUE / 2;
+	private int lastCreepSpellCaster;
+	private int lastCreepSpellTarget;
 	private boolean observerOnDeath;
 	private boolean observer;
 	private boolean unfollowable;
@@ -88,6 +100,8 @@ public class CPlayer extends CBasePlayer {
 	private int researchedLevels;
 	private int experienceGained;
 	private boolean noCreepSleep;
+	/** Whether he gives his vision to other players than at the last fog update. */
+	private boolean visionSharingChanged;
 	private int cheats;
 
 	private final Set<War3ID> disabledAbilities = new HashSet<>();
@@ -126,6 +140,21 @@ public class CPlayer extends CBasePlayer {
 		return this.fogOfWar;
 	}
 
+	/** Whether the players he gives his vision to have changed since the last call. */
+	public boolean takeVisionSharingChanged() {
+		final boolean changed = this.visionSharingChanged;
+		this.visionSharingChanged = false;
+		return changed;
+	}
+
+	/** In an older save the sight of a computer player's units was limited by other rules; it is worked out again. */
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("visionSharingChanged")) {
+			this.visionSharingChanged = true;
+		}
+	}
+
 	public void setAlliance(final CPlayer other, final CAllianceType alliance, final boolean flag) {
 		setAlliance(other.getId(), alliance, flag);
 	}
@@ -137,11 +166,16 @@ public class CPlayer extends CBasePlayer {
 		if (before == value) {
 			return;
 		}
+		if ((allianceType == CAllianceType.SHARED_VISION) || (allianceType == CAllianceType.SHARED_VISION_FORCED)) {
+			this.visionSharingChanged = true;
+		}
 		this.stateNotifier.allianceChanged(otherPlayerIndex, allianceType, value);
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_ALLIANCE_CHANGED);
 		if (eventList != null) {
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				if (((CPlayerAllianceEvent) event).getAllianceType() == allianceType) {
+				// One registered by TriggerRegisterPlayerEvent names no alliance.
+				if ((event instanceof CPlayerAllianceEvent)
+						&& (((CPlayerAllianceEvent) event).getAllianceType() == allianceType)) {
 					event.fire(this, CommonTriggerExecutionScope.triggerPlayerScope(
 							JassGameEventsWar3.EVENT_PLAYER_ALLIANCE_CHANGED, event.getTrigger(), this));
 				}
@@ -159,6 +193,11 @@ public class CPlayer extends CBasePlayer {
 
 	public CRace getRace() {
 		return this.race;
+	}
+
+	/** After loading a saved game, which holds a copy of the race. */
+	public void replaceCopiedRace(final CRace original) {
+		this.race = original;
 	}
 
 	public int getGold() {
@@ -198,6 +237,17 @@ public class CPlayer extends CBasePlayer {
 			return Integer.MAX_VALUE / 2;
 		}
 		return Math.min(this.foodCap, this.foodCapCeiling);
+	}
+
+	/**
+	 * Whether the food for a unit ordered at a building is there. Measured: the ceiling is tested for every order, what
+	 * the farms make only when the unit would start at once; one queued behind others may wait for food later.
+	 */
+	public boolean isFoodAvailableForTraining(final int foodNeeded, final boolean startsAtOnce) {
+		if ((foodNeeded == 0) || ((this.foodUsed + foodNeeded) <= getFoodCapLimit())) {
+			return true;
+		}
+		return !startsAtOnce && ((this.foodUsed + foodNeeded) <= this.foodCapCeiling);
 	}
 
 	/**
@@ -253,6 +303,11 @@ public class CPlayer extends CBasePlayer {
 		return getAIDifficulty() == AIDifficulty.INSANE ? harvested * 2 : harvested;
 	}
 
+	/** The heroes of a Computer (Insane) player get twice the life and mana regeneration from their attributes. */
+	public float getAttributeRegenFactor() {
+		return getAIDifficulty() == AIDifficulty.INSANE ? 2f : 1f;
+	}
+
 	/**
 	 * Adds gold gathered by workers or mines after the upkeep tax for the current food usage; returns the amount
 	 * actually received.
@@ -290,16 +345,46 @@ public class CPlayer extends CBasePlayer {
 	}
 
 	public void setFoodCap(final int foodCap) {
-		final boolean raised = foodCap > this.foodCap;
 		final int before = this.foodCap;
-		this.foodCap = foodCap;
+		countFoodCap(foodCap - before);
+		announceFoodCap(before, foodCap);
+	}
+
+	private void countFoodCap(final int change) {
+		this.foodCap += change;
 		this.scores[CPlayerScore.FOOD_MAXPROD.ordinal()] = Math.max(this.scores[CPlayerScore.FOOD_MAXPROD.ordinal()],
-				Math.min(foodCap, this.foodCapCeiling));
+				Math.min(this.foodCap, this.foodCapCeiling));
+	}
+
+	private void announceFoodCap(final int before, final int after) {
 		this.stateNotifier.foodChanged();
-		fireStateLimitEvents(CPlayerState.RESOURCE_FOOD_CAP, before, foodCap);
-		if (raised) {
+		fireStateLimitEvents(CPlayerState.RESOURCE_FOOD_CAP, before, after);
+		if (after > before) {
 			retryFoodWaiters();
 		}
+	}
+
+	/**
+	 * Moves the food of a unit and of what it has in its queue to its new owner. The events come when all of it is
+	 * counted, as a script in them may give the unit away once more, end it or switch its food.
+	 */
+	public void giveFoodTo(final CPlayer newOwner, final int unitUsed, final int unitMade, final int queueUsed) {
+		final int used = this.foodUsed;
+		final int made = this.foodCap;
+		final int newUsed = newOwner.foodUsed;
+		final int newMade = newOwner.foodCap;
+		countFoodUsed(-unitUsed - queueUsed);
+		countFoodCap(-unitMade);
+		newOwner.countFoodUsed(unitUsed + queueUsed);
+		newOwner.countFoodCap(unitMade);
+		announceFoodUsed(used, used - unitUsed);
+		announceFoodCap(made, made - unitMade);
+		if (queueUsed != 0) {
+			announceFoodUsed(used - unitUsed, used - unitUsed - queueUsed);
+			newOwner.announceFoodUsed(newUsed, newUsed + queueUsed);
+		}
+		newOwner.announceFoodUsed(newUsed + queueUsed, newUsed + queueUsed + unitUsed);
+		newOwner.announceFoodCap(newMade, newMade + unitMade);
 	}
 
 	/** The ceiling a player starts with, before any state is set or event is registered. */
@@ -315,14 +400,21 @@ public class CPlayer extends CBasePlayer {
 	}
 
 	public void setFoodUsed(final int foodUsed) {
-		final boolean freed = foodUsed < this.foodUsed;
 		final int before = this.foodUsed;
-		this.foodUsed = foodUsed;
+		countFoodUsed(foodUsed - before);
+		announceFoodUsed(before, foodUsed);
+	}
+
+	private void countFoodUsed(final int change) {
+		this.foodUsed += change;
 		this.scores[CPlayerScore.FOOD_MAXUSED.ordinal()] = Math.max(this.scores[CPlayerScore.FOOD_MAXUSED.ordinal()],
-				foodUsed);
+				this.foodUsed);
+	}
+
+	private void announceFoodUsed(final int before, final int after) {
 		this.stateNotifier.foodChanged();
-		fireStateLimitEvents(CPlayerState.RESOURCE_FOOD_USED, before, foodUsed);
-		if (freed) {
+		fireStateLimitEvents(CPlayerState.RESOURCE_FOOD_USED, before, after);
+		if (after < before) {
 			retryFoodWaiters();
 		}
 	}
@@ -334,8 +426,9 @@ public class CPlayer extends CBasePlayer {
 		this.foodWaiters.put(unit, retry);
 	}
 
-	public void removeFoodWaiter(final CUnit unit) {
-		this.foodWaiters.remove(unit);
+	/** What the building did when food came, or null if it was not waiting. */
+	public Runnable removeFoodWaiter(final CUnit unit) {
+		return this.foodWaiters.remove(unit);
 	}
 
 	private void retryFoodWaiters() {
@@ -530,6 +623,7 @@ public class CPlayer extends CBasePlayer {
 	}
 
 	public void removeTechtreeInProgress(final CSimulation simulation, final War3ID rawcode) {
+		this.rawcodeToResearchStartLevel.remove(rawcode);
 		removeSingleTechtreeInProgress(rawcode);
 		final CUnitData unitData = simulation.getUnitData();
 		final CUnitType unitType = unitData.getUnitType(rawcode);
@@ -552,6 +646,14 @@ public class CPlayer extends CBasePlayer {
 
 	public void setTechtreeMaxAllowed(final War3ID war3id, final int maximum) {
 		this.rawcodeToTechtreeMaxAllowed.put(war3id, maximum);
+	}
+
+	/**
+	 * A script sets the allowed maximum, which takes away no level. Orders read it live. Measured on 1.29: the maximum
+	 * of an ability neither takes it away nor blocks it.
+	 */
+	public void setTechtreeMaxAllowedByScript(final CSimulation simulation, final War3ID war3id, final int maximum) {
+		setTechtreeMaxAllowed(war3id, maximum);
 	}
 
 	public int getTechtreeMaxAllowed(final War3ID war3id) {
@@ -1017,6 +1119,10 @@ public class CPlayer extends CBasePlayer {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_STATE_LIMIT);
 		if (eventList != null) {
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
+				// One registered by TriggerRegisterPlayerEvent has no limit to meet.
+				if (!(event instanceof CPlayerStateEvent)) {
+					continue;
+				}
 				final CPlayerStateEvent stateEvent = (CPlayerStateEvent) event;
 				if ((stateEvent.getState() == state) && stateEvent.isMatching(after)) {
 					event.fire(this, CommonTriggerExecutionScope.playerStateLimitScope(event.getTrigger(), this,
@@ -1026,16 +1132,21 @@ public class CPlayer extends CBasePlayer {
 		}
 	}
 
+	/** Measured on 1.29: a script that sets gold or lumber below 0 stores 0, and above 9999999 stores that. */
+	private static int clampResource(final int value) {
+		return Math.max(0, Math.min(value, MAX_SCRIPT_RESOURCE));
+	}
+
 	private void applyPlayerState(final CPlayerState whichPlayerState, final int value) {
 		switch (whichPlayerState) {
 		case GAME_RESULT:
 			this.gameResult = value;
 			break;
 		case RESOURCE_GOLD:
-			setGold(value);
+			setGold(clampResource(value));
 			break;
 		case RESOURCE_LUMBER:
-			setLumber(value);
+			setLumber(clampResource(value));
 			break;
 		case RESOURCE_HERO_TOKENS:
 			setHeroTokens(value);
@@ -1299,10 +1410,82 @@ public class CPlayer extends CBasePlayer {
 		fireRequirementUpdateForAbilities(simulation, false);
 	}
 
-	public void decTechResearched(final CSimulation simulation, final War3ID techIdRawcodeId, final int levels) {
-		if (levels > 0) {
-			setTechResearched(simulation, techIdRawcodeId, Math.max(0, getTechtreeUnlocked(techIdRawcodeId) - levels));
+	/**
+	 * A script sets an upgrade: the difference to the present level is added or lowered level by level. Measured on
+	 * 1.29: once as many levels as the allowed maximum were ever given, even lowering is ignored.
+	 */
+	public void setTechResearchedByScript(final CSimulation simulation, final War3ID techIdRawcodeId,
+			final int setToLevel) {
+		final int level = getTechtreeUnlocked(techIdRawcodeId);
+		if (setToLevel > level) {
+			addTechResearchedByScript(simulation, techIdRawcodeId, setToLevel - level);
 		}
+		else if (isGivingAllowedByMax(techIdRawcodeId)) {
+			decTechResearched(simulation, techIdRawcodeId, level - Math.max(0, setToLevel));
+		}
+	}
+
+	/**
+	 * A script adds levels one at a time, up to the last level of the upgrade and to the player's allowed maximum, which
+	 * counts every level ever given and a level still being researched.
+	 */
+	public void addTechResearchedByScript(final CSimulation simulation, final War3ID techIdRawcodeId,
+			final int levels) {
+		final CUpgradeType upgradeType = simulation.getUpgradeData().getType(techIdRawcodeId);
+		int remaining = levels;
+		while (remaining > 0) {
+			final int level = getTechtreeUnlocked(techIdRawcodeId);
+			final int maxAllowed = getTechtreeMaxAllowed(techIdRawcodeId);
+			final int allowed = maxAllowed < 0 ? Integer.MAX_VALUE
+					: maxAllowed - getUpgradeLevelsGiven(techIdRawcodeId) - getTechtreeInProgress(techIdRawcodeId);
+			if ((level >= upgradeType.getLevelCount()) || (allowed <= 0)) {
+				return;
+			}
+			int step = 1;
+			// the first level ends a research in progress, whose finish events see that level
+			if (upgradeType.getUpgradeEffects().isEmpty()
+					&& ((remaining != levels) || (getTechtreeInProgress(techIdRawcodeId) == 0))) {
+				step = Math.min(Math.min(remaining, upgradeType.getLevelCount() - level), allowed);
+			}
+			setTechToLevel(simulation, techIdRawcodeId, level + step);
+			remaining -= step;
+		}
+	}
+
+	private boolean isGivingAllowedByMax(final War3ID techIdRawcodeId) {
+		final int maxAllowed = getTechtreeMaxAllowed(techIdRawcodeId);
+		return (maxAllowed < 0) || (getUpgradeLevelsGiven(techIdRawcodeId) < maxAllowed);
+	}
+
+	private int getUpgradeLevelsGiven(final War3ID techIdRawcodeId) {
+		final Integer given = this.rawcodeToUpgradeLevelsGiven.get(techIdRawcodeId);
+		return given != null ? given : getTechtreeUnlocked(techIdRawcodeId);
+	}
+
+	/**
+	 * Only scripts lower an upgrade: one level at a time, down to 0. Maps count in upgrades of millions of levels that
+	 * have no effects; nothing can tell their levels in between, so those are passed in one step.
+	 */
+	public void decTechResearched(final CSimulation simulation, final War3ID techIdRawcodeId, final int levels) {
+		final CUpgradeType upgradeType = simulation.getUpgradeData().getType(techIdRawcodeId);
+		int remaining = levels;
+		while (remaining > 0) {
+			final int level = getTechtreeUnlocked(techIdRawcodeId);
+			if (level <= 0) {
+				return;
+			}
+			final int step = upgradeType.getUpgradeEffects().isEmpty() ? Math.min(remaining, level) : 1;
+			setTechToLevel(simulation, techIdRawcodeId, level - step);
+			remaining -= step;
+		}
+	}
+
+	/**
+	 * The level a research of the upgrade in progress is timed by: a lowering meanwhile leaves its end where it was.
+	 */
+	public int getResearchStartLevel(final War3ID techIdRawcodeId) {
+		final Integer startLevel = this.rawcodeToResearchStartLevel.get(techIdRawcodeId);
+		return startLevel != null ? startLevel : getTechtreeUnlocked(techIdRawcodeId);
 	}
 
 	public void setTechResearched(final CSimulation simulation, final War3ID techIdRawcodeId, final int setToLevel) {
@@ -1313,10 +1496,16 @@ public class CPlayer extends CBasePlayer {
 		fireRequirementUpdateForAbilities(simulation, false);
 	}
 
+	/**
+	 * Measured on 1.29: a raised level ends a research of the upgrade in progress as finished, without paying it back or
+	 * adding its level; a lowered one leaves it running, to add its level to what is there when it is done.
+	 */
 	private void setTechToLevel(final CSimulation simulation, final War3ID techIdRawcodeId, final int setToLevel) {
 		final int previousLevel = getTechtreeUnlocked(techIdRawcodeId);
+		final long given = (long) getUpgradeLevelsGiven(techIdRawcodeId) + Math.max(0, setToLevel - previousLevel);
+		this.rawcodeToUpgradeLevelsGiven.put(techIdRawcodeId, (int) Math.min(Integer.MAX_VALUE, given));
 		setTechtreeUnlocked(simulation, techIdRawcodeId, setToLevel);
-		// terminate in progress upgrades of this kind for player
+		List<CUnit> researching = Collections.emptyList();
 		final CUpgradeType upgradeType = simulation.getUpgradeData().getType(techIdRawcodeId);
 		if (upgradeType != null) {
 			scoreResearch(simulation, upgradeType, Math.max(0, setToLevel) - Math.max(0, previousLevel));
@@ -1324,14 +1513,26 @@ public class CPlayer extends CBasePlayer {
 				if (unit.getPlayerIndex() == getId()) {
 					if (unit.isBuildQueueActive() && (unit.getBuildQueueTypes()[0] == QueueItemType.RESEARCH)
 							&& (unit.getBuildQueue()[0].getValue() == techIdRawcodeId.getValue())) {
-						unit.cancelBuildQueueItem(simulation, 0);
+						if (setToLevel > previousLevel) {
+							if (researching.isEmpty()) {
+								researching = new ArrayList<>();
+							}
+							researching.add(unit);
+						}
+						else {
+							this.rawcodeToResearchStartLevel.putIfAbsent(techIdRawcodeId, previousLevel);
+						}
 					}
-					if (unit.getUnitType().getUpgradesUsed().contains(techIdRawcodeId)) {
+					if (upgradeType.isAppliesToAllUnits()
+							|| unit.getUnitType().getUpgradesUsed().contains(techIdRawcodeId)) {
 						if (previousLevel != 0) {
 							upgradeType.unapply(simulation, unit, previousLevel);
 						}
 						if (setToLevel != 0) {
 							upgradeType.apply(simulation, unit, setToLevel);
+						}
+						else {
+							unit.notifyUpgradesChanged();
 						}
 					}
 				}
@@ -1342,10 +1543,22 @@ public class CPlayer extends CBasePlayer {
 			if (setToLevel != 0) {
 				upgradeType.apply(simulation, getId(), setToLevel);
 			}
+			for (final CUnit unit : researching) {
+				CUnitProduction.finishResearch(unit, simulation, techIdRawcodeId);
+			}
 		}
 	}
 
+	public CLeaderboard getLeaderboard() {
+		return this.leaderboard;
+	}
+
+	public void setLeaderboard(final CLeaderboard leaderboard) {
+		this.leaderboard = leaderboard;
+	}
+
 	public void addFogModifer(final CSimulation game, final CFogModifier fogModifier, final boolean afterUnits) {
+		fogModifier.setPlace(game.nextFogModifierPlace());
 		if (afterUnits) {
 			this.fogModifiersAfterUnits.add(fogModifier);
 		} else {
@@ -1360,27 +1573,37 @@ public class CPlayer extends CBasePlayer {
 		fogModifier.onRemove(game, this);
 	}
 
-	public void updateFogModifiers(final CSimulation game) {
-		for (int i = this.fogModifiers.size() - 1; i >= 0; i--) {
-			final CFogModifier fogModifier = this.fogModifiers.get(i);
-			this.fogOfWar.setPrivateWrite(!fogModifier.isSharedVision());
-			fogModifier.update(game, this, game.getPathingGrid(), this.fogOfWar);
-			this.fogOfWar.setPrivateWrite(false);
-			updateFogModifierOfAllies(game, fogModifier);
-		}
+	/** This player's fog modifiers of one pass of the fog update, oldest first. */
+	public List<CFogModifier> getFogModifiers(final boolean afterUnits) {
+		return afterUnits ? this.fogModifiersAfterUnits : this.fogModifiers;
 	}
 
-	public void updateFogModifiersAfterUnits(final CSimulation game) {
-		for (int i = this.fogModifiersAfterUnits.size() - 1; i >= 0; i--) {
-			final CFogModifier fogModifier = this.fogModifiersAfterUnits.get(i);
-			fogModifier.update(game, this, game.getPathingGrid(), this.fogOfWar);
-			updateFogModifierOfAllies(game, fogModifier);
+	/** What shows this player the units of the crippled one, or null while they are not shown. */
+	public CCrippledPlayerFogModifier getCrippledPlayerFogModifier(final int crippledPlayerIndex) {
+		for (final CFogModifier fogModifier : this.fogModifiers) {
+			if ((fogModifier instanceof CCrippledPlayerFogModifier)
+					&& (((CCrippledPlayerFogModifier) fogModifier).getCrippledPlayerIndex() == crippledPlayerIndex)) {
+				return (CCrippledPlayerFogModifier) fogModifier;
+			}
 		}
+		return null;
+	}
+
+	public void updateFogModifier(final CSimulation game, final CFogModifier fogModifier, final boolean afterUnits) {
+		if (!afterUnits) {
+			this.fogOfWar.setPrivateWrite(!fogModifier.isSharedVision());
+		}
+		fogModifier.update(game, this, game.getPathingGrid(), this.fogOfWar);
+		if (!afterUnits) {
+			this.fogOfWar.setPrivateWrite(false);
+		}
+		updateFogModifierOfAllies(game, fogModifier, afterUnits);
 	}
 
 	// Measured on 1.29: a modifier made with the shared vision flag also acts on every player this one gives shared
-	// vision to at the time of the update, in its own phase of the update.
-	private void updateFogModifierOfAllies(final CSimulation game, final CFogModifier fogModifier) {
+	// vision to at the time of the update, in its own phase of the update. Those do not pass it on to their own allies.
+	private void updateFogModifierOfAllies(final CSimulation game, final CFogModifier fogModifier,
+			final boolean afterUnits) {
 		if (!fogModifier.isSharedWithAllies()) {
 			return;
 		}
@@ -1391,7 +1614,13 @@ public class CPlayer extends CBasePlayer {
 				if (ally == null) {
 					continue;
 				}
+				if (!afterUnits) {
+					ally.getFogOfWar().setPrivateWrite(true);
+				}
 				fogModifier.update(game, ally, game.getPathingGrid(), ally.getFogOfWar());
+				if (!afterUnits) {
+					ally.getFogOfWar().setPrivateWrite(false);
+				}
 			}
 		}
 	}
@@ -1430,5 +1659,19 @@ public class CPlayer extends CBasePlayer {
 
 	public void setLastCreepOpeningCastTick(final int tick) {
 		this.lastCreepOpeningCastTick = tick;
+	}
+
+	public int getLastCreepSpellCaster() {
+		return this.lastCreepSpellCaster;
+	}
+
+	public int getLastCreepSpellTarget() {
+		return this.lastCreepSpellTarget;
+	}
+
+	/** The handles of the creep that last cast a spell at an enemy and of that enemy. */
+	public void setLastCreepSpell(final int caster, final int target) {
+		this.lastCreepSpellCaster = caster;
+		this.lastCreepSpellTarget = target;
 	}
 }

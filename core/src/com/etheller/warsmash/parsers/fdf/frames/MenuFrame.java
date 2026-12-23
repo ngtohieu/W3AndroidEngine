@@ -55,13 +55,17 @@ public class MenuFrame extends AbstractUIFrame {
 
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
-		this.controlBackdrop.positionBounds(gameUI, viewport);
+		if (this.controlBackdrop != null) {
+			this.controlBackdrop.positionBounds(gameUI, viewport);
+		}
 		super.innerPositionBounds(gameUI, viewport);
 	}
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		this.controlBackdrop.render(batch, baseFont, glyphLayout);
+		if (this.controlBackdrop != null) {
+			this.controlBackdrop.render(batch, baseFont, glyphLayout);
+		}
 		super.internalRender(batch, baseFont, glyphLayout);
 	}
 
@@ -89,6 +93,10 @@ public class MenuFrame extends AbstractUIFrame {
 
 	public MenuItem getMenuItem(final int index) {
 		return this.menuItems.get(index);
+	}
+
+	public StringFrame getItemText(final int index) {
+		return (StringFrame) ((GlueTextButtonFrame) this.itemFrames.get(index)).getButtonText();
 	}
 
 	public float getItemHeight() {

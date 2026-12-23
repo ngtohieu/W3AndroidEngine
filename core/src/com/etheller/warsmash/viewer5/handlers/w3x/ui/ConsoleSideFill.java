@@ -13,6 +13,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
@@ -103,8 +104,7 @@ final class ConsoleSideFill extends AbstractUIFrame {
 		if (texture == null) {
 			return null;
 		}
-		final int dot = path.lastIndexOf('.');
-		final String blp = (dot == -1 ? path : path.substring(0, dot)) + ".blp";
+		final String blp = AssetPathFallback.withExtension(path, ".blp");
 		final RgbaImage image;
 		try {
 			image = ImageUtils.getAnyExtensionRgbaImage(dataSource, blp, "texture", true);

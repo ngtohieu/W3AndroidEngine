@@ -129,20 +129,10 @@ final class SceneRecording implements Runnable {
 
 	/** Stops the decoding and lets go of the pictures; on the render thread. */
 	void close() {
+		// The thread lets go of its decoder by itself; a page does not wait for a slow disk to give the next picture.
 		this.cancelled = true;
 		this.thread.interrupt();
-		try {
-			this.thread.join(STOP_WAIT_MILLIS);
-		}
-		catch (final InterruptedException e) {
-			Thread.currentThread().interrupt();
-		}
-		if (this.thread.isAlive()) {
-			LauncherLog.w("The scene " + this.name + " did not stop in time");
-		}
 		this.texture.dispose();
-		this.ready.clear();
-		this.free.clear();
 	}
 
 	@Override

@@ -284,7 +284,7 @@ class CPlayerFogOfWarSaveTest {
 		assertEquals(true, privateBoolean(target, "detectedSinceUpdate"));
 		assertEquals(false, privateBoolean(target, "ownAllVisible"));
 		// What the next fog update does must start from the loaded cells, not the loading game's.
-		target.convertVisibleToFogged();
+		target.beginUpdate();
 		for (int i = 0; i < expected.capacity(); i++) {
 			final byte before = expected.get(i);
 			assertEquals(before == 0 ? 127 : before, target.getFogOfWarBuffer().get(i), "cell " + i);

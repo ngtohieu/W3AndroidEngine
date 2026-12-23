@@ -73,15 +73,15 @@ public final class GameSetupText {
 		case TFT_REQUIRED:
 			return texts.get("setup_tft_line");
 		case NOT_DOWNLOADED:
-			return texts.get("setup_problem_not_downloaded", problem.count);
+			return texts.get(LauncherText.counted("setup_problem_not_downloaded", problem.count), problem.count);
 		case REQUIRED_MISSING:
 			return texts.get("setup_problem_required_missing");
 		case UNSUPPORTED_VERSION:
 			return texts.get("setup_problem_unsupported");
 		case HASH_MISMATCH:
-			return texts.get("setup_problem_damaged", problem.count);
+			return texts.get(LauncherText.counted("setup_problem_damaged", problem.count), problem.count);
 		case UNREADABLE_FILES:
-			return texts.get("setup_problem_unreadable", problem.count);
+			return texts.get(LauncherText.counted("setup_problem_unreadable", problem.count), problem.count);
 		case INACTIVE_BUILD:
 			return texts.get("setup_problem_inactive");
 		default:

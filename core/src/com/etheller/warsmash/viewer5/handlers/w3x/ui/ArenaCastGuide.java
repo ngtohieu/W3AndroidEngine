@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
@@ -134,6 +135,7 @@ final class ArenaCastGuide {
 			this.ui.placementCursor = null;
 		}
 		this.aiming = true;
+		this.gate.reset();
 		this.orderId = this.ui.activeCommandOrderId;
 		this.range = wheelRange(castRange(spell));
 		this.area = spell instanceof GenericSingleIconActiveAbility
@@ -187,16 +189,30 @@ final class ArenaCastGuide {
 		this.calledOff = calledOff;
 	}
 
+	private final StepGate gate = new StepGate();
+
 	/** On every frame while it aims: what the wheel points at moves with the hero and with the units there. */
 	void update() {
 		if (!isWaiting()) {
 			return;
 		}
-		this.ui.war3MapViewer.tryWhileSimulationHeld(this.find);
+		aimGround();
+		if (this.calledOff) {
+			this.target = null;
+			this.takesPoint = false;
+			this.gate.reset();
+		}
+		else {
+			final int tick = this.ui.war3MapViewer.getPresentedTick();
+			final long now = TimeUtils.millis();
+			if (this.gate.isDue(tick, now) && this.ui.war3MapViewer.tryWhileSimulationHeld(this.find)) {
+				this.gate.passed(tick, now);
+			}
+		}
 		showMarks();
 	}
 
-	private void find() {
+	private void aimGround() {
 		final War3MapViewer viewer = this.ui.war3MapViewer;
 		final RenderUnit hero = this.ui.activeCommandUnit;
 		this.heroX = hero.getX();
@@ -205,6 +221,13 @@ final class ArenaCastGuide {
 		final Rectangle playable = viewer.terrain.getPlayableMapArea();
 		ArenaCastWheel.ground(this.heroX, this.heroY, right.x, right.y, this.pushX, this.pushY, this.range, playable,
 				this.ground);
+	}
+
+	/** What stands where the wheel points and whether the command takes it; with the simulation held. */
+	private void find() {
+		aimGround();
+		final War3MapViewer viewer = this.ui.war3MapViewer;
+		final RenderUnit hero = this.ui.activeCommandUnit;
 		this.target = null;
 		this.takesPoint = false;
 		if (this.calledOff) {

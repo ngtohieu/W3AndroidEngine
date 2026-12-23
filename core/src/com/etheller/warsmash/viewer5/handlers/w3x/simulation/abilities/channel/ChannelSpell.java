@@ -133,9 +133,10 @@ public final class ChannelSpell {
 	}
 
 	/** When the channel ends or is interrupted. */
-	public void end(final CUnit caster, final CAbility self) {
+	public void end(final CSimulation simulation, final CUnit caster, final CAbility self) {
 		if (this.othersDisabled) {
 			setOthersDisabled(caster, self, false);
+			caster.restoreEnabledAbilities(simulation);
 		}
 	}
 

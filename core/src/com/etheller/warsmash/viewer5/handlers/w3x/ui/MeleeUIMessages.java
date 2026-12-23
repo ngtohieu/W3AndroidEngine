@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -18,6 +19,7 @@ import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ColorCodedText;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -25,8 +27,11 @@ import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMessage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
@@ -55,6 +60,8 @@ final class MeleeUIMessages {
 	private static final long WORLD_FRAME_MESSAGE_FADE_DURATION = WORLD_FRAME_MESSAGE_EXPIRE_MILLIS
 			- WORLD_FRAME_MESSAGE_FADEOUT_MILLIS;
 	private StringFrame errorMessageFrame;
+	private float errorMessageShift = Float.NaN;
+	private float errorMessageWidth = Float.NaN;
 	private SimpleFrame unitMessageProxy;
 	private SimpleFrame chatMessageProxy;
 	private final Rectangle unitMessageHome = new Rectangle();
@@ -66,9 +73,17 @@ final class MeleeUIMessages {
 	// cleared or scrolled away. New messages come in at the bottom line and push the older ones up; a message that
 	// has faded out keeps its lines empty.
 	private static final long GAME_MESSAGE_FADE_MILLIS = 3000;
-	private static final float GAME_MESSAGE_LEFT = 0.0527f;
+	private static final float GAME_MESSAGE_LEFT = 0.0519f;
+	private static final float GAME_MESSAGE_WIDTH = 0.5f;
+	/** The area of the messages, whose lowest line begins a little over its bottom. */
+	private static final float GAME_MESSAGE_AREA_BOTTOM = 0.2305f;
+	private static final float GAME_MESSAGE_AREA_HEIGHT = 0.25f;
 	private static final float GAME_MESSAGE_BOTTOM = 0.2405f;
-	private static final float GAME_MESSAGE_WIDTH = 0.495f;
+	/** The area of the interface's errors, whose text stands at its bottom. */
+	private static final float ERROR_MESSAGE_LEFT = 0.21f;
+	private static final float ERROR_MESSAGE_BOTTOM = 0.18f;
+	private static final float ERROR_MESSAGE_WIDTH = 0.38f;
+	private static final float ERROR_MESSAGE_HEIGHT = 0.05f;
 	/** Messages that share the screen with the buttons of the Hero Arena are not wrapped narrower than this. */
 	private static final float GAME_MESSAGE_LEAST_WIDTH = 0.3f;
 	private static final float GAME_MESSAGE_BUTTON_GAP = 0.008f;
@@ -89,10 +104,16 @@ final class MeleeUIMessages {
 	private float gameMessageShift;
 	private long lastErrorMessageExpireTime;
 	private long lastErrorMessageFadeTime;
+	/** The messages of a skip, and its last error or alert, until the picture is shown again. */
+	private final SkippedMessages<GameText> skippedMessages = new SkippedMessages<>(GAME_MESSAGE_MAX_LINES,
+			GAME_MESSAGE_FADE_MILLIS / 1000f);
+	private final SkippedMessages<String> skippedError = new SkippedMessages<>(1, 0);
 	/** Game time: it stands while the game is paused and runs with the game speed. */
 	private double gameClockMillis;
 	private CLeaderboard shownLeaderboard;
 	private int leaderboardVersion = -1;
+	private final MeasuredTexts<String> leaderboardCuts = new MeasuredTexts<>();
+	private final MeasuredTexts<Float> leaderboardWidths = new MeasuredTexts<>();
 	private UIFrame leaderboardFrame;
 	private StringFrame leaderboardTitle;
 	private StringFrame leaderboardLabels;
@@ -106,6 +127,8 @@ final class MeleeUIMessages {
 	private static final float MULTIBOARD_TOP = -0.0236f;
 	// Measured on 1.29: shown 1 s after the death, fully for 10 s, then fading out.
 	private static final long HERO_DEATH_MESSAGE_DELAY_MILLIS = 1000;
+	private static final int HERO_DEATH_MESSAGE_DELAY_STEPS = Math
+			.round((HERO_DEATH_MESSAGE_DELAY_MILLIS / 1000f) / WarsmashConstants.SIMULATION_STEP_TIME);
 	private static final float HERO_DEATH_MESSAGE_SECONDS = 10;
 	private final ArrayDeque<PendingHeroDeath> pendingHeroDeaths = new ArrayDeque<>();
 	// Measured on 1.29: shown fully for 10 s, then fading out; gold on the screen, plain in the log.
@@ -124,6 +147,12 @@ final class MeleeUIMessages {
 	private static final float LEADERBOARD_UNDER_BOARD_GAP = 0.0053f;
 	private float leaderboardRight = Float.NaN;
 	private float leaderboardTop = Float.NaN;
+	/** The height the rows of the leaderboard have, and all else of it, in design units; and what part the rows get. */
+	private float leaderboardRowsHeight;
+	private float leaderboardRest;
+	private float leaderboardRowShare = 1;
+	/** The lowest a board may end, in viewport units, for all of the leaderboard to hang between it and the console. */
+	private float leaderboardNeeds;
 	private static final float LEADERBOARD_FONT_HEIGHT = 0.011f;
 	private static final float LEADERBOARD_INSET_X = 0.016f;
 	private static final float LEADERBOARD_TITLE_TOP = 0.014f;
@@ -134,8 +163,8 @@ final class MeleeUIMessages {
 
 	// Measured on 1.29: a script dialog is centered on the screen, a little above its middle, and takes the height of
 	// its content; its buttons are 0.034 high with 0.004 between them and 0.015 under the title.
-	private static final float SCRIPT_DIALOG_CENTER_LIFT = 0.056f;
 	private static final float SCRIPT_DIALOG_BUTTON_HEIGHT = CScriptDialog.BUTTON_HEIGHT;
+	private static final float SCRIPT_DIALOG_BUTTON_BORDER = 0.004f;
 	private static final float SCRIPT_DIALOG_BUTTON_GAP = CScriptDialog.BUTTON_GAP;
 	private static final float SCRIPT_DIALOG_FIRST_BUTTON_GAP = CScriptDialog.FIRST_BUTTON_GAP;
 
@@ -149,16 +178,15 @@ final class MeleeUIMessages {
 		final Element fontHeights = this.ui.war3MapViewer.miscData.get("FontHeights");
 		final float worldFrameMessageFontHeight = fontHeights.getFieldFloatValue("WorldFrameMessage");
 		this.errorMessageFrame = this.ui.rootFrame.createStringFrame("SmashErrorMessageFrame", this.ui.rootFrame,
-				new Color(0xFFCC00FF), TextJustify.LEFT, TextJustify.MIDDLE, worldFrameMessageFontHeight);
-		this.errorMessageFrame.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT,
-				GameUI.convertX(this.ui.uiViewport, 0.212f), GameUI.convertY(this.ui.uiViewport, 0.182f)));
-		this.errorMessageFrame.setWidth(GameUI.convertX(this.ui.uiViewport, 0.35f));
-		this.errorMessageFrame.setHeight(GameUI.convertY(this.ui.uiViewport, worldFrameMessageFontHeight));
+				new Color(0xFFCC00FF), TextJustify.LEFT, TextJustify.BOTTOM, worldFrameMessageFontHeight);
+		this.errorMessageFrame.setHeight(GameUI.convertY(this.ui.uiViewport, ERROR_MESSAGE_HEIGHT));
+		placeErrorMessage(Float.NaN, Float.NaN);
 
 		this.errorMessageFrame.setFontShadowColor(new Color(0f, 0f, 0f, 0.9f));
 		this.errorMessageFrame.setFontShadowOffsetX(GameUI.convertX(this.ui.uiViewport, 0.001f));
 		this.errorMessageFrame.setFontShadowOffsetY(GameUI.convertY(this.ui.uiViewport, -0.001f));
 		this.errorMessageFrame.setVisible(false);
+		this.ui.war3MapViewer.getSkippedMoments().atEnd(this::skipEnded);
 
 		this.worldFrameUnitMessageFontHeight = fontHeights.getFieldFloatValue("WorldFrameUnitMessage");
 	}
@@ -168,7 +196,9 @@ final class MeleeUIMessages {
 			if (externStringKey != null) {
 				showLocalCommandErrorString(playerIndex, externStringKey);
 			}
-			getUiSoundForError(externStringKey).play(this.ui.uiScene.audioContext, 0, 0, 0);
+			if (!this.ui.war3MapViewer.isFastForwarding()) {
+				getUiSoundForError(externStringKey).play(this.ui.uiScene.audioContext, 0, 0, 0);
+			}
 		}
 	}
 
@@ -192,33 +222,117 @@ final class MeleeUIMessages {
 		if (errorString.isEmpty() && !message.isEmpty()) {
 			errorString = message; // this may show some NOTEXTERN engine garbage that we should fix later
 		}
-		innerShowLocalCommandErrorString(playerIndex, errorString);
+		showErrorLine(errorString);
 	}
 
-	private void innerShowLocalCommandErrorString(final int playerIndex, final String message) {
+	/**
+	 * Puts the errors in their area, less where the Hero Arena scheme's stick or round buttons reach into it. The frame
+	 * is touched only when that changes, so it stays where a map script has put it.
+	 *
+	 * @param stickRight  the right edge of the stick, NaN without one at the left end of the area
+	 * @param buttonsLeft the left edge of the buttons, NaN without any at the height of the area
+	 */
+	private void placeErrorMessage(final float stickRight, final float buttonsLeft) {
+		final float left = errorsLeft();
+		final float gap = GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_BUTTON_GAP);
+		final float shift = shiftRightOf(stickRight, left, gap);
+		final float width = widthLeftOf(buttonsLeft, left + shift, gap,
+				GameUI.convertX(this.ui.uiViewport, ERROR_MESSAGE_WIDTH),
+				GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_LEAST_WIDTH));
+		if (shift != this.errorMessageShift) {
+			this.errorMessageShift = shift;
+			this.errorMessageFrame.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT,
+					GameUI.convertX(this.ui.uiViewport, ERROR_MESSAGE_LEFT) + shift,
+					GameUI.convertY(this.ui.uiViewport, ERROR_MESSAGE_BOTTOM)));
+		}
+		if (width != this.errorMessageWidth) {
+			this.errorMessageWidth = width;
+			this.errorMessageFrame.setWidth(width);
+		}
+	}
+
+	private float errorsLeft() {
+		return this.ui.rootFrame.getFramePointX(FramePoint.LEFT)
+				+ GameUI.convertX(this.ui.uiViewport, ERROR_MESSAGE_LEFT);
+	}
+
+	private float errorsBottom() {
+		return this.ui.rootFrame.getFramePointY(FramePoint.BOTTOM)
+				+ GameUI.convertY(this.ui.uiViewport, ERROR_MESSAGE_BOTTOM);
+	}
+
+	private void showErrorLine(final String message) {
+		if (this.ui.war3MapViewer.isFastForwarding()) {
+			this.skippedError.add(message, WORLD_FRAME_MESSAGE_EXPIRE_MILLIS / 1000f,
+					this.ui.war3MapViewer.getSkipTick());
+			return;
+		}
+		showErrorLine(message, TimeUtils.millis() + WORLD_FRAME_MESSAGE_FADEOUT_MILLIS);
+	}
+
+	private void showErrorLine(final String message, final long fadeMillis) {
+		placeErrorMessage(this.ui.arenaStickRight(errorsLeft(), errorsBottom()),
+				this.ui.arenaButtonsLeft(errorsBottom()));
 		this.ui.rootFrame.setText(this.errorMessageFrame, message);
 		this.errorMessageFrame.setVisible(true);
-		final long millis = TimeUtils.millis();
-		this.lastErrorMessageExpireTime = millis + WORLD_FRAME_MESSAGE_EXPIRE_MILLIS;
-		this.lastErrorMessageFadeTime = millis + WORLD_FRAME_MESSAGE_FADEOUT_MILLIS;
+		this.lastErrorMessageExpireTime = fadeMillis + WORLD_FRAME_MESSAGE_FADE_DURATION;
+		this.lastErrorMessageFadeTime = fadeMillis;
 		this.errorMessageFrame.setAlpha(1.0f);
+	}
+
+	private void skipEnded(final int steps) {
+		final int tick = this.ui.war3MapViewer.getSkipTick();
+		final long skippedMillis = Math.round(steps * WarsmashConstants.SIMULATION_STEP_TIME * 1000.0);
+		// what stood on the screen when the skip began has had its time too
+		this.lastErrorMessageExpireTime -= skippedMillis;
+		this.lastErrorMessageFadeTime -= skippedMillis;
+		for (final GameMessage gameMessage : this.gameMessages) {
+			gameMessage.age(skippedMillis);
+		}
+		this.gameClockMillis += skippedMillis;
+		this.pendingHeroDeaths.removeIf(death -> (gameClock() - death.dueMillis) > (HERO_DEATH_MESSAGE_SECONDS * 1000));
+		this.skippedMessages.show(tick, (text, duration, elapsed) -> showGameMessage(text,
+				fadeTime(duration, (long) (elapsed * 1000))));
+		this.skippedError.show(tick, (text, duration, elapsed) -> showErrorLine(text,
+				(TimeUtils.millis() - (long) (elapsed * 1000)) + WORLD_FRAME_MESSAGE_FADEOUT_MILLIS));
+	}
+
+	private static final class GameText {
+		private final String message;
+		private final Color color;
+		private final boolean chat;
+
+		private GameText(final String message, final Color color, final boolean chat) {
+			this.message = message;
+			this.color = color;
+			this.chat = chat;
+		}
 	}
 
 	private static final class GameMessage {
 		private final StringFrame stringFrame;
-		private final int lines;
-		private final long fadeTime;
-		private final long expireTime;
+		private int lines;
+		private long fadeTime;
+		private long expireTime;
 		private final boolean chat;
+		private final Color color;
 		private boolean expired;
 
 		private GameMessage(final StringFrame stringFrame, final int lines, final long fadeTime,
-				final long expireTime, final boolean chat) {
+				final long expireTime, final boolean chat, final Color color) {
 			this.chat = chat;
+			this.color = color;
 			this.stringFrame = stringFrame;
 			this.lines = lines;
 			this.fadeTime = fadeTime;
 			this.expireTime = expireTime;
+		}
+
+		private void age(final long millis) {
+			if (this.expireTime != Long.MAX_VALUE) {
+				this.fadeTime -= millis;
+				this.expireTime -= millis;
+			}
 		}
 	}
 
@@ -256,20 +370,52 @@ final class MeleeUIMessages {
 	private float stickShift() {
 		final float left = messagesLeft();
 		final float stickRight = this.ui.arenaStickRight(left, messagesBottom());
-		return Float.isNaN(stickRight) ? 0
-				: Math.max(0, (stickRight + GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_BUTTON_GAP)) - left);
+		return shiftRightOf(stickRight, left, GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_BUTTON_GAP));
+	}
+
+	/** How far a text at this left edge goes to the right to stand clear of the stick; 0 without one (NaN). */
+	static float shiftRightOf(final float stickRight, final float left, final float gap) {
+		return Float.isNaN(stickRight) ? 0 : Math.max(0, (stickRight + gap) - left);
+	}
+
+	/** The usual width of a text, less where the buttons (NaN without any) stand in it, but not under the least. */
+	static float widthLeftOf(final float buttonsLeft, final float left, final float gap, final float usual,
+			final float least) {
+		return Float.isNaN(buttonsLeft) ? usual : Math.min(usual, Math.max(buttonsLeft - gap - left, least));
 	}
 
 	/** As wide as on the original, less where the round buttons of the Hero Arena stand closer to the stick. */
 	private float messageWidth() {
-		final float usual = GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_WIDTH);
-		final float buttonsLeft = this.ui.arenaButtonsLeft(messagesBottom());
-		if (Float.isNaN(buttonsLeft)) {
-			return usual;
+		return widthLeftOf(this.ui.arenaButtonsLeft(messagesBottom()), messagesLeft() + this.gameMessageShift,
+				GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_BUTTON_GAP),
+				GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_WIDTH),
+				GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_LEAST_WIDTH));
+	}
+
+	/** The screen has another shape: what is on it now goes between the stick and the round buttons where they are now. */
+	void followScreen() {
+		if ((this.errorMessageFrame != null) && this.errorMessageFrame.isVisible()) {
+			placeErrorMessage(this.ui.arenaStickRight(errorsLeft(), errorsBottom()),
+					this.ui.arenaButtonsLeft(errorsBottom()));
 		}
-		final float room = buttonsLeft - GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_BUTTON_GAP) - messagesLeft()
-				- this.gameMessageShift;
-		return Math.min(usual, Math.max(room, GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_LEAST_WIDTH)));
+		if (this.gameMessages.isEmpty()) {
+			return;
+		}
+		this.gameMessageShift = stickShift();
+		final float width = messageWidth();
+		for (final GameMessage gameMessage : this.gameMessages) {
+			if (!gameMessage.expired && (gameMessage.stringFrame.getAssignedWidth() != width)) {
+				gameMessage.stringFrame.setWidth(width);
+				this.ui.rootFrame.setText(gameMessage.stringFrame, gameMessage.stringFrame.getText());
+				gameMessage.stringFrame.setHeight(gameMessage.stringFrame.getPredictedViewportHeight());
+				gameMessage.lines = lines(gameMessage.stringFrame);
+			}
+		}
+		layoutGameMessages();
+	}
+
+	private static int lines(final StringFrame message) {
+		return Math.max(1, Math.round(message.getAssignedHeight() / message.getLineSpacing()));
 	}
 
 	private void layoutGameMessages() {
@@ -315,12 +461,12 @@ final class MeleeUIMessages {
 		}
 		final SimpleFrame proxy = new SimpleFrame(chat ? "ChatMessageOrigin" : "UnitMessageOrigin", this.ui.rootFrame);
 		final float left = GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_LEFT);
-		final float bottom = GameUI.convertY(this.ui.uiViewport, GAME_MESSAGE_BOTTOM);
+		final float bottom = GameUI.convertY(this.ui.uiViewport, chat ? GAME_MESSAGE_BOTTOM : GAME_MESSAGE_AREA_BOTTOM);
 		proxy.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.rootFrame, FramePoint.BOTTOMLEFT,
 				left - this.ui.rootFrame.getFramePointX(FramePoint.LEFT),
 				bottom - this.ui.rootFrame.getFramePointY(FramePoint.BOTTOM)));
 		proxy.setWidth(GameUI.convertX(this.ui.uiViewport, GAME_MESSAGE_WIDTH));
-		proxy.setHeight(GameUI.convertY(this.ui.uiViewport, 0.1f));
+		proxy.setHeight(GameUI.convertY(this.ui.uiViewport, chat ? 0.1f : GAME_MESSAGE_AREA_HEIGHT));
 		this.ui.rootFrame.add(proxy);
 		proxy.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		if (chat) {
@@ -375,12 +521,27 @@ final class MeleeUIMessages {
 	private void showGameMessage(final String message, final Color color, final float duration,
 			final boolean chat) {
 		this.ui.messageLog.add(message);
+		final GameText text = new GameText(message, color, chat);
+		if (this.ui.war3MapViewer.isFastForwarding()) {
+			this.skippedMessages.add(text, duration, this.ui.war3MapViewer.getSkipTick());
+			return;
+		}
+		showGameMessage(text, fadeTime(duration, 0));
+	}
+
+	/** When a message shown some time ago begins to go. */
+	private static long fadeTime(final float duration, final long elapsedMillis) {
+		return duration == 0 ? Long.MAX_VALUE
+				: (TimeUtils.millis() - elapsedMillis) + (long) (Math.max(0, duration) * 1000);
+	}
+
+	private void showGameMessage(final GameText text, final long fadeTime) {
 		// The score screen replaces the game screen; messages that come after it are only kept in the log.
 		if ((this.ui.scoreScreen != null) && this.ui.scoreScreen.isVisible()) {
 			return;
 		}
 		final StringFrame gameMessagesFrame = this.ui.rootFrame.createStringFrame("SmashGameMessageFrame",
-				this.ui.rootFrame, color, TextJustify.LEFT, TextJustify.MIDDLE,
+				this.ui.rootFrame, text.color, TextJustify.LEFT, TextJustify.MIDDLE,
 				this.worldFrameUnitMessageFontHeight * GAME_MESSAGE_GLYPH_SCALE);
 		gameMessagesFrame.setLineSpacing(GameUI.convertY(this.ui.uiViewport, this.worldFrameUnitMessageFontHeight));
 		this.gameMessageShift = stickShift();
@@ -390,24 +551,14 @@ final class MeleeUIMessages {
 		gameMessagesFrame.setFontShadowOffsetX(GameUI.convertX(this.ui.uiViewport, 0.001f));
 		gameMessagesFrame.setFontShadowOffsetY(GameUI.convertY(this.ui.uiViewport, -0.001f));
 
-		this.ui.rootFrame.setText(gameMessagesFrame, message);
+		this.ui.rootFrame.setText(gameMessagesFrame, text.message);
 		gameMessagesFrame.setHeight(gameMessagesFrame.getPredictedViewportHeight());
 		gameMessagesFrame.setVisible(true);
 		gameMessagesFrame.setAlpha(1.0f);
 
-		final int lines = Math.max(1,
-				Math.round(gameMessagesFrame.getAssignedHeight() / gameMessagesFrame.getLineSpacing()));
-		final long fadeTime;
-		final long expireTime;
-		if (duration == 0) {
-			fadeTime = Long.MAX_VALUE;
-			expireTime = Long.MAX_VALUE;
-		}
-		else {
-			fadeTime = TimeUtils.millis() + (long) (Math.max(0, duration) * 1000);
-			expireTime = fadeTime + GAME_MESSAGE_FADE_MILLIS;
-		}
-		this.gameMessages.addLast(new GameMessage(gameMessagesFrame, lines, fadeTime, expireTime, chat));
+		final long expireTime = fadeTime == Long.MAX_VALUE ? Long.MAX_VALUE : fadeTime + GAME_MESSAGE_FADE_MILLIS;
+		this.gameMessages.addLast(
+				new GameMessage(gameMessagesFrame, lines(gameMessagesFrame), fadeTime, expireTime, text.chat, text.color));
 		int shownLines = 0;
 		final Iterator<GameMessage> descendingIterator = this.gameMessages.descendingIterator();
 		while (descendingIterator.hasNext()) {
@@ -419,6 +570,57 @@ final class MeleeUIMessages {
 			}
 		}
 		layoutGameMessages();
+	}
+
+	void captureMessages(final SavedInterfaceState state) {
+		final long now = TimeUtils.millis();
+		state.messageOffsetX = this.gameMessageOffsetX;
+		state.messageOffsetY = this.gameMessageOffsetY;
+		state.messages = new ArrayList<>();
+		for (final GameMessage gameMessage : this.gameMessages) {
+			// One that is gone still holds its place under the others.
+			state.messages.add(savedMessage(gameMessage.stringFrame.getText(), gameMessage.color, gameMessage.chat,
+					gameMessage.fadeTime == Long.MAX_VALUE ? SavedMessage.STAYS : gameMessage.fadeTime - now));
+		}
+		state.heroDeaths = new ArrayList<>();
+		for (final PendingHeroDeath death : this.pendingHeroDeaths) {
+			final SavedMessage saved = savedMessage(death.message, Color.WHITE, false, death.dueMillis - gameClock());
+			saved.soundField = death.soundField;
+			state.heroDeaths.add(saved);
+		}
+		state.errorMessage = now > this.lastErrorMessageExpireTime ? null
+				: savedMessage(this.errorMessageFrame.getText(), Color.WHITE, false, this.lastErrorMessageFadeTime - now);
+	}
+
+	private static SavedMessage savedMessage(final String text, final Color color, final boolean chat,
+			final long restMillis) {
+		final SavedMessage saved = new SavedMessage();
+		saved.text = text;
+		saved.color = Color.rgba8888(color);
+		saved.chat = chat;
+		saved.restMillis = restMillis;
+		return saved;
+	}
+
+	void restoreMessages(final SavedInterfaceState state) {
+		if (state.messages == null) {
+			return;
+		}
+		final long now = TimeUtils.millis();
+		this.gameMessageOffsetX = state.messageOffsetX;
+		this.gameMessageOffsetY = state.messageOffsetY;
+		for (final SavedMessage saved : state.messages) {
+			this.ui.messageLog.add(saved.text);
+			showGameMessage(new GameText(saved.text, new Color(saved.color), saved.chat),
+					saved.restMillis == SavedMessage.STAYS ? Long.MAX_VALUE : now + saved.restMillis);
+		}
+		for (final SavedMessage saved : state.heroDeaths) {
+			this.pendingHeroDeaths.addLast(
+					new PendingHeroDeath(gameClock() + saved.restMillis, saved.text, saved.soundField));
+		}
+		if (state.errorMessage != null) {
+			showErrorLine(state.errorMessage.text, now + state.errorMessage.restMillis);
+		}
 	}
 
 	private void removeGameMessage(final GameMessage gameMessage) {
@@ -454,8 +656,18 @@ final class MeleeUIMessages {
 		// What is shown was read from the hero above, where the death happened; only the queue of messages is the
 		// interface's.
 		final String sound = own ? "HeroDiesSound" : "AllyHeroDiesSound";
-		this.ui.afterSimulation(() -> this.pendingHeroDeaths
-				.addLast(new PendingHeroDeath(gameClock() + HERO_DEATH_MESSAGE_DELAY_MILLIS, message, sound)));
+		this.ui.afterSimulation(() -> {
+			if (this.ui.war3MapViewer.isFastForwarding()) {
+				if (message != null) {
+					this.ui.messageLog.add(message);
+					this.skippedMessages.add(new GameText(message, Color.WHITE, false), HERO_DEATH_MESSAGE_SECONDS,
+							this.ui.war3MapViewer.getSkipTick() + HERO_DEATH_MESSAGE_DELAY_STEPS);
+				}
+				return;
+			}
+			this.pendingHeroDeaths
+					.addLast(new PendingHeroDeath(gameClock() + HERO_DEATH_MESSAGE_DELAY_MILLIS, message, sound));
+		});
 	}
 
 	/** Measured on 1.29: an ally answering calls for help gives the message; passive or shared vision alone not. */
@@ -587,15 +799,18 @@ final class MeleeUIMessages {
 			else {
 				upgradeName = "NOTEXTERN Unknown ('" + queuedRawcode + "')";
 			}
-			innerShowLocalCommandErrorString(playerIndex,
+			showErrorLine(
 					this.ui.rootFrame.getTemplates().getDecoratedString("COLON_COMPLETED") + upgradeName);
-			this.ui.war3MapViewer.getUiSounds().getSound(this.ui.rootFrame.getSkinField("ResearchComplete"))
-					.play(this.ui.uiScene.audioContext, 0, 0, 0);
+			if (!this.ui.war3MapViewer.isFastForwarding()) {
+				this.ui.war3MapViewer.getUiSounds().getSound(this.ui.rootFrame.getSkinField("ResearchComplete"))
+						.play(this.ui.uiScene.audioContext, 0, 0, 0);
+			}
 		}
 	}
 
 	void updateMessages(final long currentMillis) {
 		showPendingHeroDeaths();
+		this.ui.messageLog.update();
 		followMessageProxies();
 		if (currentMillis > this.lastErrorMessageExpireTime) {
 			this.errorMessageFrame.setVisible(false);
@@ -704,12 +919,30 @@ final class MeleeUIMessages {
 			}
 			createLeaderboardFrames();
 		}
-		final boolean shown = leaderboard != null;
-		this.leaderboardFrame.setVisible(shown);
-		this.leaderboardLabels.setVisible(shown);
-		this.leaderboardValues.setVisible(shown);
-		if (shown) {
+		showLeaderboard();
+		if (leaderboard != null) {
 			refreshLeaderboardHeld();
+		}
+	}
+
+	CLeaderboard getLeaderboard() {
+		return this.shownLeaderboard;
+	}
+
+	void hideLeaderboard(final CLeaderboard leaderboard) {
+		if (this.shownLeaderboard == leaderboard) {
+			setLeaderboard(null);
+		}
+	}
+
+	/** A cinematic hides the board from its start on, also while the rest of the interface still fades out. */
+	private void showLeaderboard() {
+		final boolean shown = (this.shownLeaderboard != null) && this.ui.cinematics.isInterfaceShown();
+		// The rows' own visibility is the game's alone: a script hides the board by the name of its frame.
+		if (this.leaderboardLabels.isShownByGame() != shown) {
+			this.leaderboardFrame.setVisible(shown);
+			this.leaderboardLabels.setVisible(shown);
+			this.leaderboardValues.setVisible(shown);
 		}
 	}
 
@@ -745,15 +978,14 @@ final class MeleeUIMessages {
 		// Measured on 1.29: an empty title takes no line, the rows start where it would be (the Human08 board).
 		final boolean titled = board.isShowLabel() && (board.getLabel() != null) && !board.getLabel().isEmpty();
 		final float unit = GameUI.convertX(this.ui.uiViewport, 1f);
-		float labelsWidth = 0;
+		this.leaderboardCuts.beginLayout();
+		this.leaderboardWidths.beginLayout();
 		float valuesWidth = 0;
 		for (final CLeaderboard.Item item : board.getItems()) {
-			if (board.isShowNames() && item.showLabel) {
-				labelsWidth = Math.max(labelsWidth, leaderboardTextWidth(this.leaderboardLabels, item.label) / unit);
-			}
 			if (board.isShowValues() && item.showValue) {
 				valuesWidth = Math.max(valuesWidth,
-						leaderboardTextWidth(this.leaderboardValues, Integer.toString(item.value)) / unit);
+						this.leaderboardWidths.get(Integer.toString(item.value), this.leaderboardValues.getFrameFont(), 0,
+								value -> leaderboardTextWidth(this.leaderboardValues, value, Float.MAX_VALUE)) / unit);
 			}
 		}
 		final String title = titled ? fitLeaderboardText(this.leaderboardTitle,
@@ -797,9 +1029,15 @@ final class MeleeUIMessages {
 		this.leaderboardValues.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.leaderboardValues.getParent(),
 				FramePoint.TOPLEFT, GameUI.convertX(this.ui.uiViewport, LEADERBOARD_INSET_X),
 				GameUI.convertY(this.ui.uiViewport, -rowsTop)));
+		// a different height is fitted to the room again
+		this.ui.leaderboardSlot = -1;
+		this.leaderboardRowsHeight = rows * LEADERBOARD_ROW_HEIGHT;
+		this.leaderboardRest = (titled ? LEADERBOARD_ROWS_TOP : LEADERBOARD_UNTITLED_HEIGHT_TOP)
+				+ LEADERBOARD_BOTTOM_INSET;
+		this.leaderboardNeeds = GameUI.convertY(this.ui.uiViewport, this.leaderboardRowsHeight + this.leaderboardRest
+				+ this.ui.consoleTop() + LEADERBOARD_UNDER_BOARD_GAP);
 		this.leaderboardFrame.setHeight(GameUI.convertY(this.ui.uiViewport,
-				(titled ? LEADERBOARD_ROWS_TOP : LEADERBOARD_UNTITLED_HEIGHT_TOP) + (rows * LEADERBOARD_ROW_HEIGHT)
-						+ LEADERBOARD_BOTTOM_INSET));
+				(this.leaderboardRowsHeight * this.leaderboardRowShare) + this.leaderboardRest));
 		this.leaderboardFrame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		this.leaderboardLabels.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		this.leaderboardValues.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
@@ -807,13 +1045,34 @@ final class MeleeUIMessages {
 		this.ui.rootFrame.setText(this.leaderboardValues, values.toString());
 	}
 
-	/** The width the original draws the text with, in the font of the frame; color codes take no room. */
-	private float leaderboardTextWidth(final StringFrame frame, final String text) {
+	/** Rows that a larger interface leaves too little room for above the console are drawn smaller. */
+	private void fitLeaderboardRows(final float top) {
+		final float room = this.ui.isLargerInterface()
+				? GameUI.unconvertY(this.ui.uiViewport, this.ui.rootFrame.getFramePointY(FramePoint.TOP) + top)
+						- this.leaderboardRest - this.ui.consoleTop()
+				: Float.NaN;
+		final float share = MeleeUIMultiboard.rowShare(this.leaderboardRowsHeight, room);
+		if (share == this.leaderboardRowShare) {
+			return;
+		}
+		this.leaderboardRowShare = share;
+		for (final StringFrame text : new StringFrame[] { this.leaderboardLabels, this.leaderboardValues }) {
+			text.setFrameFont(this.ui.rootFrame.generateFont(LEADERBOARD_FONT_HEIGHT * share));
+			text.setLineSpacing(GameUI.convertY(this.ui.uiViewport, LEADERBOARD_ROW_HEIGHT * share));
+		}
+		refreshLeaderboardHeld();
+	}
+
+	/**
+	 * The width the original draws the text with, in the font of the frame; color codes take no room. Of a text far
+	 * wider than {@code enough} only as much is measured as shows that it is.
+	 */
+	private float leaderboardTextWidth(final StringFrame frame, final String text, final float enough) {
 		final GlyphLayout layout = this.ui.rootFrame.getGlyphLayout();
-		final String shown = text.replaceAll("\\|[cC][0-9a-fA-F]{8}|\\|[rR]", "");
+		final String shown = ColorCodedText.withoutCodes(text);
 		float total = 0;
 		float previous = 0;
-		for (int end = 1; end <= shown.length(); end++) {
+		for (int end = 1; (end <= shown.length()) && (total <= enough); end++) {
 			layout.setText(frame.getFrameFont(), shown.substring(0, end));
 			total += (layout.width - previous)
 					* (Character.isDigit(shown.charAt(end - 1)) ? LEADERBOARD_DIGIT_SCALE : LEADERBOARD_LETTER_SCALE);
@@ -825,28 +1084,17 @@ final class MeleeUIMessages {
 	/** One line cut to the width: at a word when one fits, else at a letter; nothing when no letter fits. */
 	private String fitLeaderboardText(final StringFrame frame, final String text, final float width) {
 		final float unit = GameUI.convertX(this.ui.uiViewport, 1f);
-		if ((leaderboardTextWidth(frame, text) / unit) <= width) {
-			return text;
-		}
-		int fit = 0;
-		for (int end = 1; end <= text.length(); end++) {
-			if ((leaderboardTextWidth(frame, text.substring(0, end)) / unit) > width) {
-				break;
-			}
-			fit = end;
-		}
-		if ((fit < text.length()) && (text.charAt(fit) != ' ')) {
-			final int space = text.lastIndexOf(' ', fit);
-			if (space > 0) {
-				return text.substring(0, space);
-			}
-		}
-		return text.substring(0, fit).trim();
+		return this.leaderboardCuts.get(text, frame.getFrameFont(), width, whole -> LineCut.cut(whole,
+				line -> (leaderboardTextWidth(frame, line, 2 * Math.max(0, width) * unit) / unit) <= width));
 	}
 
 	private static void appendLeaderboardText(final StringBuilder text, final String value, final int rgba) {
-		text.append("|c").append(String.format(Locale.ROOT, "%02x%06x", rgba & 0xFF, (rgba >>> 8) & 0xFFFFFF)).append(value)
-				.append("|r");
+		text.append("|c");
+		final int argb = Integer.rotateRight(rgba, 8);
+		for (int shift = 28; shift >= 0; shift -= 4) {
+			text.append(Character.forDigit((argb >>> shift) & 0xF, 16));
+		}
+		text.append(value).append("|r");
 	}
 
 	private int leaderboardColor(final boolean itemColorSet, final int itemColor, final boolean boardColorSet,
@@ -869,6 +1117,14 @@ final class MeleeUIMessages {
 	public void removeTimerDialog(final CTimerDialog dialog) {
 		this.ui.timerDialogs.remove(dialog);
 		this.ui.timerDialogSlots.remove(dialog.getFrame());
+		this.ui.rootFrame.remove(dialog.getFrame());
+	}
+
+	/** The windows a save keeps: one the script destroyed may still wait here for its removal to be played. */
+	static List<CTimerDialog> keptTimerDialogs(final List<CTimerDialog> dialogs) {
+		final List<CTimerDialog> kept = new ArrayList<>(dialogs);
+		kept.removeIf(CTimerDialog::isDestroyed);
+		return kept;
 	}
 
 	/**
@@ -910,8 +1166,9 @@ final class MeleeUIMessages {
 	}
 
 	void layoutTimerDialogs() {
-		float screenRight = GameUI.convertX(this.ui.uiViewport, TIMER_DIALOG_RIGHT)
-				- Math.min(0, (this.ui.uiViewport.getMinWorldWidth() - this.ui.uiViewport.getWorldWidth()) / 2);
+		final float screenLeft = ((this.ui.uiViewport.getMinWorldWidth() - this.ui.uiViewport.getWorldWidth()) / 2)
+				+ HudScreen.side(this.ui.uiViewport);
+		float screenRight = GameUI.convertX(this.ui.uiViewport, TIMER_DIALOG_RIGHT) - Math.min(0, screenLeft);
 		// Without timer dialogs a multiboard hangs from the top right corner of the 4:3 area instead.
 		float boardRight = 0;
 		// The touch control group buttons take the right screen edge, so the timers and the leaderboard go beside
@@ -933,8 +1190,7 @@ final class MeleeUIMessages {
 		final float usualTimerTop = this.ui.rootFrame.getFramePointY(FramePoint.TOP)
 				+ GameUI.convertY(this.ui.uiViewport, TIMER_DIALOG_TOP);
 		if (boardBeside) {
-			final float edgeRight = GameUI.convertX(this.ui.uiViewport, TIMER_DIALOG_RIGHT)
-					- Math.min(0, (this.ui.uiViewport.getMinWorldWidth() - this.ui.uiViewport.getWorldWidth()) / 2);
+			final float edgeRight = GameUI.convertX(this.ui.uiViewport, TIMER_DIALOG_RIGHT) - Math.min(0, screenLeft);
 			final float boardTop = arenaBoardTop(this.arenaSpot[0], this.arenaSpot[2],
 					GameUI.convertY(this.ui.uiViewport, ARENA_BOARD_GAP), this.arenaSpot[1],
 					GameUI.convertX(this.ui.uiViewport, ARENA_BOARD_GAP),
@@ -954,25 +1210,32 @@ final class MeleeUIMessages {
 		final float top = GameUI.convertY(this.ui.uiViewport, TIMER_DIALOG_TOP) - drop;
 		float right = screenRight;
 		int slot = 0;
+		int timerRows = 0;
 		for (final CTimerDialog dialog : this.ui.timerDialogs) {
 			final UIFrame frame = dialog.getFrame();
 			if (!dialog.isVisible()) {
 				continue;
 			}
+			final float width = ((AbstractRenderableFrame) frame).getAssignedWidth();
+			// One that has no room left on the screen starts another row.
+			if ((timerRows == 0) || (((this.ui.rootFrame.getFramePointX(FramePoint.RIGHT) + right) - width) < screenLeft)) {
+				timerRows++;
+				right = screenRight;
+			}
 			final Integer placed = this.ui.timerDialogSlots.get(frame);
 			if ((placed == null) || (placed != slot)) {
 				this.ui.timerDialogSlots.put(frame, slot);
-				frame.addAnchor(new AnchorDefinition(FramePoint.TOPRIGHT, right, top));
+				frame.addAnchor(new AnchorDefinition(FramePoint.TOPRIGHT, right,
+						top - GameUI.convertY(this.ui.uiViewport, (timerRows - 1) * TIMER_DIALOG_STEP)));
 				frame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 			}
-			right -= ((AbstractRenderableFrame) frame).getAssignedWidth()
-					+ GameUI.convertX(this.ui.uiViewport, TIMER_DIALOG_GAP);
+			right -= width + GameUI.convertX(this.ui.uiViewport, TIMER_DIALOG_GAP);
 			slot++;
 		}
 		// The leaderboard takes the place under the row of shown timer dialogs, right aligned with it. Under a shown
 		// multiboard it hangs below the board, right aligned with it (Reforged shows both; 1.29 hid the leaderboard
 		// under a script multiboard).
-		final int leaderboardRow = Math.min(slot, 1);
+		final int leaderboardRow = timerRows;
 		if (boardBeside) {
 			// The board stands beside the heroes; the timers and the leaderboard go below it.
 		}
@@ -985,22 +1248,28 @@ final class MeleeUIMessages {
 		}
 		final boolean underBoard = this.ui.multiboard.isShowing() && !boardBeside;
 		if (this.leaderboardFrame != null) {
-			final boolean leaderboardShown = this.shownLeaderboard != null;
-			if (this.leaderboardFrame.isVisible() != leaderboardShown) {
-				this.leaderboardFrame.setVisible(leaderboardShown);
-				this.leaderboardLabels.setVisible(leaderboardShown);
-				this.leaderboardValues.setVisible(leaderboardShown);
-			}
+			showLeaderboard();
 		}
 		if (this.leaderboardFrame == null) {
 			return;
 		}
-		final float leaderboardRight;
-		final float leaderboardTop;
+		float leaderboardRight;
+		float leaderboardTop;
 		if (underBoard) {
 			leaderboardRight = this.ui.multiboard.getAnchorRight();
-			leaderboardTop = (this.ui.multiboard.getBottom() - this.ui.rootFrame.getFramePointY(FramePoint.TOP))
+			final float boardBottom = this.ui.multiboard.getBottom();
+			leaderboardTop = (boardBottom - this.ui.rootFrame.getFramePointY(FramePoint.TOP))
 					- GameUI.convertY(this.ui.uiViewport, LEADERBOARD_UNDER_BOARD_GAP);
+			if (boardBottom < this.leaderboardNeeds) {
+				final float besideRight = leaderboardRight - this.ui.multiboard.getWidth()
+						- GameUI.convertX(this.ui.uiViewport, LEADERBOARD_UNDER_BOARD_GAP);
+				if (((this.ui.rootFrame.getFramePointX(FramePoint.RIGHT) + besideRight)
+						- this.leaderboardFrame.getAssignedWidth()) >= screenLeft) {
+					// Under the board it would reach under the console, so it hangs beside it.
+					leaderboardRight = besideRight;
+					leaderboardTop = this.ui.multiboard.getAnchorTop();
+				}
+			}
 		}
 		else {
 			leaderboardRight = screenRight;
@@ -1009,6 +1278,7 @@ final class MeleeUIMessages {
 		}
 		if ((this.ui.leaderboardSlot != leaderboardRow) || (leaderboardRight != this.leaderboardRight)
 				|| (leaderboardTop != this.leaderboardTop)) {
+			fitLeaderboardRows(leaderboardTop);
 			this.ui.leaderboardSlot = leaderboardRow;
 			this.leaderboardRight = leaderboardRight;
 			this.leaderboardTop = leaderboardTop;
@@ -1034,7 +1304,7 @@ final class MeleeUIMessages {
 		final StringFrame titleFrame = (StringFrame) this.ui.rootFrame.getFrameByName("TimerDialogTitle", 0);
 		final CTimerDialog dialog = new CTimerDialog(this.ui.rootFrame, timer, timerDialog, valueFrame, titleFrame);
 		// Like in the game, a new timer dialog stays hidden until TimerDialogDisplay.
-		dialog.setVisible(false);
+		dialog.setVisible(false, Runnable::run);
 		this.ui.timerDialogs.add(dialog);
 		return dialog;
 	}
@@ -1046,6 +1316,7 @@ final class MeleeUIMessages {
 	}
 
 	public void clearTextMessages() {
+		this.skippedMessages.clear();
 		for (final GameMessage gameMessage : this.gameMessages) {
 			removeGameMessage(gameMessage);
 		}
@@ -1056,7 +1327,7 @@ final class MeleeUIMessages {
 		final SimpleFrame scriptDialog = (SimpleFrame) this.ui.rootFrame.createFrame("ScriptDialog", this.ui.rootFrame,
 				0, 0);
 		scriptDialog.addAnchor(
-				new AnchorDefinition(FramePoint.CENTER, 0, GameUI.convertY(this.ui.uiViewport, SCRIPT_DIALOG_CENTER_LIFT)));
+				new AnchorDefinition(FramePoint.CENTER, 0, GameUI.convertY(this.ui.uiViewport, CScriptDialog.CENTER_LIFT)));
 		scriptDialog.setVisible(false);
 		final StringFrame scriptDialogTextFrame = (StringFrame) this.ui.rootFrame.getFrameByName("ScriptDialogText", 0);
 		scriptDialog.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
@@ -1082,7 +1353,10 @@ final class MeleeUIMessages {
 		scriptDialogButton.setHeight(GameUI.convertY(this.ui.uiViewport, SCRIPT_DIALOG_BUTTON_HEIGHT));
 		final StringFrame scriptDialogTextFrame = (StringFrame) this.ui.rootFrame
 				.getFrameByName("ScriptDialogButtonText", 0);
-		this.ui.rootFrame.setText(scriptDialogTextFrame, button.getText());
+		FrameTextFit.lines(this.ui.rootFrame, scriptDialogTextFrame, button.getText(),
+				scriptDialogButton.getAssignedWidth()
+						- GameUI.convertX(this.ui.uiViewport, 2 * SCRIPT_DIALOG_BUTTON_BORDER),
+				GameUI.convertY(this.ui.uiViewport, SCRIPT_DIALOG_BUTTON_HEIGHT - (2 * SCRIPT_DIALOG_BUTTON_BORDER)));
 		scriptDialogButton.addSetPoint(new SetPoint(FramePoint.TOP, scriptDialog.getLastAddedComponent(),
 				FramePoint.BOTTOM, 0, GameUI.convertY(this.ui.uiViewport,
 						-(scriptDialog.getButtons().isEmpty() ? SCRIPT_DIALOG_FIRST_BUTTON_GAP : SCRIPT_DIALOG_BUTTON_GAP))));
@@ -1192,11 +1466,8 @@ final class MeleeUIMessages {
 	}
 
 	public void setScriptDialogTitle(final CScriptDialog dialog, final String text) {
-		final boolean lost = dialog.isTitleLost();
 		dialog.setTitle(this.ui.rootFrame, text);
-		if (lost) {
-			dialog.layOut(this.ui.rootFrame, this.ui.uiViewport);
-		}
+		dialog.layOut(this.ui.rootFrame, this.ui.uiViewport);
 	}
 
 	public void clearDialog(final CScriptDialog dialog) {
@@ -1205,7 +1476,7 @@ final class MeleeUIMessages {
 		final SimpleFrame scriptDialog = (SimpleFrame) this.ui.rootFrame.createFrame("ScriptDialog", this.ui.rootFrame,
 				0, 0);
 		scriptDialog.addAnchor(
-				new AnchorDefinition(FramePoint.CENTER, 0, GameUI.convertY(this.ui.uiViewport, SCRIPT_DIALOG_CENTER_LIFT)));
+				new AnchorDefinition(FramePoint.CENTER, 0, GameUI.convertY(this.ui.uiViewport, CScriptDialog.CENTER_LIFT)));
 		scriptDialog.setVisible(false);
 		final StringFrame scriptDialogTextFrame = (StringFrame) this.ui.rootFrame.getFrameByName("ScriptDialogText", 0);
 		scriptDialog.positionBounds(this.ui.rootFrame, this.ui.uiViewport);

@@ -33,6 +33,15 @@ public class CAbilityBlink extends CAbilityPointTargetSpellBase {
 		return OrderIds.blink;
 	}
 
+	/**
+	 * Measured on 1.29: the effect comes at the ability's duration (0.33 s) for every caster, whatever its cast point;
+	 * with a duration of 0 the caster moves at once.
+	 */
+	@Override
+	public float getCastPoint(final CUnit caster) {
+		return getDuration();
+	}
+
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		maximumRange = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);

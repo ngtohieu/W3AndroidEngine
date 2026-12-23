@@ -85,9 +85,12 @@ public final class CompiledScripts {
 	/** The instructions that hold a handle type, or an array type, of the program they were compiled in. */
 	private final Map<JassInstruction, JassType> typed;
 	private final Map<String, Integer> functionInstructionPtrs;
+	private final boolean numberReadAsHandle;
 
 	private CompiledScripts(final List<List<JassDefinitionBlock>> files, final List<JassInstruction> instructions,
-			final Map<JassInstruction, JassType> typed, final Map<String, Integer> functionInstructionPtrs) {
+			final Map<JassInstruction, JassType> typed, final Map<String, Integer> functionInstructionPtrs,
+			final boolean numberReadAsHandle) {
+		this.numberReadAsHandle = numberReadAsHandle;
 		this.files = files;
 		this.instructions = instructions;
 		this.instructionCount = instructions.size();
@@ -162,7 +165,8 @@ public final class CompiledScripts {
 			}
 			typed.put(instruction, type);
 		}
-		return new CompiledScripts(files, scope.getInstructions(), typed, functionInstructionPtrs);
+		return new CompiledScripts(files, scope.getInstructions(), typed, functionInstructionPtrs,
+				scope.isNumberReadAsHandle());
 	}
 
 	private static boolean isProgramIndependent(final JassValue value) {
@@ -197,6 +201,9 @@ public final class CompiledScripts {
 			if (instruction != entry.getKey()) {
 				own.put(entry.getKey(), instruction);
 			}
+		}
+		if (this.numberReadAsHandle) {
+			globalScope.noteNumberReadAsHandle();
 		}
 		globalScope.setCompiled(this.instructions, this.instructionCount, this.functionInstructionPtrs);
 		final List<JassInstruction> ownInstructions = globalScope.getInstructions();

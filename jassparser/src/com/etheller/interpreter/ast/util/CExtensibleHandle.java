@@ -41,8 +41,12 @@ public interface CExtensibleHandle {
 		}
 	}
 
+	/** A handle that its native made without a struct, or whose struct has no such method, has nothing to run. */
 	default void runMethodReturnNothing(final GlobalScope globalScope, final Integer idxVtable,
 			final List<JassValue> arguments) {
+		if ((getStructValue() == null) || (idxVtable == null)) {
+			return;
+		}
 		try {
 			final Integer instructionPtr = getStructValue().getType().getMethodTable().get(idxVtable);
 			arguments.add(0, getStructValue());

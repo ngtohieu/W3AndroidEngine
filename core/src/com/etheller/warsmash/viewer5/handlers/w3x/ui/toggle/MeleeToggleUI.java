@@ -196,6 +196,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void tapKey(final int keycode) {
+		this.currentUI.tapKey(keycode);
+	}
+
+	@Override
 	public boolean touchDown(final int screenX, final int screenY, final float worldScreenY, final int button) {
 		return this.currentUI.touchDown(screenX, screenY, worldScreenY, button);
 	}
@@ -246,6 +251,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public void setLeaderboard(final CLeaderboard leaderboard) {
 		this.meleeUI.setLeaderboard(leaderboard);
+	}
+
+	@Override
+	public void hideLeaderboard(final CLeaderboard leaderboard) {
+		this.meleeUI.hideLeaderboard(leaderboard);
 	}
 
 	@Override
@@ -356,6 +366,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public boolean isOverInterface(final int screenX, final int screenY) {
 		return this.meleeUI.isOverInterface(screenX, screenY);
+	}
+
+	@Override
+	public Object touchedButtonAt(final int screenX, final int screenY) {
+		return this.meleeUI.touchedButtonAt(screenX, screenY);
 	}
 
 	@Override

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import com.badlogic.gdx.audio.Music;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace;
 
 public interface MusicPlayer {
 	public void update();
@@ -17,8 +18,21 @@ public interface MusicPlayer {
 
 	public void resumeMusic();
 
+	/** Whether the music was stopped and not started or resumed since. */
+	default boolean isStopped() {
+		return false;
+	}
+
 	/** Plays the track once, not remembered by the game; the default music follows it. */
 	default void playMusicOnce(final String musicField) {
+	}
+
+	/** Null without a track, or while one plays that the game does not remember. */
+	default SavedMusicPlace getPlace() {
+		return null;
+	}
+
+	default void goOnFrom(final SavedMusicPlace place) {
 	}
 
 	public void setVolume(int volume);

@@ -40,6 +40,9 @@ public interface CPlayerUnitOrderListener {
 
 	void setAlliance(int otherPlayerIndex, int allianceType, boolean value);
 
+	/** Whether the player's allies win with the player: the box under the rows of the alliance window. */
+	void setAlliedVictory(boolean value);
+
 	void transferResources(int otherPlayerIndex, int gold, int lumber);
 
 	void fireGameEvent(int eventId);

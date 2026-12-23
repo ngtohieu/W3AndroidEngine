@@ -34,14 +34,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CCreepCastAbility {
 	// Measured on 1.29: creeps rain fire on a group of at least two enemies.
 	private static final int CREEP_CAST_MINIMUM_TARGETS = 2;
 	private static final float WAVE_DAMAGE_DELAY = 0.9f;
-	// Measured on 1.29: the hit buff lasts more than 0.9 and less than 1 second.
-	private static final float HIT_BUFF_DURATION = 0.95f;
+	// The hit buff runs out this long before the next wave can hurt.
+	private static final float HIT_BUFF_GAP = 0.01f;
+	/** How much longer than the level's duration a burn lasts. */
+	private static final float BURN_EXTRA_DURATION = 0.01f;
 
 	private float buildingReduction;
 	private float damage;
@@ -61,6 +62,8 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 	private int currentWave;
 	private int nextWaveTick;
 	private int damageTick = -1;
+	/** Waves that fell before the one of damageTick has hurt. */
+	private int laterWaves;
 	private int channelEndTick;
 	private final Rectangle recycleRect = new Rectangle();
 
@@ -90,8 +93,9 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 		this.damage = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.damagePerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_E + level, 0);
 		this.maximumDamagePerWave = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_F + level, 0);
-		this.shardCount = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0);
-		this.waveCount = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		this.shardCount = Math.min(AbilityFields.MOST_AT_ONCE,
+				worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0));
+		this.waveCount = Math.max(1, worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0));
 
 		this.waveDelay = getCastingTime();
 		setCastingTime(0); // dont use the casting time field normally
@@ -115,6 +119,7 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 		final int tick = simulation.getGameTurnTick();
 		this.currentWave = 0;
 		this.damageTick = -1;
+		this.laterWaves = 0;
 		this.nextWaveTick = tick;
 		this.channelEndTick = tick + ticks(this.waveDelay * this.waveCount);
 		this.harmfulArea = simulation.getHarmfulAreas().addUnarmed(simulation, caster, target.getX(), target.getY(),
@@ -137,23 +142,36 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 				simulation.getHarmfulAreas().arm(simulation, this.harmfulArea, WAVE_DAMAGE_DELAY);
 			}
 			spawnShards(simulation, caster, target);
-			this.damageTick = tick + ticks(WAVE_DAMAGE_DELAY);
+			if (this.damageTick >= 0) {
+				this.laterWaves++;
+			}
+			else {
+				this.damageTick = tick + ticks(WAVE_DAMAGE_DELAY);
+			}
 			this.nextWaveTick = tick + ticks(this.waveDelay);
 		}
 		if ((this.damageTick >= 0) && (tick >= this.damageTick)) {
-			this.damageTick = -1;
+			this.damageTick = nextDamageTick();
 			damageWave(simulation, caster, target);
 		}
 		return tick < this.channelEndTick;
+	}
+
+	private int nextDamageTick() {
+		if (this.laterWaves == 0) {
+			return -1;
+		}
+		this.laterWaves--;
+		return this.damageTick + ticks(this.waveDelay);
 	}
 
 	/** Measured on 1.29: the waves that already fell still hurt after the channel is cut short. */
 	@Override
 	public void doChannelEnd(final CSimulation game, final CUnit unit, final AbilityTarget target,
 			final boolean interrupted) {
-		if (this.damageTick >= 0) {
+		while (this.damageTick >= 0) {
 			final int remaining = this.damageTick - game.getGameTurnTick();
-			this.damageTick = -1;
+			this.damageTick = nextDamageTick();
 			final CTimer lateWave = new LateWave(this, unit, target);
 			lateWave.setTimeoutTime(Math.max(0, remaining) * WarsmashConstants.SIMULATION_STEP_TIME);
 			lateWave.start(game);
@@ -204,8 +222,7 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 					public boolean call(final CUnit possibleTarget) {
 						if (possibleTarget.canReach(target, CAbilityBlizzard.this.areaOfEffect)
 								&& possibleTarget.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
-										getTargetsAllowed(),
-										new BooleanAbilityTargetCheckReceiver<CWidget>())
+										getTargetsAllowed())
 								&& !hasHitBuff(possibleTarget)) {
 							damageTargets.add(possibleTarget);
 						}
@@ -231,11 +248,13 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 					damageTarget.remove(simulation, (CBuffBreathOfFire) previousBurn);
 				}
 				damageTarget.add(simulation, new CBuffBreathOfFire(simulation.getHandleIdAllocator().createId(),
-						this.burnBuffId, getDuration(), caster, this.damagePerSecond));
+						this.burnBuffId, getDuration() + BURN_EXTRA_DURATION, caster, this.damagePerSecond));
 			}
-			if (!damageTarget.isDead() && (this.hitBuffId != null) && !War3ID.NONE.equals(this.hitBuffId)) {
+			final float hitBuffDuration = this.waveDelay - HIT_BUFF_GAP;
+			if (!damageTarget.isDead() && (this.hitBuffId != null) && !War3ID.NONE.equals(this.hitBuffId)
+					&& (hitBuffDuration > 0)) {
 				damageTarget.add(simulation, new CBuffBlizzard(simulation.getHandleIdAllocator().createId(),
-						this.hitBuffId, HIT_BUFF_DURATION));
+						this.hitBuffId, hitBuffDuration));
 			}
 		}
 	}

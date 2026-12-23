@@ -22,6 +22,7 @@ import android.widget.TextView;
 
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.BuildOrigin;
+import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherKeys;
@@ -117,9 +118,16 @@ final class HomePage extends LauncherViews {
 		for (int i = 0; i < LauncherActivity.RAIL.length; i++) {
 			final int entry = i;
 			// The pressed entry of the shown page closes it again: the same button opens and closes a section.
+			final boolean shownEntry = i == selected;
 			addHolder(view, glue(LauncherActivity.RAIL[i]),
-					b.holderY + (i * b.holderPitch), i == selected,
-					i == selected ? v -> showHome() : v -> this.activity.openEntry(entry),
+					b.holderY + (i * b.holderPitch), shownEntry, v -> {
+						if (CampaignResult.railCloses(shownEntry, this.activity.campaignResult)) {
+							showHome();
+						}
+						else {
+							this.activity.openEntry(entry);
+						}
+					},
 					entry == LauncherActivity.RAIL_LAN);
 		}
 		if (b.quitY >= 0) {
@@ -171,7 +179,8 @@ final class HomePage extends LauncherViews {
 		}
 		states.addState(new int[0], new android.graphics.drawable.BitmapDrawable(this.activity.getResources(), up));
 		icon.setImageDrawable(states);
-		icon.setContentDescription(roc ? "The Frozen Throne" : "Reign of Chaos");
+		icon.setContentDescription(
+				this.activity.getString(roc ? R.string.profile_frozen : R.string.profile_reign));
 		onTap(icon, false, v -> {
 			chooseEdition(roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC);
 			showHome();
@@ -246,9 +255,11 @@ final class HomePage extends LauncherViews {
 					ViewGroup.LayoutParams.MATCH_PARENT));
 		}
 		final float buttonH = b.holderH * (held ? 0.594f : 0.72f);
+		final float textSize = b.holderH * 0.594f * 0.52f;
 		final LauncherKit.GlueButton button = new LauncherKit.GlueButton(this.activity, this.activity.art, px(buttonH),
-				b.holderH * 0.594f * 0.52f * this.activity.scale);
+				textSize * this.activity.scale);
 		button.setText(LauncherKit.glueText(label));
+		fitLabel(button, buttonH, textSize);
 		button.setDuplicateParentStateEnabled(true);
 		if (held) {
 			place(holder, button, b.holderW * 0.0455f, b.holderH * 0.188f, b.holderW * 0.909f, buttonH);
@@ -349,6 +360,10 @@ final class HomePage extends LauncherViews {
 		}
 	}
 
+	/** The level read last and the profile it is of, shown until it is read again. */
+	private String levelOf;
+	private int levelShown;
+
 	void showHome() {
 		final FrameLayout view = shell(-1);
 		this.activity.setPage(view, LauncherActivity.PAGE_HOME);
@@ -422,15 +437,24 @@ final class HomePage extends LauncherViews {
 		block.setGravity(gravity);
 		block.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 0));
-		final int level = this.activity.profiles.any() ? profileLevel(profile) : 0;
-		if ((level > 0) || (icon != null)) {
+		if (this.activity.profiles.any()) {
+			final TextView level = text("", b.name * 0.58f, this.activity.art.gold());
+			showLevel(level, profile.equals(this.levelOf) ? this.levelShown : 0);
+			final java.io.File file = new java.io.File(this.activity.profiles.folder(profile),
+					com.etheller.warsmash.launcher.ProfileProgress.FILE);
+			// The level of the profile's saved progress; none before its first game.
+			LauncherDisk.WORK.run(() -> com.etheller.warsmash.launcher.ProfileProgress.savedLevel(file), found -> {
+				this.levelOf = profile;
+				this.levelShown = found == null ? 0 : found;
+				showLevel(level, this.levelShown);
+			});
 			final LinearLayout line = new LinearLayout(this.activity);
 			line.setOrientation(LinearLayout.HORIZONTAL);
 			line.setGravity(Gravity.CENTER_VERTICAL | gravity);
 			// The icon stands on the portrait's side of the level: before it on the tablet, after it on the phone.
 			final boolean iconFirst = gravity == Gravity.START;
-			if ((level > 0) && !iconFirst) {
-				line.addView(text(glueLabel("LEVEL") + " " + level, b.name * 0.58f, this.activity.art.gold()));
+			if (!iconFirst) {
+				line.addView(level);
 			}
 			if (icon != null) {
 				final LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(px(b.chipH * NAME_ICON),
@@ -443,8 +467,8 @@ final class HomePage extends LauncherViews {
 				}
 				line.addView(icon, iconParams);
 			}
-			if ((level > 0) && iconFirst) {
-				line.addView(text(glueLabel("LEVEL") + " " + level, b.name * 0.58f, this.activity.art.gold()));
+			if (iconFirst) {
+				line.addView(level);
 			}
 			// As wide as the level and the icon need: a short name must not narrow them.
 			block.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -453,22 +477,9 @@ final class HomePage extends LauncherViews {
 		return block;
 	}
 
-	/** The level the profile's saved progress holds, or 0 before its first game. */
-	private int profileLevel(final String profile) {
-		try {
-			final java.io.File file = new java.io.File(this.activity.profiles.folder(profile),
-					com.etheller.warsmash.launcher.ProfileProgress.FILE);
-			if (!file.isFile()) {
-				return 0;
-			}
-			final com.etheller.warsmash.launcher.ProfileProgress progress = com.etheller.warsmash.launcher.ProfileProgress
-					.fromJson(new String(java.nio.file.Files.readAllBytes(file.toPath()),
-							java.nio.charset.StandardCharsets.UTF_8), true);
-			return progress == null ? 0 : progress.level.level;
-		}
-		catch (final java.io.IOException | RuntimeException e) {
-			return 0;
-		}
+	private void showLevel(final TextView view, final int level) {
+		view.setText(glueLabel("LEVEL") + " " + level);
+		view.setVisibility(level > 0 ? View.VISIBLE : View.GONE);
 	}
 
 	/** The tablet footer: which game art the data holds and the versions. */
@@ -584,7 +595,7 @@ final class HomePage extends LauncherViews {
 		final File folder = new File(dataFolder());
 		String version = "";
 		if (installedGame()) {
-			version = DataFolderCheck.describe(DataFolderCheck.Kind.CASC, folder).replace("version ", "");
+			version = DataFolderCheck.installedVersion(folder);
 		}
 		else {
 			version = DataFolderCheck.folderGameVersion(folder);

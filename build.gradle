@@ -27,7 +27,7 @@ allprojects {
         commonsCompressVersion = '1.28.0'
         commonsIoVersion = '2.22.0'
         // An exact version: the game data packer changes what the launcher writes, so a build names the one it ships.
-        w3packerVersion = 'w3-packer-0.2.1'
+        w3packerVersion = 'w3-packer-0.2.2'
     }
 
     repositories {
@@ -102,6 +102,8 @@ project(":core") {
         api "org.apache.commons:commons-compress:$commonsCompressVersion"
         api "commons-io:commons-io:$commonsIoVersion"
         api files(fileTree(dir:'../jars', includes: ['*.jar']))
+        // A list of the interface makes its pictures with it; the desktop module ships the same one.
+        testRuntimeOnly "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
     }
 }
 

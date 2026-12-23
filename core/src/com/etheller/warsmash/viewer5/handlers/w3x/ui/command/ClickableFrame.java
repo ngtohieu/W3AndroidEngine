@@ -9,6 +9,11 @@ public interface ClickableFrame extends UIFrame {
 
 	void mouseUp(final GameUI gameUI, final Viewport uiViewport);
 
+	/** The button comes up again without having been clicked: it was let go of elsewhere or the press was taken away. */
+	default void mouseCalledOff(final GameUI gameUI, final Viewport uiViewport) {
+		mouseUp(gameUI, uiViewport);
+	}
+
 	void mouseEnter(final GameUI gameUI, final Viewport uiViewport);
 
 	void mouseExit(final GameUI gameUI, final Viewport uiViewport);

@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.ABBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorAbilityBuilderBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorSendOrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.iterstructs.UnitAndRange;
@@ -225,7 +226,7 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 						game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
 								CommandStringErrorKeysEnum.UNABLE_TO_FIND_COUPLE_TARGET.getKey());
 					}
-					return null;
+					return caster.getStopBehavior();
 				}
 			}
 			if ((finalPartner != null)
@@ -238,7 +239,7 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 						this.getBaseOrderId(), finalPartner);
 			}
 			else {
-				return null;
+				return caster.getStopBehavior();
 			}
 		}
 		return null;
@@ -290,14 +291,28 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 		}
 	}
 
+	/**
+	 * A unit on its way to a partner that was sent to it is ordered to another one: the first is let go as when the unit
+	 * is ordered away. The new order takes over the behavior of the old one, so nothing else ends that.
+	 */
+	private void leaveFormerPartner(final CSimulation game, final CUnit caster, final CUnit newPartner) {
+		if (this.orderPairedUnit && (this.behavior instanceof CBehaviorAbilityBuilderBase)
+				&& ((CBehaviorAbilityBuilderBase) this.behavior).isOnItsWayToCast()
+				&& (this.localStore.get(ABLocalStoreKeys.ABILITYPAIREDUNIT + this.castId) != newPartner)) {
+			caster.performDefaultBehavior(game);
+		}
+	}
+
 	// ----
 	// Targeted
 	@Override
 	public CBehavior begin(CSimulation game, CUnit caster, int playerIndex, int orderId, boolean autoOrder, CWidget target) {
+		leaveFormerPartner(game, caster, target.visit(AbilityTargetVisitor.UNIT));
 		this.castId++;
 		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId), autoOrder);
 		if (checkTargetPrimeOrderId(game, caster, orderId)) {
 			final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
+			rememberPartner(game, caster, targetUnit);
 			if (this.orderPairedUnit(game, caster) && (this.orderPairedUnitOrderId(game, caster) != null)) {
 				final boolean ordered = targetUnit.order(game, this.orderPairedUnitOrderId(game, caster), caster);
 				if (!ordered) {
@@ -322,6 +337,7 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 			return this.behavior.reset(game, target, autoOrder);
 		} else if (checkTargetInternalOrderId(game, caster, orderId)) {
 			final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
+			rememberPartner(game, caster, targetUnit);
 			this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDUNIT + castId, targetUnit);
 			this.localStore.put(ABLocalStoreKeys.ABILITYPAIREDUNIT + castId, targetUnit);
 			this.localStore.put(ABLocalStoreKeys.PREVIOUSBEHAVIOR, caster.getCurrentBehavior());
@@ -394,15 +410,25 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 		if ((getPairUnitID(game, caster) != null) && !target.getTypeId().equals(getPairUnitID(game, caster))) {
 			return false;
 		}
+		return partnerAbility(game, caster, target) != null;
+	}
+
+	private CAbility partnerAbility(final CSimulation game, final CUnit caster, final CUnit target) {
 		if (getPairAbilityCode(game, caster) != null) {
 			for (CAbility ability : target.getAbilities()) {
-				if (this.getPairAbilityCode(game, caster).equals(ability.getCode())) {
-					localStore.put(ABLocalStoreKeys.LASTPARTNERABILITY, ability);
-					return true;
+				if (!ability.isSwitchedOff() && this.getPairAbilityCode(game, caster).equals(ability.getCode())) {
+					return ability;
 				}
 			}
 		}
-		return false;
+		return null;
+	}
+
+	private void rememberPartner(final CSimulation game, final CUnit caster, final CUnit partner) {
+		final CAbility ability = partnerAbility(game, caster, partner);
+		if (ability != null) {
+			this.localStore.put(ABLocalStoreKeys.LASTPARTNERABILITY, ability);
+		}
 	}
 
 	@Override

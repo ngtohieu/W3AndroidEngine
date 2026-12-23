@@ -4,9 +4,9 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class RandomItemTable {
@@ -14,11 +14,11 @@ public class RandomItemTable {
 	private String name;
 	private final List<RandomItemSet> sets = new ArrayList<>();
 
-	public void load(final LittleEndianDataInputStream stream) throws IOException {
-		this.id = ParseUtils.readWar3ID(stream);
-		this.name = ParseUtils.readUntilNull(stream);
+	public void load(final MapFileInput stream) throws IOException {
+		this.id = stream.readId();
+		this.name = stream.readString();
 
-		for (long i = 0, l = ParseUtils.readUInt32(stream); i < l; i++) {
+		for (long i = 0, l = stream.readUInt32(); i < l; i++) {
 			final RandomItemSet set = new RandomItemSet();
 
 			set.load(stream);

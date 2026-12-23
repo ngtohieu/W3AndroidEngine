@@ -5,11 +5,10 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.InputAdapter;
@@ -17,13 +16,10 @@ import com.badlogic.gdx.InputProcessor;
 import com.badlogic.gdx.audio.AudioDevice;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
-import com.badlogic.gdx.graphics.Texture.TextureFilter;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
-import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
 import com.badlogic.gdx.utils.Align;
-import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.WarsmashGdxGame;
 import com.etheller.warsmash.util.LineBreaks;
@@ -92,11 +88,9 @@ public final class GdxMoviePlayer implements Movies.Player {
 	private SpriteBatch batch;
 	private final MovieTexture picture = new MovieTexture();
 	private BitmapFont font;
-	private File fontFile;
-	private File captionFont;
-	private int fontSize;
-	private String fontCharacters;
-	private MovieCaptions fontCaptions;
+	/** What {@link #font} was made from, and the movie it is for. */
+	private CaptionFont captionFont;
+	private Playback fontPlayback;
 	private final GlyphLayout captionLayout = new GlyphLayout();
 
 	public GdxMoviePlayer(final MovieDecoders decoders) {
@@ -276,7 +270,7 @@ public final class GdxMoviePlayer implements Movies.Player {
 		}
 		final String caption = playback.captionAt(now);
 		if (caption != null) {
-			drawCaption(caption, playback.captions, playback.movie, width, height);
+			drawCaption(caption, playback, width, height);
 		}
 		if (depthTest) {
 			gl.glEnable(GL20.GL_DEPTH_TEST);
@@ -308,9 +302,8 @@ public final class GdxMoviePlayer implements Movies.Player {
 		batch.enableBlending();
 	}
 
-	private void drawCaption(final String caption, final MovieCaptions captions, final Movie movie, final int width,
-			final int height) {
-		final BitmapFont font = font(captions, movie, height);
+	private void drawCaption(final String caption, final Playback playback, final int width, final int height) {
+		final BitmapFont font = font(playback, height);
 		final float lineWidth = width * 0.9f;
 		final SpriteBatch batch = this.batch;
 		batch.begin();
@@ -319,123 +312,50 @@ public final class GdxMoviePlayer implements Movies.Player {
 		batch.end();
 	}
 
+	private static int captionSize(final int height) {
+		return Math.max(12, Math.round(height / 24f));
+	}
+
+	/** Has the letters of a movie's captions drawn on a thread of its own, so the first caption holds no picture up. */
+	private static CompletableFuture<CaptionFont> drawCaptionFont(final Movie movie, final MovieCaptions captions) {
+		final int size = captionSize(Gdx.graphics.getBackBufferHeight());
+		final CompletableFuture<CaptionFont> font = new CompletableFuture<>();
+		final Thread thread = new Thread(() -> {
+			try {
+				font.complete(CaptionFont.of(CaptionFonts.order(movie.getCaptionFonts(),
+						CaptionFonts.isJapanese(captions.getTexts(), CaptionFonts.gameLanguage())), captions, size));
+			}
+			catch (final RuntimeException | Error e) {
+				// thrown on by the join of the caption that needs the font
+				font.completeExceptionally(e);
+			}
+		}, "Movie captions");
+		thread.setDaemon(true);
+		thread.start();
+		return font;
+	}
+
 	/**
 	 * A font that has every letter of the captions (the game's own for the Latin ones, one of the language's or the
 	 * computer's for the rest) at a twenty-fourth of the window's height, as the device player sizes its captions.
 	 */
-	private BitmapFont font(final MovieCaptions captions, final Movie movie, final int height) {
-		final int size = Math.max(12, Math.round(height / 24f));
-		if (captions != this.fontCaptions) {
-			this.fontCaptions = captions;
-			this.fontCharacters = characters(captions);
-			this.captionFont = chooseFont(CaptionFonts.order(movie.getCaptionFonts(),
-					CaptionFonts.isJapanese(captions.getTexts(), CaptionFonts.gameLanguage())), captions);
+	private BitmapFont font(final Playback playback, final int height) {
+		final int size = captionSize(height);
+		if (playback != this.fontPlayback) {
 			disposeFont();
+			this.fontPlayback = playback;
+			this.captionFont = playback.takeCaptionFont();
 		}
-		final File fontFile = this.captionFont;
-		if ((this.font != null) && (size == this.fontSize) && sameFile(fontFile, this.fontFile)) {
+		if ((this.font != null) && (size == this.captionFont.getSize())) {
 			return this.font;
 		}
 		disposeFont();
-		this.fontSize = size;
-		this.fontFile = fontFile;
-		if (fontFile != null) {
-			FreeTypeFontGenerator generator = null;
-			try {
-				generator = new FreeTypeFontGenerator(Gdx.files.absolute(fontFile.getAbsolutePath()));
-				final FreeTypeFontGenerator.FreeTypeFontParameter parameter = new FreeTypeFontGenerator.FreeTypeFontParameter();
-				parameter.size = size;
-				parameter.characters = this.fontCharacters;
-				parameter.borderWidth = Math.max(1, size / 16f);
-				parameter.borderColor = new Color(0, 0, 0, 0.85f);
-				parameter.shadowOffsetY = Math.max(1, size / 12);
-				parameter.shadowColor = new Color(0, 0, 0, 0.6f);
-				parameter.minFilter = TextureFilter.Linear;
-				parameter.magFilter = TextureFilter.Linear;
-				this.font = generator.generateFont(parameter);
-			}
-			catch (final GdxRuntimeException e) {
-				Log.error("Unable to read the caption font " + fontFile + ": " + e);
-			}
-			finally {
-				if (generator != null) {
-					generator.dispose();
-				}
-			}
+		if (size != this.captionFont.getSize()) {
+			this.captionFont.dispose();
+			this.captionFont = this.captionFont.at(size);
 		}
-		if (this.font == null) {
-			this.font = new BitmapFont();
-			this.font.getData().setScale(size / this.font.getLineHeight());
-		}
+		this.font = this.captionFont.toBitmapFont();
 		return this.font;
-	}
-
-	/** @return the first font with every letter of the captions, else the one with the most; null when none loads */
-	private static File chooseFont(final List<File> fonts, final MovieCaptions captions) {
-		final Set<Character> letters = new LinkedHashSet<>();
-		for (final String text : captions.getTexts()) {
-			for (final char c : text.toCharArray()) {
-				if (c > ' ') {
-					letters.add(c);
-				}
-			}
-		}
-		File best = null;
-		int fewestMissing = Integer.MAX_VALUE;
-		for (final File file : fonts) {
-			FreeTypeFontGenerator generator = null;
-			try {
-				generator = new FreeTypeFontGenerator(Gdx.files.absolute(file.getAbsolutePath()));
-				int missing = 0;
-				for (final Character letter : letters) {
-					if (!generator.hasGlyph(letter)) {
-						missing++;
-					}
-				}
-				if (missing < fewestMissing) {
-					fewestMissing = missing;
-					best = file;
-				}
-				if (missing == 0) {
-					break;
-				}
-			}
-			catch (final GdxRuntimeException e) {
-				Log.warn("Unable to read the caption font " + file + ": " + e);
-			}
-			finally {
-				if (generator != null) {
-					generator.dispose();
-				}
-			}
-		}
-		if ((best != null) && (fewestMissing > 0)) {
-			Log.warn("No caption font has all the letters of the captions; " + best + " lacks " + fewestMissing);
-		}
-		return best;
-	}
-
-	private static String characters(final MovieCaptions captions) {
-		final Set<Character> set = new LinkedHashSet<>();
-		for (final char c : FreeTypeFontGenerator.DEFAULT_CHARS.toCharArray()) {
-			set.add(c);
-		}
-		for (final String text : captions.getTexts()) {
-			for (final char c : text.toCharArray()) {
-				if (c >= ' ') {
-					set.add(c);
-				}
-			}
-		}
-		final StringBuilder characters = new StringBuilder(set.size());
-		for (final Character c : set) {
-			characters.append(c.charValue());
-		}
-		return characters.toString();
-	}
-
-	private static boolean sameFile(final File a, final File b) {
-		return (a == null) ? (b == null) : a.equals(b);
 	}
 
 	private void disposeFont() {
@@ -448,10 +368,8 @@ public final class GdxMoviePlayer implements Movies.Player {
 	private void disposeGraphics() {
 		this.picture.dispose();
 		disposeFont();
-		this.fontFile = null;
 		this.captionFont = null;
-		this.fontCharacters = null;
-		this.fontCaptions = null;
+		this.fontPlayback = null;
 		if (this.batch != null) {
 			this.batch.dispose();
 			this.batch = null;
@@ -475,6 +393,8 @@ public final class GdxMoviePlayer implements Movies.Player {
 		private final AviReader reader;
 		private final MovieDecoders.VideoDecoder decoder;
 		private final MovieCaptions captions;
+		/** Null without captions, and once the font has been taken. */
+		private CompletableFuture<CaptionFont> captionFont;
 		private final Sound sound;
 		private final Thread thread;
 		private final BlockingQueue<MoviePicture> ready = new ArrayBlockingQueue<>(PICTURES);
@@ -490,6 +410,7 @@ public final class GdxMoviePlayer implements Movies.Player {
 			this.reader = reader;
 			this.decoder = decoder;
 			this.captions = captions;
+			this.captionFont = captions.size() == 0 ? null : drawCaptionFont(movie, captions);
 			this.sound = sound;
 			for (int i = 0; i < PICTURES; i++) {
 				this.free.add(new MoviePicture());
@@ -539,6 +460,13 @@ public final class GdxMoviePlayer implements Movies.Player {
 			this.free.offer(picture);
 		}
 
+		/** Waits for the letters when they are not all drawn yet; the caller disposes the font. */
+		CaptionFont takeCaptionFont() {
+			final CompletableFuture<CaptionFont> font = this.captionFont;
+			this.captionFont = null;
+			return font.join();
+		}
+
 		String captionAt(final long now) {
 			return this.startedAt < 0 ? null : this.captions.at(now - this.startedAt);
 		}
@@ -560,6 +488,10 @@ public final class GdxMoviePlayer implements Movies.Player {
 			}
 			catch (final InterruptedException e) {
 				Thread.currentThread().interrupt();
+			}
+			if (this.captionFont != null) {
+				this.captionFont.thenAccept(CaptionFont::dispose);
+				this.captionFont = null;
 			}
 			if (this.dropped > 0) {
 				Log.info("Movie " + this.movie.getName() + ": " + this.dropped + " late frames not shown");

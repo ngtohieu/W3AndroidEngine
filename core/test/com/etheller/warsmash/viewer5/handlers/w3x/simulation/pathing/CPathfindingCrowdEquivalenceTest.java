@@ -15,6 +15,7 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
@@ -45,7 +46,7 @@ class CPathfindingCrowdEquivalenceTest {
 		TestObjects.set(unit, "y", y);
 	}
 
-	private static CUnit unit(final float x, final float y, final float size, final MovementType movement) {
+	static CUnit unit(final float x, final float y, final float size, final MovementType movement) {
 		final CUnitType type = TestObjects.allocate(CUnitType.class);
 		TestObjects.set(type, "collisionSize", size);
 		TestObjects.set(type, "movementType", movement);
@@ -55,6 +56,7 @@ class CPathfindingCrowdEquivalenceTest {
 		TestObjects.set(unit, "placement", state("CUnitPlacementState"));
 		TestObjects.set(unit, "death", state("CUnitDeathState"));
 		TestObjects.set(unit, "movement", state("CUnitMovementState"));
+		TestObjects.set(unit, "orders", state("CUnitOrderState"));
 		TestObjects.set(unit, "moveBehavior", TestObjects.allocate(CBehaviorMove.class));
 		TestObjects.set(unit, "playerIndex", 0);
 		place(unit, x, y);
@@ -89,6 +91,7 @@ class CPathfindingCrowdEquivalenceTest {
 				collision.addUnit(unit);
 			}
 			final CSimulation simulation = TestObjects.allocate(CSimulation.class);
+			TestObjects.set(simulation, "wayGates", new CWayGates());
 			TestObjects.set(simulation, "players", new ArrayList<Object>(java.util.Collections.nCopies(16, null)));
 			final CPathfindingProcessor.SharedGraph graph = new CPathfindingProcessor.SharedGraph();
 			final MainPathfindingProcessor.SharedGraph referenceGraph = new MainPathfindingProcessor.SharedGraph();

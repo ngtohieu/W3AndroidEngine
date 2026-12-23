@@ -6,6 +6,7 @@ import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
+import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.UnknownEnumHandle;
@@ -269,15 +270,15 @@ final class WorldNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					return RealJassValue.of(this.simulation.getTimeOfDayScale());
 				});
-		// CinematicModeBJ saves and restores this flag; the dawn and dusk sounds it switches are not played here.
-		final boolean[] dawnDuskEnabled = { true };
+		// CinematicModeBJ saves and restores this flag.
 		jassProgramVisitor.getJassNativeManager().createNative("EnableDawnDusk",
 				(arguments, globalScope, triggerScope) -> {
-					dawnDuskEnabled[0] = arguments.get(0).visit(BooleanJassValueVisitor.getInstance());
+					this.simulation.setDawnDuskEnabled(
+							arguments.get(0).visit(BooleanJassValueVisitor.getInstance()));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsDawnDuskEnabled",
-				(arguments, globalScope, triggerScope) -> BooleanJassValue.of(dawnDuskEnabled[0]));
+				(arguments, globalScope, triggerScope) -> BooleanJassValue.of(this.simulation.isDawnDuskEnabled()));
 		jassProgramVisitor.getJassNativeManager().createNative("SetFalseTimeOfDay",
 				(arguments, globalScope, triggerScope) -> {
 					final int hour = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
@@ -289,17 +290,23 @@ final class WorldNatives extends CommonNatives {
 				});
 	}
 
+	/** Null also for a state 1.29 has no constant for, which changes nothing. */
+	private static CFogState knownFogState(final JassValue value) {
+		final Object state = value.visit(ObjectJassValueVisitor.getInstance());
+		return state instanceof CFogState ? (CFogState) state : null;
+	}
+
 	private void registerFog() {
 		final HandleJassType fogmodifierType = type("fogmodifier");
 
 		jassProgramVisitor.getJassNativeManager().createNative("SetFogStateRect",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					final CFogState whichState = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					final CFogState whichState = knownFogState(arguments.get(1));
 					final Rectangle whichRect = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
 					final boolean sharedVision = arguments.get(3).visit(BooleanJassValueVisitor.getInstance());
 
-					if ((player == null) || (whichRect == null)) {
+					if ((player == null) || (whichState == null) || (whichRect == null)) {
 						return null;
 					}
 					final PathingGrid pathingGrid = this.simulation.getPathingGrid();
@@ -321,13 +328,13 @@ final class WorldNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetFogStateRadius",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					final CFogState whichState = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					final CFogState whichState = knownFogState(arguments.get(1));
 					final float centerX = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float centerY = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float radius = arguments.get(4).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final boolean sharedVision = arguments.get(5).visit(BooleanJassValueVisitor.getInstance());
 
-					if (player == null) {
+					if ((player == null) || (whichState == null)) {
 						return null;
 					}
 					final PathingGrid pathingGrid = this.simulation.getPathingGrid();
@@ -350,12 +357,12 @@ final class WorldNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetFogStateRadiusLoc",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					final CFogState whichState = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					final CFogState whichState = knownFogState(arguments.get(1));
 					final AbilityPointTarget center = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
 					final float radius = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final boolean sharedVision = arguments.get(4).visit(BooleanJassValueVisitor.getInstance());
 
-					if ((player == null) || (center == null)) {
+					if ((player == null) || (whichState == null) || (center == null)) {
 						return null;
 					}
 					final float centerX = center.x;
@@ -411,6 +418,9 @@ final class WorldNatives extends CommonNatives {
 						return newFogModifier(fogmodifierType, new CFogModifierJassMulti(new ArrayList<>()));
 					}
 					final CFogState whichState = (CFogState) whichStateValue;
+					if (whichState == null) {
+						return fogmodifierType.getNullValue();
+					}
 					final Rectangle whichRect = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
 					if (whichRect == null) {
 						// Measured on 1.29: no modifier without a rect.
@@ -439,6 +449,9 @@ final class WorldNatives extends CommonNatives {
 						return newFogModifier(fogmodifierType, new CFogModifierJassMulti(new ArrayList<>()));
 					}
 					final CFogState whichState = (CFogState) whichStateValue;
+					if (whichState == null) {
+						return fogmodifierType.getNullValue();
+					}
 					final float centerX = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float centerY = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float radius = arguments.get(4).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -466,6 +479,9 @@ final class WorldNatives extends CommonNatives {
 						return newFogModifier(fogmodifierType, new CFogModifierJassMulti(new ArrayList<>()));
 					}
 					final CFogState whichState = (CFogState) whichStateValue;
+					if (whichState == null) {
+						return fogmodifierType.getNullValue();
+					}
 					final AbilityPointTarget center = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
 					if (center == null) {
 						// Measured on 1.29: no modifier without a location.

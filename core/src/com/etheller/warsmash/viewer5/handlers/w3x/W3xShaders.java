@@ -98,8 +98,10 @@ public class W3xShaders {
 				"          + texture2D(map, uv + vec2(t.x, -t.y)).r + texture2D(map, uv + vec2(-t.x, t.y)).r) * 0.0625;\r\n" + //
 				"      return m;\r\n" + //
 				"    }\r\n" + //
+				Shaders.GROUND_SHADE + //
 				"    uniform vec4 u_color;\r\n" + //
 				"    uniform bool u_show_lighting;\r\n" + //
+				"    uniform bool u_alphaBlend;\r\n" + //
 				"    uniform bool u_unfogged;\r\n" + //
 				"    uniform vec4 u_fogColor;\r\n" + //
 				"    uniform vec4 u_fogParams;\r\n" + //
@@ -116,9 +118,9 @@ public class W3xShaders {
 				"        discard;\r\n" + //
 				"      }\r\n" + //
 				"      vec4 color = texture2D(u_texture, clamp(v_uv, 0.0, 1.0)).rgba * u_color;\r\n" + //
-				"      float shadow = texture2D(u_shadowMap, v_suv).r;\r\n" + //
-				"      float fogOfWarData = softFog(u_fogOfWarMap, v_suv);\r\n" + //
-				"      shadow = clamp(shadow + fogOfWarData, 0.0, 1.0);\r\n" + //
+				"      vec2 ground = texture2D(u_shadowMap, v_suv).rg;\r\n" + //
+				"      float fog = softFog(u_fogOfWarMap, v_suv);\r\n" + //
+				"      float shadow = groundShade(ground, fog);\r\n" + //
 				// " color.xyz *= clamp(dot(v_normal, lightDirection) + 0.45, 0.0, 1.0);\r\n" +
 				// //
 				"      if (a_positionHeight <= 4.0) {;\r\n" + //
@@ -127,6 +129,10 @@ public class W3xShaders {
 				"      if (u_show_lighting) {;\r\n" + //
 				"        color.xyz *= shadeColor;\r\n" + //
 				"      };\r\n" + //
+				// An added glow lies over ground that has the tint already.
+				"      if (a_positionHeight <= 4.0 && u_alphaBlend) {\r\n" + //
+				"        color.xyz += groundTint(ground, fog);\r\n" + //
+				"      }\r\n" + //
 				Shaders.fogSystem(false, null) + //
 				"      gl_FragColor = color;\r\n" + //
 				"    }\r\n" + //

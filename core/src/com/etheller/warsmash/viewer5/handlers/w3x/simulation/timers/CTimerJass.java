@@ -6,24 +6,35 @@ import java.util.List;
 
 import com.etheller.interpreter.ast.util.EventLists;
 import com.etheller.interpreter.ast.debug.JassException;
+import com.etheller.interpreter.ast.execution.CapturingThreadPool;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
+import com.etheller.interpreter.ast.util.GoneFromGame;
 import com.etheller.interpreter.ast.util.CExtensibleHandle;
+import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.StructJassValue;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 
-public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAllocatedHandle {
+public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAllocatedHandle, GoneFromGame {
 	private int handleId;
 	private boolean handleReleased;
 	private boolean handleIdKept;
 	private int referenceCount;
+	private HandleWait handleWait;
 	private StructJassValue structJassValue;
 	private CodeJassValue handlerFunc;
 	private final List<Trigger> eventTriggers = new ArrayList<>();
+	// What the callback and the triggers of the timer are told is the same at each expiry, until a script changes it.
+	@SavedTransient
+	private transient CommonTriggerExecutionScope handlerScope;
+	@SavedTransient
+	private transient CommonTriggerExecutionScope eventScope;
 
 	public CTimerJass(final int handleId) {
 		this.handleId = handleId;
@@ -56,7 +67,6 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 
 	@Override
 	public void onFire(final CSimulation simulation) {
-		final CommonTriggerExecutionScope handlerScope = CommonTriggerExecutionScope.expiringTimer(null, this);
 		// Snapshotting these values at the top... This is leaky and later I should make
 		// a better solution, but I was having a problem with bj_stockUpdateTimer where
 		// it would
@@ -71,19 +81,45 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 		final GlobalScope globalScope = simulation.getGlobalScope();
 		// 1.29: the expire-event triggers run before the timer's own callback.
 		for (final Trigger trigger : eventTriggers) {
-			final CommonTriggerExecutionScope executionScope = CommonTriggerExecutionScope.expiringTimer(trigger, this);
+			final CommonTriggerExecutionScope executionScope = eventScope(trigger);
 			globalScope.queueTrigger(null, null, trigger, executionScope, executionScope);
 		}
 		try {
 			if (handlerFunc != null) {
-				final JassThread timerThread = globalScope.createThread(handlerFunc, handlerScope);
+				final CapturingThreadPool threads = globalScope.getCapturingThreads();
+				final JassThread timerThread = threads.take(globalScope, handlerFunc, handlerScope());
 				timerThread.setSleepEndsThread(true);
-				globalScope.runThreadUntilSleep(timerThread);
+				if (PerfStats.ENABLED) {
+					final long start = globalScope.getSlowCallbackLog().start();
+					globalScope.runThreadUntilSleep(timerThread);
+					globalScope.getSlowCallbackLog().end(start, handlerFunc, globalScope.getInstructions());
+				}
+				else {
+					globalScope.runThreadUntilSleep(timerThread);
+				}
+				threads.give(timerThread);
 			}
 		}
 		catch (final Exception e) {
 			throw new JassException(globalScope, "Exception during jass timer fire", e);
 		}
+	}
+
+	private CommonTriggerExecutionScope handlerScope() {
+		this.handlerScope = CommonTriggerExecutionScope.nextExpiringTimer(this.handlerScope, this);
+		return this.handlerScope;
+	}
+
+	private CommonTriggerExecutionScope eventScope(final Trigger trigger) {
+		if ((this.eventScope != null) && (this.eventScope.getTriggeringTrigger() == trigger)
+				&& !this.eventScope.isChanged()) {
+			return this.eventScope;
+		}
+		final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.expiringTimer(trigger, this);
+		if (isRepeats()) {
+			this.eventScope = scope;
+		}
+		return scope;
 	}
 
 	@Override
@@ -116,6 +152,16 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 	}
 
 	@Override
+	public boolean isHandleReleased() {
+		return this.handleReleased;
+	}
+
+	@Override
+	public boolean isGoneFromGame() {
+		return this.handleReleased;
+	}
+
+	@Override
 	public void keepHandleId() {
 		this.handleIdKept = true;
 	}
@@ -134,6 +180,16 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 	@Override
 	public int getReferenceCount() {
 		return this.referenceCount;
+	}
+
+	@Override
+	public void setHandleWait(final HandleWait wait) {
+		this.handleWait = wait;
+	}
+
+	@Override
+	public HandleWait getHandleWait() {
+		return this.handleWait;
 	}
 
 }

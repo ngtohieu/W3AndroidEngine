@@ -46,6 +46,10 @@ public final class CapturedMouse {
 	private static float x;
 	private static float y;
 	private static int buttons;
+	/** Those that went down while a finger had the press; they do nothing until they are up again. */
+	private static int ignored;
+	private static final WheelSteps wheelX = new WheelSteps();
+	private static final WheelSteps wheelY = new WheelSteps();
 
 	private CapturedMouse() {
 	}
@@ -76,6 +80,11 @@ public final class CapturedMouse {
 
 	public static boolean isActive() {
 		return active;
+	}
+
+	/** Whether a button is down that the screen knows of; render thread only. */
+	static boolean isPressed() {
+		return buttons != 0;
 	}
 
 	/**
@@ -111,18 +120,24 @@ public final class CapturedMouse {
 
 	private static void replay(final Sample sample) {
 		final InputProcessor processor = Gdx.input.getInputProcessor();
-		VirtualCursor.setFingerInput(false);
 		final int maxX = Math.max(0, Gdx.graphics.getWidth() - 1);
 		final int maxY = Math.max(0, Gdx.graphics.getHeight() - 1);
 		final boolean moved = (sample.dx != 0) || (sample.dy != 0);
 		x = Math.max(0, Math.min(maxX, x + (sample.dx * sensitivity)));
 		y = Math.max(0, Math.min(maxY, y + (sample.dy * sensitivity)));
+		if (TouchInputRouter.isScreenTouched()) {
+			ignored |= sample.buttons;
+			return;
+		}
+		ignored &= sample.buttons;
+		final int held = sample.buttons & ~ignored;
+		VirtualCursor.setFingerInput(false);
 		final int screenX = Math.round(x);
 		final int screenY = Math.round(y);
 		VirtualCursor.moveTo(screenX, screenY);
 		VirtualCursor.mouseAt(screenX, screenY);
 		if (processor == null) {
-			buttons = sample.buttons;
+			buttons = held;
 			return;
 		}
 		if (moved) {
@@ -133,10 +148,10 @@ public final class CapturedMouse {
 				processor.mouseMoved(screenX, screenY);
 			}
 		}
-		final int changed = buttons ^ sample.buttons;
+		final int changed = buttons ^ held;
 		for (int bit = 1; bit <= BUTTON_TERTIARY; bit <<= 1) {
 			if ((changed & bit) != 0) {
-				if ((sample.buttons & bit) != 0) {
+				if ((held & bit) != 0) {
 					processor.touchDown(screenX, screenY, 0, libGdxButton(bit));
 				}
 				else {
@@ -144,9 +159,13 @@ public final class CapturedMouse {
 				}
 			}
 		}
-		buttons = sample.buttons;
+		buttons = held;
 		if ((sample.scrollX != 0) || (sample.scrollY != 0)) {
-			processor.scrolled(-Math.signum(sample.scrollX), -Math.signum(sample.scrollY));
+			final int stepX = wheelX.turned(sample.scrollX);
+			final int stepY = wheelY.turned(sample.scrollY);
+			if ((stepX != 0) || (stepY != 0)) {
+				processor.scrolled(-stepX, -stepY);
+			}
 		}
 	}
 
@@ -162,6 +181,7 @@ public final class CapturedMouse {
 			}
 		}
 		buttons = 0;
+		ignored = 0;
 	}
 
 	private static int libGdxButton(final int bit) {

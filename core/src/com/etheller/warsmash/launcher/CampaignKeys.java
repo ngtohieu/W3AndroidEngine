@@ -3,6 +3,7 @@ package com.etheller.warsmash.launcher;
 import java.util.Locale;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
 /**
  * The one name a mission of a campaign has in the match log and the progress: {@code edition:section:NN}, the edition
@@ -116,6 +117,26 @@ public final class CampaignKeys {
 			}
 		}
 		return found;
+	}
+
+	/**
+	 * The indices, from 0, of the missions of a campaign's section that are played: the in-engine cinematics have a place
+	 * in the list too, also before a map. Null when the section is not in the catalog or has none in the edition.
+	 */
+	static int[] playedMissions(final CampaignCatalog catalog, final String section, final boolean reforged) {
+		final CampaignCatalog.Entry entry = catalog.entryOfSection(section);
+		if ((entry == null) || entry.isCustom()) {
+			return null;
+		}
+		final java.util.List<CampaignMission> missions = entry.getMissions(reforged);
+		final int[] played = new int[missions.size()];
+		int count = 0;
+		for (int i = 0; i < played.length; i++) {
+			if (!missions.get(i).isModel()) {
+				played[count++] = i;
+			}
+		}
+		return count == 0 ? null : java.util.Arrays.copyOf(played, count);
 	}
 
 	private static boolean isNumber(final String text) {

@@ -108,11 +108,6 @@ public final class LanAttention {
 		return this.reducedMotion || ButtonFlash.isLit(this.time);
 	}
 
-	/** The spoken text for a screen reader while the button flashes. */
-	public String description() {
-		return this.unseen ? "Lobby changed" : null;
-	}
-
 	/**
 	 * The events that turn one lobby state into the next. The first state a player sees is not a change.
 	 *

@@ -3,10 +3,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beh
 import java.util.Map;
 
 import com.etheller.warsmash.parsers.jass.JassTextGenerator;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABCallbackGetCastingUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABSingleAction;
 
@@ -24,6 +26,10 @@ public class ABActionHeal implements ABSingleAction {
 		}
 		final CUnit targetUnit = this.target.callback(game, caster, localStore, castId);
 		if (targetUnit == null) {
+			return;
+		}
+		// Measured: an illusion that restores itself at once (an item) still does so while the constants stop the rest.
+		if (!(this.target instanceof ABCallbackGetCastingUnit) && !CIllusionRules.canRestoreLife(game, targetUnit)) {
 			return;
 		}
 		if (percent) {

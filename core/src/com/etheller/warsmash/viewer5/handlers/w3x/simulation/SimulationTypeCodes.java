@@ -19,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.time
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.TransformationMorphAnimationTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorApproachForAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackGroundWalk;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackMove;
@@ -75,7 +76,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerFacing
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerFlyHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerJassBase;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerJassStruct;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerNativeEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerSleepAction;
 
@@ -99,6 +99,7 @@ final class SimulationTypeCodes {
 		add(CBehaviorAbilityBuilderBase.class, "BehaviorAbilityBuilderBase");
 		add(CBehaviorAbilityBuilderNoTarget.class, "BehaviorAbilityBuilderNoTarget");
 		add(CBehaviorAcolyteHarvest.class, "BehaviorAcolyteHarvest");
+		add(CBehaviorApproachForAttack.class, "BehaviorApproachForAttack");
 		add(CBehaviorAttack.class, "BehaviorAttack");
 		add(CBehaviorAttackGroundWalk.class, "BehaviorAttackGroundWalk");
 		add(CBehaviorAttackMove.class, "BehaviorAttackMove");
@@ -151,7 +152,6 @@ final class SimulationTypeCodes {
 		add(CTimer.class, "Timer");
 		add(CTimerJassBase.class, "TimerJassBase");
 		add(CTimerJass.class, "TimerJass");
-		add(CTimerJassStruct.class, "TimerJassStruct");
 		add(CTimerNativeEvent.class, "TimerNativeEvent");
 		add(CTimerSleepAction.class, "TimerSleepAction");
 		add(CTimerDamagePoint.class, "TimerDamagePoint");

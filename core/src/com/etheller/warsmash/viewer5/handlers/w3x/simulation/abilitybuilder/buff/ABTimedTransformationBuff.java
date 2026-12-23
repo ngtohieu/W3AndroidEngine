@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.pars
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.DelayInstantTransformationTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.EndFormTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 
 public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 
@@ -37,6 +38,10 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 	private boolean imLand;
 	private boolean imTakeOff;
 	private boolean instantTransformation;
+	private War3ID formTypeId;
+	/** The timed form this one was taken in, to which the unit goes back as long as that one lasts. */
+	private ABTimedTransformationBuff formBefore;
+	private boolean over;
 
 	public ABTimedTransformationBuff(int handleId, Map<String, Object> localStore, CAbility sourceAbility,
 			CUnit sourceUnit, OnTransformationActions actions, War3ID alias, float duration,
@@ -64,13 +69,14 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 
 	public ABTimedTransformationBuff(int handleId, Map<String, Object> localStore, CAbility sourceAbility,
 			CUnit sourceUnit, OnTransformationActions actions, War3ID alias, float duration,
-			AbilityBuilderAbility ability, CUnitType newType, boolean addAlternateTagAfter, boolean permanent,
-			float transformationDuration) {
+			AbilityBuilderAbility ability, CUnitType newType, final boolean keepRatios, boolean addAlternateTagAfter,
+			boolean permanent, float transformationDuration) {
 		super(handleId, alias, localStore, sourceAbility, sourceUnit, duration, true, false, true, false);
 		this.setIconShowing(false);
 		this.actions = actions;
 		this.abil = ability;
 		this.targetType = newType;
+		this.keepRatios = keepRatios;
 		this.addAlternateTagAfter = addAlternateTagAfter;
 		this.perm = permanent;
 		this.dur = transformationDuration;
@@ -79,6 +85,28 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 
 	@Override
 	protected void onBuffAdd(CSimulation game, CUnit unit) {
+		this.formTypeId = unit.getTypeId();
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability instanceof ABTimedTransformationBuff) && (ability != this)) {
+				takenIn((ABTimedTransformationBuff) ability);
+			}
+		}
+		// That form's time may have ended while the unit was on its way into this one.
+		if ((this.formBefore == null) && (unit.getFormChangingBack() != null)) {
+			takenIn(unit.getFormChangingBack().getForm());
+		}
+	}
+
+	private void takenIn(final ABTimedTransformationBuff form) {
+		if ((form != null) && this.targetType.getTypeId().equals(form.formTypeId)) {
+			this.formBefore = form;
+		}
+	}
+
+	/** The time of a form stands still under Polymorph and Hex; the unit does not leave the form. */
+	@Override
+	protected boolean isTimeHeld(final CUnit unit) {
+		return unit.isUnitType(CUnitTypeJass.POLYMORPHED);
 	}
 
 	/** Leaves the form to whoever takes the buff away: the unit is changed back, or changing back, already. */
@@ -91,10 +119,16 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 		return this.abil == ability;
 	}
 
+	/** The type the unit has again when it leaves the form. */
+	public CUnitType getTypeAfterForm() {
+		return (this.formBefore != null) && this.formBefore.over ? this.formBefore.getTypeAfterForm() : this.targetType;
+	}
+
 	/** Puts the unit back in its own form at once. */
 	public void leaveForm(final CSimulation game, final CUnit unit, final boolean playMorph) {
 		this.formReleased = true;
-		TransformationHandler.instantTransformation(game, localStore, unit, targetType, keepRatios, actions, abil,
+		this.over = true;
+		TransformationHandler.instantTransformation(game, localStore, unit, getTypeAfterForm(), keepRatios, actions, abil,
 				addAlternateTagAfter, perm, playMorph);
 	}
 
@@ -108,17 +142,19 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 	// Metamorphosis ends with it at once, and the form of Chemical Rage lasts for the rest of its time without the buff.
 	@Override
 	protected void onBuffRemove(CSimulation game, CUnit unit) {
-		if (this.formReleased || unit.isDead() || unit.isRemovedFromGame()) {
+		// An illusion has no time of its own for the form it was made in: it keeps it.
+		if (this.formReleased || unit.isDead() || unit.isRemovedFromGame() || unit.isIllusion()) {
 			return;
 		}
 		final AbilityBuilderSpecialConfigFields fields = this.abil.getConfig().getSpecialFields();
 		if ((fields != null) && (fields.getFormEndsWithBuff() != null)
 				&& fields.getFormEndsWithBuff().callback(game, unit, this.localStore, 0)) {
-			leaveForm(game, unit, true);
+			leaveForm(game, unit, false);
 		}
 		else {
 			this.formReleased = true;
-			new EndFormTimer(this, unit, unit.getTypeId(), Math.max(this.formTimeLeft, 0)).start(game);
+			unit.setFormEndTimer(game,
+					new EndFormTimer(this, unit, unit.getTypeId(), Math.max(this.formTimeLeft, 0)));
 		}
 	}
 
@@ -147,6 +183,9 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 	@Override
 	protected void onBuffExpire(CSimulation game, CUnit unit) {
 		releaseForm();
+		this.over = true;
+		final CUnitType typeAfterForm = getTypeAfterForm();
+		unit.setFormChangingBack(new EndFormTimer(this, unit, unit.getTypeId(), 0));
 		int visibleOrderId = -1;
 		int transformId = -1;
 		if (abil instanceof AbilityBuilderActiveAbility) {
@@ -166,10 +205,10 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 		if (instantTransformation) {
 			if (dur > 0) {
 				TransformationHandler.playMorphAnimation(unit, addAlternateTagAfter);
-				new DelayInstantTransformationTimer(game, sourceUnit, localStore, unit, actions, addAlternateTagAfter,
-						transTime, null, targetType, keepRatios, abil, null, transTime, 0).start(game);
+				unit.startFormWayBack(game, new DelayInstantTransformationTimer(game, sourceUnit, localStore, unit, actions,
+						addAlternateTagAfter, dur, null, typeAfterForm, keepRatios, abil, null, dur, 0, perm));
 			} else {
-				TransformationHandler.instantTransformation(game, localStore, unit, targetType, keepRatios, actions,
+				TransformationHandler.instantTransformation(game, localStore, unit, typeAfterForm, keepRatios, actions,
 						abil, addAlternateTagAfter, perm, true);
 			}
 			if (!quiet) {
@@ -179,9 +218,9 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 		} else {
 			this.localStore.put(ABLocalStoreKeys.PREVIOUSBEHAVIOR, unit.getCurrentBehavior());
 			unit.order(game, new COrderStartTransformation(
-					new CBehaviorFinishTransformation(sourceUnit, localStore, unit, abil, targetType, keepRatios,
+					new CBehaviorFinishTransformation(sourceUnit, localStore, unit, abil, typeAfterForm, keepRatios,
 							actions, addAlternateTagAfter, visibleOrderId, perm, dur, transTime, landTime, atlAdDelay,
-							altAdTime, imLand, imTakeOff, this.getAlias(), targetType, instantTransformation),
+							altAdTime, imLand, imTakeOff, this.getAlias(), typeAfterForm, instantTransformation),
 					transformId), false);
 		}
 	}

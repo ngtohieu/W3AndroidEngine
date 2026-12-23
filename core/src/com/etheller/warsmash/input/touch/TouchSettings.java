@@ -1,6 +1,9 @@
 package com.etheller.warsmash.input.touch;
 
+import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.SafeParse;
+import com.etheller.warsmash.util.StringBundle;
 
 /**
  * Gesture thresholds from the [Touch] section of warsmash.ini. Distances are kept in pixels, converted once from dp
@@ -18,28 +21,28 @@ public final class TouchSettings {
 	/** The widest reach of the tap magnet Options offers, in dp. */
 	public static final int MAX_MAGNET_TAP_DP = 48;
 
-	public final float tapSlopPx;
-	public final float penSlopPx;
+	public float tapSlopPx;
+	public float penSlopPx;
 	public final long tapMaxMs;
 	public final long longPressMs;
 	public final long twoFingerWindowMs;
 	public final long twoFingerTapMs;
 	public final float pinchStartRatio;
 	public final float pinchStepRatio;
-	public final float buildAimOffsetPx;
-	public final float ghostTapRadiusPx;
-	public final float palmTouchMajorPx;
+	public float buildAimOffsetPx;
+	public float ghostTapRadiusPx;
+	public float palmTouchMajorPx;
 	public final PalmFilter.PenFingerPolicy penFingerPolicy;
 	public final PalmFilter.SizeRejection palmRejection;
 	public final ControlScheme controlScheme;
 	public final long doubleTapMs;
-	public final float doubleTapSlopPx;
+	public float doubleTapSlopPx;
 	public final TouchLayout touchLayout;
 	public final long boxHoldMs;
 	/** How deep from the screen edge a drag in progress scrolls the camera, and how fast it goes at the very edge. */
-	public final float edgeScrollZonePx;
+	public float edgeScrollZonePx;
 	public final float edgeScrollSpeed;
-	public final float magnetTapPx;
+	public float magnetTapPx;
 	public final float hudScale;
 	public final TouchHudLayout hudLayout;
 	public final ArenaSettings arena;
@@ -130,6 +133,21 @@ public final class TouchSettings {
 		this.arena = arena;
 	}
 
+	/**
+	 * The display shows a dp in another number of pixels now: every distance grows or shrinks with it. Only the render
+	 * thread, which reads them, may call it.
+	 */
+	void scaleDistances(final float factor) {
+		this.tapSlopPx *= factor;
+		this.penSlopPx *= factor;
+		this.buildAimOffsetPx *= factor;
+		this.ghostTapRadiusPx *= factor;
+		this.palmTouchMajorPx *= factor;
+		this.doubleTapSlopPx *= factor;
+		this.edgeScrollZonePx *= factor;
+		this.magnetTapPx *= factor;
+	}
+
 	/** @param platformScheme the scheme used when the configuration names none: touch on a phone, mouse on a PC */
 	public static TouchSettings defaults(final float density, final ControlScheme platformScheme) {
 		return new TouchSettings(10 * density, 4 * density, 300, 300, 150, 250, 1.3f, 1.4f, 56 * density,
@@ -139,11 +157,11 @@ public final class TouchSettings {
 				DEFAULT_MAGNET_TAP_DP * density, 1);
 	}
 
-	public static TouchSettings fromIni(final Element touch, final float density, final ControlScheme platformScheme) {
+	/** @param section the [Touch] section, or null for a file without one, which is played as an empty one is */
+	public static TouchSettings fromIni(final Element section, final float density,
+			final ControlScheme platformScheme) {
 		final TouchSettings defaults = defaults(density, platformScheme);
-		if (touch == null) {
-			return defaults;
-		}
+		final Element touch = section != null ? section : new Element("Touch", new DataTable(StringBundle.EMPTY));
 		return new TouchSettings(dp(touch, "TapSlopDp", defaults.tapSlopPx, density),
 				dp(touch, "PenSlopDp", defaults.penSlopPx, density), ms(touch, "TapMaxMs", defaults.tapMaxMs),
 				ms(touch, "LongPressMs", defaults.longPressMs),
@@ -165,7 +183,7 @@ public final class TouchSettings {
 				ms(touch, "BoxHoldMs", defaults.boxHoldMs),
 				dp(touch, "EdgeScrollZoneDp", defaults.edgeScrollZonePx, density),
 				ratio(touch, "EdgeScrollSpeed", defaults.edgeScrollSpeed),
-				dp(touch, "MagnetTapDp", defaults.magnetTapPx, density),
+				Math.min(MAX_MAGNET_TAP_DP * density, dp(touch, "MagnetTapDp", defaults.magnetTapPx, density)),
 				ratio(touch, "HudScale", defaults.hudScale), TouchHudLayout.parse(touch.getField("HudLayout")),
 				ArenaSettings.fromIni(touch));
 	}
@@ -193,17 +211,26 @@ public final class TouchSettings {
 	}
 
 	private static float dp(final Element touch, final String key, final float fallbackPx, final float density) {
-		final String value = touch.getField(key);
-		return value.isEmpty() ? fallbackPx : Float.parseFloat(value) * density;
+		final float dp = number(touch.getField(key), Float.NaN);
+		return Float.isNaN(dp) ? fallbackPx : Math.max(0, dp) * density;
 	}
 
 	private static long ms(final Element touch, final String key, final long fallback) {
-		final String value = touch.getField(key);
-		return value.isEmpty() ? fallback : Long.parseLong(value);
+		return milliseconds(touch.getField(key), fallback);
 	}
 
 	private static float ratio(final Element touch, final String key, final float fallback) {
-		final String value = touch.getField(key);
-		return value.isEmpty() ? fallback : Float.parseFloat(value);
+		return number(touch.getField(key), fallback);
+	}
+
+	/** A number of the configuration, or the fallback for one left out or unreadable: a slip must not keep the game shut. */
+	public static float number(final String value, final float fallback) {
+		final float number = SafeParse.parseFloat(value, fallback);
+		return SafeParse.isInRange(number) ? number : fallback;
+	}
+
+	/** A time of the configuration in milliseconds, read like {@link #number}. */
+	public static long milliseconds(final String value, final long fallback) {
+		return Math.max(0, Math.round(number(value, fallback)));
 	}
 }

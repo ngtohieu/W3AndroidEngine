@@ -42,14 +42,17 @@ public class ABActionTransformedUnitAbilityRemove implements ABAction {
 			War3ID altId = alternateUnitId.callback(game, caster, localStore, castId);
 			AbilityBuilderAbility abil = (AbilityBuilderAbility) localStore.get(ABLocalStoreKeys.ABILITY);
 
+			TransformationHandler.dropHeightChange(game, localStore, u1);
 			if (baseId == null || altId == null) {
 				return;
 			}
 
-			// Only care if already transformed
-			CUnitType targetType = game.getUnitData().getUnitType(altId);
-			if (!targetType.equals(u1.getUnitType())) {
-				// No need to do anything
+			if (!altId.equals(u1.getTypeId())) {
+				if (!baseId.equals(u1.getTypeId())) {
+					// Something else has given the unit in the form another type.
+					runUntransformActions(game, u1, localStore, castId);
+					TransformationHandler.dropTimedForm(game, u1, abil);
+				}
 				return;
 			}
 
@@ -58,14 +61,23 @@ public class ABActionTransformedUnitAbilityRemove implements ABAction {
 				isKeepRatios = keepRatios.callback(game, caster, localStore, castId);
 			}
 			CUnitType baseType = game.getUnitData().getUnitType(baseId);
-
-			if (onUntransformActions != null) {
-				for (ABAction action : onUntransformActions) {
-					action.runAction(game, u1, localStore, castId);
-				}
+			if (baseType == null) {
+				// Nothing to turn back into.
+				return;
 			}
+
+			runUntransformActions(game, u1, localStore, castId);
 			TransformationHandler.setUnitID(game, localStore, u1, baseType, isKeepRatios, perm, null, abil, true);
 			TransformationHandler.dropTimedForm(game, u1, abil);
+		}
+	}
+
+	private void runUntransformActions(final CSimulation game, final CUnit unit, final Map<String, Object> localStore,
+			final int castId) {
+		if (this.onUntransformActions != null) {
+			for (final ABAction action : this.onUntransformActions) {
+				action.runAction(game, unit, localStore, castId);
+			}
 		}
 	}
 

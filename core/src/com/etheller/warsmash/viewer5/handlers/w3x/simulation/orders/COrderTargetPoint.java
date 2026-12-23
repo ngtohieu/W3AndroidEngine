@@ -60,10 +60,7 @@ public class COrderTargetPoint implements COrder {
 	public CBehavior begin(final CSimulation game, final CUnit caster) {
 		final CAbility ability = game.getAbility(this.abilityHandleId);
 		if (ability == null) {
-			if (!caster.order(game, this.orderId, this.target)) {
-				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(), "NOTEXTERN: No such ability");
-			}
-			return caster.pollNextOrderBehavior(game);
+			return caster.beginWithPresentAbility(game, this, this.target, this.autoOrder);
 		}
 		final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
 		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, activation);
@@ -72,6 +69,9 @@ public class COrderTargetPoint implements COrder {
 			ability.checkCanTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, this.target, targetReceiver.reset());
 			if (targetReceiver.getTarget() != null) {
 				caster.fireOrderEvents(game, this);
+				if (!caster.goesOnWithOrder(this, ability)) {
+					return caster.pollNextOrderBehavior(game);
+				}
 				caster.endChannelBeforeRecast(game, ability);
 				return ability.begin(game, caster, this.playerIndex, this.orderId, this.autoOrder, this.target);
 			}

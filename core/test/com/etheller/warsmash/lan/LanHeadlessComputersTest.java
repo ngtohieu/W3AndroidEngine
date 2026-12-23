@@ -1,13 +1,20 @@
 package com.etheller.warsmash.lan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.testing.TestObjects;
+
+import net.warsmash.lan.host.LanHost;
 import net.warsmash.lan.protocol.LanData.SlotInfo;
 import net.warsmash.lan.protocol.LanProtocol;
 
@@ -38,5 +45,15 @@ class LanHeadlessComputersTest {
 		final List<SlotInfo> slots = lobby(LanProtocol.SLOT_HUMAN, LanProtocol.SLOT_HUMAN, LanProtocol.SLOT_OPEN);
 		slots.get(2).fixed = SlotInfo.FIXED_CONTROLLER;
 		assertTrue(LanHeadless.computersSettled(slots, new int[] { 1, 2, 9 }));
+	}
+
+	@Test
+	void itsGamesHaveTheTurnsOfEveryOther(@TempDir final Path folder) throws Exception {
+		final LanHeadless headless = TestObjects.allocate(LanHeadless.class);
+		TestObjects.set(headless, "data", new FolderDataSource(folder));
+		final LanHost.Config usual = new LanHost.Config();
+		final LanHost.Config made = (LanHost.Config) TestObjects.call(headless, "baseHostConfig", new Class<?>[0]);
+		assertEquals(usual.turnIntervalMs, made.turnIntervalMs);
+		assertEquals(usual.syncLimit, made.syncLimit);
 	}
 }

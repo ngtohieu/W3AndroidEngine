@@ -57,6 +57,7 @@ final class ReforgedDoodadNatives {
 				return null;
 			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
+			triggerScope.keep();
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;
 		});
@@ -138,7 +139,7 @@ final class ReforgedDoodadNatives {
 			final RenderDoodad doodad = doodad(arguments);
 			final String animation = string(arguments, 1);
 			if ((doodad != null) && (animation != null)) {
-				doodad.playAnimation(animation, bool(arguments, 2));
+				doodad.playScriptAnimation(animation, bool(arguments, 2));
 			}
 			return null;
 		});
@@ -150,12 +151,15 @@ final class ReforgedDoodadNatives {
 			}
 			return null;
 		});
-		addCommand("SetDoodadColorRect", (arguments, globalScope, triggerScope) -> {
+		add("SetDoodadColorRect", (arguments, globalScope, triggerScope) -> {
 			final Rectangle area = object(arguments, 0);
 			final Object color = object(arguments, 2);
 			if ((area != null) && (color instanceof CPlayerColor)) {
-				this.viewer.setDoodadColor(new War3ID(integer(arguments, 1)).toString(), area, 0, 0, 0, false,
-						((CPlayerColor) color).ordinal());
+				final String doodad = new War3ID(integer(arguments, 1)).toString();
+				// the script may move its rect before the command is played
+				final Rectangle copy = new Rectangle(area);
+				this.commands.send(() -> this.viewer.setDoodadColor(doodad, copy, 0, 0, 0, false,
+						((CPlayerColor) color).ordinal()));
 			}
 			return null;
 		});

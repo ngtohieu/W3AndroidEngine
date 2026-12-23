@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
@@ -18,6 +19,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
  * InitAssault/AddAssault, the defense captain holds every other fighter at home.
  */
 public class AICaptain {
+	private static final int FIRST_FIGHT_LOOK = -3;
+	private static final int LAST_FIGHT_LOOK = 3;
+
 	private final List<CUnit> members = new ArrayList<>();
 	@SavedTransient
 	private Set<CUnit> memberSet;
@@ -33,6 +37,14 @@ public class AICaptain {
 	private boolean hasGoal;
 	private boolean retreating;
 	private int generation;
+	/** The enemy the group fights and the one it fights after that; see {@link #reportEnemy}. */
+	private CUnit fightTarget;
+	private CUnit nextFightTarget;
+	/** Looks at a target far off since it was taken or last could be struck. */
+	private int fightLooks;
+	private boolean goingHome;
+	/** The most units besides heroes the group has had since it was begun. */
+	private int mostUnits;
 
 	public int size() {
 		return this.members.size();
@@ -54,6 +66,22 @@ public class AICaptain {
 		if (this.memberSet != null) {
 			this.memberSet.add(unit);
 		}
+		this.mostUnits = Math.max(this.mostUnits, unitCount());
+	}
+
+	private int unitCount() {
+		int count = 0;
+		for (final CUnit unit : this.members) {
+			if (unit.getHeroData() == null) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/** How many units besides heroes the group has less than at its largest. */
+	public int getUnitsLost() {
+		return Math.max(0, this.mostUnits - unitCount());
 	}
 
 	public boolean removeMember(final CUnit unit) {
@@ -106,6 +134,7 @@ public class AICaptain {
 		this.previousMembers.addAll(this.members);
 		this.members.clear();
 		this.memberSet = null;
+		this.mostUnits = 0;
 		this.full = true;
 	}
 
@@ -160,6 +189,7 @@ public class AICaptain {
 		this.goalY = y;
 		this.hasGoal = true;
 		this.retreating = false;
+		this.goingHome = false;
 	}
 
 	public void clearGoal() {
@@ -168,6 +198,83 @@ public class AICaptain {
 		}
 		this.goalUnit = null;
 		this.hasGoal = false;
+	}
+
+	/** The group goes home and takes on nobody until it is there. */
+	public void setGoingHome(final boolean goingHome) {
+		this.goingHome = goingHome;
+		if (goingHome) {
+			clearFight();
+		}
+	}
+
+	public boolean isGoingHome() {
+		return this.goingHome;
+	}
+
+	public CUnit getFightTarget() {
+		return this.fightTarget;
+	}
+
+	public void clearFight() {
+		this.fightTarget = null;
+		this.nextFightTarget = null;
+	}
+
+	/** The next target takes the place of the present one. */
+	public void dropFightTarget() {
+		takeFightTarget(this.nextFightTarget);
+		this.nextFightTarget = null;
+	}
+
+	private void takeFightTarget(final CUnit target) {
+		this.fightTarget = target;
+		this.fightLooks = FIRST_FIGHT_LOOK;
+	}
+
+	public void forgetFightTargetsIf(final Predicate<CUnit> gone) {
+		if ((this.nextFightTarget != null) && gone.test(this.nextFightTarget)) {
+			this.nextFightTarget = null;
+		}
+		if ((this.fightTarget != null) && gone.test(this.fightTarget)) {
+			dropFightTarget();
+		}
+	}
+
+	/** Whether an enemy the group itself sees would be remembered. */
+	public boolean takesReports() {
+		return (this.nextFightTarget == null) || (this.fightTarget == null)
+				|| this.fightTarget.getCurrentAttacks().isEmpty();
+	}
+
+	/**
+	 * An enemy a member (null for the group's own look) has found. It is the target if there is none or only one that
+	 * cannot fight, else the next one; with both taken only a hero of the group brings another target.
+	 */
+	public void reportEnemy(final CUnit enemy, final CUnit member) {
+		if ((enemy == this.fightTarget) || (enemy == this.nextFightTarget)) {
+			return;
+		}
+		if ((this.fightTarget == null) || this.fightTarget.getCurrentAttacks().isEmpty()) {
+			takeFightTarget(enemy);
+		}
+		else if (this.nextFightTarget == null) {
+			this.nextFightTarget = enemy;
+		}
+		else if ((member != null) && (member.getHeroData() != null) && !member.isIllusion()) {
+			takeFightTarget(enemy);
+		}
+	}
+
+	/** A look, one a second, at a target far off: it is given up three looks after it last could be struck. */
+	public void lookAtFarTarget(final BooleanSupplier canBeStruck) {
+		this.fightLooks++;
+		if ((this.fightLooks > 0) && canBeStruck.getAsBoolean()) {
+			this.fightLooks = 0;
+		}
+		if (this.fightLooks >= LAST_FIGHT_LOOK) {
+			dropFightTarget();
+		}
 	}
 
 	public int getGeneration() {
@@ -189,6 +296,11 @@ public class AICaptain {
 
 	public void markOrdered(final CUnit unit) {
 		this.orderedGeneration.put(unit, this.generation);
+	}
+
+	/** The member takes the order of the present goal again. */
+	public void forgetOrder(final CUnit unit) {
+		this.orderedGeneration.remove(unit);
 	}
 
 	public void clearOrders() {

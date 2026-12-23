@@ -21,6 +21,12 @@ public final class StreamBuffer {
 	private int slot;
 	private int used;
 	private int current;
+	/** Less than this in the buffers of a frame is not worth letting go of. */
+	private static final int SMALL = 1 << 17;
+	private final RecentPeak recent = new RecentPeak();
+	private int written;
+	/** How many of the frames to come make their buffers anew. */
+	private int renewed;
 
 	public StreamBuffer(final GL30 gl) {
 		this.gl = gl;
@@ -35,6 +41,7 @@ public final class StreamBuffer {
 			this.frame = frame;
 			this.slot = Math.floorMod(frame, FRAMES);
 			this.used = 0;
+			letGoOfPeak();
 		}
 		int[] buffers = this.buffers[this.slot];
 		int[] capacities = this.capacities[this.slot];
@@ -47,8 +54,9 @@ public final class StreamBuffer {
 			}
 		}
 		final int index = this.used++;
+		this.written += bytes;
 		this.current = buffers[index];
-		gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.current);
+		DrawState.bindArrayBuffer(gl, this.current);
 		data.position(0);
 		data.limit(bytes);
 		if (bytes > capacities[index]) {
@@ -59,15 +67,42 @@ public final class StreamBuffer {
 		data.clear();
 	}
 
+	/** The buffers of a frame that is over: those of a peak are deleted, each frame's when its turn comes. */
+	private void letGoOfPeak() {
+		int held = 0;
+		for (final int capacity : this.capacities[this.slot]) {
+			held += capacity;
+		}
+		if (this.recent.frame(this.written, held) >= 0) {
+			this.renewed = FRAMES;
+		}
+		this.written = 0;
+		if (this.renewed == 0) {
+			return;
+		}
+		this.renewed--;
+		if (held > SMALL) {
+			delete(this.buffers[this.slot]);
+			this.buffers[this.slot] = new int[0];
+			this.capacities[this.slot] = new int[0];
+			// the name may be given to another buffer, which is not bound then
+			DrawState.forgetGeometry();
+		}
+	}
+
 	public void bind() {
-		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.current);
+		DrawState.bindArrayBuffer(this.gl, this.current);
 	}
 
 	public void dispose() {
 		for (final int[] buffers : this.buffers) {
-			for (final int buffer : buffers) {
-				this.gl.glDeleteBuffer(buffer);
-			}
+			delete(buffers);
+		}
+	}
+
+	private void delete(final int[] buffers) {
+		for (final int buffer : buffers) {
+			this.gl.glDeleteBuffer(buffer);
 		}
 	}
 }

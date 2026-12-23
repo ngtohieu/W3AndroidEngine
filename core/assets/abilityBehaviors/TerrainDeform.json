@@ -444,6 +444,18 @@
 				}]
 			},{
 				"type": "cleanUpCastInstance"
+			},{
+				"type": "resetPeriodicExecute",
+				"unique": {
+					"type": "rawString",
+					"value": "iter"
+				}
+			},{
+				"type": "resetPeriodicExecute",
+				"unique": {
+					"type": "rawString",
+					"value": "end"
+				}
 		}]
 	},{
 		"ids": [{"id":"ANvc", "castId": "volcano"}],
@@ -1707,6 +1719,10 @@
 						}
 					},{
 						"type": "deleteStoredKey",
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
+						},
 						"key": {
 							"type": "catStrings",
 							"stringList": [{
@@ -1755,6 +1771,24 @@
 						"value": "true"
 					}
 				}]
+			},{
+				"type": "resetPeriodicExecute",
+				"unique": {
+					"type": "rawString",
+					"value": "wave"
+				}
+			},{
+				"type": "resetPeriodicExecute",
+				"unique": {
+					"type": "rawString",
+					"value": "rock"
+				}
+			},{
+				"type": "resetPeriodicExecute",
+				"unique": {
+					"type": "rawString",
+					"value": "end"
+				}
 		}]
 	},{
 		"ids": [{"id":"AOsh", "castId": "shockwave"}],
@@ -2022,7 +2056,20 @@
 								}
 						}],
 						"elseActions": []
-					}]
+					}],
+				"onEnd": [{
+						"type": "deleteStoredValue",
+						"key": {
+							"type": "rawString",
+							"value": "remainDmg"
+						}
+					},{
+						"type": "deleteStoredValue",
+						"key": {
+							"type": "rawString",
+							"value": "dpt"
+						}
+				}]
 		}]
 	},{
 		"ids": [{"id":"AHtc", "castId": "thunderclap"},{"id":"ACtc", "castId": "creepthunderclap"}],
@@ -2032,6 +2079,12 @@
 				"type": "rawTargetType",
 				"value": "ENEMIES"
 			}]
+		},
+		"reuseCallbacks": {
+			"highestDamage": {
+				"type": "getAbilityDataAsFloat",
+				"dataField": "E"
+			}
 		},
 		"reuseActions": {
 			"setupBuffs": [{
@@ -2258,6 +2311,13 @@
 				"radius": {
 					"type": "getAbilityArea"
 				},
+				"maxDamage": {
+					"type": "reuseFloat",
+					"name": {
+						"type": "rawString",
+						"value": "highestDamage"
+					}
+				},
 				"extraActions": [{
 					"type": "if",
 					"condition": {
@@ -2279,6 +2339,15 @@
 		"ids": [{"id":"AOws", "castId": "stomp"}],
 		"type": "INHERIT",
 		"parentId": "AHtc",
+		"overrideFields": {
+			"extraTargetsAllowed": []
+		},
+		"reuseCallbacks": {
+			"highestDamage": {
+				"type": "rawFloat",
+				"value": 0
+			}
+		},
 		"reuseActions": {
 			"setupBuffs": [],
 			"addBuff": [{

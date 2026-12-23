@@ -40,6 +40,7 @@ final class MapViewerTypePrewarm {
 	private static final long URGENT_SLICE_NANOS = 2_000_000;
 
 	private final AssetReadiness feed = new AssetReadiness();
+	private final MapViewerArtPrewarm art = new MapViewerArtPrewarm();
 	private int framesToPoll;
 	private int stepsToScan;
 	private int urgentFrames;
@@ -122,6 +123,7 @@ final class MapViewerTypePrewarm {
 			while (viewer.finishReadyDeferredTexture() && (System.nanoTime() < end)) {
 			}
 			if (viewer.hasDeferredTextures()) {
+				this.art.update(viewer, false);
 				return;
 			}
 		}
@@ -137,6 +139,12 @@ final class MapViewerTypePrewarm {
 		else if (!this.extras.isEmpty() && !viewer.hasUrgentPendingModels()) {
 			loadExtras(viewer, this.extras.poll());
 		}
+		this.art.update(viewer, (typeId == null) && this.extras.isEmpty() && !isUrgentLoading(viewer));
+	}
+
+	/** No icons, missiles and effects are prepared any more; the models of units about to appear still are. */
+	void stopPreparingArt() {
+		this.art.stop();
 	}
 
 	/** Whether models of units just made are loading, which the frame spends more of its time on. */

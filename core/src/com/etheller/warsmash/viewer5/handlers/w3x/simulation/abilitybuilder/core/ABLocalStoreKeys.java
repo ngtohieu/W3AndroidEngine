@@ -262,6 +262,23 @@ public class ABLocalStoreKeys {
 	public static void cleanUpEndedCast(final Map<String, Object> localStore, final int castId) {
 		localStore.remove(combineKey(ISAUTOCAST, castId));
 		localStore.remove(PREVENTENDEVENTS + castId);
+		localStore.remove(FAILEDTOCAST + castId);
+		localStore.remove(TRANSFORMINGTOALT + castId);
+		localStore.remove(ABILITYPAIREDUNIT + castId);
+		// A cast stopped before its effect still has its target, which may be gone from the game.
+		localStore.remove(ABILITYTARGETEDUNIT + castId);
+		localStore.remove(ABILITYTARGETEDITEM + castId);
+		localStore.remove(ABILITYTARGETEDDESTRUCTABLE + castId);
+		localStore.remove(ABILITYTARGETEDLOCATION + castId);
+	}
+
+	// The checks of autocast, which carry cast -1, ask for these two keys for every unit in range.
+	public static String matchingUnit(final int castId) {
+		return castId == -1 ? MATCHINGUNIT + -1 : MATCHINGUNIT + castId;
+	}
+
+	public static String abilityTargetedUnit(final int castId) {
+		return castId == -1 ? ABILITYTARGETEDUNIT + -1 : ABILITYTARGETEDUNIT + castId;
 	}
 
 	public static String combineKey(String key, int castId) {

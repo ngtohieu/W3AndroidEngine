@@ -1,5 +1,7 @@
 package com.etheller.warsmash.parsers.jass;
 
+import java.util.List;
+
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
@@ -10,7 +12,11 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.AbstractCSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSound;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
 /**
  * Sound and music natives.
@@ -28,7 +34,28 @@ final class SoundNatives extends CommonNatives {
 
 	/** A music name a script never assigned is the empty name, which names no music. */
 	private String musicField(final String musicName) {
-		return this.gameUI.trySkinField(musicName == null ? "" : musicName);
+		return this.gameUI.musicField(musicName == null ? "" : musicName);
+	}
+
+	/**
+	 * A script gives its voices the length they have in one language. Where one person plays, a longer file (the voice in
+	 * another language) is waited out, so that the next line does not start over it. Several people may each have files
+	 * of another length, and for them only what the script says is the same.
+	 */
+	static float scriptDuration(final CSound sound, final float given, final boolean oneHuman) {
+		return oneHuman && (sound instanceof AbstractCSound)
+				? Math.max(given, ((AbstractCSound) sound).getFileDuration()) : given;
+	}
+
+	/** Told from the slots, not from the connection, so that the replay of a game waits as the game did. */
+	static boolean hasOneHuman(final List<? extends CPlayerJass> players) {
+		int humans = 0;
+		for (final CPlayerJass player : players) {
+			if ((player.getController() == CMapControl.USER) && (player.getSlotState() != CPlayerSlotState.EMPTY)) {
+				humans++;
+			}
+		}
+		return humans <= 1;
 	}
 
 	@Override
@@ -64,6 +91,9 @@ final class SoundNatives extends CommonNatives {
 					final CSound soundHandle = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (soundHandle != null) {
 						this.voices.apply(soundHandle, CSound::stop);
+						if (arguments.get(1).visit(BooleanJassValueVisitor.getInstance())) {
+							this.voices.apply(soundHandle, CSound::killWhenDone);
+						}
 					}
 					return null;
 				});
@@ -196,8 +226,9 @@ final class SoundNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetSoundDuration",
 				(arguments, globalScope, triggerScope) -> {
 					final CSound sound = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final float seconds = arguments.get(1).visit(IntegerJassValueVisitor.getInstance()) / 1000f;
+					final float given = arguments.get(1).visit(IntegerJassValueVisitor.getInstance()) / 1000f;
 					if (sound != null) {
+						final float seconds = scriptDuration(sound, given, hasOneHuman(this.simulation.getPlayers()));
 						this.voices.apply(sound, target -> target.setDuration(seconds));
 					}
 					return null;

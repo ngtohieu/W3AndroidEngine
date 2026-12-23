@@ -9,6 +9,7 @@ import java.util.Map;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.util.JassStrings;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
@@ -35,6 +36,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template.AbilityTemplate;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilder;
 
 /**
@@ -113,6 +115,9 @@ final class AbilityFieldNatives {
 		}
 	}
 
+	/** A list grows to the element a script sets, with nothing in between; no list of the game comes near this. */
+	private static final int LONGEST_LIST = 8192;
+
 	private final JassProgram program;
 	private final War3MapViewer viewer;
 	private Map<String, Meta> metaById;
@@ -156,7 +161,8 @@ final class AbilityFieldNatives {
 		if (this.metaById == null) {
 			this.metaById = new HashMap<>();
 			try {
-				final DataTable table = new StandardObjectData(this.viewer.dataSource).getStandardAbilityMeta();
+				final DataTable table = new StandardObjectData(this.viewer.dataSource.graphicsIndependent())
+						.getStandardAbilityMeta();
 				for (final String key : table.keySet()) {
 					this.metaById.put(key, new Meta(table.get(key)));
 				}
@@ -169,7 +175,8 @@ final class AbilityFieldNatives {
 	}
 
 	private GameObject data(final AbstractCAbility ability) {
-		return this.viewer.getAllObjectData().getAbilities().get(ability.getAlias());
+		final GameObject data = this.viewer.getAllObjectData().getAbilities().get(ability.getAlias());
+		return data == null ? null : data.getClassic();
 	}
 
 	private String baseValue(final AbstractCAbility ability, final Meta meta, final int level,
@@ -194,15 +201,16 @@ final class AbilityFieldNatives {
 
 	private boolean write(final AbstractCAbility ability, final Meta meta, final int level, final int arrayIndex,
 			final String value) {
+		if (meta.listIndex(level, arrayIndex) >= LONGEST_LIST) {
+			return false;
+		}
 		if (arrayIndex >= 0) {
 			final List<String> elements = elements(ability, meta, level);
 			while (elements.size() <= arrayIndex) {
 				elements.add("");
 			}
 			elements.set(arrayIndex, value);
-			storeElements(ability, meta, level, elements);
-			refill(ability);
-			return true;
+			return storeElements(ability, meta, level, elements);
 		}
 		ability.setScriptField(meta.column(level) + "#" + meta.listIndex(level, -1), value);
 		applyCostAndCooldown(ability, meta, level, value);
@@ -219,7 +227,9 @@ final class AbilityFieldNatives {
 			refillBuilder(ability);
 		}
 		else if (ability instanceof CAbilitySpell) {
-			final GameObject data = data(ability);
+			// The simulation's row, not the map's: the constants may give the ability another one's requirements.
+			final GameObject data = this.viewer.simulation.getAbilityData()
+					.getEditorData(ability.getAlias().asStringValue());
 			if (data != null) {
 				((CAbilitySpell) ability).populate(data, Math.max(1, ((CAbilitySpell) ability).getLevel()));
 			}
@@ -230,7 +240,8 @@ final class AbilityFieldNatives {
 			final int level = ((CLevelingAbility) ability).getLevel();
 			final CUnit owner = (type != null) && type.appliesScriptFields() && (level >= 1) ? owner(simulation, ability)
 					: null;
-			if (owner != null) {
+			// A template takes its numbers in its level, so it needs them also while its item lies on the ground.
+			if ((type != null) && ((owner != null) || ((ability instanceof AbilityTemplate) && (level >= 1)))) {
 				type.setLevel(simulation, owner, (CLevelingAbility) ability, level);
 			}
 		}
@@ -406,10 +417,18 @@ final class AbilityFieldNatives {
 		return elements;
 	}
 
-	private void storeElements(final AbstractCAbility ability, final Meta meta, final int level,
+	private boolean storeElements(final AbstractCAbility ability, final Meta meta, final int level,
 			final List<String> elements) {
+		long length = 0;
+		for (final String element : elements) {
+			length += element.length() + 1;
+		}
+		if ((elements.size() > LONGEST_LIST) || (length > JassStrings.LONGEST)) {
+			return false;
+		}
 		ability.setScriptField(meta.column(level) + "#list", String.join(",", elements));
 		refill(ability);
+		return true;
 	}
 
 	/**
@@ -425,8 +444,7 @@ final class AbilityFieldNatives {
 			field(addName, 2, -1, (a, m, l, i, args) -> {
 				final List<String> elements = elements(a, m, l);
 				elements.add(valueText(kind, args, 3));
-				storeElements(a, m, l, elements);
-				return BooleanJassValue.TRUE;
+				return BooleanJassValue.of(storeElements(a, m, l, elements));
 			}, BooleanJassValue.FALSE);
 			field(removeName, 2, -1, (a, m, l, i, args) -> {
 				final List<String> elements = elements(a, m, l);

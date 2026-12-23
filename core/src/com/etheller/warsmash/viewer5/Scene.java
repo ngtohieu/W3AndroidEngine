@@ -1,13 +1,13 @@
 package com.etheller.warsmash.viewer5;
 
+import com.etheller.warsmash.util.IndexSorter;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.gl.BoneAtlas;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.handlers.mdx.EmitterGroup;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +20,7 @@ import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.gl.WebGL;
+import com.etheller.warsmash.viewer5.handlers.mdx.EmitterStaging;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
 
 /**
@@ -55,8 +56,12 @@ public abstract class Scene {
 	public int currentBatchedInstance;
 	public final EmittedObjectUpdater emitterObjectUpdater;
 	private final List<ModelInstance> afterlifeInstances = new ArrayList<>();
-	public final Map<TextureMapper, RenderBatch> batches;
-	public final Comparator<ModelInstance> instanceDepthComparator;
+	private final Map<TextureMapper, RenderBatch> batches;
+	/** The batches as they were made, to go over them every frame without an iterator. */
+	private final List<RenderBatch> batchList = new ArrayList<>();
+	private final IndexSorter depthOrder = new IndexSorter();
+	private ModelInstance[] sorted = new ModelInstance[64];
+	private final EmitterStaging emitterStaging = new EmitterStaging();
 	/**
 	 * Similar to WebGL's own `alpha` parameter.
 	 *
@@ -107,7 +112,6 @@ public abstract class Scene {
 		this.emitterObjectUpdater = new EmittedObjectUpdater();
 
 		this.batches = new HashMap<>();
-		this.instanceDepthComparator = new InstanceDepthComparator();
 		this.visibleCells = 0;
 		this.visibleInstances = 0;
 
@@ -166,6 +170,7 @@ public abstract class Scene {
 	}
 
 	private void place(final ModelInstance instance) {
+		instance.seen();
 		// predict x and y of model
 		float x, y;
 		if (instance.dirty) {
@@ -236,6 +241,7 @@ public abstract class Scene {
 			else if (!instance.hasParticlesAlive()) {
 				this.afterlifeInstances.remove(i);
 				removeInstance(instance);
+				instance.retire();
 			}
 		}
 	}
@@ -264,6 +270,7 @@ public abstract class Scene {
 			batch = instance.getBatch(textureMapper);
 
 			this.batches.put(textureMapper, batch);
+			this.batchList.add(batch);
 		}
 
 		batch.add(instance);
@@ -318,7 +325,7 @@ public abstract class Scene {
 			this.instances.remove(i);
 		}
 		final long sortStart = PerfStats.microStart();
-		Collections.sort(this.instances, this.instanceDepthComparator);
+		sortByDepth();
 		PerfStats.micro(PerfStats.Micro.INSTANCE_SORT, sortStart);
 
 		if (this.boneAtlas == null) {
@@ -338,6 +345,30 @@ public abstract class Scene {
 		this.updatedParticles = this.emitterObjectUpdater.objects.size();
 		removeFinishedAfterlives();
 
+	}
+
+	/** The farthest first; those equally far as they were found. */
+	private void sortByDepth() {
+		final List<ModelInstance> instances = this.instances;
+		final IndexSorter order = this.depthOrder;
+		final int count = instances.size();
+		order.clear();
+		for (int i = 0; i < count; i++) {
+			order.add(IndexSorter.descending(instances.get(i).depth));
+		}
+		if (!order.sort()) {
+			return;
+		}
+		if (this.sorted.length < count) {
+			this.sorted = new ModelInstance[Math.max(count, this.sorted.length * 2)];
+		}
+		for (int i = 0; i < count; i++) {
+			this.sorted[i] = instances.get(order.get(i));
+		}
+		for (int i = 0; i < count; i++) {
+			instances.set(i, this.sorted[i]);
+		}
+		Arrays.fill(this.sorted, 0, count, null);
 	}
 
 	protected abstract void innerUpdate(float dt, int frame);
@@ -425,8 +456,8 @@ public abstract class Scene {
 		applyViewport(this.viewer.gl);
 
 		// Clear all of the batches.
-		for (final RenderBatch batch : this.batches.values()) {
-			batch.clear();
+		for (int i = 0, n = this.batchList.size(); i < n; i++) {
+			this.batchList.get(i).clear();
 		}
 
 		// Add all of the batched instances to batches.
@@ -438,8 +469,8 @@ public abstract class Scene {
 		beginModelState();
 		try {
 			// Render all of the batches.
-			for (final RenderBatch batch : this.batches.values()) {
-				batch.renderOpaque();
+			for (int i = 0, n = this.batchList.size(); i < n; i++) {
+				this.batchList.get(i).renderOpaque();
 			}
 
 			// Render all of the opaque things of non-batched instances.
@@ -482,11 +513,16 @@ public abstract class Scene {
 		}
 		applyViewport(this.viewer.gl);
 
+		for (int i = 0, n = this.instances.size(); i < n; i++) {
+			this.instances.get(i).stageEmitters(this.emitterStaging);
+		}
+		this.emitterStaging.upload(this.viewer);
+
 		beginModelState();
 		try {
 			// Render all of the batches.
-			for (final RenderBatch batch : this.batches.values()) {
-				batch.renderTranslucent();
+			for (int i = 0, n = this.batchList.size(); i < n; i++) {
+				this.batchList.get(i).renderTranslucent();
 			}
 
 			final long translucentStart = PerfStats.microStart();
@@ -527,12 +563,6 @@ public abstract class Scene {
 		this.lightManager.remove(lightInstance);
 	}
 
-	private static final class InstanceDepthComparator implements Comparator<ModelInstance> {
-		@Override
-		public int compare(final ModelInstance o1, final ModelInstance o2) {
-			return Float.compare(o2.depth, o1.depth);
-		}
-	}
 
 	public SceneLightManager getLightManager() {
 		return this.lightManager;

@@ -46,9 +46,9 @@ public class ABAttackModifier implements CUnitAttackModifier {
 	 * Without a cast id each attack gets its own instance id, counting down from the top so it never meets the
 	 * ability's cast ids, and keeps it from the swing start to the hit.
 	 */
-	private void selectAttackInstance(final CUnitAttackSettings settings) {
+	private int selectAttackInstance(final CUnitAttackSettings settings) {
 		if (this.useCastId || (settings == null)) {
-			return;
+			return this.castId;
 		}
 		int id = settings.getInstanceId(this);
 		if (id == 0) {
@@ -56,35 +56,36 @@ public class ABAttackModifier implements CUnitAttackModifier {
 			settings.setInstanceId(this, id);
 		}
 		this.castId = id;
+		return id;
 	}
 
 	@Override
 	public int getPriority(CSimulation simulation, CUnit source, AbilityTarget target, CUnitAttack attack,
 			CUnitAttackSettings settings) {
-		selectAttackInstance(settings);
-		localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + this.castId, source);
-		localStore.put(ABLocalStoreKeys.ATTACKTARGET + this.castId, target);
-		localStore.put(ABLocalStoreKeys.THEATTACK + this.castId, attack);
-		int prio = this.priority.callback(simulation, source, this.localStore, this.castId);
-		localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + this.castId);
-		localStore.remove(ABLocalStoreKeys.ATTACKTARGET + this.castId);
-		localStore.remove(ABLocalStoreKeys.THEATTACK + this.castId);
+		final int id = selectAttackInstance(settings);
+		localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, source);
+		localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+		localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
+		int prio = this.priority.callback(simulation, source, this.localStore, id);
+		localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + id);
+		localStore.remove(ABLocalStoreKeys.ATTACKTARGET + id);
+		localStore.remove(ABLocalStoreKeys.THEATTACK + id);
 		return prio;
 	}
 
 	@Override
 	public boolean checkPreLaunchApplication(CSimulation simulation, CUnit source, AbilityTarget target,
 			CUnitAttack attack, CUnitAttackSettings settings) {
-		selectAttackInstance(settings);
+		final int id = selectAttackInstance(settings);
 		boolean ret = true;
 		if (this.preLaunchCondition != null) {
-			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + this.castId, source);
-			localStore.put(ABLocalStoreKeys.ATTACKTARGET + this.castId, target);
-			localStore.put(ABLocalStoreKeys.THEATTACK + this.castId, attack);
-			ret = this.preLaunchCondition.callback(simulation, source, this.localStore, this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + this.castId);
-			localStore.remove(ABLocalStoreKeys.THEATTACK + this.castId);
+			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, source);
+			localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+			localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
+			ret = this.preLaunchCondition.callback(simulation, source, this.localStore, id);
+			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + id);
+			localStore.remove(ABLocalStoreKeys.THEATTACK + id);
 		}
 		return ret;
 	}
@@ -92,38 +93,38 @@ public class ABAttackModifier implements CUnitAttackModifier {
 	@Override
 	public void applyPreLaunchModification(CSimulation simulation, CUnit source, AbilityTarget target,
 			CUnitAttack attack, CUnitAttackSettings settings, CUnitPriorityLoopData loop) {
-		selectAttackInstance(settings);
+		final int id = selectAttackInstance(settings);
 		if (this.preLaunchModification != null) {
-			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + this.castId, source);
-			localStore.put(ABLocalStoreKeys.ATTACKTARGET + this.castId, target);
-			localStore.put(ABLocalStoreKeys.THEATTACK + this.castId, attack);
+			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, source);
+			localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+			localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
 
-			localStore.put(ABLocalStoreKeys.ATTACKSETTINGS + this.castId, settings);
-			localStore.put(ABLocalStoreKeys.ATTACKMODLOOP + this.castId, loop);
+			localStore.put(ABLocalStoreKeys.ATTACKSETTINGS + id, settings);
+			localStore.put(ABLocalStoreKeys.ATTACKMODLOOP + id, loop);
 			for (ABAction action : this.preLaunchModification) {
-				action.runAction(simulation, source, this.localStore, this.castId);
+				action.runAction(simulation, source, this.localStore, id);
 			}
-			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + this.castId);
-			localStore.remove(ABLocalStoreKeys.THEATTACK + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKSETTINGS + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKMODLOOP + this.castId);
+			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + id);
+			localStore.remove(ABLocalStoreKeys.THEATTACK + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKSETTINGS + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKMODLOOP + id);
 		}
 	}
 
 	@Override
 	public boolean checkApplication(CSimulation simulation, CUnit source, AbilityTarget target, CUnitAttack attack,
 			CUnitAttackSettings settings) {
-		selectAttackInstance(settings);
+		final int id = selectAttackInstance(settings);
 		boolean ret = true;
 		if (this.condition != null) {
-			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + this.castId, source);
-			localStore.put(ABLocalStoreKeys.ATTACKTARGET + this.castId, target);
-			localStore.put(ABLocalStoreKeys.THEATTACK + this.castId, attack);
-			ret = this.condition.callback(simulation, source, this.localStore, this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + this.castId);
-			localStore.remove(ABLocalStoreKeys.THEATTACK + this.castId);
+			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, source);
+			localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+			localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
+			ret = this.condition.callback(simulation, source, this.localStore, id);
+			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + id);
+			localStore.remove(ABLocalStoreKeys.THEATTACK + id);
 		}
 		return ret;
 	}
@@ -131,22 +132,22 @@ public class ABAttackModifier implements CUnitAttackModifier {
 	@Override
 	public void applyModification(CSimulation simulation, CUnit source, AbilityTarget target, CUnitAttack attack,
 			CUnitAttackSettings settings, CUnitPriorityLoopData loop) {
-		selectAttackInstance(settings);
+		final int id = selectAttackInstance(settings);
 		if (this.modification != null) {
-			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + this.castId, source);
-			localStore.put(ABLocalStoreKeys.ATTACKTARGET + this.castId, target);
-			localStore.put(ABLocalStoreKeys.THEATTACK + this.castId, attack);
+			localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, source);
+			localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+			localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
 
-			localStore.put(ABLocalStoreKeys.ATTACKSETTINGS + this.castId, settings);
-			localStore.put(ABLocalStoreKeys.ATTACKMODLOOP + this.castId, loop);
+			localStore.put(ABLocalStoreKeys.ATTACKSETTINGS + id, settings);
+			localStore.put(ABLocalStoreKeys.ATTACKMODLOOP + id, loop);
 			for (ABAction action : this.modification) {
-				action.runAction(simulation, source, this.localStore, this.castId);
+				action.runAction(simulation, source, this.localStore, id);
 			}
-			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + this.castId);
-			localStore.remove(ABLocalStoreKeys.THEATTACK + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKSETTINGS + this.castId);
-			localStore.remove(ABLocalStoreKeys.ATTACKMODLOOP + this.castId);
+			localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKTARGET + id);
+			localStore.remove(ABLocalStoreKeys.THEATTACK + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKSETTINGS + id);
+			localStore.remove(ABLocalStoreKeys.ATTACKMODLOOP + id);
 		}
 	}
 

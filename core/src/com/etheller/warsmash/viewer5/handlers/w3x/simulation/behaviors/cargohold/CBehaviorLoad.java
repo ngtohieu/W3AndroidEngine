@@ -169,7 +169,7 @@ public class CBehaviorLoad implements CRangedBehavior {
 	}
 
 	private boolean checkTargetStillValid(final CSimulation simulation) {
-		if (this.target.isHidden() || this.target.isDead()) {
+		if (this.target.isHidden() || this.target.isDead() || !CAbilityCargoHold.canCarry(this.unit)) {
 			return false;
 		}
 		return this.target

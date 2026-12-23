@@ -43,6 +43,7 @@ final class SharedFileSounds<S> {
 		}
 	}
 
+	private final Function<String, String> keyOf;
 	private final Function<String, S> loader;
 	private final BiPredicate<String, Consumer<S>> laterLoader;
 	private final Consumer<S> disposer;
@@ -54,12 +55,19 @@ final class SharedFileSounds<S> {
 		this(loader, (fileName, done) -> false, disposer);
 	}
 
+	SharedFileSounds(final Function<String, S> loader, final BiPredicate<String, Consumer<S>> laterLoader,
+			final Consumer<S> disposer) {
+		this(fileName -> fileName.toLowerCase(Locale.ROOT), loader, laterLoader, disposer);
+	}
+
 	/**
+	 * @param keyOf       the same for all paths that play one file
 	 * @param laterLoader starts making the sound of a file in the background and calls back with it (null when it
 	 *                    could not be made); false when that cannot be done and the sound is to be made by the loader
 	 */
-	SharedFileSounds(final Function<String, S> loader, final BiPredicate<String, Consumer<S>> laterLoader,
-			final Consumer<S> disposer) {
+	SharedFileSounds(final Function<String, String> keyOf, final Function<String, S> loader,
+			final BiPredicate<String, Consumer<S>> laterLoader, final Consumer<S> disposer) {
+		this.keyOf = keyOf;
 		this.loader = loader;
 		this.laterLoader = laterLoader;
 		this.disposer = disposer;
@@ -71,7 +79,7 @@ final class SharedFileSounds<S> {
 	 */
 	void acquireLater(final String path, final float fileSeconds, final Consumer<S> ready) {
 		final String fileName = noneIfNull(path);
-		final String key = fileName.toLowerCase(Locale.ROOT);
+		final String key = this.keyOf.apply(fileName);
 		Entry<S> entry = this.byKey.get(key);
 		if (entry == null) {
 			final Entry<S> loading = new Entry<>(key, fileName, null, Math.round(Math.max(0, fileSeconds) * 1000f));
@@ -149,7 +157,7 @@ final class SharedFileSounds<S> {
 
 	private Entry<S> entry(final String path, final float fileSeconds) {
 		final String fileName = noneIfNull(path);
-		final String key = fileName.toLowerCase(Locale.ROOT);
+		final String key = this.keyOf.apply(fileName);
 		Entry<S> entry = this.byKey.get(key);
 		if (entry == null) {
 			final S sound = this.loader.apply(fileName);
@@ -218,8 +226,14 @@ final class SharedFileSounds<S> {
 		return this.bySound.size();
 	}
 
-	/** Forgets every sound without letting go of it, when something else lets go of all of them. */
+	/**
+	 * Forgets every sound without letting go of it, when something else lets go of all of them. One still being made is
+	 * given to nobody and let go of when it is done: a loop started from it would sound, and hold its game, for ever.
+	 */
 	void clear() {
+		for (final Entry<S> entry : this.byKey.values()) {
+			entry.waiting = null;
+		}
 		this.byKey.clear();
 		this.bySound.clear();
 		this.idle.clear();

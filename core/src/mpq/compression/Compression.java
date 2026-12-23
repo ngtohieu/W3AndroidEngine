@@ -41,6 +41,19 @@ public class Compression {
 	private static final byte FLAG_SPARSE_DEFLATE = FLAG_SPARSE  | FLAG_DEFLATE;
 	private static final byte FLAG_SPARSE_BZIP2   = FLAG_SPARSE  | FLAG_BZIP2  ;
 	
+	/** Deflate makes no more than this many bytes of one. */
+	public static final int HIGHEST_RATIO = 1032;
+	
+	// the order in which the compressions of a sector are undone
+	private static final byte[] STEPS = { FLAG_BZIP2, FLAG_IMPLODE, FLAG_DEFLATE, FLAG_HUFFMAN, FLAG_ADPCM2C, FLAG_ADPCM1C };
+	private static final int KNOWN_FLAGS = FLAG_BZIP2 | FLAG_IMPLODE | FLAG_DEFLATE | FLAG_HUFFMAN | FLAG_ADPCM2C | FLAG_ADPCM1C;
+	
+	// Keeps the buffer a sector was stored in for the next one. At the end of an archive it is only as large as the
+	// bytes left there, and would cut the next sector off.
+	private void keepBuffer(ByteBuffer buffer, int size){
+		if( size >= 0 ) bufferCache[size] = buffer.capacity() == 512 << size ? buffer : null;
+	}
+	
 	private ByteBuffer fetchBuffer(int size){
 		ByteBuffer out;
 		if( size >= 0 ){
@@ -99,7 +112,7 @@ public class Compression {
 		if( size >= 0 )
 			if( flip ){
 				in.clear();
-				bufferCache[size] = in;
+				keepBuffer(in, size);
 			}else{
 				out.clear();
 				out = in;
@@ -122,47 +135,44 @@ public class Compression {
 	 */
 	public ByteBuffer blockDecompress2(ByteBuffer in, int size) throws DecompressionException{
 		byte mask = in.get();
+		if( (mask & KNOWN_FLAGS) == 0 ) throw new DecompressionException(in, "sector has unknown compression");
 		
-		ByteBuffer out = fetchBuffer(size);
-		boolean flip = false;
-		
-		// apply decompression flag at a time
-		if( (mask & FLAG_BZIP2) != 0 ){
-			sectorBzip2(flip ? out : in, flip ? in : out);
-			(flip ? out : in).clear();
-			flip = !flip;
-		}
-		if( (mask & FLAG_IMPLODE) != 0 ){
-			sectorExplode(flip ? out : in, flip ? in : out);
-			(flip ? out : in).clear();
-			flip = !flip;
-		}
-		if( (mask & FLAG_DEFLATE) != 0 ){
-			sectorInflate(flip ? out : in, flip ? in : out);
-			(flip ? out : in).clear();
-			flip = !flip;
-		}
-		if( (mask & FLAG_HUFFMAN) != 0 ){
-			sectorHuffmanExpand(flip ? out : in, flip ? in : out);
-			(flip ? out : in).clear();
-			flip = !flip;
-		}
-		if( (mask & FLAG_ADPCM2C) != 0 ){
-			sectorADPCMReconstruct(flip ? out : in, flip ? in : out, 2);
-			(flip ? out : in).clear();
-			flip = !flip;
-		}
-		if( (mask & FLAG_ADPCM1C) != 0 ){
-			sectorADPCMReconstruct(flip ? out : in, flip ? in : out, 1);
-			(flip ? out : in).clear();
-			flip = !flip;
+		// The steps pass the data from one buffer to the other. The first is only as large as the stored bytes at the end
+		// of an archive, and a later step needs the room of the sector.
+		ByteBuffer from = in;
+		ByteBuffer to = fetchBuffer(size);
+		int room = to.capacity();
+		for( byte step : STEPS ){
+			if( (mask & step) == 0 ) continue;
+			if( to.capacity() < room ) to = ByteBuffer.allocate(room);
+			switch( step ){
+			case FLAG_BZIP2:
+				sectorBzip2(from, to);
+				break;
+			case FLAG_IMPLODE:
+				sectorExplode(from, to);
+				break;
+			case FLAG_DEFLATE:
+				sectorInflate(from, to);
+				break;
+			case FLAG_HUFFMAN:
+				sectorHuffmanExpand(from, to);
+				break;
+			case FLAG_ADPCM2C:
+				sectorADPCMReconstruct(from, to, 2);
+				break;
+			default:
+				sectorADPCMReconstruct(from, to, 1);
+			}
+			from.clear();
+			ByteBuffer unpacked = to;
+			to = from;
+			from = unpacked;
 		}
 		if( (mask & FLAG_SPARSE) != 0 )	Log.warn("sparse compression flag present in mpq version that lacked support");
 		
-		if( flip ){
-			if( size >= 0 ) bufferCache[size] = in;
-			return out;
-		}else return in;
+		keepBuffer(to, size);
+		return from;
 	}
 	
 	/**
@@ -179,7 +189,7 @@ public class Compression {
 		ByteBuffer out = fetchBuffer(size);
 		sectorExplode(in, out);
 		in.clear();
-		if( size >= 0 ) bufferCache[size] = in;
+		keepBuffer(in, size);
 		return out;
 	}
 	
@@ -274,154 +284,4 @@ public class Compression {
 		}
 		
 	}*/
-	
-	public ByteBuffer blockDecompressAny(ByteBuffer block, ByteBuffer extra) throws DecompressionException{
-		if( blockDecompress(block, extra) ) return extra;
-		else return block;
-	}
-	
-	public void blockExplode(ByteBuffer block, ByteBuffer extra){
-		try {
-			pkexploderDecompress.explode(block, extra);
-		} catch (PKException e) {
-			Log.error("pkware decompression exception: "+e.getLocalizedMessage());
-		}
-		
-		if( extra.position() != extra.limit() ){
-			Log.error("a block failed exploding");
-		}
-		
-		block.clear();
-		extra.rewind();;
-	}
-	
-	public boolean blockDecompress(ByteBuffer block, ByteBuffer extra) throws DecompressionException{
-		return blockDecompress(block, extra, false);
-	}
-	
-	public boolean blockDecompress(ByteBuffer block, ByteBuffer extra, boolean strict) throws DecompressionException{
-		byte mask = block.get();
-		
-		if( strict ){
-			Log.warn("strict compression flag mode not supported");
-		}
-		
-		boolean swap = false;
-		
-		// BZIP2
-		if( (mask & 0x10) > 0 ){
-			bzip2Into(block, extra);
-			block.rewind();
-			block.limit(extra.limit());
-			extra.flip();
-			
-			ByteBuffer temp = extra;
-			extra = block;
-			block = temp;
-			
-			swap = !swap;
-		}
-		
-		// PKWARE
-		if( (mask & 0x08) > 0 ){			
-			try {
-				pkexploderDecompress.explode(block, extra);
-			} catch (PKException e) {
-				throw new DecompressionException(block, "failed PKWARE decompression", e);
-			}
-			block.rewind();
-			block.limit(extra.limit());
-			extra.flip();
-			
-			ByteBuffer temp = extra;
-			extra = block;
-			block = temp;
-			
-			swap = !swap;
-		}
-		
-		// ZLIB
-		if( (mask & 0x02) > 0 ){			
-			try {
-				Inflater zlibInflater = new Inflater();
-				try {
-					zlibInflater.setInput(block.array(), block.position(), block.remaining());
-					extra.position(zlibInflater.inflate(extra.array()));
-				} finally {
-					zlibInflater.end();
-				}
-			} catch ( DataFormatException e ) {
-				throw new DecompressionException(block, "failed ZLIB decompression", e);
-			}
-			block.rewind();
-			block.limit(extra.limit());
-			extra.flip();
-			
-			ByteBuffer temp = extra;
-			extra = block;
-			block = temp;
-			
-			swap = !swap;
-		}
-		
-		// HUFFMANN
-		if( (mask & 0x01) > 0 ){
-			huffmanDecompress.Decompress(block, extra);
-			
-			block.rewind();
-			block.limit(extra.limit());
-			extra.flip();
-			
-			ByteBuffer temp = extra;
-			extra = block;
-			block = temp;
-			
-			swap = !swap;
-		}
-		
-		// ADPCM_STEREO
-		if( (mask & 0x80) > 0 ){
-			adpcmDecompress.decompress(block, extra, 2);
-			
-			block.rewind();
-			block.limit(extra.limit());
-			extra.flip();
-			
-			ByteBuffer temp = extra;
-			extra = block;
-			block = temp;
-			
-			swap = !swap;
-		}
-		
-		// ADPCM_MONO
-		if( (mask & 0x40) > 0 ){
-			adpcmDecompress.decompress(block, extra, 1);
-			
-			block.rewind();
-			block.limit(extra.limit());
-			extra.flip();
-			
-			ByteBuffer temp = extra;
-			extra = block;
-			block = temp;
-			
-			swap = !swap;
-		}
-		
-		// SPARSE
-		if( (mask & 0x20) > 0 ){
-			// TODO add support
-			throw new DecompressionException(block, "unsupported compression type: SPARSE");
-		}
-		
-		if( block.limit() != extra.limit() ){
-			throw new DecompressionException(block, "decompression result was smaller than expected");
-			//System.err.println("a sector passed decompression but failed to meet the expected size");
-			//block.limit(extra.limit());
-		}
-		
-		extra.clear();
-		return swap;
-	}
 }

@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -17,12 +18,16 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
+
 /**
  * Turns the bytes {@link UnpackedMapBytes} makes of a map kept as separate files back into the files, so that a map
  * received over the network is kept the way the host has it. An archive is never taken for such bytes: the stream has
  * to be made of names, lengths and contents from its first byte to its last, and an archive is not.
  */
 public final class UnpackedMapRestore {
+	/** What the name of the folder ends with that a map is unpacked into before it takes the map's place. */
+	public static final String STAGING = ".unpack";
 	private static final int MAX_NAME = 512;
 	private static final int MAX_FILES = 100000;
 	private static final String ILLEGAL = "/:*?\"<>|";
@@ -58,17 +63,20 @@ public final class UnpackedMapRestore {
 			if (entries == null) {
 				return false;
 			}
-			final File staging = new File(file.getParentFile(), file.getName() + ".unpack");
-			deleteTree(staging);
+			final File staging = AtomicFileWrite.temporary(file, STAGING);
+			for (final File left : AtomicFileWrite.leftovers(file.getAbsoluteFile().getParentFile(),
+					Collections.singleton(file.getName()), STAGING)) {
+				deleteTree(left);
+			}
 			try {
 				extract(in, entries, staging);
+				in.close();
+				Files.delete(file.toPath());
 			}
 			catch (final IOException | RuntimeException e) {
 				deleteTree(staging);
 				throw e;
 			}
-			in.close();
-			Files.delete(file.toPath());
 			Files.move(staging.toPath(), file.toPath());
 		}
 		return true;

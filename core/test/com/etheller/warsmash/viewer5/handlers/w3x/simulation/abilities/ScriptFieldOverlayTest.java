@@ -72,6 +72,17 @@ class ScriptFieldOverlayTest {
 	}
 
 	@Test
+	void whatIsNoNumberReadsAsTheDataDoes() throws Exception {
+		for (final String[] written : new String[][] { { "NaN", "0" }, { "-NaN", "0" }, { "-", "0" }, { "", "0" },
+				{ "Infinity", "1e30" }, { "-1e39", "-1e30" }, { " 2.5 ", "2.5" } }) {
+			final AbstractCAbility ability = ability();
+			ability.setScriptField("DataA1#0", written[0]);
+			assertEquals(Float.parseFloat(written[1]),
+					ScriptFieldOverlay.of(ability, data()).getFieldAsFloat("DataA1", 0), 0f, written[0]);
+		}
+	}
+
+	@Test
 	void integersAreNotRoundedThroughFloat() throws Exception {
 		final AbstractCAbility ability = ability();
 		ability.setScriptField("DataA1#0", "16777217");

@@ -11,10 +11,13 @@ import java.nio.channels.SeekableByteChannel;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.zip.Checksum;
 
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.FileReadChannel;
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
 
@@ -36,7 +39,6 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.w3r.War3MapW3r;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.units.custom.WTS;
-import com.google.common.io.LittleEndianDataInputStream;
 
 import mpq.MPQArchive;
 import mpq.MPQException;
@@ -52,6 +54,7 @@ public class War3Map implements DataSource {
 	private DataSource mapContentsDataSource;
 	/** The files of the custom campaign the map is a mission of, or null. */
 	private DataSource campaignContentsDataSource;
+	private final LeftOutFiles leftOutFiles = new LeftOutFiles();
 	private GraphicsSet graphics = GraphicsSet.CLASSIC;
 	/** A map of a data folder bigger than this is read from its file: held in the heap, a big map is too much on Android. */
 	private static final long IN_MEMORY_LIMIT = 16L << 20;
@@ -101,9 +104,10 @@ public class War3Map implements DataSource {
 				this.internalMpqContentsDataSource = new MpqDataSource(new MPQArchive(sbc), sbc);
 			}
 			this.mapContentsDataSource = LayeredDataSource.overMap(
-					localized(this.internalMpqContentsDataSource, GameLanguage.inGame()),
+					localizedFiles(),
 					LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
 			this.baseDataSource = layered(dataSource, campaign, this.mapContentsDataSource);
+			this.baseDataSource.setLeftOut(this.leftOutFiles);
 			this.dataSource = this.baseDataSource;
 			this.graphics = LayeredDataSource.graphicsOf(dataSource);
 		}
@@ -134,10 +138,11 @@ public class War3Map implements DataSource {
 	private void open(final DataSource dataSource, final DataSource mapFiles) {
 		this.internalMpqContentsDataSource = mapFiles;
 		this.mapContentsDataSource = LayeredDataSource.overMap(
-				localized(this.internalMpqContentsDataSource, GameLanguage.inGame()),
+				localizedFiles(),
 				LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
 		this.campaignContentsDataSource = War3Campaign.playingContents();
 		this.baseDataSource = layered(dataSource, this.campaignContentsDataSource, this.mapContentsDataSource);
+		this.baseDataSource.setLeftOut(this.leftOutFiles);
 		this.dataSource = this.baseDataSource;
 		this.graphics = LayeredDataSource.graphicsOf(dataSource);
 	}
@@ -201,17 +206,22 @@ public class War3Map implements DataSource {
 		return new CompoundDataSource(Arrays.asList(contents, new SubdirDataSource(contents, folder)));
 	}
 
+	/** One of the language folder's own source, too, tells the map of a file that does not read. */
+	private DataSource localizedFiles() {
+		final DataSource files = localized(this.internalMpqContentsDataSource, GameLanguage.inGame());
+		if (files instanceof CompoundDataSource) {
+			((CompoundDataSource) files).setLeftOut(this.leftOutFiles);
+		}
+		return files;
+	}
+
 	private static boolean hasFolder(final DataSource contents, final String folder) {
 		if (contents.has(folder + "war3map.wts")) {
 			return true;
 		}
 		final String prefix = folder.replace('/', '\\').toLowerCase(Locale.ROOT);
-		for (final String path : contents.getListfile()) {
-			if (path.replace('/', '\\').toLowerCase(Locale.ROOT).startsWith(prefix)) {
-				return true;
-			}
-		}
-		return false;
+		return !contents.getListfile(path -> path.replace('/', '\\').toLowerCase(Locale.ROOT).startsWith(prefix))
+				.isEmpty();
 	}
 
 	/** The map's own files, whether it is an archive or a folder. */
@@ -226,14 +236,20 @@ public class War3Map implements DataSource {
 
 	public War3MapW3i readMapInformation() throws IOException {
 		War3MapW3i mapInfo;
-		final InputStream info = this.dataSource.getResourceAsStream("war3map.w3i");
-		if (info == null) {
-			throw new FileNotFoundException("war3map.w3i is missing, the map is incomplete or damaged");
-		}
-		try (LittleEndianDataInputStream stream = new LittleEndianDataInputStream(info)) {
+		try (InputStream stream = required("war3map.w3i")) {
 			mapInfo = new War3MapW3i(stream);
 		}
+		noteDamage("war3map.w3i", mapInfo.getProblem());
 		return mapInfo;
+	}
+
+	/** A file no map starts without. */
+	private InputStream required(final String name) throws IOException {
+		final InputStream file = this.dataSource.getResourceAsStream(name);
+		if (file == null) {
+			throw new FileNotFoundException(name + " is missing, the map is incomplete or damaged");
+		}
+		return file;
 	}
 
 	/**
@@ -248,48 +264,79 @@ public class War3Map implements DataSource {
 		return has("Scripts\\war3map.lua") || has("war3map.lua");
 	}
 
+	/**
+	 * Tells of a file that reads only up to some place, if it does: the map is played with what stands before it, unless
+	 * the game may not go on without the file.
+	 */
+	private void noteDamage(final String file, final String damage) throws IOException {
+		if (damage != null) {
+			DataErrors.record(DataErrors.BAD_ENTRY, file);
+			leaveOut(file, "what stands before the damage is used", new IOException(damage));
+		}
+	}
+
 	public War3MapW3e readEnvironment() throws IOException {
 		War3MapW3e environment;
-		try (LittleEndianDataInputStream stream = new LittleEndianDataInputStream(
-				this.dataSource.getResourceAsStream("war3map.w3e"))) {
+		try (InputStream stream = required("war3map.w3e")) {
 			environment = new War3MapW3e(stream);
 		}
 		return environment;
 	}
 
+	/** The pathing of the terrain, or null when the file is missing or does not read: the terrain itself gives it then. */
 	public War3MapWpm readPathing() throws IOException {
-		War3MapWpm pathingMap;
-		try (LittleEndianDataInputStream stream = new LittleEndianDataInputStream(
-				this.dataSource.getResourceAsStream("war3map.wpm"))) {
-			pathingMap = new War3MapWpm(stream);
+		try (InputStream stream = required("war3map.wpm")) {
+			return new War3MapWpm(stream);
 		}
-		return pathingMap;
+		catch (final IOException e) {
+			leaveOut("war3map.wpm", "the pathing is worked out from the terrain", e);
+			return null;
+		}
 	}
 
+	/** The placed doodads that read; that not all do is no reason not to start the map. */
 	public War3MapDoo readDoodads(final War3MapW3i war3MapW3i) throws IOException {
-		War3MapDoo doodadsFile;
-		try (LittleEndianDataInputStream stream = new LittleEndianDataInputStream(
-				this.dataSource.getResourceAsStream("war3map.doo"))) {
-			doodadsFile = new War3MapDoo(stream, war3MapW3i);
+		War3MapDoo doodads = null;
+		try (InputStream file = this.dataSource.getResourceAsStream("war3map.doo")) {
+			if (file != null) {
+				doodads = new War3MapDoo(file, war3MapW3i);
+			}
 		}
-		return doodadsFile;
+		catch (final IOException e) {
+			leaveOut("war3map.doo", "the placed doodads are left out", e);
+		}
+		if (doodads == null) {
+			return new War3MapDoo(null, war3MapW3i);
+		}
+		noteDamage("war3map.doo", doodads.getProblem());
+		return doodads;
 	}
 
+	/** The units placed in the editor that read; the map's script makes its own. */
 	public War3MapUnitsDoo readUnits(final War3MapW3i war3MapW3i) throws IOException {
-		War3MapUnitsDoo unitsFile;
-		try (LittleEndianDataInputStream stream = new LittleEndianDataInputStream(
-				this.dataSource.getResourceAsStream("war3mapUnits.doo"))) {
-			unitsFile = new War3MapUnitsDoo(stream, war3MapW3i);
+		War3MapUnitsDoo units = null;
+		try (InputStream file = this.dataSource.getResourceAsStream("war3mapUnits.doo")) {
+			if (file != null) {
+				units = new War3MapUnitsDoo(file, war3MapW3i);
+			}
 		}
-		return unitsFile;
+		catch (final IOException e) {
+			leaveOut("war3mapUnits.doo", "the placed units are left out", e);
+		}
+		if (units == null) {
+			return new War3MapUnitsDoo(null, war3MapW3i);
+		}
+		noteDamage("war3mapUnits.doo", units.getProblem());
+		return units;
 	}
 
 	public War3MapW3r readRegions() throws IOException {
 		War3MapW3r unitsFile;
-		try (LittleEndianDataInputStream stream = new LittleEndianDataInputStream(
-				this.dataSource.getResourceAsStream("war3map.w3r"))) {
+		try (InputStream stream = Objects.requireNonNull(this.dataSource.getResourceAsStream("war3map.w3r"),
+				"war3map.w3r")) {
 			unitsFile = new War3MapW3r(stream);
 		}
+		noteDamage("war3map.w3r", unitsFile.getProblem());
 		return unitsFile;
 	}
 
@@ -335,6 +382,11 @@ public class War3Map implements DataSource {
 	@Override
 	public IndependentStream.Opener opener(final String filepath) {
 		return this.dataSource.opener(filepath);
+	}
+
+	@Override
+	public List<DataSource> sourcesOf(final String filepath) {
+		return this.dataSource.sourcesOf(filepath);
 	}
 
 	@Override
@@ -390,7 +442,18 @@ public class War3Map implements DataSource {
 		return this.baseDataSource;
 	}
 
-	public void setDataSource(DataSource tilesetSource) {
+	/** The files of the map that did not read and are left out of the game. */
+	public LeftOutFiles getLeftOutFiles() {
+		return this.leftOutFiles;
+	}
+
+	@Override
+	public void leaveOut(final String filepath, final String without, final IOException failure) throws IOException {
+		this.leftOutFiles.leaveOut(filepath, without, failure);
+	}
+
+	public void setDataSource(final CompoundDataSource tilesetSource) {
+		tilesetSource.setLeftOut(this.leftOutFiles);
 		this.dataSource = tilesetSource;
 	}
 

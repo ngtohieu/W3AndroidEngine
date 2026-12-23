@@ -200,14 +200,14 @@ public class MdlxGeoset implements MdlxBlock, MdlxChunk {
 			// different.
 			switch (token) {
 			case MdlUtils.TOKEN_VERTICES:
-				this.vertices = stream.readVectorArray(new float[stream.readInt() * 3], 3);
+				this.vertices = stream.readVectorArray(new float[stream.readCount(3) * 3], 3);
 				break;
 			case MdlUtils.TOKEN_NORMALS:
-				this.normals = stream.readVectorArray(new float[stream.readInt() * 3], 3);
+				this.normals = stream.readVectorArray(new float[stream.readCount(3) * 3], 3);
 				break;
 			case MdlUtils.TOKEN_TVERTICES: {
 				this.uvSets = Arrays.copyOf(this.uvSets, this.uvSets.length + 1);
-				this.uvSets[this.uvSets.length - 1] = stream.readVectorArray(new float[stream.readInt() * 2], 2);
+				this.uvSets[this.uvSets.length - 1] = stream.readVectorArray(new float[stream.readCount(2) * 2], 2);
 			}
 				break;
 			case MdlUtils.TOKEN_VERTEX_GROUP: {
@@ -226,13 +226,13 @@ public class MdlxGeoset implements MdlxBlock, MdlxChunk {
 			}
 				break;
 			case "Tangents": {
-				final int tansCount = (int) stream.readUInt32();
+				final int tansCount = stream.readCount(4);
 				this.tangents = new float[tansCount * 4];
 				stream.readVectorArray(this.tangents, 4);
 			}
 				break;
 			case "SkinWeights": {
-				final int skinCount = (int) stream.readUInt32();
+				final int skinCount = stream.readCount(8);
 				this.skin = new short[skinCount * 8];
 				stream.readUInt8Array(this.skin);
 			}
@@ -240,14 +240,26 @@ public class MdlxGeoset implements MdlxBlock, MdlxChunk {
 			case MdlUtils.TOKEN_FACES: {
 				this.faceTypeGroups = new long[] { 4L };
 				stream.readInt(); // number of groups
-				final int count = stream.readInt();
-				stream.read(); // {
-				stream.read(); // Triangles
-				stream.read(); // {
-				this.faces = stream.readUInt16Array(new short[count]);
+				final int count = stream.readCount(1);
+				this.faces = new short[count];
 				this.faceGroups = new long[] { count };
-				stream.read(); // }
-				stream.read(); // }
+				// The indices are in one pair of braces or in one for each group: the block ends with its own.
+				int read = 0;
+				int depth = 0;
+				String faceToken;
+				while ((faceToken = stream.read()) != null) {
+					if ("{".equals(faceToken)) {
+						depth++;
+					}
+					else if ("}".equals(faceToken)) {
+						if (--depth == 0) {
+							break;
+						}
+					}
+					else if (!MdlUtils.TOKEN_TRIANGLES.equals(faceToken) && (read < count)) {
+						this.faces[read++] = (short) Integer.parseInt(faceToken);
+					}
+				}
 			}
 				break;
 			case MdlUtils.TOKEN_GROUPS: {

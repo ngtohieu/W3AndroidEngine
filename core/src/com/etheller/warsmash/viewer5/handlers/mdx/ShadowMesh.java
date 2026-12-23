@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -12,15 +13,22 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.math.collision.BoundingBox;
+import com.etheller.warsmash.util.OffHeapBlock;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxGeoset;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxLayer;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxMaterial;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxTexture;
 
 /**
  * A coarse copy of the geometry of an HD model for the ground shadow mask. The mask is a few pixels to a unit, so
  * vertices that are moved by the same bone and lie in one small cell of the model share a vertex, and every vertex
  * follows its main bone alone. The geosets share one vertex buffer and are laid out in the order of the model's
  * batches, so that a run of consecutive visible ones is a single draw: draws and bone fetches, not triangles, are
- * what a phone's GPU spends the mask pass on. It is read back from the model's own buffers the first time the model
- * casts a shadow.
+ * what a phone's GPU spends the mask pass on. A model read by a helper thread has it made there as well; for another
+ * it is read back from the model's own buffers the first time the model casts a shadow, which holds that frame up.
  */
 final class ShadowMesh {
 	private static final int STRIDE = 24;
@@ -104,6 +112,225 @@ final class ShadowMesh {
 		}
 	}
 
+	/** The geoset of a batch, as the mesh is made from it. */
+	private abstract static class Part {
+		boolean hd;
+		int vertices;
+		int elements;
+		int filterMode;
+		boolean teamGlow;
+		float[] positions;
+		float[] uvs;
+		/** For every vertex the bytes of four bones, then of their four weights. */
+		byte[] skin;
+		ShortBuffer faces;
+
+		/** Fills in the arrays, or returns false when they cannot be had. */
+		abstract boolean load(boolean withUvs);
+
+		void unload() {
+			this.positions = null;
+			this.uvs = null;
+			this.skin = null;
+			this.faces = null;
+		}
+	}
+
+	/** What the geometry comes to, not yet on the GPU: outside the heap, since a model may never cast a shadow. */
+	private static final class Data {
+		final OffHeapBlock vertices;
+		final OffHeapBlock indices;
+		final int[] first;
+		final int[] count;
+		final boolean[] cutout;
+
+		private Data(final OffHeapBlock vertices, final OffHeapBlock indices, final int[] first, final int[] count,
+				final boolean[] cutout) {
+			this.vertices = vertices;
+			this.indices = indices;
+			this.first = first;
+			this.count = count;
+			this.cutout = cutout;
+		}
+
+		void free() {
+			this.vertices.free();
+			this.indices.free();
+		}
+	}
+
+	/** The meshes of a model made from its file by a helper thread, with and without the exact cut-outs. */
+	static final class Prepared {
+		private final List<Part> parts;
+		private final BoundingBox box;
+		private Data solid;
+		private Data exact;
+
+		private Prepared(final List<Part> parts, final BoundingBox box) {
+			this.parts = parts;
+			this.box = box;
+		}
+
+		/** Does the work; only the data made is kept. */
+		void make() {
+			this.solid = compute(this.parts, this.box, false);
+			this.exact = sameForBoth(this.parts) ? this.solid : compute(this.parts, this.box, true);
+			this.parts.clear();
+		}
+
+		/** @return the mesh, or null when it has to be read back */
+		ShadowMesh upload(final boolean exactCutouts) {
+			final Data data = exactCutouts ? this.exact : this.solid;
+			return data == null ? null : ShadowMesh.upload(Gdx.gl30, data);
+		}
+
+		void free() {
+			if (this.solid != null) {
+				this.solid.free();
+			}
+			if ((this.exact != null) && (this.exact != this.solid)) {
+				this.exact.free();
+			}
+		}
+	}
+
+	private static final class ParsedPart extends Part {
+		private final float[] fromPositions;
+		private final float[] fromUvs;
+		private final byte[] fromSkin;
+		private final short[] fromFaces;
+
+		private ParsedPart(final float[] positions, final float[] uvs, final byte[] skin, final short[] faces) {
+			this.fromPositions = positions;
+			this.fromUvs = uvs;
+			this.fromSkin = skin;
+			this.fromFaces = faces;
+		}
+
+		@Override
+		boolean load(final boolean withUvs) {
+			this.positions = this.fromPositions;
+			this.uvs = this.fromUvs;
+			this.skin = this.fromSkin;
+			this.faces = ShortBuffer.wrap(this.fromFaces);
+			return true;
+		}
+	}
+
+	/**
+	 * Takes from a parsed file what {@link Prepared#make()} needs, for the batches {@link SetupGeosets} will make of it.
+	 *
+	 * @return null for a model without such a mesh, and for one whose geometry is not of a piece: what is drawn then
+	 *         is what lies next to it in the buffers
+	 */
+	static Prepared prepare(final MdlxModel parser, final SetupGeosets.Prepared geometry) {
+		final List<Part> parts = new ArrayList<>();
+		final List<MdlxTexture> textures = parser.getTextures();
+		final List<MdlxGeoset> geosets = parser.getGeosets();
+		boolean any = false;
+		for (int i = 0; i < geosets.size(); i++) {
+			if (!geometry.isKept(i)) {
+				continue;
+			}
+			final MdlxGeoset geoset = geosets.get(i);
+			final long materialId = geoset.getMaterialId();
+			if ((materialId < 0) || (materialId >= parser.getMaterials().size())) {
+				// no batch is made for it either
+				continue;
+			}
+			final MdlxMaterial material = parser.getMaterials().get((int) materialId);
+			final List<MdlxLayer> layers = material.getLayers();
+			if (!SetupGeosets.drawnAsHd(geoset, material.shader, layers.size())) {
+				for (int j = SetupGeosets.classicLayers(material.shader, layers.size()); j > 0; j--) {
+					parts.add(new ParsedPart(null, null, null, null));
+				}
+				continue;
+			}
+			final float[] positions = geoset.getVertices();
+			final float[][] uvSets = geoset.getUvSets();
+			final short[] faces = geoset.getFaces();
+			final byte[] skin = geometry.byteSkin(i);
+			final int vertices = positions.length / 3;
+			if (layers.isEmpty() || (skin == null) || (skin.length != (vertices * 8))) {
+				return null;
+			}
+			final MdlxLayer layer = layers.get(0);
+			final int coordId = (int) layer.getCoordId();
+			if ((coordId < 0) || (coordId >= uvSets.length) || (uvSets[coordId].length != (vertices * 2))
+					|| (layer.getTextureId() >= textures.size())) {
+				return null;
+			}
+			for (final short face : faces) {
+				if ((face & 0xFFFF) >= vertices) {
+					return null;
+				}
+			}
+			final ParsedPart part = new ParsedPart(positions, uvSets[coordId], skin, faces);
+			part.hd = true;
+			part.vertices = vertices;
+			part.elements = faces.length;
+			part.filterMode = layer.getFilterMode().ordinal();
+			part.teamGlow = !textures.isEmpty() && (textures
+					.get(TextureIds.valid(layer.getTextureId(), textures.size())).getReplaceableId() == 2);
+			parts.add(part);
+			any = true;
+		}
+		if (!any) {
+			return null;
+		}
+		final float[] min = parser.getExtent().getMin().clone();
+		final float[] max = parser.getExtent().getMax().clone();
+		for (int i = 0; i < 3; i++) {
+			if (min[i] > max[i]) {
+				min[i] = max[i] = 0;
+			}
+		}
+		return new Prepared(parts, new BoundingBox(new Vector3(min), new Vector3(max)));
+	}
+
+	private static final class BufferPart extends Part {
+		private final MdxModel model;
+		private final Geoset geoset;
+		private final int uvOffset;
+
+		private BufferPart(final MdxModel model, final Batch batch) {
+			final Layer layer = batch.layer;
+			this.model = model;
+			this.geoset = batch.geoset;
+			this.hd = batch.hd;
+			this.vertices = this.geoset.vertices;
+			this.elements = this.geoset.elements;
+			this.filterMode = layer.filterMode;
+			this.teamGlow = (layer.textureId < model.replaceables.size())
+					&& (model.replaceables.get(layer.textureId) == 2);
+			this.uvOffset = this.geoset.uvOffset + (layer.coordId * this.vertices * 8);
+		}
+
+		@Override
+		boolean load(final boolean withUvs) {
+			final GL30 gl = Gdx.gl30;
+			this.positions = new float[this.vertices * 3];
+			this.uvs = withUvs ? new float[this.vertices * 2] : null;
+			this.skin = new byte[this.vertices * 8];
+			final byte[] faceBytes = new byte[this.elements * 2];
+			gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.model.arrayBuffer);
+			if (!read(gl, GL20.GL_ARRAY_BUFFER, this.geoset.positionOffset, this.positions, null)
+					|| (withUvs && !read(gl, GL20.GL_ARRAY_BUFFER, this.uvOffset, this.uvs, null))
+					|| !read(gl, GL20.GL_ARRAY_BUFFER, this.geoset.skinOffset, null, this.skin)) {
+				return false;
+			}
+			gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, this.model.elementBuffer);
+			if (!read(gl, GL20.GL_ELEMENT_ARRAY_BUFFER, this.geoset.faceOffset, null, faceBytes)) {
+				return false;
+			}
+			this.faces = ByteBuffer.wrap(faceBytes).order(ByteOrder.nativeOrder()).asShortBuffer();
+			for (int i = 0; i < this.elements; i++) {
+				this.faces.put(i, (short) (this.faces.get(i) - this.geoset.firstVertex));
+			}
+			return true;
+		}
+	}
+
 	/**
 	 * @param exactCutouts whether the small cut-out geosets keep their alpha test
 	 * @return the mesh, or null when the model has to be drawn from its own buffers
@@ -122,23 +349,53 @@ final class ShadowMesh {
 		if ((gl == null) || (model.arrayBuffer == 0)) {
 			return null;
 		}
-		final List<Batch> batches = model.batches;
-		final int batchCount = batches.size();
+		final List<Part> parts = new ArrayList<>();
+		for (final Batch batch : model.batches) {
+			if (batch.hd && ((batch.skinningType != SkinningType.Skin) || batch.geoset.wideSkin)) {
+				return null;
+			}
+			parts.add(new BufferPart(model, batch));
+		}
+		final Data data = compute(parts, model.bounds.getBoundingBox(), exactCutouts);
+		if (data == null) {
+			return null;
+		}
+		final ShadowMesh mesh = upload(gl, data);
+		data.free();
+		return mesh;
+	}
+
+	private static boolean isCutout(final Part part, final boolean exactCutouts) {
+		return (exactCutouts || ((part.filterMode == 2) && (part.vertices <= SPRITE_VERTICES)))
+				&& (part.filterMode != 0);
+	}
+
+	/** Additive glows, modulated layers, the team glow and the like are light, not matter. */
+	private static boolean isDrawn(final Part part) {
+		return part.hd && (part.filterMode <= 2) && (part.vertices != 0) && (part.elements != 0) && !part.teamGlow;
+	}
+
+	private static boolean sameForBoth(final List<Part> parts) {
+		for (final Part part : parts) {
+			if (isDrawn(part) && (isCutout(part, true) != isCutout(part, false))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static Data compute(final List<Part> parts, final BoundingBox box, final boolean exactCutouts) {
+		final int batchCount = parts.size();
 		int upperBound = 0;
-		for (int bi = 0; bi < batchCount; bi++) {
-			final Batch batch = batches.get(bi);
-			if (batch.hd) {
-				if ((batch.skinningType != SkinningType.Skin) || batch.geoset.wideSkin) {
-					return null;
-				}
-				upperBound += batch.geoset.vertices;
+		for (final Part part : parts) {
+			if (part.hd) {
+				upperBound += part.vertices;
 			}
 		}
 		if ((upperBound == 0) || (upperBound > MAX_VERTICES)) {
 			return null;
 		}
 		float cell = MIN_CELL;
-		final BoundingBox box = model.bounds.getBoundingBox();
 		if (box != null) {
 			final float size = Math.max(box.max.x - box.min.x, Math.max(box.max.y - box.min.y, box.max.z - box.min.z));
 			cell = Math.max(cell, size / CELLS_ACROSS);
@@ -148,40 +405,25 @@ final class ShadowMesh {
 		final int[] count = new int[batchCount];
 		final boolean[] cutout = new boolean[batchCount];
 		Arrays.fill(first, -1);
-		final ByteBuffer vertexBytes = ByteBuffer.allocateDirect(upperBound * STRIDE).order(ByteOrder.nativeOrder());
+		final ByteBuffer vertexBytes = ByteBuffer.allocate(upperBound * STRIDE).order(ByteOrder.nativeOrder());
 		int[] indices = new int[1 << 12];
 		int indexTotal = 0;
 		int vertexTotal = 0;
 		for (int bi = 0; bi < batchCount; bi++) {
-			final Batch batch = batches.get(bi);
-			final Geoset geoset = batch.geoset;
-			final Layer layer = batch.layer;
-			final int n = geoset.vertices;
-			// Additive glows, modulated layers, the team glow and the like are light, not matter.
-			if (!batch.hd || (layer.filterMode > 2) || (n == 0) || (geoset.elements == 0)
-					|| ((layer.textureId < model.replaceables.size())
-							&& (model.replaceables.get(layer.textureId) == 2))) {
+			final Part part = parts.get(bi);
+			final int n = part.vertices;
+			if (!isDrawn(part)) {
 				continue;
 			}
-			final boolean isCutout = (exactCutouts || ((layer.filterMode == 2) && (n <= SPRITE_VERTICES)))
-					&& (layer.filterMode != 0);
+			final boolean isCutout = isCutout(part, exactCutouts);
 			final boolean exactVertices = isCutout && (n <= EXACT_CUTOUT_VERTICES);
-			final float[] positions = new float[n * 3];
-			final float[] uvs = isCutout ? new float[n * 2] : null;
-			final byte[] skin = new byte[n * 8];
-			final byte[] faceBytes = new byte[geoset.elements * 2];
-			gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, model.arrayBuffer);
-			if (!read(gl, GL20.GL_ARRAY_BUFFER, geoset.positionOffset, positions, null)
-					|| ((uvs != null)
-							&& !read(gl, GL20.GL_ARRAY_BUFFER, geoset.uvOffset + (layer.coordId * n * 8), uvs, null))
-					|| !read(gl, GL20.GL_ARRAY_BUFFER, geoset.skinOffset, null, skin)) {
+			if (!part.load(isCutout)) {
 				return null;
 			}
-			gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
-			if (!read(gl, GL20.GL_ELEMENT_ARRAY_BUFFER, geoset.faceOffset, null, faceBytes)) {
-				return null;
-			}
-			final ShortBuffer faces = ByteBuffer.wrap(faceBytes).order(ByteOrder.nativeOrder()).asShortBuffer();
+			final float[] positions = part.positions;
+			final float[] uvs = part.uvs;
+			final byte[] skin = part.skin;
+			final ShortBuffer faces = part.faces;
 
 			final Map<Key, Integer> lookup = new HashMap<>();
 			final int[] remap = new int[n];
@@ -248,7 +490,7 @@ final class ShadowMesh {
 			}
 			vertexTotal += local;
 			first[bi] = indexTotal;
-			for (int t = 0; (t + 2) < geoset.elements; t += 3) {
+			for (int t = 0; (t + 2) < part.elements; t += 3) {
 				final int p = base + remap[faces.get(t) & 0xFFFF];
 				final int q = base + remap[faces.get(t + 1) & 0xFFFF];
 				final int r = base + remap[faces.get(t + 2) & 0xFFFF];
@@ -264,23 +506,29 @@ final class ShadowMesh {
 			}
 			count[bi] = indexTotal - first[bi];
 			cutout[bi] = isCutout;
+			part.unload();
 		}
 		if (indexTotal == 0) {
 			return null;
 		}
-		final ByteBuffer indexBytes = ByteBuffer.allocateDirect(indexTotal * 2).order(ByteOrder.nativeOrder());
+		final ByteBuffer indexBytes = ByteBuffer.allocate(indexTotal * 2).order(ByteOrder.nativeOrder());
 		for (int i = 0; i < indexTotal; i++) {
 			indexBytes.putShort(i * 2, (short) indices[i]);
 		}
+		return new Data(OffHeapBlock.copyOf(Arrays.copyOf(vertexBytes.array(), vertexTotal * STRIDE)),
+				OffHeapBlock.copyOf(indexBytes.array()), first, count, cutout);
+	}
+
+	private static ShadowMesh upload(final GL30 gl, final Data data) {
 		final int vertexBuffer = gl.glGenBuffer();
 		gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, vertexBuffer);
-		vertexBytes.position(0).limit(vertexTotal * STRIDE);
-		gl.glBufferData(GL20.GL_ARRAY_BUFFER, vertexTotal * STRIDE, vertexBytes, GL20.GL_STATIC_DRAW);
+		final ByteBuffer vertices = data.vertices.buffer();
+		gl.glBufferData(GL20.GL_ARRAY_BUFFER, vertices.remaining(), vertices, GL20.GL_STATIC_DRAW);
 		final int indexBuffer = gl.glGenBuffer();
 		gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
-		indexBytes.position(0).limit(indexTotal * 2);
-		gl.glBufferData(GL20.GL_ELEMENT_ARRAY_BUFFER, indexTotal * 2, indexBytes, GL20.GL_STATIC_DRAW);
-		return new ShadowMesh(vertexBuffer, indexBuffer, first, count, cutout);
+		final ByteBuffer indices = data.indices.buffer();
+		gl.glBufferData(GL20.GL_ELEMENT_ARRAY_BUFFER, indices.remaining(), indices, GL20.GL_STATIC_DRAW);
+		return new ShadowMesh(vertexBuffer, indexBuffer, data.first, data.count, data.cutout);
 	}
 
 	/** Reads floats or bytes from the bound buffer of a target; false when the driver does not let it be mapped. */

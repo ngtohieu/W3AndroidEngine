@@ -2,25 +2,28 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.math.collision.BoundingBox;
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.parsers.w3x.doo.War3MapDoo;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.ArgbImage;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
-import com.etheller.warsmash.viewer5.handlers.tga.TgaFile;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.CreatedDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.LoadMapTask;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.MapLoader;
@@ -56,31 +59,49 @@ final class MapViewerDoodads {
 			final Warcraft3MapRuntimeObjectData modifications, final War3MapW3i w3iFile, final MapLoader loader)
 			throws IOException {
 		final War3MapDoo doo = viewer.mapMpq.readDoodads(w3iFile);
+		readTerrainDoodadPathing(viewer, modifications, doo.getTerrainDoodads());
 
+		final LoadTally tally = new LoadTally("doodads and destructables");
 		final List<com.etheller.warsmash.parsers.w3x.doo.Doodad> placed = new ArrayList<>();
 		for (final com.etheller.warsmash.parsers.w3x.doo.Doodad doodad : doo.getDoodads()) {
 			if ((doodad.getFlags() & 0x2) != 0) {
 				placed.add(doodad);
 			}
+			else {
+				tally.expected("not placed");
+			}
 		}
 		viewer.lazyDoodads = placed.size() >= LAZY_DOODADS_FROM;
 		final LoadMapTask finish = () -> {
+			viewer.simulation.getTerrainData().endCliffLayout();
 			viewer.doodadTable = CDoodadTable.build(doo.getDoodads(), id -> {
 				final GameObject doodadRow = modifications.getDoodads().get(id);
 				return doodadRow == null ? null
 						: new float[] { doodadRow.readSLKTagFloat("maxPitch"), doodadRow.readSLKTagFloat("maxRoll") };
 			}, viewer.simulation.getTerrainData());
+			viewer.terrain.endCliffLayout();
 			buildFlyerHeights(viewer, modifications, placed);
+			if (!doo.getTerrainDoodads().isEmpty()) {
+				viewer.terrain.uploadGroundTexture();
+			}
 
 			viewer.doodadsReady = true;
 			viewer.anyReady = true;
 		};
-		final LoadMapTask terrainDoodads = () -> loader.addSlices(doo.getTerrainDoodads(),
-				doodad -> loadTerrainDoodad(viewer, modifications, doodad), finish);
+		final LoadMapTask terrainDoodads = () -> {
+			tally.log();
+			loader.addSlices(doo.getTerrainDoodads(), doodad -> loadTerrainDoodad(viewer, modifications, doodad),
+					finish);
+		};
 		loader.addSlices(placed, doodad -> {
 			final float[] location = doodad.getLocation();
-			createDestructableOrDoodad(viewer, doodad.getId(), modifications, doodad.getVariation(), location,
-					doodad.getAngle(), doodad.getLife(), doodad.getScale());
+			if (createDestructableOrDoodad(viewer, doodad.getId(), modifications, doodad.getVariation(), location,
+					doodad.getAngle(), doodad.getLife(), doodad.getScale())) {
+				tally.made();
+			}
+			else {
+				tally.dropped("unknown id", doodad.getId());
+			}
 		}, () -> true, terrainDoodads, doo.getTerrainDoodads().size() + 1);
 	}
 
@@ -118,9 +139,28 @@ final class MapViewerDoodads {
 		viewer.terrain.buildFlyerHeights(maximizeRadius, smoothLevels, flyOverAreas);
 	}
 
+	/** The cells under a terrain doodad are hidden for the simulation too, by the size of its pathing texture. */
+	private static void readTerrainDoodadPathing(final War3MapViewer viewer,
+			final Warcraft3MapRuntimeObjectData modifications,
+			final List<com.etheller.warsmash.parsers.w3x.doo.TerrainDoodad> placed) throws IOException {
+		final Set<String> paths = new LinkedHashSet<>();
+		for (final com.etheller.warsmash.parsers.w3x.doo.TerrainDoodad doodad : placed) {
+			final GameObject row = modifications.getDoodads().get(doodad.getId());
+			if (row != null) {
+				paths.add(row.readSLKTag("pathTex"));
+			}
+		}
+		viewer.pathingTextures.readImported(viewer.mapMpq, paths);
+	}
+
 	private static void loadTerrainDoodad(final War3MapViewer viewer, final Warcraft3MapRuntimeObjectData modifications,
 			final com.etheller.warsmash.parsers.w3x.doo.TerrainDoodad doodad) {
 		final GameObject row = modifications.getDoodads().get(doodad.getId());
+		if (row == null) {
+			DataErrors.report(LoadTally.DROPPED, "terrain doodads, unknown id " + doodad.getId(),
+					"Terrain doodad of the unknown id " + doodad.getId() + " is left out");
+			return;
+		}
 		String file = row.readSLKTag("file");//
 		final MdxModel model;
 		if ((file == null) || MapViewerEffects.isNoModelPath(file)) {
@@ -128,34 +168,11 @@ final class MapViewerDoodads {
 			model = viewer.emptyModel();
 		}
 		else {
-			if (file.toLowerCase(Locale.ROOT).endsWith(".mdl")) {
-				file = file.substring(0, file.length() - 4);
-			}
-			if (!file.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
-				file += ".mdx";
-			}
+			file = War3MapViewer.mdx(file);
 			model = null;
 		}
 
-		final String pathingTexture = row.readSLKTag("pathTex");
-		ArgbImage pathingTextureImage;
-		if ((pathingTexture != null) && (pathingTexture.length() > 0) && !"_".equals(pathingTexture)) {
-
-			pathingTextureImage = viewer.filePathToPathingMap.get(pathingTexture.toLowerCase(Locale.ROOT));
-			if (pathingTextureImage == null) {
-				if (viewer.mapMpq.has(pathingTexture)) {
-					try {
-						pathingTextureImage = TgaFile.readTGAPixels(pathingTexture,
-								viewer.mapMpq.getResourceAsStream(pathingTexture));
-						viewer.filePathToPathingMap.put(pathingTexture.toLowerCase(Locale.ROOT), pathingTextureImage);
-					} catch (final Exception exc) {
-						Log.error(exc);
-					}
-				}
-			}
-		} else {
-			pathingTextureImage = null;
-		}
+		final ArgbImage pathingTextureImage = viewer.pathingTextures.get(row.readSLKTag("pathTex"));
 		if (pathingTextureImage != null) {
 			// blit out terrain cells under this TerrainDoodad
 			final int textureWidth = pathingTextureImage.getWidth();
@@ -383,40 +400,61 @@ final class MapViewerDoodads {
 		return new WorldPeerData.Destructable(simulationDestructable, typeId, x, y, z, facing, scale, variation);
 	}
 
+	/**
+	 * Where a destructable made without a height stands: on the ground, or on what can be walked on over it. A type
+	 * that fliers keep a height above stands on the surface they fly over instead, the smoother the higher it is.
+	 */
+	static float getNewDestructableHeight(final Terrain terrain, final float heightForFlyers,
+			final HeightAt walkableHeight, final float x, final float y) {
+		if (heightForFlyers < 0.001f) {
+			return Math.max(walkableHeight.apply(x, y), terrain.getGroundHeight(x, y));
+		}
+		return terrain.getFlyerHeight(x, y, Math.min((int) (heightForFlyers / 128f), 3));
+	}
+
+	/** A height at a point. */
+	interface HeightAt {
+		float apply(float x, float y);
+	}
+
 	/** The render side of {@link #spawnRunTimeDestructable}. */
 	static RenderDestructable buildRunTimeDestructablePeer(final War3MapViewer viewer,
 			final WorldPeerData.Destructable data) {
 		final GameObject row = viewer.allObjectData.getDestructibles().get(data.typeId);
 		final float z = Float.isNaN(data.z)
-				? Math.max(viewer.getWalkableRenderHeight(data.x, data.y), viewer.terrain.getGroundHeight(data.x, data.y))
+				? getNewDestructableHeight(viewer.terrain, row.readSLKTagFloat("flyH"), viewer::getWalkableRenderHeight,
+						data.x, data.y)
 				: data.z;
 		final RenderDestructable peer = buildDestructablePeer(viewer, row, data.variation,
 				new float[] { data.x, data.y, z }, (float) Math.toRadians(data.facingDegrees), (short) 100,
 				new float[] { data.scale, data.scale, data.scale }, data.destructable);
-		viewer.createdDestructables.add(new CreatedDestructable(data.destructable.getHandleId(),
+		viewer.createdDestructables.put(data.destructable, new CreatedDestructable(data.destructable.getHandleId(),
 				data.typeId.getValue(), data.x, data.y, z, data.facingDegrees, data.scale, data.variation));
 		return peer;
 	}
 
-	static void createDestructableOrDoodad(final War3MapViewer viewer, final War3ID doodadId, final Warcraft3MapRuntimeObjectData modifications,
+	/** @return false if the map's data has neither a doodad nor a destructable of this type */
+	static boolean createDestructableOrDoodad(final War3MapViewer viewer, final War3ID doodadId, final Warcraft3MapRuntimeObjectData modifications,
 			final int doodadVariation, final float[] location, final float facingRadians, final short lifePercent,
 			final float[] scale) {
 		GameObject row = modifications.getDoodads().get(doodadId);
 		if (row == null) {
 			row = modifications.getDestructibles().get(doodadId);
-			if (row != null) {
-				// the map is loading: the render thread makes the simulation's objects
-				SimThreadGuard.renderOwnsSimulation(true);
-				try {
-					createNewDestructable(viewer, doodadId, row, doodadVariation, location, facingRadians, lifePercent, scale);
-				}
-				finally {
-					SimThreadGuard.renderOwnsSimulation(false);
-				}
+			if (row == null) {
+				return false;
+			}
+			// the map is loading: the render thread makes the simulation's objects
+			SimThreadGuard.renderOwnsSimulation(true);
+			try {
+				createNewDestructable(viewer, doodadId, row, doodadVariation, location, facingRadians, lifePercent, scale);
+			}
+			finally {
+				SimThreadGuard.renderOwnsSimulation(false);
 			}
 		} else {
 			createDoodad(viewer, row, doodadVariation, location, facingRadians, scale);
 		}
+		return true;
 	}
 
 	private static boolean hasModelFile(final War3MapViewer viewer, final String path) {
@@ -430,9 +468,7 @@ final class MapViewerDoodads {
 			return viewer.emptyModel();
 		}
 
-		if (file.endsWith(".mdx") || file.endsWith(".mdl")) {
-			file = file.substring(0, file.length() - 4);
-		}
+		file = AssetPathFallback.withoutModelExtension(file);
 
 		String fileVar = file;
 
@@ -511,19 +547,19 @@ final class MapViewerDoodads {
 		finally {
 			SimThreadGuard.renderOwnsSimulation(false);
 		}
-		// The simulation's handle id comes back with the saved state; this list keeps the saved game's numbers.
-		viewer.createdDestructables.remove(viewer.createdDestructables.size() - 1);
-		viewer.createdDestructables.add(created);
+		// The simulation's handle id comes back with the saved state; this map keeps the saved game's numbers.
+		viewer.createdDestructables.put(destructable, created);
 		return destructable;
 	}
 
 	/**
-	 * SetDoodadAnimation. Null area means every doodad of the type.
+	 * SetDoodadAnimation. Null area means every doodad of the type; random picks for each doodad one of the animations
+	 * that share the name.
 	 */
 	static void setDoodadAnimation(final War3MapViewer viewer, final String doodadId, final Rectangle area, final float centerX,
-			final float centerY, final float radius, final boolean nearestOnly, final String animation) {
+			final float centerY, final float radius, final boolean nearestOnly, final String animation, final boolean random) {
 		forDoodads(viewer, doodadId, area, centerX, centerY, radius, nearestOnly,
-				doodad -> doodad.playAnimation(animation));
+				doodad -> doodad.playScriptAnimation(animation, random));
 	}
 
 	/**
@@ -540,10 +576,13 @@ final class MapViewerDoodads {
 			final Consumer<RenderDoodad> action) {
 		RenderDoodad nearest = null;
 		float nearestDistance = Float.MAX_VALUE;
-		for (final RenderDoodad doodad : viewer.doodads) {
-			if (!doodad.isOfType(doodadId)) {
-				continue;
-			}
+		if ((viewer.doodadsByType == null) || !viewer.doodadsByType.isOf(viewer.doodads)) {
+			viewer.doodadsByType = new DoodadsByType(viewer.doodads);
+		}
+		// Some wider than the area, which the test below decides: these sums are rounded.
+		final float middleX = area != null ? area.x + (area.width / 2) : centerX;
+		final float reach = (Math.abs(area != null ? area.width / 2 : radius) * 1.01f) + (Math.abs(middleX) * 0.001f) + 1;
+		for (final RenderDoodad doodad : viewer.doodadsByType.between(doodadId, middleX - reach, middleX + reach)) {
 			final float dx = doodad.getX() - centerX;
 			final float dy = doodad.getY() - centerY;
 			final float distance = (dx * dx) + (dy * dy);

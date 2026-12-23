@@ -14,11 +14,27 @@
 							}
 						},
 						"thenActions": [{
-							"type": "addDamageDealtMultiplier",
-							"value": {
-								"type": "getAbilityDataAsFloat",
-								"dataField": "B"
-							}
+								"type": "addDamageDealtMultiplier",
+								"value": {
+									"type": "getAbilityDataAsFloat",
+									"dataField": "B"
+								}
+							},{
+								"type": "if",
+								"condition": {
+									"type": "bool",
+									"bool": {
+										"type": "getAbilityDataAsBoolean",
+										"dataField": "F"
+									}
+								},
+								"thenActions": [{
+									"type": "keepItemDamageFromMultiplier",
+									"multiplier": {
+										"type": "getAbilityDataAsFloat",
+										"dataField": "B"
+									}
+								}]
 						}]
 					},{
 						"type": "addBonusDamageDealt",
@@ -38,32 +54,41 @@
 							}
 						},
 						"thenActions": [{
-							"type": "addStunBuff",
-							"unit": {
-								"type": "getAttackedUnit"
+							"type": "if",
+							"condition": {
+								"type": "isUnitAlive",
+								"unit": {
+									"type": "getAttackedUnit"
+								}
 							},
-							"buffId": {
-								"type": "inlineConditionID",
-								"condition": {
-									"type": "isNull",
-									"value": {
+							"thenActions": [{
+								"type": "addStunBuff",
+								"unit": {
+									"type": "getAttackedUnit"
+								},
+								"buffId": {
+									"type": "inlineConditionID",
+									"condition": {
+										"type": "isNull",
+										"value": {
+											"type": "getFirstBuffId"
+										}
+									},
+									"pass": {
+										"type": "getWar3IDFromString",
+										"id": "BPSE"
+									},
+									"fail": {
 										"type": "getFirstBuffId"
 									}
 								},
-								"pass": {
-									"type": "getWar3IDFromString",
-									"id": "BPSE"
-								},
-								"fail": {
-									"type": "getFirstBuffId"
+								"duration": {
+									"type": "getAbilityDuration",
+									"target": {
+										"type": "getAttackedUnit"
+									}
 								}
-							},
-							"duration": {
-								"type": "getAbilityDuration",
-								"target": {
-									"type": "getAttackedUnit"
-								}
-							}
+							}]
 						}]
 					},{
 						"type": "if",
@@ -509,13 +534,22 @@
 						}]
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		},
 		"onAddDisabledAbility": [{

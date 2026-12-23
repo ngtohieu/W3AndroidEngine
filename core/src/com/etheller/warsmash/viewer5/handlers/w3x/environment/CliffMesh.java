@@ -12,6 +12,7 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.RenderMathUtils;
+import com.etheller.warsmash.viewer5.gl.VertexArrays;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxGeoset;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
 
@@ -31,8 +32,16 @@ public class CliffMesh {
 	private int uploadedJobCount = -1;
 	private FloatBuffer uploadBuffer;
 	private final GL30 gl;
+	private final VertexArrays arrays;
+	private final String path;
+	/** The files of a model not read yet, null once it is. */
+	private DataSource dataSource;
 
 	public void dispose() {
+		if (this.dataSource != null) {
+			return;
+		}
+		this.arrays.dispose();
 		this.gl.glDeleteBuffer(this.vertexBuffer);
 		this.gl.glDeleteBuffer(this.uvBuffer);
 		this.gl.glDeleteBuffer(this.normalBuffer);
@@ -40,14 +49,29 @@ public class CliffMesh {
 		this.gl.glDeleteBuffer(this.instanceBuffer);
 	}
 
-	public CliffMesh(final String path, final DataSource dataSource, final GL30 gl) throws IOException {
+	/** The model is read when the first cliff of the map takes it: a map has few of the hundreds there are. */
+	public CliffMesh(final String path, final DataSource dataSource, final GL30 gl) {
+		this.path = path;
+		this.dataSource = dataSource;
 		this.gl = gl;
+		this.arrays = new VertexArrays(gl);
+	}
+
+	void load() throws IOException {
+		if (this.dataSource == null) {
+			return;
+		}
+		final DataSource dataSource = this.dataSource;
+		final String path = this.path;
 		if (path.endsWith(".mdx") || path.endsWith(".MDX")) {
 			final java.nio.ByteBuffer bytes = dataSource.read(path);
 			if (bytes == null) {
 				throw new java.io.FileNotFoundException(path + " (not in the game data)");
 			}
 			final MdlxModel model = new MdlxModel(bytes);
+			if (model.getGeosets().isEmpty()) {
+				throw new IOException(path + " is a cliff model without geometry");
+			}
 			final MdlxGeoset geoset = model.getGeosets().get(0);
 
 			this.vertexBuffer = gl.glGenBuffer();
@@ -73,6 +97,7 @@ public class CliffMesh {
 			gl.glBufferData(GL20.GL_ARRAY_BUFFER, geoset.getFaces().length * 2,
 					RenderMathUtils.wrapFaces(geoset.getFaces()), GL20.GL_STATIC_DRAW);
 		}
+		this.dataSource = null;
 	}
 
 	public void renderQueue(final float[] position) {
@@ -95,6 +120,7 @@ public class CliffMesh {
 		return true;
 	}
 
+	/** Leaves its own vertex array object bound; the caller goes back to the one everything else is drawn with. */
 	public void render(final ShaderProgram cliffShader) {
 		final int jobCount = this.renderJobCount;
 		if (jobCount == 0) {
@@ -117,24 +143,26 @@ public class CliffMesh {
 			this.gl.glBufferData(GL20.GL_ARRAY_BUFFER, jobCount * 4, this.uploadBuffer, GL20.GL_STATIC_DRAW);
 		}
 
-		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.vertexBuffer);
-		this.gl.glVertexAttribPointer(cliffShader.getAttributeLocation("vPosition"), 3, GL20.GL_FLOAT, false, 0, 0);
-
-		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.uvBuffer);
-		this.gl.glVertexAttribPointer(cliffShader.getAttributeLocation("vUV"), 2, GL20.GL_FLOAT, false, 0, 0);
-
-		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.normalBuffer);
-		this.gl.glVertexAttribPointer(cliffShader.getAttributeLocation("vNormal"), 3, GL20.GL_FLOAT, false, 0, 0);
-
-		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.instanceBuffer);
-		final int offsetAttributeLocation = cliffShader.getAttributeLocation("vOffset");
-		this.gl.glVertexAttribPointer(offsetAttributeLocation, 4, GL20.GL_FLOAT, false, 0, 0);
-		this.gl.glVertexAttribDivisor(offsetAttributeLocation, 1);
-
-		this.gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer);
+		if (this.arrays.bind(cliffShader)) {
+			setUpArrays(cliffShader);
+		}
 		PerfStats.draw();
 		this.gl.glDrawElementsInstanced(GL20.GL_TRIANGLES, this.indices, GL30.GL_UNSIGNED_SHORT, 0, jobCount / 4);
+	}
 
-		this.gl.glVertexAttribDivisor(offsetAttributeLocation, 0); // ToDo use vao
+	private void setUpArrays(final ShaderProgram cliffShader) {
+		array(cliffShader, "vPosition", this.vertexBuffer, 3);
+		array(cliffShader, "vUV", this.uvBuffer, 2);
+		array(cliffShader, "vNormal", this.normalBuffer, 3);
+		array(cliffShader, "vOffset", this.instanceBuffer, 4);
+		this.gl.glVertexAttribDivisor(cliffShader.getAttributeLocation("vOffset"), 1);
+		this.gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer);
+	}
+
+	private void array(final ShaderProgram cliffShader, final String name, final int buffer, final int floats) {
+		final int location = cliffShader.getAttributeLocation(name);
+		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, buffer);
+		this.gl.glEnableVertexAttribArray(location);
+		this.gl.glVertexAttribPointer(location, floats, GL20.GL_FLOAT, false, 0, 0);
 	}
 }

@@ -20,7 +20,7 @@ class CampaignChapterGroupTest {
 				Arrays.asList(new CampaignMission("Prologue", "A", "a.w3x"), new CampaignMission("Prologue", "B", "b.w3x"),
 						new CampaignMission("Chapter One", "C", "c.w3x")));
 		return CampaignCatalog.customEntry(data, "", new File("x.w3n"), new boolean[3],
-				CCampaignProgress.emptySnapshot(), null);
+				CCampaignProgress.emptySnapshot());
 	}
 
 	@Test

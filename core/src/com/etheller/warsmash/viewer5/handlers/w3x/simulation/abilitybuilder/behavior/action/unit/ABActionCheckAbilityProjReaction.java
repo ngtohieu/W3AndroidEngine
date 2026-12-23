@@ -25,6 +25,10 @@ public class ABActionCheckAbilityProjReaction implements ABSingleAction {
 		if (this.target != null) {
 			tarU = this.target.callback(game, caster, localStore, castId);
 		}
+		if (tarU.isDead() || tarU.isRemovedFromGame()) {
+			// The target died while the missile was on its way: what the spell puts on a unit would stay on the corpse.
+			return;
+		}
 		if (tarU.checkForAbilityProjReaction(game, caster,
 				this.projectile.callback(game, caster, localStore, castId))) {
 			if (this.onHitActions != null) {

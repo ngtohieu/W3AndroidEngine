@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.util.ManyFiles;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
 /** A saved campaign mission is loaded from the launcher as a mission of its campaign. */
@@ -37,7 +38,8 @@ class SavedCampaignTest {
 	}
 
 	private GameCatalog.SaveEntry save(final String map, final int campaign, final boolean kept) {
-		final GameCatalog.SaveEntry entry = new GameCatalog.SaveEntry("Save", new File(this.temp, "Save.w3z"));
+		final GameCatalog.SaveEntry entry = new GameCatalog.SaveEntry(
+				ManyFiles.Facts.of(new File(this.temp, "Save.w3z")));
 		entry.mapFile = map;
 		entry.campaign = campaign;
 		entry.campaignKept = kept;

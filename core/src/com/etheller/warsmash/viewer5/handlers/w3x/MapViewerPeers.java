@@ -155,7 +155,7 @@ final class MapViewerPeers implements RenderEventPlayer.WorldPeers, PeerQueue.Bu
 			MapViewerUnits.buildUnitPeer(this.viewer, unit);
 			built(handle, unit.unit);
 			if (unit.creepLevel != WorldPeerData.NO_CREEP) {
-				this.viewer.addInitialCreep(unit.requestedX, unit.requestedY, unit.creepLevel);
+				this.viewer.addInitialCreep(unit.unit, unit.requestedX, unit.requestedY, unit.creepLevel);
 			}
 		}
 		else if (data instanceof WorldPeerData.Item) {

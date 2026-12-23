@@ -98,7 +98,7 @@ class CorpusRunnerTest {
 		final List<List<String>> rows = findings();
 		assertTrue(has(rows, "broken.w3x", "w3i", "FAIL"), rows.toString());
 		assertTrue(has(rows, "broken.w3x", "jass", "FAIL"), rows.toString());
-		assertTrue(has(rows, "broken.w3x", "w3e", "WARN"), rows.toString());
+		assertTrue(has(rows, "broken.w3x", "w3e", "FAIL"), rows.toString());
 		if (LuaState.isSupported()) {
 			assertTrue(has(rows, "broken.w3x", "lua", "FAIL"), rows.toString());
 		}

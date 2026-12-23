@@ -27,12 +27,13 @@ public class ABCallbackCountBuffsOnUnitMatchingCondition extends ABIntegerCallba
 			if (ability.getAbilityCategory() == CAbilityCategory.BUFF) {
 				CBuff buff = (CBuff) ability;
 				localStore.put(ABLocalStoreKeys.MATCHINGBUFF, buff);
-				if (condition != null && condition.callback(game, caster, localStore, castId)) {
+				if (condition == null || condition.callback(game, caster, localStore, castId)) {
 					c++;
 				}
 			}
 		}
 		
+		localStore.remove(ABLocalStoreKeys.MATCHINGBUFF);
 		return c;
 	}
 

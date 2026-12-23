@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel.SplatMover;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.BuildingShadow;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.Extrapolator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.WorldObjectFrameState;
@@ -44,6 +45,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	private boolean changedOutOfSight;
 	private final int replaceableTextureId;
 	private String replaceableTextureFile;
+	private String plainTextureFile;
 	private final War3MapViewer map;
 	private boolean active;
 	// With a presentation clock the state is read from the frames of the game, by the handle.
@@ -60,7 +62,11 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	private final boolean walkable;
 	/** What a script asked of the animation while the model was not built, replayed when it is. */
 	private String waitingAnimation;
+	private float waitingAnimationLife;
 	private float waitingSpeed = 1f;
+	/** The animation a loaded game shows once the model is built, unless a script asks for another before. */
+	private SavedLook waitingLook;
+	private boolean scriptHidden;
 
 	public RenderDestructable(final War3MapViewer map, final MdxModel model, MdxModel portraitModel,
 			final GameObject row, final float[] location3D, final float[] scale3D, final float facingRadians,
@@ -113,6 +119,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			if (dotIndex != -1) {
 				this.replaceableTextureFile = this.replaceableTextureFile.substring(0, dotIndex);
 			}
+			this.plainTextureFile = this.replaceableTextureFile;
 			if (simulationDestructable.isBlighted()) {
 				this.blighted = true;
 				this.replaceableTextureFile = blightTextureFile(map, this.replaceableTextureFile);
@@ -225,10 +232,86 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		final String animation = this.waitingAnimation;
 		this.waitingAnimation = null;
 		if (animation != null) {
-			setAnimation(animation);
+			final PresentationClock clock = this.map.getPresentation();
+			final float shownLife = clock == null ? this.simulationDestructable.getLife()
+					: (readFrame(clock) ? this.frameLife : this.waitingAnimationLife);
+			setAnimation(animation, shownLife);
 		}
 		if (this.waitingSpeed != 1f) {
 			setAnimationSpeed(this.waitingSpeed);
+		}
+		final SavedLook look = this.waitingLook;
+		this.waitingLook = null;
+		if (look != null) {
+			restoreAnimation(look);
+		}
+	}
+
+	@Override
+	public SavedLook captureLook() {
+		final SavedLook look = super.captureLook();
+		if (look != null) {
+			look.destructable = this.simulationDestructable;
+			look.hidden = this.scriptHidden;
+		}
+		return look;
+	}
+
+	@Override
+	protected boolean hasScriptLook() {
+		return this.scriptHidden || super.hasScriptLook();
+	}
+
+	@Override
+	protected void captureAnimation(final SavedLook look) {
+		if (this.waitingLook != null) {
+			look.sequence = this.waitingLook.sequence;
+			look.sequenceIndex = this.waitingLook.sequenceIndex;
+			look.sequenceTime = this.waitingLook.sequenceTime;
+			look.animation = this.waitingLook.animation;
+			look.queuedAnimations = this.waitingLook.queuedAnimations;
+			look.speed = this.waitingLook.speed;
+			look.dead = this.waitingLook.dead;
+		}
+		else if (this.instance.isWaiting()) {
+			look.askedAnimation = this.waitingAnimation;
+		}
+		else {
+			super.captureAnimation(look);
+			animationListener().captureAnimations(look);
+			look.speed = getInstance().getAnimationSpeed();
+			look.dead = this.dead;
+		}
+	}
+
+	@Override
+	public void restoreLook(final SavedLook look) {
+		super.restoreLook(look);
+		if (look.hidden) {
+			setHidden(true);
+		}
+	}
+
+	@Override
+	protected void restoreAnimation(final SavedLook look) {
+		if (look.askedAnimation != null) {
+			setAnimation(look.askedAnimation, this.simulationDestructable.getLife());
+		}
+		else if (look.sequence != null) {
+			this.scriptAnimated = true;
+			if (this.instance.isWaiting()) {
+				this.waitingLook = look;
+			}
+			// One that died or came back since shows that, as it would have.
+			else if ((this.simulationDestructable.isDead() == look.dead) && showSequence(look)) {
+				animationListener().restoreAnimations(look);
+				setAnimationSpeed(look.speed);
+				if (look.dead && !this.dead) {
+					dropMarks();
+				}
+				this.dead = look.dead;
+				this.life = this.simulationDestructable.getLife();
+			}
 		}
 	}
 
@@ -295,11 +378,11 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			if (!readFrame(clock)) {
 				return false;
 			}
-			return (this.frameDead != this.dead) || (this.frameBlighted && !this.blighted)
+			return (this.frameDead != this.dead) || (this.frameBlighted != this.blighted)
 					|| (!this.frameDead && (Math.abs(this.life - this.frameLife) > 0.003f));
 		}
 		final boolean dead = this.simulationDestructable.isDead();
-		return (dead != this.dead) || (this.simulationDestructable.isBlighted() && !this.blighted)
+		return (dead != this.dead) || (this.simulationDestructable.isBlighted() != this.blighted)
 				|| (!dead && (Math.abs(this.life - this.simulationDestructable.getLife()) > 0.003f));
 	}
 
@@ -374,7 +457,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			blighted = this.simulationDestructable.isBlighted();
 			simulationLife = this.simulationDestructable.getLife();
 		}
-		final boolean changed = (dead != this.dead) || (blighted && !this.blighted)
+		final boolean changed = (dead != this.dead) || (blighted != this.blighted)
 				|| (!dead && (Math.abs(this.life - simulationLife) > 0.003f));
 		if (changed && !war3MapViewer.isPointShownToViewer(this.x, this.y)) {
 			// Measured on 1.29: the fog keeps a tree as it was last seen; one cut or grown back out of sight
@@ -390,18 +473,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			if (changedOutOfSight) {
 				getInstance().setFrame(getInstance().clampFrame(Integer.MAX_VALUE));
 			}
-			if (this.destructableShadow != null) {
-				this.destructableShadow.remove();
-				this.destructableShadow = null;
-			}
-			if (this.selectionCircle != null) {
-				this.selectionCircle.destroy(Gdx.gl30, war3MapViewer.terrain.centerOffset);
-				this.selectionCircle = null;
-			}
-			if (this.selectionPreviewHighlight != null) {
-				this.selectionPreviewHighlight.destroy(Gdx.gl30, war3MapViewer.terrain.centerOffset);
-				this.selectionPreviewHighlight = null;
-			}
+			dropMarks();
 		}
 		else if (!dead) {
 			if (this.dead) {
@@ -429,17 +501,34 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			}
 		}
 		this.dead = dead;
-		if (blighted && !this.blighted) {
+		if (blighted != this.blighted) {
 			this.blighted = blighted;
-			if ((this.replaceableTextureFile != null) && (this.replaceableTextureFile.length() > 1)) {
-				final String blightFile = blightTextureFile(war3MapViewer, this.replaceableTextureFile);
-				if (!blightFile.equals(this.replaceableTextureFile)) {
-					this.replaceableTextureFile = blightFile;
-					this.instance.setReplaceableTexture(this.replaceableTextureId, blightFile + ".blp");
+			if (this.plainTextureFile != null) {
+				final String shownFile = blighted ? blightTextureFile(war3MapViewer, this.plainTextureFile)
+						: this.plainTextureFile;
+				if (!shownFile.equals(this.replaceableTextureFile)) {
+					this.replaceableTextureFile = shownFile;
+					this.instance.setReplaceableTexture(this.replaceableTextureId, shownFile + ".blp");
 				}
 			}
 		}
 		animationListener().update();
+	}
+
+	/** The shadow image and the selection marks go with the life. */
+	private void dropMarks() {
+		if (this.destructableShadow != null) {
+			this.destructableShadow.remove();
+			this.destructableShadow = null;
+		}
+		if (this.selectionCircle != null) {
+			this.selectionCircle.destroy(Gdx.gl30, this.map.terrain.centerOffset);
+			this.selectionCircle = null;
+		}
+		if (this.selectionPreviewHighlight != null) {
+			this.selectionPreviewHighlight.destroy(Gdx.gl30, this.map.terrain.centerOffset);
+			this.selectionPreviewHighlight = null;
+		}
 	}
 
 	@Override
@@ -510,14 +599,18 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		return animationListener();
 	}
 
-	public void setAnimation(final String sequence) {
-		showAnimation(sequence, false);
+	/** @param life the destructable's life when the script asked, which the animation is taken to show */
+	public void setAnimation(final String sequence, final float life) {
+		showAnimation(sequence, false, life);
 	}
 
-	private void showAnimation(final String sequence, final boolean queued) {
+	private void showAnimation(final String sequence, final boolean queued, final float life) {
+		this.scriptAnimated = true;
 		if (this.instance.isWaiting()) {
+			this.waitingLook = null;
 			// a model not seen yet shows what it would have come to: the last one asked for
 			this.waitingAnimation = sequence;
+			this.waitingAnimationLife = life;
 			return;
 		}
 		final EnumSet<PrimaryTag> primaryTags = EnumSet.noneOf(PrimaryTag.class);
@@ -540,8 +633,12 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			}
 			break;
 		}
-		this.dead = this.simulationDestructable.isDead();
-		this.life = this.simulationDestructable.getLife();
+		if (!this.dead && (life <= 0)) {
+			// A script that kills a gate and opens it shows that in place of its fall.
+			dropMarks();
+		}
+		this.dead = life <= 0;
+		this.life = life;
 		if (queued) {
 			animationListener().queueAnimation(bestPrimaryTag, secondaryTags, true);
 		}
@@ -551,6 +648,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	}
 
 	public void setHidden(final boolean hidden) {
+		this.scriptHidden = hidden;
 		if (this.instance != null) {
 			if (hidden) {
 				this.instance.hide();
@@ -562,13 +660,16 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	}
 
 	/** Plays the animation once the current one has ended: an elevator rises before it stands at its new height. */
-	public void queueAnimation(final String sequence) {
-		showAnimation(sequence, true);
+	public void queueAnimation(final String sequence, final float life) {
+		showAnimation(sequence, true, life);
 	}
 
 	public void setAnimationSpeed(final float speed) {
 		if (this.instance.isWaiting()) {
 			this.waitingSpeed = speed;
+			if (this.waitingLook != null) {
+				this.waitingLook.speed = speed;
+			}
 			return;
 		}
 		if (this.instance instanceof MdxComplexInstance) {
@@ -576,9 +677,10 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		}
 	}
 
-	public void notifyLifeRestored() {
-		this.dead = this.simulationDestructable.isDead();
-		this.life = this.simulationDestructable.getLife();
+	/** @param life the life the destructable was given */
+	public void notifyLifeRestored(final float life) {
+		this.dead = life <= 0;
+		this.life = life;
 		if ((this.unitAnimationListenerImpl == null) && this.instance.isLazyLoad()) {
 			// the listener plays what it shows now when it is made
 			return;

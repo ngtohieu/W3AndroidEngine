@@ -11,8 +11,15 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
+
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.ScriptMinimapIcon;
 
 /** An interface state of a save from before the cinematic scene and the view switches were kept still loads. */
 class SavedInterfaceStateTest {
@@ -68,6 +75,14 @@ class SavedInterfaceStateTest {
 	}
 
 	@Test
+	void theCreepCampsAScriptChoseComeBack() throws IOException {
+		final SavedInterfaceState state = new SavedInterfaceState();
+		assertNull(read(table(state)).creepCampsByScript);
+		state.creepCampsByScript = false;
+		assertEquals(false, read(table(state)).creepCampsByScript);
+	}
+
+	@Test
 	void theSceneAndTheViewSwitchesComeBack() throws IOException {
 		final SavedInterfaceState state = new SavedInterfaceState();
 		state.sceneActive = true;
@@ -81,8 +96,24 @@ class SavedInterfaceStateTest {
 		state.occlusion = false;
 		state.worldFogBoundary = false;
 		state.waterDeforms = false;
+		final SavedLook doodad = new SavedLook();
+		doodad.doodad = 12;
+		doodad.hidden = true;
+		doodad.soundOff = true;
+		state.looks = Arrays.asList(doodad);
+		state.iconChanges = Arrays.asList(ScriptIconChange.text(ScriptIconChange.What.TOOLTIP, 0x41686264, 2, "Storm"),
+				ScriptIconChange.place(ScriptIconChange.What.PLACE_Y, 0x41686264, 1));
 		final SavedInterfaceState loaded = read(table(state));
+		assertEquals(ScriptIconChange.What.TOOLTIP, loaded.iconChanges.get(0).what);
+		assertEquals(0x41686264, loaded.iconChanges.get(0).id);
+		assertEquals(2, loaded.iconChanges.get(0).level);
+		assertEquals("Storm", loaded.iconChanges.get(0).text);
+		assertEquals(ScriptIconChange.What.PLACE_Y, loaded.iconChanges.get(1).what);
+		assertEquals(1, loaded.iconChanges.get(1).place);
 		assertTrue(loaded.sceneActive);
+		assertEquals(12, loaded.looks.get(0).doodad);
+		assertTrue(loaded.looks.get(0).hidden);
+		assertTrue(loaded.looks.get(0).soundOff);
 		assertEquals(0x48706161, loaded.sceneUnitId);
 		assertEquals(3, loaded.sceneColor);
 		assertEquals("Arthas", loaded.sceneSpeaker);
@@ -93,6 +124,63 @@ class SavedInterfaceStateTest {
 		assertFalse(loaded.occlusion);
 		assertFalse(loaded.worldFogBoundary);
 		assertFalse(loaded.waterDeforms);
+	}
+
+	@Test
+	void theLooksOfUnitsComeBack() throws IOException {
+		final SavedUnitLook look = new SavedUnitLook();
+		look.sequence = "Stand Talk";
+		look.queuedAnimations = new String[] { "STAND" };
+		look.queuedNames = new String[1];
+		look.head = new SavedUnitLook.Gaze();
+		look.head.offsetZ = 90;
+		final SavedInterfaceState state = new SavedInterfaceState();
+		state.unitLooks = new ArrayList<>(Arrays.asList(look));
+		final SavedUnitLook loaded = read(table(state)).unitLooks.get(0);
+		assertEquals("Stand Talk", loaded.sequence);
+		assertEquals("STAND", loaded.queuedAnimations[0]);
+		assertNull(loaded.queuedNames[0]);
+		assertEquals(90, loaded.head.offsetZ);
+		assertNull(loaded.turret);
+	}
+
+	@Test
+	void whatScriptsSetInTheInterfaceComesBack() throws IOException {
+		final SavedInterfaceState state = new SavedInterfaceState();
+		state.scriptSwitches = new ScriptSwitches();
+		state.scriptSwitches.cameraAllowsHotkeyTargetLock = false;
+		state.scriptSwitches.selectionEnabled = false;
+		state.scriptSwitches.hudScale = 80;
+		state.commandButtonEffects = Arrays.asList(CommandButtonEffect.ability(5, 6), CommandButtonEffect.upgrade(7));
+		state.minimapIcons = Arrays.asList(new ScriptMinimapIcon(10, 20, null, 255, 0, 0, "icon.blp", 7));
+		state.minimapIcons.get(0).setVisible(false);
+		state.musicVolume = 40;
+		state.musicStopped = true;
+		state.selectionDisabled = true;
+		final SavedInterfaceState loaded = read(table(state));
+		assertFalse(loaded.scriptSwitches.cameraAllowsHotkeyTargetLock);
+		assertFalse(loaded.scriptSwitches.selectionEnabled);
+		assertEquals(80, loaded.scriptSwitches.hudScale);
+		assertTrue(loaded.scriptSwitches.targetIndicatorEnabled);
+		assertTrue(loaded.selectionDisabled);
+		assertTrue(loaded.commandButtonEffects.get(0).matches(5, 6));
+		assertTrue(loaded.commandButtonEffects.get(1).matches(0, 7));
+		assertEquals(10f, loaded.minimapIcons.get(0).getX());
+		assertFalse(loaded.minimapIcons.get(0).isVisible());
+		assertEquals(40, loaded.musicVolume);
+		assertTrue(loaded.musicStopped);
+	}
+
+	/** Their handles are in script variables too, so what only draws may not leave them out. */
+	@Test
+	void theObjectsScriptsHoldOfTheInterfaceAreNotLeftOut() {
+		assertFalse(SavedGameRules.isDroppedClass(ScriptMinimapIcon.class));
+		assertFalse(SavedGameRules.isDroppedClass(CommandButtonEffect.class));
+		assertFalse(SavedGameRules.isDroppedClass(CommandButtonEffect.Kind.class));
+		assertFalse(SavedGameRules.isDroppedClass(
+				com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace.class));
+		assertFalse(SavedGameRules.isDroppedClass(SavedMusicPlace.class));
+		assertFalse(SavedGameRules.isDroppedClass(SavedLook.class));
 	}
 
 	@Test
@@ -112,6 +200,12 @@ class SavedInterfaceStateTest {
 		assertTrue(loaded.worldFogBoundary);
 		assertTrue(loaded.waterDeforms);
 		assertFalse(loaded.fogDensityPerUnit);
+		assertNull(loaded.camera);
+		assertNull(loaded.scriptSwitches);
+		assertFalse(loaded.selectionDisabled);
+		assertFalse(loaded.terrainHidden);
+		assertFalse(loaded.musicStopped);
+		assertEquals(127, loaded.musicVolume);
 	}
 }
 

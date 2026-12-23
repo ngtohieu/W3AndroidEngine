@@ -1,12 +1,17 @@
 package net.warsmash.lan.transport;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
 import java.util.ArrayDeque;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeMap;
 
 import net.warsmash.lan.protocol.LanCodec;
 import net.warsmash.lan.protocol.LanMessage;
@@ -50,12 +55,18 @@ public final class LanConnection implements LanLoop.Handler {
 	private SelectionKey key;
 	private Listener listener;
 	private long queuedBytes;
+	/** The answer to a PING that the peer has not taken yet. */
+	private byte[] pong;
+	/** The stamp of the last PING that came while an answer was waiting; it is answered after that one. */
+	private long owedStamp;
+	private boolean owed;
 	private long delayedBytes;
 	private Runnable drainListener;
 	private long lastRecv;
 	private long lastInRelease;
 	private long lastOutRelease;
 	private LanLoop.Timer keepalive;
+	private long keepaliveDue;
 	private LanLoop.Timer inTimer;
 	private LanLoop.Timer outTimer;
 	private boolean closed;
@@ -63,6 +74,10 @@ public final class LanConnection implements LanLoop.Handler {
 	/** Our side is shut down after a flush; the socket stays open, unread, until the peer closes. */
 	private boolean lingering;
 	private volatile int rttMs = -1;
+	/** Every ping has a later stamp than the one before it: an answer is one to all pings up to its own. */
+	private long lastPingStamp;
+	/** What runs once the peer has handled everything sent before it, by the stamp of the ping that asks. */
+	private final TreeMap<Long, Runnable> whenHandled = new TreeMap<Long, Runnable>();
 	private volatile boolean closedFlag;
 
 	/** Free slot for the owner (host or client bookkeeping). */
@@ -82,6 +97,29 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 		this.remote = addr;
 		loop.register(this);
+	}
+
+	/** Of these, oldest first, the oldest of the address that has the most of them; null when there is none. */
+	public static LanConnection oldestOfTheMost(final Collection<LanConnection> connections) {
+		final Map<InetAddress, Integer> counts = new HashMap<InetAddress, Integer>();
+		for (final LanConnection c : connections) {
+			counts.merge(c.address(), 1, Integer::sum);
+		}
+		LanConnection oldest = null;
+		int most = 0;
+		for (final LanConnection c : connections) {
+			final int count = counts.get(c.address());
+			if (count > most) {
+				most = count;
+				oldest = c;
+			}
+		}
+		return oldest;
+	}
+
+	/** Where the other end is; the loopback address when it was gone before it could be asked. */
+	private InetAddress address() {
+		return this.remote == null ? InetAddress.getLoopbackAddress() : this.remote.getAddress();
 	}
 
 	public void setListener(final Listener listener) {
@@ -137,6 +175,7 @@ public final class LanConnection implements LanLoop.Handler {
 	}
 
 	private void scheduleKeepalive() {
+		this.keepaliveDue = LanLoop.nowMs() + this.loop.timings().keepaliveMs;
 		this.keepalive = this.loop.schedule(this.loop.timings().keepaliveMs, new Runnable() {
 			@Override
 			public void run() {
@@ -150,14 +189,33 @@ public final class LanConnection implements LanLoop.Handler {
 			return;
 		}
 		final long now = LanLoop.nowMs();
+		final long late = now - this.keepaliveDue;
+		if (late > this.loop.timings().keepaliveMs) {
+			// This machine stood still (its app was frozen): what came meanwhile is still to be read.
+			this.lastRecv = Math.min(now, this.lastRecv + late);
+		}
 		if (now - this.lastRecv > this.loop.timings().silenceMs) {
 			close("timeout");
 			return;
 		}
 		if (this.outDelayed.isEmpty() && !this.lingering) {
-			send(new LanMessages.Ping(now));
+			ping();
 		}
 		scheduleKeepalive();
+	}
+
+	private void ping() {
+		this.lastPingStamp = Math.max(LanLoop.nowMs(), this.lastPingStamp + 1);
+		send(new LanMessages.Ping(this.lastPingStamp));
+	}
+
+	/**
+	 * Runs the task when the peer has handled every message sent so far and what it sent in answer to them is here:
+	 * the peer answers a ping in its turn. Loop thread only; it never runs on a link that breaks before.
+	 */
+	public void whenHandled(final Runnable task) {
+		ping();
+		this.whenHandled.put(this.lastPingStamp, task);
 	}
 
 	// ------------------------------------------------------------------ sending
@@ -257,6 +315,13 @@ public final class LanConnection implements LanLoop.Handler {
 				}
 				this.queuedBytes -= b.capacity();
 				this.outQueue.poll();
+				if (b.array() == this.pong) {
+					this.pong = null;
+					if (this.owed) {
+						this.owed = false;
+						answer(this.owedStamp);
+					}
+				}
 			}
 			this.key.interestOps(SelectionKey.OP_READ);
 		}
@@ -368,14 +433,30 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 	}
 
+	private void answer(final long stamp) {
+		this.pong = encode(new LanMessages.Pong(stamp));
+		sendFrame(this.pong);
+	}
+
 	private void deliver(final LanMessage m) {
 		this.lastRecv = LanLoop.nowMs();
 		if (m instanceof LanMessages.Ping) {
-			send(new LanMessages.Pong(((LanMessages.Ping) m).stamp));
+			// A peer that asks without reading is owed one more answer, to the last it asked, however often it asks.
+			if (this.pong == null) {
+				answer(((LanMessages.Ping) m).stamp);
+			}
+			else {
+				this.owed = true;
+				this.owedStamp = ((LanMessages.Ping) m).stamp;
+			}
 			return;
 		}
 		if (m instanceof LanMessages.Pong) {
-			this.rttMs = (int) Math.max(0, this.lastRecv - ((LanMessages.Pong) m).stamp);
+			final long stamp = ((LanMessages.Pong) m).stamp;
+			this.rttMs = (int) Math.max(0, this.lastRecv - stamp);
+			while (!this.whenHandled.isEmpty() && this.whenHandled.firstKey() <= stamp) {
+				this.whenHandled.pollFirstEntry().getValue().run();
+			}
 			return;
 		}
 		final Listener l = this.listener;

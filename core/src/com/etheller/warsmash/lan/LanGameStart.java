@@ -274,10 +274,8 @@ public final class LanGameStart {
 	/** What the game knows of the other players: who is waited for, absent or gone. */
 	public synchronized LanPlay play() {
 		if (this.play == null) {
-			final LanSession session = LanSessions.current();
-			this.play = new LanPlay(this.setup, this.client.participantId(),
-					session == null ? new net.warsmash.lan.protocol.LanTimings() : session.timings(), this.client::vote,
-					System::currentTimeMillis);
+			this.play = new LanPlay(this.setup, this.client.participantId(), this.client.timings(), this.client::vote,
+					net.warsmash.lan.transport.LanLoop::nowMs);
 			// What the others reported while the game loaded, so that a player still loading is known from the start.
 			for (final java.util.Map.Entry<Integer, Integer> e : this.loadPercents.entrySet()) {
 				this.play.onLoadProgress(e.getKey(), e.getValue());
@@ -292,68 +290,120 @@ public final class LanGameStart {
 		return this.play;
 	}
 
+	/**
+	 * What this game hears of its session, from the moment it starts to load: a player whose link breaks while it
+	 * loads comes back to a game the host has started meanwhile, and a host can go or change then too. What happened
+	 * while the engine itself started is told at once. Game thread.
+	 */
+	public LanClient.Listener listener() {
+		final LanClient.Listener listener = new GameEvents();
+		if (this.client.isInGame()) {
+			listener.onGo();
+		}
+		if ((this.client.hostId() != LanProtocol.NO_PARTICIPANT) && (this.client.hostId() != play().currentHost())) {
+			listener.onHostChanged(this.client.hostId(), 0);
+		}
+		if (this.client.disconnectReason() != null) {
+			listener.onDisconnected(this.client.disconnectReason());
+		}
+		return listener;
+	}
+
+	private final class GameEvents extends LanClient.Listener {
+		@Override
+		public void onGo() {
+			LanGameStart.this.onGo();
+		}
+
+		@Override
+		public void onRejoin(final LanGameSetup rejoined, final int from, final int total) {
+			// the game runs: nobody says go again
+			LanGameStart.this.onGo();
+		}
+
+		@Override
+		public void onLoadProgress(final int participant, final int percent) {
+			LanGameStart.this.onLoadProgress(participant, percent);
+		}
+
+		@Override
+		public void onLag(final java.util.List<LanData.LagEntry> entries) {
+			play().onLag(entries);
+		}
+
+		@Override
+		public void onLagEnd() {
+			play().onLagEnd();
+		}
+
+		@Override
+		public void onDisconnected(final String reason) {
+			play().onDisconnected(reason);
+			if (!LanClient.LEFT_REASON.equals(reason)) {
+				// no word of the host's comes any more: the game starts and does what a game without its host does
+				LanGameStart.this.go = true;
+			}
+		}
+
+		@Override
+		public void onPlayerState(final int participant, final int controlScheme) {
+			play().onControlScheme(participant, controlScheme);
+		}
+
+		@Override
+		public void onReconnecting() {
+			play().onReconnecting();
+		}
+
+		@Override
+		public void onResync(final int kind, final int tick) {
+			play().onResync(kind, tick);
+			if (kind == LanProtocol.RESYNC_GIVE_UP) {
+				LanGameStart.this.go = true;
+			}
+		}
+
+		@Override
+		public void onMigrating() {
+			play().onMigrating();
+		}
+
+		@Override
+		public void onHostChanged(final int newHost, final int firstTurn) {
+			play().onHostChanged(newHost);
+		}
+
+		@Override
+		public void onReconnected() {
+			play().onReconnected();
+		}
+
+		@Override
+		public void onChat(final net.warsmash.lan.protocol.LanMessages.Chat chat) {
+			play().onWatcherChat(chat.from, chat.channel, chat.text);
+		}
+	}
+
 	/** The game's turn manager; made once the map is loaded and the host has said go. */
 	public LockstepTurnManager createTurnManager(final War3MapViewer viewer) {
-		final LanPlay play = play();
-		this.turns = new LockstepTurnManager(viewer, this.client, this);
+		final LanSession session = LanSessions.current();
+		prepare(new LockstepTurnManager(viewer, this.client, this));
+		if (session != null) {
+			session.setCatchUp(this.turns::catchUp);
+		}
+		return this.turns;
+	}
+
+	/** Gives the turn manager what this start knows. */
+	LockstepTurnManager prepare(final LockstepTurnManager manager) {
+		this.turns = manager;
+		this.turns.setPlay(play());
 		this.turns.setRestarter(this.restarter);
 		this.turns.setTickListener(this.tickListener);
 		this.turns.setPausedListener(this.pausedListener);
-		final LanSession session = LanSessions.current();
-		if (session != null) {
-			session.setCatchUp(this.turns::catchUp);
-			session.addListener(new LanClient.Listener() {
-				@Override
-				public void onLag(final java.util.List<LanData.LagEntry> entries) {
-					play.onLag(entries);
-				}
-
-				@Override
-				public void onLagEnd() {
-					play.onLagEnd();
-				}
-
-				@Override
-				public void onDisconnected(final String reason) {
-					play.onDisconnected(reason);
-				}
-
-				@Override
-				public void onPlayerState(final int participant, final int controlScheme) {
-					play.onControlScheme(participant, controlScheme);
-				}
-
-				@Override
-				public void onReconnecting() {
-					play.onReconnecting();
-				}
-
-				@Override
-				public void onResync(final int kind, final int tick) {
-					play.onResync(kind, tick);
-				}
-
-				@Override
-				public void onMigrating() {
-					play.onMigrating();
-				}
-
-				@Override
-				public void onHostChanged(final int newHost, final int firstTurn) {
-					play.onHostChanged(newHost);
-				}
-
-				@Override
-				public void onReconnected() {
-					play.onReconnected();
-				}
-
-				@Override
-				public void onChat(final net.warsmash.lan.protocol.LanMessages.Chat chat) {
-					play.onWatcherChat(chat.from, chat.channel, chat.text);
-				}
-			});
-		}
+		// The load is no wait for the host, and a game that has played nothing yet has nothing to play again.
+		play().idle();
+		play().takeRestart();
 		return this.turns;
 	}
 
@@ -372,7 +422,7 @@ public final class LanGameStart {
 	}
 
 	/** What the local player's interface sends commands to; a watcher's sends none. */
-	public CPlayerUnitOrderListener commandSender() {
+	public LanCommandSender commandSender() {
 		if (this.sender == null) {
 			this.sender = new LanCommandSender(this.client, this.localSlot == -1, this.referee);
 		}

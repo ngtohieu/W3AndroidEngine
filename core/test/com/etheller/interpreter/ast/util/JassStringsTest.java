@@ -2,6 +2,7 @@ package com.etheller.interpreter.ast.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.junit.jupiter.api.Test;
 
@@ -61,5 +62,25 @@ class JassStringsTest {
 		assertEquals("", JassStrings.substring("hello", 5, 1));
 		assertEquals("", JassStrings.substring("hello", 9, 3));
 		assertEquals("", JassStrings.substring("hello", -5, -2));
+	}
+
+	@Test
+	void aStringDoubledInALoopStopsGrowing() {
+		String doubled = "ab";
+		for (int i = 0; i < 40; i++) {
+			doubled = JassStrings.concat(doubled, doubled);
+		}
+		assertEquals(JassStrings.LONGEST, doubled.length());
+		assertSame(doubled, JassStrings.concat(doubled, "c"));
+		assertEquals("cab", JassStrings.concat("c", doubled).substring(0, 3));
+		assertEquals(JassStrings.LONGEST, JassStrings.concat("c", doubled).length());
+		// a character of two halves is not cut in the middle
+		String faces = "a";
+		for (int i = 0; i < 40; i++) {
+			faces = JassStrings.concat(faces, "\uD83D\uDE00" + (i == 0 ? "" : faces.substring(1)));
+		}
+		assertEquals(JassStrings.LONGEST - 1, faces.length());
+		final String most = doubled.substring(1);
+		assertEquals(most + "c", JassStrings.concat(most, "c"));
 	}
 }

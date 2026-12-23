@@ -1,17 +1,22 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
 
 /** The switches of the game interface a map script flips with the Reforged natives; local to this machine. */
 public final class ScriptUiState {
+	private volatile ScriptSwitches switches = new ScriptSwitches();
 	private boolean cursorEnabled = true;
 	private boolean selectionEnabled = true;
 	private boolean selectionCircleEnabled = true;
@@ -28,12 +33,121 @@ public final class ScriptUiState {
 	private final CheckpointSaves checkpointSaves = new CheckpointSaves();
 	private Runnable frameFlush;
 	private Consumer<List<Object>> frameRegistrationRestore;
+	private FrameSaver frameSaver;
 	private UIFrame worldFrame;
+	/** By what changed, so a text a script sets every second is kept once. */
+	private final Map<Long, List<ScriptIconChange>> iconChanges = new LinkedHashMap<>();
+	private Consumer<ScriptIconChange> iconChangeRestore;
+
+	/** The Frame API's part in a saved game: its frames are written apart from the game and made before it is read. */
+	public interface FrameSaver {
+		/** Render thread, while the simulation waits. */
+		byte[] capture();
+
+		void restore(byte[] saved) throws IOException;
+
+		/** The number by which a save names a frame a script holds, or 0 for a frame no script has. */
+		int idOf(UIFrame frame);
+
+		/** Takes a frame that stands for one destroyed in the saved game. */
+		void addGone(UIFrame frame);
+
+		/** Whether a script held the frame when it was destroyed. */
+		boolean isGone(UIFrame frame);
+
+		UIFrame frameOf(int id);
+	}
+
+	public ScriptSwitches getSwitches() {
+		return this.switches;
+	}
+
+	void capture(final SavedInterfaceState state) {
+		state.scriptSwitches = this.switches;
+		state.cursorDisabled = !this.cursorEnabled;
+		state.selectionDisabled = !this.selectionEnabled;
+		state.selectionCirclesHidden = !this.selectionCircleEnabled;
+		state.targetIndicatorHidden = !this.targetIndicatorEnabled;
+		state.terrainHidden = !this.terrainShown;
+		state.skyBoxHidden = !this.skyBoxShown;
+		state.musicHeldOnFocusLost = this.pauseThematicMusicOnFocusLost;
+		state.minimapTerrainTexture = this.minimapTerrainTexture;
+		state.commandButtonEffects = new ArrayList<>(this.commandButtonEffects);
+		state.maxCheckpointSaves = this.checkpointSaves.getMax();
+		state.checkpointSaves = this.checkpointSaves.captureNames();
+		state.iconChanges = getIconChanges();
+	}
+
+	void restore(final SavedInterfaceState state) {
+		if (state.scriptSwitches != null) {
+			this.switches = state.scriptSwitches;
+		}
+		setCursorEnabled(!state.cursorDisabled);
+		setSelectionEnabled(!state.selectionDisabled);
+		setSelectionCircleEnabled(!state.selectionCirclesHidden);
+		setTargetIndicatorEnabled(!state.targetIndicatorHidden);
+		setTerrainShown(!state.terrainHidden);
+		setSkyBoxShown(!state.skyBoxHidden);
+		setPauseThematicMusicOnFocusLost(state.musicHeldOnFocusLost);
+		setMinimapTerrainTexture(state.minimapTerrainTexture);
+		if (state.checkpointSaves != null) {
+			this.checkpointSaves.restore(state.maxCheckpointSaves, state.checkpointSaves);
+		}
+		if (state.commandButtonEffects != null) {
+			for (final CommandButtonEffect effect : state.commandButtonEffects) {
+				addCommandButtonEffect(effect);
+			}
+		}
+		if ((state.iconChanges != null) && (this.iconChangeRestore != null)) {
+			for (final ScriptIconChange change : state.iconChanges) {
+				this.iconChangeRestore.accept(change);
+			}
+		}
+	}
+
+	/** Where a loaded game hands the texts, icons and button places its script had changed back to the natives. */
+	public void setIconChangeRestore(final Consumer<ScriptIconChange> iconChangeRestore) {
+		this.iconChangeRestore = iconChangeRestore;
+	}
+
+	/** On the thread of the scripts, while a save may be written on another. */
+	public void addIconChange(final ScriptIconChange change) {
+		synchronized (this.iconChanges) {
+			final List<ScriptIconChange> ofSameId = this.iconChanges.computeIfAbsent(
+					((long) change.what.ordinal() << 32) | (change.id & 0xFFFFFFFFL), key -> new ArrayList<>(1));
+			for (int i = 0; i < ofSameId.size(); i++) {
+				if (ofSameId.get(i).isOfSame(change)) {
+					ofSameId.set(i, change);
+					return;
+				}
+			}
+			ofSameId.add(change);
+		}
+	}
+
+	private List<ScriptIconChange> getIconChanges() {
+		synchronized (this.iconChanges) {
+			final List<ScriptIconChange> changes = new ArrayList<>();
+			for (final List<ScriptIconChange> ofSameId : this.iconChanges.values()) {
+				changes.addAll(ofSameId);
+			}
+			return changes;
+		}
+	}
 
 	/** Called by the interface every frame, for the Frame API to lay out the frames a script changed. */
 	public void setFrameFlush(final Runnable frameFlush) {
 		SimThreadGuard.assertGl();
 		this.frameFlush = frameFlush;
+	}
+
+	public void setFrameSaver(final FrameSaver frameSaver) {
+		this.frameSaver = frameSaver;
+	}
+
+	/** Null in a game without the Frame API. */
+	public FrameSaver getFrameSaver() {
+		return this.frameSaver;
 	}
 
 	/** Where a loaded game hands the frame event registrations of its script back to the Frame API. */

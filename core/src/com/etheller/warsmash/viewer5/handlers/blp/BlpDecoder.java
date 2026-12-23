@@ -153,6 +153,7 @@ public final class BlpDecoder {
 			// a size field that claims more than the level can hold must not size the copy
 			final int blockBytes = dxt == DdsDecoder.FOURCC_DXT1 ? 8 : 16;
 			final long levelBytes = (long) ((width + 3) / 4) * ((height + 3) / 4) * blockBytes;
+			MipLevels.checkStored(width, height, stored(data, mipOffset), levelBytes);
 			final byte[] pixels = DdsDecoder.decodeBlocks(bytes(data, mipOffset, (int) Math.min(mipSize, levelBytes)),
 					width, height, dxt);
 			if (alphaDepth == 0) {
@@ -165,6 +166,7 @@ public final class BlpDecoder {
 			return pixels;
 		}
 		default: {
+			MipLevels.checkStored(width, height, stored(data, mipOffset), width * height * 4L);
 			final byte[] pixels = bytes(data, mipOffset, width * height * 4);
 			for (int i = 0; i < pixels.length; i += 4) {
 				final byte blue = pixels[i];
@@ -188,6 +190,9 @@ public final class BlpDecoder {
 	 */
 	private static byte[] decodeJpeg(final ByteBuffer data, final int headerSize, final int width,
 			final int height, final int mipOffset, final int mipSize) throws IOException {
+		if ((headerSize + 4) > data.limit()) {
+			throw new IOException("Truncated JPEG BLP file");
+		}
 		final int jpegHeaderSize = data.getInt(headerSize);
 		if ((jpegHeaderSize < 0) || (mipSize < 0) || (mipOffset < 0)
 				|| (((long) headerSize + 4 + jpegHeaderSize) > data.limit())
@@ -227,6 +232,7 @@ public final class BlpDecoder {
 		final int pixelCount = width * height;
 		// only these alpha depths exist; anything else reads as opaque instead of sizing the copy by a bad field
 		final int alphaDepth = (alphaBits == 1) || (alphaBits == 4) || (alphaBits == 8) ? alphaBits : 0;
+		MipLevels.checkStored(width, height, stored(data, mipOffset), pixelCount);
 		final byte[] indices = bytes(data, mipOffset, pixelCount + (((pixelCount * alphaDepth) + 7) / 8));
 		final byte[] pixels = new byte[pixelCount * 4];
 		for (int i = 0; i < pixelCount; i++) {
@@ -266,6 +272,11 @@ public final class BlpDecoder {
 		default:
 			return 0;
 		}
+	}
+
+	/** How many bytes the file holds from this offset on. */
+	private static long stored(final ByteBuffer data, final int offset) {
+		return offset < 0 ? 0 : Math.max(0, data.limit() - offset);
 	}
 
 	/**

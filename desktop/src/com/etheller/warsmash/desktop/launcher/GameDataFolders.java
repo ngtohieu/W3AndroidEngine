@@ -11,6 +11,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 import com.etheller.warsmash.launcher.DataFolderCheck;
+import com.etheller.warsmash.launcher.LauncherText;
 
 /** Where the game data may be on a computer, and the folder chooser for the rest. */
 final class GameDataFolders {
@@ -71,7 +72,7 @@ final class GameDataFolders {
 			final JFileChooser chooser = new JFileChooser();
 			chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
 			chooser.setAcceptAllFileFilterUsed(false);
-			chooser.setFileFilter(new FileNameExtensionFilter("Warcraft III maps and campaigns (.w3x, .w3m, .w3n)",
+			chooser.setFileFilter(new FileNameExtensionFilter(LauncherText.get("launcher_choose_maps") + " (.w3x, .w3m, .w3n)",
 					"w3x", "w3m", "w3n"));
 			final int answer = chooser.showOpenDialog(null);
 			chosen.accept(answer == JFileChooser.APPROVE_OPTION ? chooser.getSelectedFile() : null);
@@ -86,7 +87,7 @@ final class GameDataFolders {
 			final JFileChooser chooser = new JFileChooser(current);
 			chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
 			chooser.setAcceptAllFileFilterUsed(false);
-			chooser.setFileFilter(new FileNameExtensionFilter("Game data folder or package (.zip)", "zip"));
+			chooser.setFileFilter(new FileNameExtensionFilter(LauncherText.get("launcher_choose_data"), "zip"));
 			final int answer = chooser.showOpenDialog(null);
 			chosen.accept(answer == JFileChooser.APPROVE_OPTION ? chooser.getSelectedFile() : null);
 		});

@@ -27,10 +27,10 @@ public final class War3ID implements Comparable<War3ID> {
 
 	/**
 	 * An object data field holds longer text than an id: the original reads its first four characters. An empty
-	 * field is no id.
+	 * field is no id, nor are the marks and numbers ("-", "_", "0") that stand for nothing.
 	 */
 	public static War3ID fromFieldValue(final String value) {
-		if ((value == null) || value.isEmpty()) {
+		if ((value == null) || (value.length() < 3)) {
 			return NONE;
 		}
 		return fromString((value.length() > 4) ? value.substring(0, 4) : value);

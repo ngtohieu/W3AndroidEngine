@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.w3x.w3f;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,10 +79,56 @@ class War3CampaignW3fTest {
 	}
 
 	@Test
-	public void aCutFileIsRefused() {
-		final byte[] whole = campaign(1, new int[0]);
-		assertThrows(IOException.class, () -> new War3CampaignW3f(Arrays.copyOf(whole, 30)));
-		assertThrows(IOException.class, () -> new War3CampaignW3f(Arrays.copyOf(whole, whole.length - 3)));
+	public void aCutFileKeepsTheMissionsBeforeTheCut() throws IOException {
+		final String[] paths = { "Chapter0.w3x", "Chapter1.w3x", "Secret.w3x" };
+		for (final byte[] file : new byte[][] { campaign(1, new int[0]), campaign(2, new int[] { 1 }),
+				campaign(3, new int[] { 0, 0, 0, 0, 0, 0, 1 }) }) {
+			assertNull(new War3CampaignW3f(file).getProblem());
+			final String text = new String(file, StandardCharsets.ISO_8859_1);
+			final int firstMission = text.indexOf(paths[0]) + paths[0].length() + 1;
+			for (int length = 0; length < file.length; length++) {
+				final byte[] cut = Arrays.copyOf(file, length);
+				if ((length < firstMission) && (length >= (firstMission - 60)) && (file[0] == 3)
+						&& (new String(cut, StandardCharsets.ISO_8859_1).indexOf("Prol") < 0)) {
+					// the fields before the lists read like the lists of a campaign without missions
+					continue;
+				}
+				if (length < firstMission) {
+					final IOException refused = assertThrows(IOException.class, () -> new War3CampaignW3f(cut));
+					assertTrue(refused.getMessage().matches("war3campaign\\.w3f.*: what follows byte \\d+.*"),
+							refused.getMessage());
+					continue;
+				}
+				int expected = 0;
+				while ((expected < 3) && (length >= (text.indexOf(paths[expected]) + paths[expected].length() + 1))) {
+					expected++;
+				}
+				final War3CampaignW3f info = new War3CampaignW3f(cut);
+				assertEquals(expected, info.getButtons().size(), "cut to " + length);
+				for (int i = 0; i < expected; i++) {
+					assertEquals(paths[i], info.getButtons().get(i).getMapPath());
+				}
+				assertEquals(Arrays.asList(paths).subList(0, info.getMaps().size()), info.getMaps());
+				assertTrue(info.getProblem().contains("what follows byte "), info.getProblem());
+			}
+		}
+	}
+
+	@Test
+	public void countsNoCampaignHasKeepTheMissionsThereAre() throws IOException {
+		final byte[] file = campaign(1, new int[0]);
+		final String text = new String(file, StandardCharsets.ISO_8859_1);
+		final int missionCount = text.indexOf("Prologue") - 8;
+		final int mapCount = text.indexOf("Secret.w3x") + 11;
+		for (final int count : new int[] { 4, 1 << 20, Integer.MAX_VALUE }) {
+			for (final int at : new int[] { missionCount, mapCount }) {
+				final byte[] damaged = file.clone();
+				ByteBuffer.wrap(damaged).order(ByteOrder.LITTLE_ENDIAN).putInt(at, count);
+				final War3CampaignW3f info = new War3CampaignW3f(damaged);
+				assertEquals("Secret.w3x", info.getButtons().get(2).getMapPath());
+				assertTrue(info.getProblem().contains("what follows byte "), info.getProblem());
+			}
+		}
 	}
 
 	private static final class Writer {

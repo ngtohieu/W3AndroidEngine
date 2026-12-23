@@ -2,6 +2,7 @@ package com.etheller.warsmash.launcher;
 
 import java.io.BufferedReader;
 import java.io.Closeable;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -13,19 +14,27 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
+import java.util.zip.ZipException;
 
+import org.apache.commons.compress.archivers.ArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipFile;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.LayeredDataSource;
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.ProgramLock;
+import com.etheller.warsmash.util.StoredName;
 
 /**
  * A game data package as the data packer hands it out: a zip of an extracted game data folder with the packer's marker
@@ -55,6 +64,22 @@ public final class DataPackage implements Closeable {
 	/** Kept free beside the unpacked files, for the engine's own files and the system. */
 	public static final long SPARE_BYTES = 64L << 20;
 	private static final int BUFFER = 1 << 16;
+	/** What an import has beside the target: the package as it is unpacked. */
+	private static final String UNPACKING = ".import-unpacking";
+	/** The data a new package replaces, whose graphics sets and languages go into the new one. */
+	private static final String OLD = ".import-old";
+	/** The same in older builds; also a name players give, so what has it is never removed. */
+	private static final String OLDER_OLD = ".old";
+	/** The data a new package replaces, of which nothing is kept. */
+	private static final String REPLACED = ".import-replaced";
+	/** The files of a graphics set or language pack that is going into the target; there while it is not whole. */
+	private static final String MERGING = ".import-merging";
+	/** The files such a set replaced. */
+	private static final String UNDO = ".import-undo";
+	/** Left over and being removed. */
+	private static final String REMOVING = ".import-removing-";
+	/** The packer's file in a build of the player's own game that can be continued. */
+	private static final String BUILD_PLAN = ".w3-build-plan";
 
 	public enum Problem {
 		/** Not a zip, or a damaged one. */
@@ -175,6 +200,7 @@ public final class DataPackage implements Closeable {
 			this.language = languageMarker ? languageCode(all, this.root, markerName) : "";
 		}
 		long bytes = 0;
+		final Set<String> names = new HashSet<>();
 		for (final ZipArchiveEntry entry : all) {
 			final String name = entry.getName().replace('\\', '/');
 			if (entry.isDirectory()) {
@@ -182,6 +208,10 @@ public final class DataPackage implements Closeable {
 			}
 			if (!name.startsWith(this.root) || !isSafe(name.substring(this.root.length()))) {
 				throw new ImportException(Problem.UNSAFE_PATH, name);
+			}
+			if (!names.add(name)) {
+				// One of the two would be lost, and nothing tells which is meant.
+				throw new ImportException(Problem.DAMAGED, name);
 			}
 			if (!zip.canReadEntryData(entry)) {
 				throw new ImportException(Problem.UNSUPPORTED, name);
@@ -403,6 +433,9 @@ public final class DataPackage implements Closeable {
 		if (name.isEmpty() || name.startsWith("/") || (name.indexOf(':') >= 0) || (name.indexOf('\0') >= 0)) {
 			return false;
 		}
+		if ((name.indexOf('\n') >= 0) || (name.indexOf('\r') >= 0)) {
+			return false;
+		}
 		for (final String part : name.split("/")) {
 			if (part.equals("..")) {
 				return false;
@@ -415,6 +448,8 @@ public final class DataPackage implements Closeable {
 	 * Unpacks the package and puts it in place of the target folder; the old folder is removed afterwards. The marker is
 	 * written last, as the packer does, so a folder with it is whole. The caller chooses a target that may be replaced.
 	 * The graphics sets of the old folder are kept. A graphics set is added to the Classic data of the target instead.
+	 * A build of the player's own game that was stopped is given up once the package is in place, or before when the
+	 * package needs its space.
 	 *
 	 * @param cancelled asked between blocks; true stops the import and removes what was unpacked
 	 * @return the target folder
@@ -422,34 +457,77 @@ public final class DataPackage implements Closeable {
 	public File importInto(final File target, final Progress progress, final BooleanSupplier cancelled)
 			throws ImportException {
 		final File parent = target.getAbsoluteFile().getParentFile();
-		parent.mkdirs();
-		final File staging = new File(parent, target.getName() + ".importing");
-		final File old = new File(parent, target.getName() + ".old");
-		deleteTree(staging);
-		// Old data left by an import that stopped between the two renames is given back first, and the graphics sets
-		// of one that stopped before taking them over are taken over now.
-		restoreInterrupted(target);
-		keepGraphicsSets(old, target);
-		deleteTree(old);
-		if (addsToClassic()) {
-			return importSet(target, staging, progress, cancelled);
+		if (parent == null) {
+			throw new ImportException(Problem.NOT_WRITABLE, target.getPath());
 		}
-		final long free = parent.getUsableSpace();
+		parent.mkdirs();
+		try (ProgramLock lock = lock(target)) {
+			final File staging = beside(target, UNPACKING);
+			deleteAll(finishStopped(target));
+			checkWhole(target);
+			if (addsToClassic()) {
+				return importSet(target, staging, progress, cancelled);
+			}
+			final File stoppedBuild = GameImport.staging(target);
+			if ((parent.getUsableSpace() < neededBytes()) && stoppedBuild.isDirectory()
+					&& ((parent.getUsableSpace() + bytesIn(stoppedBuild)) >= neededBytes())) {
+				GameImport.forget(target, true);
+			}
+			checkSpace(parent);
+			try {
+				unpack(staging, progress, cancelled);
+				commitStaged(staging, target, true);
+			}
+			finally {
+				deleteTree(staging);
+			}
+			GameImport.forget(target, true);
+			return target;
+		}
+	}
+
+	private void checkSpace(final File folder) throws ImportException {
+		final long free = folder.getUsableSpace();
 		if (free < neededBytes()) {
 			throw new ImportException(Problem.NO_SPACE, free + " / " + neededBytes());
 		}
-		boolean done = false;
-		try {
-			unpack(staging, progress, cancelled);
-			commitStaged(staging, target, true);
-			done = true;
+	}
+
+	/** An earlier graphics set that could be neither added nor taken out again still needs its files. */
+	private static void checkWhole(final File target) throws ImportException {
+		if (beside(target, MERGING).exists()) {
+			throw new ImportException(Problem.IO, target.getName());
 		}
-		finally {
-			if (!done) {
-				deleteTree(staging);
-			}
+	}
+
+	private static long bytesIn(final File file) {
+		final File[] children = file.listFiles();
+		if (children == null) {
+			return file.length();
 		}
-		return target;
+		long bytes = 0;
+		for (final File child : children) {
+			bytes += bytesIn(child);
+		}
+		return bytes;
+	}
+
+	/** One import into a folder at a time, whichever kind it is and whichever program runs it. */
+	private static ProgramLock lock(final File target) throws ImportException {
+		final ProgramLock lock = ProgramLock.tryTake(target);
+		if (lock == null) {
+			throw new ImportException(Problem.IO, target.getName());
+		}
+		return lock;
+	}
+
+	/** Whether a folder has the name of what an import writes or puts aside beside its target. */
+	static boolean isUnfinished(final String name) {
+		return name.endsWith(GameImport.STAGING_SUFFIX) || name.contains(".import-");
+	}
+
+	private static File beside(final File target, final String suffix) {
+		return new File(target.getAbsoluteFile().getParentFile(), target.getName() + suffix);
 	}
 
 	/**
@@ -465,14 +543,91 @@ public final class DataPackage implements Closeable {
 	}
 
 	/**
-	 * Gives the old data folder back when an import was stopped between its two renames and left no target; the
-	 * launcher does this when the app starts, so the player is not left without a game until the next import.
-	 *
-	 * @return whether a folder was given back
+	 * Finishes what an import that was cut off left, so that the folder is whole and the player is not left without a
+	 * game; the launcher does this when it starts, before it looks at the folder. Data moved aside is given back when
+	 * nothing took its place, a graphics set that was being added is added to its end or taken out again, and what is
+	 * left over is removed in the background. A build of the player's own game that can be continued stays. An import
+	 * under way, here or in another program, is left alone.
 	 */
-	public static boolean restoreInterrupted(final File target) {
-		final File old = new File(target.getAbsoluteFile().getParentFile(), target.getName() + ".old");
-		return !target.exists() && old.isDirectory() && old.renameTo(target);
+	public static void recover(final File target) {
+		if (target.getAbsoluteFile().getParentFile() == null) {
+			// Nothing is ever unpacked beside a drive.
+			return;
+		}
+		final List<File> leftovers;
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			if (lock == null) {
+				return;
+			}
+			leftovers = new ArrayList<>();
+			for (final File left : finishStopped(target)) {
+				// Under a name of its own the next import has nothing to wait for.
+				final File removing = beside(target, REMOVING + UUID.randomUUID());
+				leftovers.add(left.renameTo(removing) ? removing : left);
+			}
+		}
+		if (!leftovers.isEmpty()) {
+			final Thread thread = new Thread(() -> deleteAll(leftovers), "ImportLeftovers");
+			thread.setDaemon(true);
+			thread.start();
+		}
+	}
+
+	/** Makes the folder whole after an import that was cut off, and names what is then left over beside it. */
+	private static List<File> finishStopped(final File target) {
+		final File old = beside(target, OLD);
+		final File replaced = beside(target, REPLACED);
+		if (DataFolderCheck.detect(target) == DataFolderCheck.Kind.NONE) {
+			// The newest first: an older one can still lie here for its graphics sets.
+			for (final File aside : new File[] { replaced, old, beside(target, OLDER_OLD) }) {
+				if (DataFolderCheck.detect(aside) != DataFolderCheck.Kind.NONE) {
+					// An empty folder in its place goes; one with files in it stays, and so does what is aside.
+					if ((!target.exists() || target.delete()) && aside.renameTo(target)) {
+						DataFolderCheck.forget(target);
+					}
+					break;
+				}
+			}
+			// Whatever else is aside is the player's too.
+			for (final File aside : new File[] { replaced, old, beside(target, OLDER_OLD) }) {
+				if (aside.isDirectory() && (!target.exists() || target.delete())) {
+					aside.renameTo(target);
+				}
+			}
+		}
+		final List<File> leftovers = new ArrayList<>();
+		if (finishMerge(target)) {
+			leftovers.add(beside(target, UNPACKING));
+			leftovers.add(beside(target, UNDO));
+		}
+		if (DataFolderCheck.detect(target) != DataFolderCheck.Kind.NONE) {
+			// The graphics sets of an import that stopped before taking them over are taken over now.
+			if (keepGraphicsSets(old, target)) {
+				leftovers.add(old);
+			}
+			leftovers.add(replaced);
+		}
+		final File staging = GameImport.staging(target);
+		if (!new File(staging, BUILD_PLAN).isFile()) {
+			leftovers.add(staging);
+			GameImport.forget(target, false);
+		}
+		final File[] listed = target.getAbsoluteFile().getParentFile().listFiles();
+		if (listed != null) {
+			for (final File file : listed) {
+				if (file.getName().startsWith(target.getName() + REMOVING)) {
+					leftovers.add(file);
+				}
+			}
+		}
+		leftovers.removeIf(file -> !file.exists());
+		return leftovers;
+	}
+
+	private static void deleteAll(final List<File> files) {
+		for (final File file : files) {
+			deleteTree(file);
+		}
 	}
 
 	/**
@@ -480,7 +635,7 @@ public final class DataPackage implements Closeable {
 	 * launcher's packer from the player's own game) takes the target's place. It must be game data; the old folder is
 	 * moved aside first and removed only after the swap, and what the engine knew of the folder is read again. A
 	 * failed swap gives the old folder back and leaves the package where it was; a swap that stopped between its two
-	 * renames is finished by the next one, which gives the old folder back first.
+	 * renames is finished by {@link #recover}, which gives the old folder back.
 	 *
 	 * @param keepSets whether the graphics sets and language layers of the old folder move into the new one (a Classic
 	 *            zip is replaced by a newer Classic zip, and the sets added to it are still good); false leaves the
@@ -489,35 +644,50 @@ public final class DataPackage implements Closeable {
 	 */
 	public static File commitStaged(final File staging, final File target, final boolean keepSets)
 			throws ImportException {
-		final File parent = target.getAbsoluteFile().getParentFile();
-		final File old = new File(parent, target.getName() + ".old");
-		restoreInterrupted(target);
-		if (keepSets) {
-			keepGraphicsSets(old, target);
+		try (ProgramLock lock = lock(target)) {
+			final List<File> leftovers = finishStopped(target);
+			leftovers.removeIf(file -> file.equals(staging.getAbsoluteFile()));
+			deleteAll(leftovers);
+			checkWhole(target);
+			if (DataFolderCheck.detect(staging) == DataFolderCheck.Kind.NONE) {
+				throw new ImportException(Problem.NO_GAME_DATA, "");
+			}
+			// The name tells an import that is cut off now whether anything of the old folder is still wanted.
+			final File aside = beside(target, keepSets ? OLD : REPLACED);
+			// Beside a folder without a game in it, what an earlier import set aside is still there.
+			final File earlier = aside.exists() ? beside(target, REMOVING + UUID.randomUUID()) : null;
+			if ((earlier != null) && !aside.renameTo(earlier)) {
+				throw new ImportException(Problem.IO, target.getName());
+			}
+			if (target.exists() && !target.renameTo(aside)) {
+				if (earlier != null) {
+					earlier.renameTo(aside);
+				}
+				throw new ImportException(Problem.IO, target.getName());
+			}
+			if (!staging.renameTo(target)) {
+				aside.renameTo(target);
+				if (earlier != null) {
+					earlier.renameTo(aside);
+				}
+				throw new ImportException(Problem.IO, target.getName());
+			}
+			if (!keepSets || keepGraphicsSets(aside, target)) {
+				deleteTree(aside);
+			}
+			if ((earlier != null) && (!keepSets || keepGraphicsSets(earlier, target) || !earlier.renameTo(aside))) {
+				deleteTree(earlier);
+			}
+			DataFolderCheck.forget(target);
+			FolderDataSource.reindex(target);
+			return target;
 		}
-		deleteTree(old);
-		if (DataFolderCheck.detect(staging) == DataFolderCheck.Kind.NONE) {
-			throw new ImportException(Problem.NO_GAME_DATA, "");
-		}
-		if (target.exists() && !target.renameTo(old)) {
-			throw new ImportException(Problem.IO, target.getName());
-		}
-		if (!staging.renameTo(target)) {
-			old.renameTo(target);
-			throw new ImportException(Problem.IO, target.getName());
-		}
-		if (keepSets) {
-			keepGraphicsSets(old, target);
-		}
-		deleteTree(old);
-		DataFolderCheck.forget(target);
-		FolderDataSource.reindex(target);
-		return target;
 	}
 
 	/**
 	 * Unpacks a graphics set beside the target and then moves its files into the Classic data of the target, over the
-	 * files of the same names; the files of the target that the set does not have stay.
+	 * files of the same names; the files of the target that the set does not have stay. A set that cannot be added to
+	 * its end is taken out again.
 	 */
 	private File importSet(final File target, final File staging, final Progress progress,
 			final BooleanSupplier cancelled) throws ImportException {
@@ -529,33 +699,46 @@ public final class DataPackage implements Closeable {
 		if (!target.canWrite() || !stagingParent.canWrite()) {
 			throw new ImportException(Problem.NOT_WRITABLE, target.getName());
 		}
-		final long free = stagingParent.getUsableSpace();
-		if (free < neededBytes()) {
-			throw new ImportException(Problem.NO_SPACE, free + " / " + neededBytes());
-		}
+		checkSpace(stagingParent);
 		// What was kept of the folder is checked now, while nothing of the import is in it yet.
 		DataFolderCheck.beforeImport(target);
 		final DataFolderCheck.Tally added = new DataFolderCheck.Tally();
+		final File undo = beside(target, UNDO);
 		boolean done = false;
 		try {
 			unpack(staging, progress, cancelled);
-			final File[] folders = staging.listFiles();
-			if (folders != null) {
-				for (final File folder : folders) {
-					// The marker of a language pack says what the pack is; the Classic marker of the target stays.
-					if (!folder.isDirectory()) {
-						continue;
-					}
-					final File into = existingChild(target, folder.getName());
-					if (!move(folder, into, true, added)) {
-						throw new ImportException(Problem.IO, folder.getName());
-					}
+			final List<String> paths = new ArrayList<>();
+			for (final ZipArchiveEntry entry : this.files) {
+				final String path = entry.getName().replace('\\', '/').substring(this.root.length());
+				// The marker of a language pack says what the pack is; the Classic marker of the target stays.
+				if (path.indexOf('/') > 0) {
+					paths.add(path);
 				}
+			}
+			final File list = beside(target, MERGING);
+			try {
+				AtomicFileWrite.writeSynced(list, String.join("\n", paths).getBytes(StandardCharsets.UTF_8));
+			}
+			catch (final IOException e) {
+				throw new ImportException(Problem.IO, list.getName(), e);
+			}
+			if (merge(staging, target, undo, added)) {
+				list.delete();
+			}
+			else {
+				if (undoMerge(staging, target, undo, paths)) {
+					list.delete();
+				}
+				throw new ImportException(Problem.IO, target.getName());
 			}
 			done = true;
 		}
 		finally {
-			deleteTree(staging);
+			// Files that could be neither added nor taken out again stay for the next start.
+			if (!beside(target, MERGING).exists()) {
+				deleteTree(staging);
+				deleteTree(undo);
+			}
 			if (!done) {
 				DataFolderCheck.forget(target);
 				FolderDataSource.dropIndex(target);
@@ -568,24 +751,101 @@ public final class DataPackage implements Closeable {
 		return target;
 	}
 
+	/** Moves the folders of an unpacked set into the target; the files they replace are put into the undo folder. */
+	private static boolean merge(final File staging, final File target, final File undo,
+			final DataFolderCheck.Tally added) {
+		final File[] folders = staging.listFiles();
+		if (folders != null) {
+			for (final File folder : folders) {
+				if (folder.isDirectory()) {
+					final File into = existingChild(target, folder.getName());
+					if (!move(folder, into, new File(undo, into.getName()), added)) {
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Takes the files of a set out of the target again and gives back those they replaced. It can be cut off and done
+	 * over: a file the target got from the set is the one that is missing from the unpacked set.
+	 */
+	private static boolean undoMerge(final File staging, final File target, final File undo, final List<String> paths) {
+		boolean undone = true;
+		for (final String path : paths) {
+			final File staged = new File(staging, path);
+			if (staged.exists()) {
+				continue;
+			}
+			final File merged = new File(target, StoredName.of(target, path));
+			if (merged.isFile()) {
+				staged.getParentFile().mkdirs();
+				undone &= merged.renameTo(staged);
+			}
+			// Folders the set brought are empty now; the system does not delete one that is not.
+			for (File folder = merged.getParentFile(); !folder.equals(target) && folder.delete();) {
+				folder = folder.getParentFile();
+			}
+		}
+		final File[] replaced = undo.listFiles();
+		if (undone && (replaced != null)) {
+			for (final File child : replaced) {
+				undone &= move(child, new File(target, child.getName()), null, null);
+			}
+		}
+		return undone;
+	}
+
+	/** @return whether no set is left half in the target */
+	private static boolean finishMerge(final File target) {
+		final File list = beside(target, MERGING);
+		if (!list.isFile()) {
+			return true;
+		}
+		if (!target.isDirectory()) {
+			// Nothing is left to add the set to.
+			return list.delete();
+		}
+		final List<String> paths;
+		try {
+			paths = Files.readAllLines(list.toPath(), StandardCharsets.UTF_8);
+		}
+		catch (final IOException e) {
+			LauncherLog.w("The list of a graphics set that was being added cannot be read: " + list, e);
+			return false;
+		}
+		final File staging = beside(target, UNPACKING);
+		final File undo = beside(target, UNDO);
+		final boolean finished = merge(staging, target, undo, null) || undoMerge(staging, target, undo, paths);
+		DataFolderCheck.forget(target);
+		FolderDataSource.dropIndex(target);
+		return finished && list.delete();
+	}
+
 	/**
 	 * Moves the graphics set folders and the language layers of old data into the data that replaces it, without the
 	 * files it has itself.
+	 *
+	 * @return whether nothing of them is left in the old data
 	 */
-	private static void keepGraphicsSets(final File old, final File target) {
+	private static boolean keepGraphicsSets(final File old, final File target) {
 		final File[] children = old.isDirectory() && target.isDirectory() ? old.listFiles() : null;
 		if (children == null) {
-			return;
+			return true;
 		}
+		boolean moved = true;
 		for (final File child : children) {
 			boolean kept = child.isDirectory() && LOCALES.equalsIgnoreCase(child.getName());
 			for (final String folder : SET_FOLDERS) {
 				kept |= child.isDirectory() && folder.equalsIgnoreCase(child.getName());
 			}
 			if (kept) {
-				move(child, existingChild(target, child.getName()), false, null);
+				moved &= move(child, existingChild(target, child.getName()), null, null);
 			}
 		}
+		return moved;
 	}
 
 	/** The child of that name in any case, as the engine finds it, or a new one with the name as given. */
@@ -603,11 +863,12 @@ public final class DataPackage implements Closeable {
 
 	/**
 	 * Moves a file or a folder; a folder that is there already gets the files moved into it one by one, and a file
-	 * that is there already is replaced or, when not, kept.
+	 * that is there already stays, or is put aside where the undo says.
 	 *
+	 * @param undo where what is there already is put; null to keep it in its place
 	 * @return whether everything that was to be moved was moved
 	 */
-	private static boolean move(final File from, final File to, final boolean replace,
+	private static boolean move(final File from, final File to, final File undo,
 			final DataFolderCheck.Tally added) {
 		if (!to.exists()) {
 			// Counted before the move, while the files are still where they were unpacked.
@@ -628,7 +889,11 @@ public final class DataPackage implements Closeable {
 			final File[] children = from.listFiles();
 			if (children != null) {
 				for (final File child : children) {
-					moved &= move(child, existingChild(to, child.getName()), replace, added);
+					final File into = existingChild(to, child.getName());
+					moved &= move(child, into, undo == null ? null : new File(undo, into.getName()), added);
+					if (!moved && (undo != null)) {
+						return false;
+					}
 				}
 			}
 			return moved;
@@ -643,15 +908,16 @@ public final class DataPackage implements Closeable {
 				added.touch(to);
 				added.touch(to.getParentFile());
 			}
-			return move(from, to, replace, added);
+			return move(from, to, undo, added);
 		}
-		if (!replace || from.isDirectory() || to.isDirectory()) {
-			return !replace;
+		if ((undo == null) || from.isDirectory() || to.isDirectory()) {
+			return undo == null;
 		}
 		if (added != null) {
 			added.touch(to.getParentFile());
 		}
-		return to.delete() && from.renameTo(to);
+		undo.getParentFile().mkdirs();
+		return to.renameTo(undo) && from.renameTo(to);
 	}
 
 	private void unpack(final File staging, final Progress progress, final BooleanSupplier cancelled)
@@ -671,10 +937,16 @@ public final class DataPackage implements Closeable {
 			final File file = new File(staging, name);
 			file.getParentFile().mkdirs();
 			crc.reset();
+			long written = 0;
 			try (InputStream in = this.zip.getInputStream(entry); OutputStream out = new FileOutputStream(file)) {
-				for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
+				for (int read = read(in, buffer, name); read != -1; read = read(in, buffer, name)) {
 					if (cancelled.getAsBoolean()) {
 						throw new ImportException(Problem.CANCELLED, "");
+					}
+					written += read;
+					// The space was checked for the sizes the zip states.
+					if ((entry.getSize() != ArchiveEntry.SIZE_UNKNOWN) && (written > entry.getSize())) {
+						throw new ImportException(Problem.DAMAGED, name);
 					}
 					out.write(buffer, 0, read);
 					crc.update(buffer, 0, read);
@@ -686,8 +958,10 @@ public final class DataPackage implements Closeable {
 				throw e;
 			}
 			catch (final IOException | RuntimeException e) {
-				if (staging.getUsableSpace() < BUFFER) {
-					throw new ImportException(Problem.NO_SPACE, staging.getUsableSpace() + " / " + neededBytes(), e);
+				final long free = staging.getUsableSpace();
+				if (free < Math.max(BUFFER, this.totalBytes - bytes)) {
+					// What was unpacked is removed, and is free again.
+					throw new ImportException(Problem.NO_SPACE, (free + bytes) + " / " + neededBytes(), e);
 				}
 				throw new ImportException(Problem.IO, name, e);
 			}
@@ -696,6 +970,19 @@ public final class DataPackage implements Closeable {
 			}
 			count++;
 			progress.update(bytes, this.totalBytes, count, ordered.size());
+		}
+	}
+
+	/** Reads on in a file of the zip; what goes wrong here is the zip's fault and not the target's. */
+	private static int read(final InputStream in, final byte[] buffer, final String name) throws ImportException {
+		try {
+			return in.read(buffer);
+		}
+		catch (final ZipException | EOFException e) {
+			throw new ImportException(Problem.DAMAGED, name, e);
+		}
+		catch (final IOException | RuntimeException e) {
+			throw new ImportException(Problem.IO, name, e);
 		}
 	}
 

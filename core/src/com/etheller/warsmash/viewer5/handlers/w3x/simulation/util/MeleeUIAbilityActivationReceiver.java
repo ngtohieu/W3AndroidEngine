@@ -38,7 +38,7 @@ public class MeleeUIAbilityActivationReceiver implements AbilityActivationReceiv
 						final RenderUnit commandedUnit, String errorString) {
 		commandErrorListener.showCommandErrorWithoutSound(this.localPlayerIndex, errorString);
 		UnitSound specificErrorSound = uiSoundLookup.getSound(errorString);
-		specificErrorSound.playUnitResponse(worldSceneAudioContext, commandedUnit);
+		specificErrorSound.playInterfaceResponse(worldSceneAudioContext, commandedUnit);
 	}
 	
 	@Override

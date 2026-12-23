@@ -156,11 +156,7 @@ final class AINatives extends CommonNatives {
 				final Double seconds = arguments.get(0).visit(RealJassValueVisitor.getInstance());
 				final JassThread currentThread = globalScope.getCurrentThread();
 				if (currentThread != null) {
-					currentThread.setSleeping(true);
-					final CTimerSleepAction timer = new CTimerSleepAction(currentThread);
-					timer.setRepeats(false);
-					timer.setTimeoutTime(seconds.floatValue());
-					timer.start(simulation);
+					CTimerSleepAction.sleep(simulation, currentThread, seconds.floatValue());
 				}
 				else {
 					throw new JassException(globalScope, "Needs to sleep " + seconds + " but no thread was found",

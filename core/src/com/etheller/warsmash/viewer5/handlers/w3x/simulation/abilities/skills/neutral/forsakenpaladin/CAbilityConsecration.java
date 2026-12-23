@@ -8,7 +8,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
@@ -65,7 +67,12 @@ public class CAbilityConsecration extends CAbilityNoTargetSpellBase {
 			@Override
 			public void onFire(final CSimulation game) {
 				game.getWorldCollision().enumUnitsInRange(x, y, area, (enumUnit) -> {
-					if (enumUnit.isDead() || enumUnit.isUnitType(CUnitTypeJass.MECHANICAL) || enumUnit.isBuilding()) {
+					if (enumUnit.isDead()
+							|| (enumUnit.isUnitType(CUnitTypeJass.MECHANICAL)
+									&& !getTargetsAllowed().contains(CTargetType.MECHANICAL))
+							|| (enumUnit.isBuilding() && !getTargetsAllowed().contains(CTargetType.STRUCTURE))
+							|| !enumUnit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY,
+									getTargetsAllowed())) {
 						return false;
 					}
 					final boolean undead = enumUnit.isUnitType(CUnitTypeJass.UNDEAD);
@@ -100,7 +107,7 @@ public class CAbilityConsecration extends CAbilityNoTargetSpellBase {
 	private static void refresh(final CSimulation simulation, final CUnit unit, final War3ID buffId, final float factor,
 			final boolean positive) {
 		for (final CAbility ability : unit.getAbilities()) {
-			if ((ability instanceof CBuffHealingModifier) && ability.getAlias().equals(buffId)) {
+			if ((ability instanceof CBuffHealingModifier) && buffId.equals(ability.getAlias())) {
 				unit.remove(simulation, (CBuffHealingModifier) ability);
 				break;
 			}

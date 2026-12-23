@@ -113,7 +113,7 @@ public class CAbilityItemStaffHome extends CAbilityTargetSpellBase {
 				.remove();
 		if (this.sanctuary) {
 			for (final CAbility ability : targetUnit.getAbilities()) {
-				if ((ability instanceof CBuffSanctuary) && ability.getAlias().equals(this.buffId)) {
+				if ((ability instanceof CBuffSanctuary) && this.buffId.equals(ability.getAlias())) {
 					targetUnit.remove(simulation, (CBuffSanctuary) ability);
 					break;
 				}

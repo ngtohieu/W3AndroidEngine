@@ -94,8 +94,8 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 		this.lightDataCopyHeap.clear();
 		int offset = bindDayNight(this.viewer.dncUnit, false, 0);
 		this.unitLightCount = offset / 16;
-		for (final LightInstance light : this.lights) {
-			light.bind(offset, this.lightDataCopyHeap);
+		for (int i = 0; i < this.lights.size(); i++) {
+			this.lights.get(i).bind(offset, this.lightDataCopyHeap);
 			offset += 16;
 			this.unitLightCount++;
 		}
@@ -105,8 +105,8 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 		this.lightDataCopyHeap.clear();
 		offset = bindDayNight(this.viewer.dncTerrain, true, 0);
 		this.terrainLightCount = offset / 16;
-		for (final LightInstance light : this.lights) {
-			light.bind(offset, this.lightDataCopyHeap);
+		for (int i = 0; i < this.lights.size(); i++) {
+			this.lights.get(i).bind(offset, this.lightDataCopyHeap);
 			offset += 16;
 			this.terrainLightCount++;
 		}

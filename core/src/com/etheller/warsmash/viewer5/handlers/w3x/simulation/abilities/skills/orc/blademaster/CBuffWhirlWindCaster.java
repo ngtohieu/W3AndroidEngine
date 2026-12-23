@@ -64,6 +64,11 @@ public class CBuffWhirlWindCaster extends CBuffTimed {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		// The time of a Bladestorm that goes on through a pause runs.
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit caster) {
 		super.onTick(game, caster);
 		final int currentTick = game.getGameTurnTick();
@@ -91,11 +96,6 @@ public class CBuffWhirlWindCaster extends CBuffTimed {
 				}
 			});
 		}
-	}
-
-	@Override
-	public void onDeath(final CSimulation game, final CUnit cUnit) {
-
 	}
 
 	@Override

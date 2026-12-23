@@ -31,8 +31,8 @@ public class CUnitAttackNormal extends CUnitAttack {
 
 	@Override
 	public CUnitAttack copy() {
-		return new CUnitAttackNormal(getAnimationBackswingPoint(), getAnimationDamagePoint(), getAttackType(),
-				getCooldownTime(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
+		return new CUnitAttackNormal(getAnimationBackswingPointBase(), getAnimationDamagePointBase(), getAttackType(),
+				getCooldownTimeBase(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
 				getRange(), getRangeMotionBuffer(), isShowUI(), getTargetsAllowed(), getWeaponSound(), getWeaponType(),
 				getAnimationTag());
 	}

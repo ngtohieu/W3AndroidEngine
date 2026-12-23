@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -13,7 +12,6 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
@@ -37,45 +35,79 @@ public class PathingGrid implements SavedAddedFields {
 	private final float[] centerOffset;
 	private final Set<RemovablePathingMapInstance> dynamicPathingInstances;
 	/**
-	 * Set when instances were taken out: the overlay is laid down again from the remaining ones the next time it is read,
-	 * so a script that removes tens of thousands of trees in one go lays it down once.
+	 * Tells an older save apart, whose overlay may still have cells of instances that were taken out. Now the overlay is
+	 * that of the instances in the grid at any time: were it brought up to date by the next question, a search under way
+	 * would depend on whether one player's screen asked something in between.
 	 */
-	private boolean overlayStale;
-	/** The cells taken out since the overlay was last valid; a few of them are laid down again alone, many all at once. */
-	private static final int INCREMENTAL_REMOVALS = 16;
-	private final int[] removedCells = new int[INCREMENTAL_REMOVALS * 4];
-	private int removedCount;
-	/** The instances by the blocks of cells they reach, to find those near a removed one without going through all. */
+	private boolean clearedAtRemoval = true;
 	private static final int BLOCK_SHIFT = 3;
+	/** Empty since {@link #blockInstances} replaced it; kept as saves have it. */
 	private final Map<Long, List<RemovablePathingMapInstance>> instanceBlocks = new HashMap<>();
+	/**
+	 * The instances by the blocks of cells they reach, to find those near a removed one without going through all: row by
+	 * row, null for a block without any, with nulls after a block's last instance.
+	 */
+	private final RemovablePathingMapInstance[][] blockInstances;
 	private int refreshStamp;
 
-	private static long blockKey(final int blockX, final int blockY) {
-		return (((long) blockY) << 32) ^ (blockX & 0xFFFFFFFFL);
+	private int blockColumns() {
+		return blocks(this.pathingGridSizes[0]);
 	}
 
-	private void indexInstance(final RemovablePathingMapInstance instance, final boolean add) {
+	private static int blocks(final int cells) {
+		return ((cells - 1) >> BLOCK_SHIFT) + 1;
+	}
+
+	private int blockIndex(final int blockX, final int blockY) {
+		return (blockY * blockColumns()) + blockX;
+	}
+
+	private void indexInstance(final RemovablePathingMapInstance instance) {
 		final int[] cells = instance.cells();
-		final int maxBlockX = Math.max(cells[2], 0) >> BLOCK_SHIFT;
-		final int maxBlockY = Math.max(cells[3], 0) >> BLOCK_SHIFT;
+		if ((cells[2] < 0) || (cells[3] < 0) || (cells[0] >= this.pathingGridSizes[0])
+				|| (cells[1] >= this.pathingGridSizes[1])) {
+			return;
+		}
+		final int maxBlockX = Math.min(cells[2] >> BLOCK_SHIFT, blockColumns() - 1);
+		final int maxBlockY = Math.min(cells[3] >> BLOCK_SHIFT, blocks(this.pathingGridSizes[1]) - 1);
 		for (int by = Math.max(cells[1], 0) >> BLOCK_SHIFT; by <= maxBlockY; by++) {
 			for (int bx = Math.max(cells[0], 0) >> BLOCK_SHIFT; bx <= maxBlockX; bx++) {
-				final long key = blockKey(bx, by);
-				if (add) {
-					this.instanceBlocks.computeIfAbsent(key, k -> new ArrayList<>()).add(instance);
-				}
-				else {
-					final List<RemovablePathingMapInstance> inBlock = this.instanceBlocks.get(key);
-					if (inBlock != null) {
-						inBlock.remove(instance);
-						if (inBlock.isEmpty()) {
-							this.instanceBlocks.remove(key);
-						}
-					}
-				}
+				final int block = blockIndex(bx, by);
+				this.blockInstances[block] = with(this.blockInstances[block], instance);
 			}
 		}
 	}
+
+	private static RemovablePathingMapInstance[] with(final RemovablePathingMapInstance[] inBlock,
+			final RemovablePathingMapInstance instance) {
+		if (inBlock == null) {
+			return new RemovablePathingMapInstance[] { instance };
+		}
+		int count = inBlock.length;
+		while ((count > 0) && (inBlock[count - 1] == null)) {
+			count--;
+		}
+		final RemovablePathingMapInstance[] grown = (count < inBlock.length) ? inBlock
+				: Arrays.copyOf(inBlock, count * 2);
+		grown[count] = instance;
+		return grown;
+	}
+
+	private static RemovablePathingMapInstance[] without(final RemovablePathingMapInstance[] inBlock,
+			final RemovablePathingMapInstance instance) {
+		if (inBlock == null) {
+			return null;
+		}
+		for (int i = 0; i < inBlock.length; i++) {
+			if (inBlock[i] == instance) {
+				System.arraycopy(inBlock, i + 1, inBlock, i, inBlock.length - i - 1);
+				inBlock[inBlock.length - 1] = null;
+				break;
+			}
+		}
+		return (inBlock[0] == null) ? null : inBlock;
+	}
+
 	private int overlayVersion;
 	/**
 	 * The pathing cells each recent change of the overlay touched, newest last in a ring, each with the version the
@@ -87,7 +119,6 @@ public class PathingGrid implements SavedAddedFields {
 	private final int[] changeCells = new int[CHANGE_LOG * 4];
 	private int changesLogged;
 	private int changesDroppedVersion = Integer.MIN_VALUE;
-	private boolean changesSuppressed;
 	public static final short SCRIPT_PEON_BLOCKED = 1;
 	public static final short SCRIPT_PEON_OPEN = 2;
 	public static final short SCRIPT_AMPHIBIOUS_BLOCKED = 4;
@@ -111,6 +142,8 @@ public class PathingGrid implements SavedAddedFields {
 		this.pathingGridSizes = terrainPathing.getSize();
 		this.dynamicPathingOverlay = new byte[this.pathingGrid.length];
 		this.dynamicPathingInstances = new LinkedHashSet<>();
+		this.blockInstances = new RemovablePathingMapInstance[blocks(this.pathingGridSizes[0])
+				* blocks(this.pathingGridSizes[1])][];
 	}
 
 	/**
@@ -120,16 +153,17 @@ public class PathingGrid implements SavedAddedFields {
 	 */
 	@Override
 	public void initAddedFields(final Set<String> fieldNames) {
-		if (fieldNames.contains("overlayStale") || fieldNames.contains("removedCount")
-				|| fieldNames.contains("removedCells")) {
-			// Such a save laid its overlay down whole at every change, so nothing is waiting to be laid down again.
-			this.overlayStale = false;
-			this.removedCount = 0;
-		}
-		if (fieldNames.contains("instanceBlocks")) {
-			this.instanceBlocks.clear();
+		if (fieldNames.contains("clearedAtRemoval")) {
+			Arrays.fill(this.dynamicPathingOverlay, (byte) 0);
 			for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
-				indexInstance(instance, true);
+				instance.layDown();
+			}
+		}
+		if (fieldNames.contains("blockInstances")) {
+			this.instanceBlocks.clear();
+			Arrays.fill(this.blockInstances, null);
+			for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
+				indexInstance(instance);
 			}
 		}
 		if (fieldNames.contains("overlayVersion")) {
@@ -172,50 +206,42 @@ public class PathingGrid implements SavedAddedFields {
 	// this blit function is basically copied from HiveWE, maybe remember to mention
 	// that in credits as well:
 	// https://github.com/stijnherfst/HiveWE/blob/master/Base/PathingMap.cpp
+	/**
+	 * Whether a pixel of a pathing texture closes its cell to walking and swimming. Measured: an odd red value does, as
+	 * an odd blue one closes the cell to building, while any green value but 0 closes it to flying. Full or empty
+	 * colours make no difference; the soft ones of a compressed picture do.
+	 */
+	public static boolean textureBlocksWalking(final int rgb) {
+		return (rgb & 0x010000) != 0;
+	}
+
 	private void blitPathingOverlayTexture(final float positionX, final float positionY, final int rotationInput,
-			final ArgbImage pathingTextureTga, boolean blocksVision) {
-		this.overlayVersion++;
+			final ArgbImage pathingTextureTga, boolean blocksVision, final int minX, final int minY, final int maxX,
+			final int maxY) {
 		final int rotation = (rotationInput + 450) % 360;
 		final int divW = ((rotation % 180) != 0) ? pathingTextureTga.getHeight() : pathingTextureTga.getWidth();
 		final int divH = ((rotation % 180) != 0) ? pathingTextureTga.getWidth() : pathingTextureTga.getHeight();
-		logTextureChange(positionX, positionY, divW, divH);
+		// Width and height for centering change if rotation is not divisible by 180
+		final int firstX = getCellX(positionX) - (divW / 2);
+		final int firstY = getCellY(positionY) - (divH / 2);
 		for (int j = 0; j < pathingTextureTga.getHeight(); j++) {
 			for (int i = 0; i < pathingTextureTga.getWidth(); i++) {
-				int x = i;
-				int y = j;
+				final int xx = firstX + turnedX(rotation, i, j, pathingTextureTga);
+				final int yy = firstY + turnedY(rotation, i, j, pathingTextureTga);
 
-				switch (rotation) {
-				case 90:
-					x = pathingTextureTga.getHeight() - 1 - j;
-					y = i;
-					break;
-				case 180:
-					x = pathingTextureTga.getWidth() - 1 - i;
-					y = pathingTextureTga.getHeight() - 1 - j;
-					break;
-				case 270:
-					x = j;
-					y = pathingTextureTga.getWidth() - 1 - i;
-					break;
-				}
-				// Width and height for centering change if rotation is not divisible by 180
-				final int xx = (getCellX(positionX) + x) - (divW / 2);
-				final int yy = (getCellY(positionY) + y) - (divH / 2);
-
-				if ((xx < 0) || (xx > (this.pathingGridSizes[0] - 1)) || (yy < 0)
-						|| (yy > (this.pathingGridSizes[1] - 1))) {
+				if ((xx < minX) || (xx > maxX) || (yy < minY) || (yy > maxY)) {
 					continue;
 				}
 
 				final int rgb = pathingTextureTga.getRGB(i, pathingTextureTga.getHeight() - 1 - j);
 				byte data = 0;
-				if ((rgb & 0xFF) > 127) {
+				if ((rgb & 0x01) != 0) {
 					data |= PathingFlags.UNBUILDABLE;
 				}
-				if (((rgb & 0xFF00) >>> 8) > 127) {
+				if ((rgb & 0xFF00) != 0) {
 					data |= PathingFlags.UNFLYABLE;
 				}
-				if (((rgb & 0xFF0000) >>> 16) > 127) {
+				if (textureBlocksWalking(rgb)) {
 					data |= PathingFlags.UNWALKABLE | PathingFlags.UNSWIMABLE
 							| (blocksVision ? PathingFlags.BLOCKVISION : 0);
 				}
@@ -224,78 +250,35 @@ public class PathingGrid implements SavedAddedFields {
 		}
 	}
 
-	private void refreshOverlay() {
-		// The render thread asks beside a running step (where a unit swims): it reads the overlay as it is. Laid down from
-		// there, the simulation would miss the change, and the instances change under the walk through them.
-		if (!this.overlayStale || SimThreadGuard.readsBesideSimulation()) {
-			return;
-		}
-		this.overlayStale = false;
-		final int version = this.overlayVersion;
-		if (this.removedCount <= INCREMENTAL_REMOVALS) {
-			// Few instances left: only the cells they covered are laid down again, from the instances that reach them,
-			// so a script that removes and creates one at a time does not lay down the whole overlay for each.
-			final int count = this.removedCount;
-			this.removedCount = 0;
-			for (int r = 0; r < count; r++) {
-				for (int y = this.removedCells[(r * 4) + 1]; y <= this.removedCells[(r * 4) + 3]; y++) {
-					final int row = y * this.pathingGridSizes[0];
-					Arrays.fill(this.dynamicPathingOverlay, row + this.removedCells[r * 4],
-							row + this.removedCells[(r * 4) + 2] + 1, (byte) 0);
-				}
-			}
-			this.changesSuppressed = true;
-			try {
-				this.refreshStamp++;
-				for (int r = 0; r < count; r++) {
-					final int minX = this.removedCells[r * 4];
-					final int minY = this.removedCells[(r * 4) + 1];
-					final int maxX = this.removedCells[(r * 4) + 2];
-					final int maxY = this.removedCells[(r * 4) + 3];
-					for (int by = minY >> BLOCK_SHIFT; by <= (maxY >> BLOCK_SHIFT); by++) {
-						for (int bx = minX >> BLOCK_SHIFT; bx <= (maxX >> BLOCK_SHIFT); bx++) {
-							final List<RemovablePathingMapInstance> inBlock = this.instanceBlocks.get(blockKey(bx, by));
-							if (inBlock == null) {
-								continue;
-							}
-							for (int i = 0; i < inBlock.size(); i++) {
-								final RemovablePathingMapInstance instance = inBlock.get(i);
-								if ((instance.stamp != this.refreshStamp) && instance.reaches(minX, minY, maxX, maxY)) {
-									instance.stamp = this.refreshStamp;
-									instance.blit();
-								}
-							}
-						}
-					}
-				}
-			}
-			finally {
-				this.changesSuppressed = false;
-				this.overlayVersion = version;
-			}
-			return;
-		}
-		this.removedCount = 0;
-		Arrays.fill(this.dynamicPathingOverlay, (byte) 0);
-		// The others are laid down again as they were; the cells that differ were logged when the instance was taken out.
-		this.changesSuppressed = true;
-		try {
-			for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
-				instance.blit();
-			}
-		}
-		finally {
-			this.changesSuppressed = false;
-			this.overlayVersion = version;
+	private static int turnedX(final int rotation, final int i, final int j, final ArgbImage texture) {
+		switch (rotation) {
+		case 90:
+			return texture.getHeight() - 1 - j;
+		case 180:
+			return texture.getWidth() - 1 - i;
+		case 270:
+			return j;
+		default:
+			return i;
 		}
 	}
 
-	private void noteRemoved(final RemovablePathingMapInstance instance) {
-		if (this.removedCount >= INCREMENTAL_REMOVALS) {
-			this.removedCount = INCREMENTAL_REMOVALS + 1;
-			return;
+	private static int turnedY(final int rotation, final int i, final int j, final ArgbImage texture) {
+		switch (rotation) {
+		case 90:
+			return i;
+		case 180:
+			return texture.getHeight() - 1 - j;
+		case 270:
+			return texture.getWidth() - 1 - i;
+		default:
+			return j;
 		}
-		final int[] cells = instance.cells();
+	}
+
+	/** Takes an instance out of the index and its cells out of the overlay, but for what the others there cover. */
+	private void takeOut(final RemovablePathingMapInstance removed) {
+		final int[] cells = removed.cells();
 		final int minX = Math.max(cells[0], 0);
 		final int minY = Math.max(cells[1], 0);
 		final int maxX = Math.min(cells[2], this.pathingGridSizes[0] - 1);
@@ -303,19 +286,34 @@ public class PathingGrid implements SavedAddedFields {
 		if ((minX > maxX) || (minY > maxY)) {
 			return;
 		}
-		final int slot = this.removedCount * 4;
-		this.removedCells[slot] = minX;
-		this.removedCells[slot + 1] = minY;
-		this.removedCells[slot + 2] = maxX;
-		this.removedCells[slot + 3] = maxY;
-		this.removedCount++;
+		for (int y = minY; y <= maxY; y++) {
+			final int row = y * this.pathingGridSizes[0];
+			Arrays.fill(this.dynamicPathingOverlay, row + minX, row + maxX + 1, (byte) 0);
+		}
+		this.refreshStamp++;
+		for (int by = minY >> BLOCK_SHIFT; by <= (maxY >> BLOCK_SHIFT); by++) {
+			for (int bx = minX >> BLOCK_SHIFT; bx <= (maxX >> BLOCK_SHIFT); bx++) {
+				final int block = blockIndex(bx, by);
+				final RemovablePathingMapInstance[] inBlock = without(this.blockInstances[block], removed);
+				this.blockInstances[block] = inBlock;
+				if (inBlock == null) {
+					continue;
+				}
+				for (int i = 0; (i < inBlock.length) && (inBlock[i] != null); i++) {
+					final RemovablePathingMapInstance instance = inBlock[i];
+					if (instance.stamp != this.refreshStamp) {
+						instance.stamp = this.refreshStamp;
+						if (instance.reaches(minX, minY, maxX, maxY)) {
+							instance.layDown(minX, minY, maxX, maxY);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	/** The cells a texture of divW x divH cells centred on a position covers (see the blit), as a logged change. */
 	private void logTextureChange(final float positionX, final float positionY, final int divW, final int divH) {
-		if (this.changesSuppressed) {
-			return;
-		}
 		final int minX = getCellX(positionX) - (divW / 2);
 		final int minY = getCellY(positionY) - (divH / 2);
 		logChange(this.overlayVersion, minX, minY, (minX + divW) - 1, (minY + divH) - 1);
@@ -352,12 +350,14 @@ public class PathingGrid implements SavedAddedFields {
 			return -1;
 		}
 		int count = 0;
-		final int logged = Math.min(this.changesLogged, CHANGE_LOG);
-		for (int i = 0; i < logged; i++) {
-			final int slot = (this.changesLogged - logged + i) % CHANGE_LOG;
-			if (this.changeVersions[slot] <= sinceVersion) {
-				continue;
-			}
+		final int oldest = this.changesLogged - Math.min(this.changesLogged, CHANGE_LOG);
+		int first = this.changesLogged;
+		// The versions only rise.
+		while ((first > oldest) && (this.changeVersions[(first - 1) % CHANGE_LOG] > sinceVersion)) {
+			first--;
+		}
+		for (int i = first; i < this.changesLogged; i++) {
+			final int slot = i % CHANGE_LOG;
 			if ((count * 4) >= out.length) {
 				return -1;
 			}
@@ -372,14 +372,24 @@ public class PathingGrid implements SavedAddedFields {
 			final EnumSet<CBuildingPathingType> requirePathingTypes, final CWorldCollision cWorldCollision,
 			final CUnit unitToExcludeFromCollisionChecks) {
 		return checkPathingTexture(positionX, positionY, rotationInput, pathingTextureTga, preventPathingTypes,
-				requirePathingTypes, cWorldCollision, unitToExcludeFromCollisionChecks, null, -1);
+				requirePathingTypes, cWorldCollision, unitToExcludeFromCollisionChecks, null, -1, false);
 	}
 
+	/** Whether the cell of a footprint, counted from its south west corner, needs ground that fits the building. */
+	public static boolean isMarkedCell(final ArgbImage footprint, final int column, final int row) {
+		final int rgb = footprint.getRGB(column, footprint.getHeight() - 1 - row);
+		return textureBlocksWalking(rgb) || ((rgb & 0x01) != 0);
+	}
+
+	/**
+	 * With markedOnly the ground is asked for only under the cells that {@link #isMarkedCell} names, and none of the
+	 * footprint may lie outside the map, as is right for a building. Without it what is outside does not count.
+	 */
 	public boolean checkPathingTexture(final float positionX, final float positionY, final int rotationInput,
 			ArgbImage pathingTextureTga, final EnumSet<CBuildingPathingType> preventPathingTypes,
 			final EnumSet<CBuildingPathingType> requirePathingTypes, final CWorldCollision cWorldCollision,
 			final CUnit unitToExcludeFromCollisionChecks, final CSimulation simulation,
-			final int ignoredControllerIndex) {
+			final int ignoredControllerIndex, final boolean markedOnly) {
 		if (pathingTextureTga == null) {
 			pathingTextureTga = BLANK_PATHING;
 		}
@@ -413,9 +423,15 @@ public class PathingGrid implements SavedAddedFields {
 
 				if ((xx < 0) || (xx > (this.pathingGridSizes[0] - 1)) || (yy < 0)
 						|| (yy > (this.pathingGridSizes[1] - 1))) {
+					if (markedOnly) {
+						return false;
+					}
 					continue;
 				}
 
+				if (markedOnly && !isMarkedCell(pathingTextureTga, i, j)) {
+					continue;
+				}
 				final short cellPathing = getCellPathing(xx, yy);
 				anyPathingTypesInRegion |= cellPathing;
 				pathingTypesFillingRegion &= cellPathing;
@@ -557,7 +573,6 @@ public class PathingGrid implements SavedAddedFields {
 		if (!isCellInside(cellX, cellY)) {
 			return OUTSIDE_PATHING;
 		}
-		refreshOverlay();
 		final int index = (cellY * this.pathingGridSizes[0]) + cellX;
 		return (short) (this.pathingGrid[index] | this.dynamicPathingOverlay[index]);
 	}
@@ -566,6 +581,11 @@ public class PathingGrid implements SavedAddedFields {
 	public short getCellPathingInside(final int cellX, final int cellY) {
 		final int index = (cellY * this.pathingGridSizes[0]) + cellX;
 		return (short) (this.pathingGrid[index] | this.dynamicPathingOverlay[index]);
+	}
+
+	/** The same by the cell's place in the grid, row after row. */
+	public short getCellPathingInside(final int cell) {
+		return (short) (this.pathingGrid[cell] | this.dynamicPathingOverlay[cell]);
 	}
 
 	private short getCellPermanentPathing(final int cellX, final int cellY) {
@@ -730,12 +750,12 @@ public class PathingGrid implements SavedAddedFields {
 
 	/**
 	 * Measured: a unit stands on a square of n x n pathing cells, n = floor(collision / 16) + 1 (collision 16 and 31:
-	 * 2, 32: 3, 48: 4), laid out from the cell that holds its position: that cell and (n - 1) / 2 cells toward +x and
+	 * 2, 32: 3, 48: 4) and never more than 4, laid out from the cell that holds its position: that cell and (n - 1) / 2 cells toward +x and
 	 * +y, n / 2 cells toward -x and -y. A Footman can stand right below or left of a wall, but keeps a cell above or
 	 * right of it; with an odd n the square is centred on the cell.
 	 */
 	public static int getFootprintCells(final float collisionSize) {
-		return collisionSize == 0f ? 1 : (int) (collisionSize / 16f) + 1;
+		return collisionSize < 48f ? (int) (collisionSize / 16f) + 1 : 4;
 	}
 
 	/** The first (lowest) footprint column of a unit at x; see getFootprintCells. */
@@ -761,6 +781,50 @@ public class PathingGrid implements SavedAddedFields {
 		return (getFootprintCellY(y, cells) * 32f) + this.centerOffset[1] + (cells * 16f);
 	}
 
+	/**
+	 * What isPathable answers for the middle of each cell of a square of size x size cells from the given one on, row by
+	 * row, for all of them at once: the ground is read once, not once for every place whose footprint covers it.
+	 */
+	public void findPathableCells(final int firstCellX, final int firstCellY, final int size,
+			final MovementType pathingType, final float collisionSize, final boolean[] pathable) {
+		final int cells = getFootprintCells(collisionSize);
+		final int half = cells / 2;
+		final int width = this.pathingGridSizes[0];
+		final int height = this.pathingGridSizes[1];
+		final int flags = pathingType.blockingFlags;
+		final boolean blockedOnlyByAll = pathingType.blockedOnlyByAll;
+		final short[] terrain = this.pathingGrid;
+		final byte[] overlay = this.dynamicPathingOverlay;
+		// For each column of the square the last row in which the footprint would be blocked there.
+		final int[] blockedRow = new int[size];
+		Arrays.fill(blockedRow, -cells);
+		for (int y = 1 - cells; y < size; y++) {
+			final int cellY = ((firstCellY + y + cells) - 1) - half;
+			final boolean rowInside = (cellY >= 0) && (cellY < height);
+			int blockedColumn = -cells;
+			for (int x = 1 - cells; x < size; x++) {
+				final int cellX = ((firstCellX + x + cells) - 1) - half;
+				boolean open = false;
+				if (rowInside && (cellX >= 0) && (cellX < width)) {
+					final int index = (cellY * width) + cellX;
+					final int blocking = (terrain[index] | overlay[index]) & flags;
+					open = blockedOnlyByAll ? blocking != flags : blocking == 0;
+				}
+				if (!open) {
+					blockedColumn = x;
+				}
+				if (x >= 0) {
+					if ((x - blockedColumn) < cells) {
+						blockedRow[x] = y;
+					}
+					if (y >= 0) {
+						pathable[(y * size) + x] = (y - blockedRow[x]) >= cells;
+					}
+				}
+			}
+		}
+	}
+
 	public boolean isPathable(final float unitX, final float unitY, final MovementType pathingType,
 			final float collisionSize) {
 		if (collisionSize == 0f) {
@@ -770,15 +834,18 @@ public class PathingGrid implements SavedAddedFields {
 			return pathingType.isPathable(getPathing(unitX, unitY));
 		}
 		final int cells = getFootprintCells(collisionSize);
-		final int firstX = getFootprintCellX(unitX, cells);
-		final int firstY = getFootprintCellY(unitY, cells);
-		if ((firstX < 0) || (firstY < 0) || ((firstX + cells) > this.pathingGridSizes[0])
-				|| ((firstY + cells) > this.pathingGridSizes[1])) {
+		return isFootprintPathable(getFootprintCellX(unitX, cells), getFootprintCellY(unitY, cells), cells, pathingType);
+	}
+
+	/** isPathable for a unit that stands on a square of cells, given by its first column and row. */
+	public boolean isFootprintPathable(final int firstX, final int firstY, final int cells,
+			final MovementType pathingType) {
+		if ((firstX < 0) || (firstY < 0) || (firstX > (this.pathingGridSizes[0] - cells))
+				|| (firstY > (this.pathingGridSizes[1] - cells))) {
 			return false;
 		}
 		// The footprint is inside the map, as checked above.
 		final short[] terrain = this.pathingGrid;
-		refreshOverlay();
 		final byte[] overlay = this.dynamicPathingOverlay;
 		final int width = this.pathingGridSizes[0];
 		final int flags = pathingType.blockingFlags;
@@ -824,8 +891,8 @@ public class PathingGrid implements SavedAddedFields {
 		final int cells = getFootprintCells(collisionSize);
 		final int firstX = getFootprintCellX(unitX, cells);
 		final int firstY = getFootprintCellY(unitY, cells);
-		if ((firstX < 0) || (firstY < 0) || ((firstX + cells) > this.pathingGridSizes[0])
-				|| ((firstY + cells) > this.pathingGridSizes[1])) {
+		if ((firstX < 0) || (firstY < 0) || (firstX > (this.pathingGridSizes[0] - cells))
+				|| (firstY > (this.pathingGridSizes[1] - cells))) {
 			return false;
 		}
 		final int fromFirstX = getFootprintCellX(fromX, cells);
@@ -872,14 +939,6 @@ public class PathingGrid implements SavedAddedFields {
 		return cellY;
 	}
 
-	public float getFogOfWarSampleX(final int indexX) {
-		return this.centerOffset[0] + (indexX * 32f * CPlayerFogOfWar.PATHING_RATIO) + 16f;
-	}
-
-	public float getFogOfWarSampleY(final int indexY) {
-		return this.centerOffset[1] + (indexY * 32f * CPlayerFogOfWar.PATHING_RATIO) + 16f;
-	}
-
 	public static int getFogOfWarDistance(final float d) {
 		return getFogOfWarDistance(d, false);
 	}
@@ -899,9 +958,46 @@ public class PathingGrid implements SavedAddedFields {
 		if (!isCellInside(cellX, cellY)) {
 			return true;
 		}
-		refreshOverlay();
 		final int index = (cellY * this.pathingGridSizes[0]) + cellX;
 		return PathingFlags.isPathingFlag(this.dynamicPathingOverlay[index], PathingFlags.BLOCKVISION);
+	}
+
+	/** How many cliff levels the highest sight blocker on a cell of the fog of war raises it by, 0 for none. */
+	public int getOccluderLevels(final int fogX, final int fogY) {
+		return getOccluderLevels(fogX, fogY, null);
+	}
+
+	/** The same without one of the sight blockers. */
+	public int getOccluderLevels(final int fogX, final int fogY, final RemovablePathingMapInstance without) {
+		final int minX = fogX * CPlayerFogOfWar.PATHING_RATIO;
+		final int minY = fogY * CPlayerFogOfWar.PATHING_RATIO;
+		final int maxX = minX + CPlayerFogOfWar.PATHING_RATIO - 1;
+		final int maxY = minY + CPlayerFogOfWar.PATHING_RATIO - 1;
+		int levels = 0;
+		// A cell of the fog of war lies within one block.
+		final RemovablePathingMapInstance[] inBlock = this.blockInstances[blockIndex(minX >> BLOCK_SHIFT,
+				minY >> BLOCK_SHIFT)];
+		if (inBlock != null) {
+			for (int i = 0; (i < inBlock.length) && (inBlock[i] != null); i++) {
+				final RemovablePathingMapInstance instance = inBlock[i];
+				if ((instance != without) && (instance.occluderLevels > levels) && instance.standsOn(minX, minY, maxX, maxY)) {
+					levels = instance.occluderLevels;
+				}
+			}
+		}
+		return levels;
+	}
+
+	/**
+	 * The same for every cell of the fog of war at once, in rows of the given length: raises the levels to those of the
+	 * highest sight blocker on each.
+	 */
+	public void collectOccluderLevels(final byte[] levels, final int columns) {
+		for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
+			if (instance.occluderLevels > 0) {
+				instance.collectOccluderLevels(levels, columns);
+			}
+		}
 	}
 
 	public boolean isBlockVision(final float x, final float y) {
@@ -992,12 +1088,16 @@ public class PathingGrid implements SavedAddedFields {
 		}
 	}
 
-	public final class RemovablePathingMapInstance {
+	public final class RemovablePathingMapInstance implements SavedAddedFields {
 		private final float positionX;
 		private final float positionY;
 		private final int rotationInput;
 		private final ArgbImage pathingTextureTga;
 		private boolean blocksVision = false;
+		/** How many cliff levels it raises the cells it stands on by, for the sight of units. */
+		private int occluderLevels;
+		/** It raises only the cell its centre is in, not every one its footprint reaches into. */
+		private boolean occludesAtCentre;
 		private boolean added = false;
 
 		public RemovablePathingMapInstance(final float positionX, final float positionY, final int rotationInput,
@@ -1009,6 +1109,73 @@ public class PathingGrid implements SavedAddedFields {
 		}
 
 		private int stamp;
+
+		/** An older save only has that it blocks sight; two levels are what the usual height of trees comes to. */
+		@Override
+		public void initAddedFields(final Set<String> fieldNames) {
+			if (fieldNames.contains("occluderLevels")) {
+				this.occluderLevels = this.blocksVision ? 2 : 0;
+			}
+			if (fieldNames.contains("occludesAtCentre")) {
+				this.occludesAtCentre = this.blocksVision;
+			}
+		}
+
+		/** Whether a cell in the box is one it blocks. */
+		private boolean standsOn(final int minX, final int minY, final int maxX, final int maxY) {
+			if (this.occludesAtCentre) {
+				final int x = getCellX(this.positionX);
+				final int y = getCellY(this.positionY);
+				return (x >= minX) && (x <= maxX) && (y >= minY) && (y <= maxY);
+			}
+			if (!reaches(minX, minY, maxX, maxY)) {
+				return false;
+			}
+			final int[] own = cells();
+			final int rotation = (this.rotationInput + 450) % 360;
+			final ArgbImage texture = this.pathingTextureTga;
+			for (int j = 0; j < texture.getHeight(); j++) {
+				for (int i = 0; i < texture.getWidth(); i++) {
+					final int x = own[0] + turnedX(rotation, i, j, texture);
+					final int y = own[1] + turnedY(rotation, i, j, texture);
+					if ((x >= minX) && (x <= maxX) && (y >= minY) && (y <= maxY)
+							&& textureBlocksWalking(texture.getRGB(i, texture.getHeight() - 1 - j))) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		private void collectOccluderLevels(final byte[] levels, final int columns) {
+			if (this.occludesAtCentre) {
+				final int x = getCellX(this.positionX) / CPlayerFogOfWar.PATHING_RATIO;
+				final int y = getCellY(this.positionY) / CPlayerFogOfWar.PATHING_RATIO;
+				if ((x >= 0) && (y >= 0) && (x < columns) && (y < (levels.length / columns))) {
+					raise(levels, (y * columns) + x);
+				}
+				return;
+			}
+			final int[] own = cells();
+			final int rotation = (this.rotationInput + 450) % 360;
+			final ArgbImage texture = this.pathingTextureTga;
+			final int maxX = columns * CPlayerFogOfWar.PATHING_RATIO;
+			final int maxY = (levels.length / columns) * CPlayerFogOfWar.PATHING_RATIO;
+			for (int j = 0; j < texture.getHeight(); j++) {
+				for (int i = 0; i < texture.getWidth(); i++) {
+					final int x = own[0] + turnedX(rotation, i, j, texture);
+					final int y = own[1] + turnedY(rotation, i, j, texture);
+					if ((x >= 0) && (y >= 0) && (x < maxX) && (y < maxY)
+							&& textureBlocksWalking(texture.getRGB(i, texture.getHeight() - 1 - j))) {
+						raise(levels, ((y / CPlayerFogOfWar.PATHING_RATIO) * columns) + (x / CPlayerFogOfWar.PATHING_RATIO));
+					}
+				}
+			}
+		}
+
+		private void raise(final byte[] levels, final int index) {
+			levels[index] = (byte) Math.max(levels[index], Math.min(this.occluderLevels, Byte.MAX_VALUE));
+		}
 
 		private int[] cells() {
 			final boolean turned = (((this.rotationInput + 450) % 360) % 180) != 0;
@@ -1025,8 +1192,26 @@ public class PathingGrid implements SavedAddedFields {
 		}
 
 		private void blit() {
+			layDown();
+			PathingGrid.this.overlayVersion++;
+			logChange();
+		}
+
+		private void logChange() {
+			final boolean turned = (((this.rotationInput + 450) % 360) % 180) != 0;
+			PathingGrid.this.logTextureChange(this.positionX, this.positionY,
+					turned ? this.pathingTextureTga.getHeight() : this.pathingTextureTga.getWidth(),
+					turned ? this.pathingTextureTga.getWidth() : this.pathingTextureTga.getHeight());
+		}
+
+		private void layDown() {
+			layDown(0, 0, PathingGrid.this.pathingGridSizes[0] - 1, PathingGrid.this.pathingGridSizes[1] - 1);
+		}
+
+		/** Its cells inside the box go into the overlay, which its readers are not told. */
+		private void layDown(final int minX, final int minY, final int maxX, final int maxY) {
 			blitPathingOverlayTexture(this.positionX, this.positionY, this.rotationInput, this.pathingTextureTga,
-					this.blocksVision);
+					this.blocksVision, minX, minY, maxX, maxY);
 		}
 
 		public void remove() {
@@ -1035,14 +1220,9 @@ public class PathingGrid implements SavedAddedFields {
 			}
 			this.added = false;
 			PathingGrid.this.dynamicPathingInstances.remove(this);
-			PathingGrid.this.indexInstance(this, false);
-			PathingGrid.this.overlayStale = true;
+			PathingGrid.this.takeOut(this);
 			PathingGrid.this.overlayVersion++;
-			PathingGrid.this.noteRemoved(this);
-			final boolean turned = (((this.rotationInput + 450) % 360) % 180) != 0;
-			PathingGrid.this.logTextureChange(this.positionX, this.positionY,
-					turned ? this.pathingTextureTga.getHeight() : this.pathingTextureTga.getWidth(),
-					turned ? this.pathingTextureTga.getWidth() : this.pathingTextureTga.getHeight());
+			logChange();
 		}
 
 		public void add() {
@@ -1051,7 +1231,7 @@ public class PathingGrid implements SavedAddedFields {
 			}
 			this.added = true;
 			PathingGrid.this.dynamicPathingInstances.add(this);
-			PathingGrid.this.indexInstance(this, true);
+			PathingGrid.this.indexInstance(this);
 			blit();
 		}
 
@@ -1059,8 +1239,24 @@ public class PathingGrid implements SavedAddedFields {
 			return this.rotationInput;
 		}
 
-		public void setBlocksVision(boolean flag) {
-			this.blocksVision = flag;
+		public boolean isSightBlocker() {
+			return this.occluderLevels > 0;
+		}
+
+		/** The box of pathing cells it covers: the first column and row, the last column and row. */
+		public int[] getCells() {
+			return cells();
+		}
+
+		/** Measured: a tree between two cells of the fog of war stands in the way in one of them only. */
+		public void setOccludesAtCentre(final boolean occludesAtCentre) {
+			this.occludesAtCentre = occludesAtCentre;
+		}
+
+		/** Measured: the cells it stands on reach its height above their ground, to the nearest cliff level. */
+		public void setOccluderHeight(final float height) {
+			this.blocksVision = height > 0;
+			this.occluderLevels = Math.min(Math.max(0, (int) Math.floor((height / 128f) + 0.5f)), Byte.MAX_VALUE);
 			// An instance that is not in the grid (a dead destructable's live pathing) must not leave cells behind.
 			if (this.added) {
 				blit();

@@ -1,5 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 import com.etheller.warsmash.util.War3ID;
@@ -19,7 +22,10 @@ public final class CommandCardActivationReceiverPreviewCallback implements Abili
 	private boolean omitIconEntirely;
 	private boolean notEnoughMana;
 	private boolean outOfStock;
-	private final StringBuilder requirementsTextBuilder = new StringBuilder();
+	private final List<String> requirements = new ArrayList<>();
+	/** What each line asks for, null for one that is no technology. */
+	private final List<War3ID> requiredTypes = new ArrayList<>();
+	private int[] requiredLevels = new int[4];
 	private float cooldownRemaining;
 	private float cooldownMax;
 
@@ -34,9 +40,12 @@ public final class CommandCardActivationReceiverPreviewCallback implements Abili
 	public CommandCardActivationReceiverPreviewCallback reset() {
 		this.disabled = false;
 		this.omitIconEntirely = false;
+		this.notEnoughMana = false;
 		this.outOfStock = false;
 		this.cooldownRemaining = 0;
-		this.requirementsTextBuilder.setLength(0);
+		this.cooldownMax = 0;
+		this.requirements.clear();
+		this.requiredTypes.clear();
 		return this;
 	}
 
@@ -57,6 +66,11 @@ public final class CommandCardActivationReceiverPreviewCallback implements Abili
 
 	@Override
 	public void missingRequirement(final War3ID type, final int level) {
+		// A hero's own requirements and those of the number of heroes can name the same building.
+		final int named = this.requiredTypes.indexOf(type);
+		if ((named != -1) && (this.requiredLevels[named] >= level)) {
+			return;
+		}
 		final CUnitType unitType = this.unitData.getUnitType(type);
 		String requirementString;
 		if (unitType != null) {
@@ -79,10 +93,23 @@ public final class CommandCardActivationReceiverPreviewCallback implements Abili
 				}
 			}
 			else {
-				requirementString = "NOTEXTERN Unknown ('" + type + "')";
+				final String techName = this.unitData.getTechEquivalentName(type);
+				requirementString = techName == null ? "NOTEXTERN Unknown ('" + type + "')"
+						: level > 1 ? level + " " + techName : techName;
 			}
 		}
+		if (named != -1) {
+			this.requirements.set(named, requirementString);
+			this.requiredLevels[named] = level;
+			return;
+		}
 		missingRequirement(requirementString);
+		final int line = this.requirements.size() - 1;
+		this.requiredTypes.set(line, type);
+		if (line >= this.requiredLevels.length) {
+			this.requiredLevels = Arrays.copyOf(this.requiredLevels, 2 * line);
+		}
+		this.requiredLevels[line] = level;
 	}
 
 	@Override
@@ -93,15 +120,8 @@ public final class CommandCardActivationReceiverPreviewCallback implements Abili
 
 	public void missingRequirement(final String requirementString) {
 		this.disabled = true;
-		if (this.requirementsTextBuilder.length() == 0) {
-			this.requirementsTextBuilder.append(this.templates.getDecoratedString("REQUIRESTOOLTIP"));
-			this.requirementsTextBuilder.append("|n - ");
-		}
-		else {
-			this.requirementsTextBuilder.append(" - ");
-		}
-		this.requirementsTextBuilder.append(requirementString);
-		this.requirementsTextBuilder.append("|n");
+		this.requirements.add(requirementString);
+		this.requiredTypes.add(null);
 	}
 
 	@Override
@@ -144,11 +164,23 @@ public final class CommandCardActivationReceiverPreviewCallback implements Abili
 	}
 
 	public boolean isShowingRequirements() {
-		return this.requirementsTextBuilder.length() != 0;
+		return !this.requirements.isEmpty();
+	}
+
+	/** Changes with the lines of the requirements text. */
+	public int getRequirementsVersion() {
+		return this.requirements.hashCode();
 	}
 
 	public String getRequirementsText() {
-		return this.requirementsTextBuilder.toString();
+		if (this.requirements.isEmpty()) {
+			return "";
+		}
+		final StringBuilder text = new StringBuilder(this.templates.getDecoratedString("REQUIRESTOOLTIP")).append("|n");
+		for (int i = 0; i < this.requirements.size(); i++) {
+			text.append(" - ").append(this.requirements.get(i)).append("|n");
+		}
+		return text.toString();
 	}
 
 	public boolean isOmitIconEntirely() {

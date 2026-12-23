@@ -12,7 +12,8 @@ import com.etheller.warsmash.util.Log;
 /**
  * Debug checks of which thread runs a piece of code. Each side registers its thread once; the asserts then throw
  * {@link IllegalStateException} when code that belongs to one side runs on the other. Checks are on only while
- * {@link #ENABLED}; otherwise every method is a field read.
+ * {@link #ENABLED}; otherwise every method is a field read, and a hold taken where none belongs is named in the log
+ * once per run ({@link #drawnTooEarly}, {@link #holdOnSimulationThread}).
  * <p>
  * With {@code -Dwarsmash.simthread.guard=collect} a wrong-thread call does not throw: it is counted under its caller
  * and the list is written to the log every few seconds and at exit (and to the file named by
@@ -56,6 +57,8 @@ public final class SimThreadGuard {
 	private static long simSteps;
 	private static long lastReport;
 	private static boolean hookInstalled;
+	private static volatile boolean drawnLogged;
+	private static volatile boolean holdLogged;
 
 	/** Called by the thread that runs simulation steps, when it starts. */
 	public static synchronized void registerSim(final Thread thread) {
@@ -112,12 +115,6 @@ public final class SimThreadGuard {
 		threadsAlternate = alternate;
 	}
 
-	/** On the render thread while steps may run on the simulation thread: what is brought up to date on reading stays as it is. */
-	public static boolean readsBesideSimulation() {
-		return (simThread != null) && (Thread.currentThread() == glThread)
-				&& !(renderOwnsSimulation || renderHoldsSimulation || threadsAlternate);
-	}
-
 	/** Code that reads or writes simulation state. */
 	public static void assertSim() {
 		if (ENABLED && !((renderOwnsSimulation || renderHoldsSimulation || threadsAlternate)
@@ -139,12 +136,22 @@ public final class SimThreadGuard {
 			}
 			throw new IllegalStateException(what + " while the interface is drawn");
 		}
+		logDrawnTooEarly(what);
+	}
+
+	/** Without the checks: the first one of the run goes to the log. */
+	static void logDrawnTooEarly(final String what) {
+		if (!drawnLogged) {
+			drawnLogged = true;
+			Log.warn("Thread check: " + what + " while the interface is drawn (logged once)");
+		}
 	}
 
 	/**
 	 * A hold of the simulation asked for on the simulation thread, which owns it and would wait for itself. The hold is
 	 * then a no-op, so the caller goes on, but it is code that belongs on the render thread (a script's call into the
-	 * interface or the screens must go through the render calls); with the checks on it fails or is collected.
+	 * interface or the screens must go through the render calls); with the checks on it fails or is collected, without
+	 * them the first one of the run goes to the log.
 	 */
 	public static void holdOnSimulationThread(final String what) {
 		if (ENABLED) {
@@ -153,6 +160,15 @@ public final class SimThreadGuard {
 				return;
 			}
 			throw new IllegalStateException("Simulation hold (" + what + ") asked for on the simulation thread");
+		}
+		logHoldOnSimulationThread(what);
+	}
+
+	/** Without the checks: the first one of the run goes to the log. */
+	static void logHoldOnSimulationThread(final String what) {
+		if (!holdLogged) {
+			holdLogged = true;
+			Log.warn("Thread check: simulation hold (" + what + ") asked for on the simulation thread (logged once)");
 		}
 	}
 

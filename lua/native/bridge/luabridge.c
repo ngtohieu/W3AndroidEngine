@@ -28,6 +28,15 @@
 #endif
 #define JFUNC(name) WC_EXPORT JNICALL Java_com_etheller_warsmash_lua_LuaState_##name
 
+/* how many values cross without a call for each: the first arguments of a Java function */
+#define PASSED 16
+
+/* a type with four bits: the types of Lua, and the integers among the numbers */
+#define PASSED_INTEGER 9
+
+/* what dispatch returns for a result in values[0]: PLAIN_RESULT + its type as passed */
+#define PLAIN_RESULT (INT_MIN + 1)
+
 typedef struct JState {
   wc_ctx base;  /* first: the context pointer of the Lua state points here */
   lua_State *L;
@@ -43,6 +52,7 @@ typedef struct JState {
   int64_t op_left;
   int op_step;
   char *last_error;  /* the message of the last failed persist / unpersist */
+  int64_t values[PASSED];  /* the Java side reads and writes them through a direct buffer */
 } JState;
 
 static void *l_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
@@ -81,12 +91,76 @@ static int raise_java(lua_State *L, JState *js) {
   return luaL_error(L, "exception in a Java callback");
 }
 
+/* stores a value that is no object of Lua; the result is its type as passed, also of one that is not stored */
+static int pass_value(JState *js, int slot, lua_State *L, int idx) {
+  int type = lua_type(L, idx);
+  switch (type) {
+    case LUA_TBOOLEAN:
+      js->values[slot] = lua_toboolean(L, idx);
+      break;
+    case LUA_TNUMBER:
+      if (lua_isinteger(L, idx)) {
+        js->values[slot] = (int64_t)lua_tointeger(L, idx);
+        type = PASSED_INTEGER;
+      }
+      else {
+        double number = (double)lua_tonumber(L, idx);
+        memcpy(&js->values[slot], &number, sizeof(number));
+      }
+      break;
+    case LUA_TLIGHTUSERDATA:
+      js->values[slot] = (int64_t)(intptr_t)lua_touserdata(L, idx);
+      break;
+    default:
+      break;
+  }
+  return type;
+}
+
+static void push_passed(JState *js, lua_State *L, int type) {
+  switch (type) {
+    case LUA_TBOOLEAN:
+      lua_pushboolean(L, js->values[0] != 0);
+      break;
+    case PASSED_INTEGER:
+      lua_pushinteger(L, (lua_Integer)js->values[0]);
+      break;
+    case LUA_TNUMBER: {
+      double number;
+      memcpy(&number, &js->values[0], sizeof(number));
+      lua_pushnumber(L, (lua_Number)number);
+      break;
+    }
+    case LUA_TLIGHTUSERDATA:
+      lua_pushlightuserdata(L, (void *)(intptr_t)js->values[0]);
+      break;
+    default:
+      lua_pushnil(L);
+      break;
+  }
+}
+
 /* Lua function: a registered Java function; upvalue 1 is its id */
 static int java_function(lua_State *L) {
   JState *js = (JState *)wc_getctx(L);
   jint id = (jint)lua_tointeger(L, lua_upvalueindex(1));
-  jint n = (*js->env)->CallIntMethod(js->env, js->self, js->dispatch, id, (jlong)(intptr_t)L);
+  int top = lua_gettop(L);
+  uint64_t types = 0;
+  jvalue arguments[4];
+  jint n;
+  int i;
+  for (i = 0; i < top && i < PASSED; i++) types |= (uint64_t)pass_value(js, i, L, i + 1) << (i * 4);
+  arguments[0].i = id;
+  arguments[1].j = (jlong)(intptr_t)L;
+  arguments[2].i = top;
+  arguments[3].j = (jlong)types;
+  n = (*js->env)->CallIntMethodA(js->env, js->self, js->dispatch, arguments);
   if ((*js->env)->ExceptionCheck(js->env)) return raise_java(L, js);
+  if (n >= PLAIN_RESULT && n <= PLAIN_RESULT + PASSED_INTEGER) {
+    lua_settop(L, 0);
+    push_passed(js, L, n - PLAIN_RESULT);
+    return 1;
+  }
   if (n == INT_MIN) return luaL_error(L, "not enough memory");  /* no error value could be pushed */
   if (n < -1) {  /* the Java function yields -2 - n values */
     int k = -2 - n;
@@ -216,7 +290,7 @@ jlong JFUNC(nNew)(JNIEnv *env, jclass cls, jobject self, jlong memLimit) {
   js->env = env;
   js->self = (*env)->NewGlobalRef(env, self);
   k = (*env)->GetObjectClass(env, self);
-  js->dispatch = (*env)->GetMethodID(env, k, "dispatch", "(IJ)I");
+  js->dispatch = (*env)->GetMethodID(env, k, "dispatch", "(IJIJ)I");
   js->random = (*env)->GetMethodID(env, k, "randomHook", "()J");
   js->print = (*env)->GetMethodID(env, k, "printHook", "([B)V");
   js->setPending = (*env)->GetMethodID(env, k, "setPending", "(Ljava/lang/Throwable;)V");
@@ -245,6 +319,12 @@ jlong JFUNC(nNew)(JNIEnv *env, jclass cls, jobject self, jlong memLimit) {
 jlong JFUNC(nMain)(JNIEnv *env, jclass cls, jlong js) {
   (void)env; (void)cls;
   return (jlong)(intptr_t)JS(js)->L;
+}
+
+/* the memory of the passed values, as long as the state is open */
+jobject JFUNC(nValues)(JNIEnv *env, jclass cls, jlong p) {
+  (void)cls;
+  return (*env)->NewDirectByteBuffer(env, JS(p)->values, (jlong)sizeof(JS(p)->values));
 }
 
 void JFUNC(nClose)(JNIEnv *env, jclass cls, jlong p) {
@@ -612,6 +692,49 @@ void JFUNC(nSetOperationLimit)(JNIEnv *env, jclass cls, jlong p, jlong limit) {
   apply_hook(js, js->L);
 }
 
+static void op_ref(lua_State *L, void *ud) { Op *o = (Op *)ud; o->idx = luaL_ref(L, LUA_REGISTRYINDEX); }
+
+/* keeps the value on top in the registry and pops it; the reference, or LUA_NOREF when out of memory */
+jint JFUNC(nReference)(JNIEnv *env, jclass cls, jlong p) {
+  Op op;
+  (void)env; (void)cls;
+  return guarded(STATE(p), op_ref, &op, 1) ? op.idx : LUA_NOREF;
+}
+
+void JFUNC(nReleaseReference)(JNIEnv *env, jclass cls, jlong p, jint ref) {
+  (void)env; (void)cls;
+  luaL_unref(STATE(p), LUA_REGISTRYINDEX, ref);
+}
+
+/* pushes the value; false when there is no room on the stack */
+jboolean JFUNC(nPushReference)(JNIEnv *env, jclass cls, jlong p, jint ref) {
+  (void)env; (void)cls;
+  if (!lua_checkstack(STATE(p), 1)) return JNI_FALSE;
+  lua_rawgeti(STATE(p), LUA_REGISTRYINDEX, ref);
+  return JNI_TRUE;
+}
+
+/* calls the kept function with the number, for no result; as nCall otherwise */
+jbyteArray JFUNC(nCallReference)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jint ref, jlong argument, jboolean reset) {
+  JState *js = JS(jsp);
+  lua_State *L = STATE(p);
+  int rc;
+  (void)cls;
+  js->env = env;
+  if (reset) js->op_left = js->op_limit;
+  if (!lua_checkstack(L, 3)) return to_jbytes(env, "stack overflow", 14);
+  lua_pushcfunction(L, msgh);
+  lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+  lua_pushinteger(L, (lua_Integer)argument);
+  rc = lua_pcall(L, 1, 0, -3);
+  if (rc != LUA_OK) {
+    lua_remove(L, -2);
+    return pop_message(env, L);
+  }
+  lua_pop(L, 1);
+  return NULL;
+}
+
 typedef struct {
   lua_State *co;
   int ref;
@@ -623,14 +746,10 @@ static void op_newcoroutine(lua_State *L, void *ud) {
   nc->ref = luaL_ref(L, LUA_REGISTRYINDEX);  /* pops the thread: the registry keeps it alive */
 }
 
-/* takes the function on top of the stack into a new coroutine; out[0] = handle, out[1] = registry reference */
-jboolean JFUNC(nNewCoroutine)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jlongArray out) {
-  JState *js = JS(jsp);
-  lua_State *L = STATE(p);
+/* takes the function on top of the stack into a new coroutine; values[0] = handle, values[1] = registry reference */
+static jboolean new_coroutine(JState *js, lua_State *L) {
   NewCo nc;
-  jlong r[2];
   int top;
-  (void)cls;
   if (!lua_checkstack(L, 2) || lua_type(L, -1) != LUA_TFUNCTION) return JNI_FALSE;
   nc.co = NULL;
   nc.ref = LUA_NOREF;
@@ -641,10 +760,29 @@ jboolean JFUNC(nNewCoroutine)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jlong
   }
   lua_xmove(L, nc.co, 1);
   apply_hook(js, nc.co);
-  r[0] = (jlong)(intptr_t)nc.co;
-  r[1] = nc.ref;
-  (*env)->SetLongArrayRegion(env, out, 0, 2, r);
+  js->values[0] = (int64_t)(intptr_t)nc.co;
+  js->values[1] = nc.ref;
   return JNI_TRUE;
+}
+
+jboolean JFUNC(nNewCoroutine)(JNIEnv *env, jclass cls, jlong jsp, jlong p) {
+  (void)env; (void)cls;
+  return new_coroutine(JS(jsp), STATE(p));
+}
+
+/* the same with the function at the index of the kept table, which stays where it is */
+jboolean JFUNC(nNewCoroutineOf)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jint table, jlong index) {
+  lua_State *L = STATE(p);
+  (void)env; (void)cls;
+  if (!lua_checkstack(L, 4)) return JNI_FALSE;
+  lua_rawgeti(L, LUA_REGISTRYINDEX, table);
+  lua_rawgeti(L, -1, (lua_Integer)index);
+  lua_remove(L, -2);
+  if (lua_type(L, -1) != LUA_TFUNCTION) {
+    lua_pop(L, 1);
+    return JNI_FALSE;
+  }
+  return new_coroutine(JS(jsp), L);
 }
 
 static void op_refthread(lua_State *L, void *ud) {
@@ -687,8 +825,12 @@ void JFUNC(nReleaseCoroutine)(JNIEnv *env, jclass cls, jlong p, jint ref) {
 }
 
 /* resumes co with the nargs values on top of the stack of from; the yielded or returned values are moved to the
-   stack of from. Result: status | (number of values << 8); status 0 = finished, 1 = yielded, else an error. */
-jlong JFUNC(nResume)(JNIEnv *env, jclass cls, jlong jsp, jlong from, jlong co, jint nargs, jboolean reset) {
+   stack of from. Result: status | (number of values << 8); status 0 = finished, 1 = yielded, else an error.
+   With takeFirst the values of a coroutine that finished do not go to the stack of from: the first of them, nil if
+   there is none, comes as status | (its type as passed << 8) and values[0]; one that cannot cross that way, a text
+   or an object of Lua, is the only one moved to the stack of from. */
+jlong JFUNC(nResume)(JNIEnv *env, jclass cls, jlong jsp, jlong from, jlong co, jint nargs, jboolean reset,
+                     jboolean takeFirst) {
   JState *js = JS(jsp);
   lua_State *F = STATE(from);
   lua_State *C = STATE(co);
@@ -705,6 +847,19 @@ jlong JFUNC(nResume)(JNIEnv *env, jclass cls, jlong jsp, jlong from, jlong co, j
   status = lua_resume(C, F, nargs);
   if (status == LUA_OK || status == LUA_YIELD) {
     nres = lua_gettop(C);  /* a yield leaves exactly its values in the frame */
+    if (takeFirst && status == LUA_OK) {
+      int type;
+      lua_settop(C, 1);
+      type = pass_value(js, 0, C, 1);
+      if (type >= LUA_TSTRING && type != PASSED_INTEGER) {
+        if (!lua_checkstack(F, 1)) return 100;
+        lua_xmove(C, F, 1);
+      }
+      else {
+        lua_settop(C, 0);
+      }
+      return (jlong)status | ((jlong)type << 8);
+    }
     if (!lua_checkstack(F, nres)) {
       lua_pop(C, nres);
       return 100;  /* no room on a stack: nothing was resumed */
@@ -794,26 +949,31 @@ static int persist_all(lua_State *L) {
   return 1;
 }
 
-/* arguments: bytes (light userdata, length), permanents or nil; returns the value */
+/* arguments: bytes (light userdata, length), permanents or nil, how many objects had numbers before the permanents were
+   collected; returns the value */
 static int unpersist_all(lua_State *L) {
   const char *data = (const char *)lua_touserdata(L, 1);
   size_t n = (size_t)lua_tointeger(L, 2);
+  unsigned int objects = (unsigned int)lua_tointeger(L, 4);
   lua_settop(L, 3);
   lua_newtable(L);  /* 4: permanents */
   add_perms(L, 1);
   copy_perms(L, 3, 1);
+  wc_forgetobjects(L, objects);
   lua_pushlstring(L, data, n);  /* 5 */
   eris_unpersist(L, 4, 5);
   return 1;
 }
 
-/* the bytes of the value at idx, or null when it cannot be persisted (the message: nTakeError) */
-jbyteArray JFUNC(nPersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jint idx, jint permsIdx) {
+/* the bytes of the value at idx, or null when it cannot be persisted (the message: nTakeError); objects: how many had
+   numbers before the save began, whose own tables number the rest */
+jbyteArray JFUNC(nPersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jint idx, jint permsIdx, jlong objects) {
   JState *js = JS(jsp);
   lua_State *L = STATE(p);
   jbyteArray r;
   size_t n;
   const char *s;
+  int rc;
   (void)cls;
   js->env = env;
   idx = lua_absindex(L, idx);
@@ -823,7 +983,10 @@ jbyteArray JFUNC(nPersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jint idx
   lua_pushvalue(L, idx);
   if (permsIdx != 0) lua_pushvalue(L, permsIdx);
   else lua_pushnil(L);
-  if (lua_pcall(L, 2, 1, 0) != LUA_OK) {
+  wc_saveobjects(L, (unsigned int)objects);
+  rc = lua_pcall(L, 2, 1, 0);
+  wc_forgetobjects(L, (unsigned int)objects);
+  if (rc != LUA_OK) {
     free(js->last_error);
     s = lua_tolstring(L, -1, &n);
     js->last_error = (char *)malloc(n + 1);
@@ -841,7 +1004,7 @@ jbyteArray JFUNC(nPersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jint idx
 }
 
 /* pushes the value; false when it failed (see nTakeError) */
-jboolean JFUNC(nUnpersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jbyteArray data, jint permsIdx) {
+jboolean JFUNC(nUnpersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jbyteArray data, jint permsIdx, jlong objects) {
   JState *js = JS(jsp);
   lua_State *L = STATE(p);
   jsize n = (*env)->GetArrayLength(env, data);
@@ -851,7 +1014,7 @@ jboolean JFUNC(nUnpersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jbyteArr
   int rc;
   (void)cls;
   js->env = env;
-  if (buf == NULL || !lua_checkstack(L, 6)) {
+  if (buf == NULL || !lua_checkstack(L, 7)) {
     free(buf);
     return JNI_FALSE;
   }
@@ -862,7 +1025,11 @@ jboolean JFUNC(nUnpersist)(JNIEnv *env, jclass cls, jlong jsp, jlong p, jbyteArr
   lua_pushinteger(L, n);
   if (permsIdx != 0) lua_pushvalue(L, permsIdx);
   else lua_pushnil(L);
-  rc = lua_pcall(L, 3, 1, 0);
+  lua_pushinteger(L, (lua_Integer)objects);
+  /* what is read is put together without the barriers a collection under way would need */
+  lua_gc(L, LUA_GCSTOP, 0);
+  rc = lua_pcall(L, 4, 1, 0);
+  lua_gc(L, LUA_GCRESTART, 0);
   free(buf);
   if (rc != LUA_OK) {
     free(js->last_error);
@@ -887,4 +1054,34 @@ jbyteArray JFUNC(nTakeError)(JNIEnv *env, jclass cls, jlong jsp) {
   free(js->last_error);
   js->last_error = NULL;
   return r;
+}
+
+jlong JFUNC(nObjects)(JNIEnv *env, jclass cls, jlong p) {
+  (void)env; (void)cls;
+  return (jlong)wc_objects(STATE(p));
+}
+
+static void op_copytable(lua_State *L, void *ud) { wc_copytable(L, ((Op *)ud)->idx); }
+
+jboolean JFUNC(nCopyTable)(JNIEnv *env, jclass cls, jlong p, jint idx) {
+  Op op;
+  (void)env; (void)cls;
+  op.idx = lua_absindex(STATE(p), idx);
+  return guarded(STATE(p), op_copytable, &op, 0) ? JNI_TRUE : JNI_FALSE;
+}
+
+void JFUNC(nExchangeTables)(JNIEnv *env, jclass cls, jlong p, jint a, jint b) {
+  (void)env; (void)cls;
+  wc_exchangetables(STATE(p), a, b);
+}
+
+jboolean JFUNC(nGetMetatable)(JNIEnv *env, jclass cls, jlong p, jint idx) {
+  (void)env; (void)cls;
+  return lua_getmetatable(STATE(p), idx) ? JNI_TRUE : JNI_FALSE;
+}
+
+/* the table or nil on top, popped; a string or light userdata at idx stands for all values of its type */
+void JFUNC(nSetMetatable)(JNIEnv *env, jclass cls, jlong p, jint idx) {
+  (void)env; (void)cls;
+  lua_setmetatable(STATE(p), idx);
 }

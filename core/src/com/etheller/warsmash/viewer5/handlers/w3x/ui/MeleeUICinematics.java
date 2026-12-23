@@ -25,6 +25,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame2;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
@@ -32,7 +33,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerColor;
@@ -147,7 +150,7 @@ final class MeleeUICinematics {
 		private EnumSet<AnimationTokens.SecondaryTag> secondaryTags;
 		// If animationTargetDuration is 0, it will play the whole animation.
 		private long portraitTargetDuration = 0;
-		private long portraitCurrentDuration = 0;
+		private double portraitCurrentDuration = 0;
 		private long portraitShowDuration = -1;
 
 		private final SpriteFrame2 cinematicPortrait;
@@ -173,7 +176,7 @@ final class MeleeUICinematics {
 				endCinematicSequence();
 			}
 			else {
-				this.portraitCurrentDuration += (dt * 1000);
+				this.portraitCurrentDuration += dt * 1000.0;
 				if (this.portraitTargetDuration != 0) {
 					if (this.portraitCurrentDuration < this.portraitTargetDuration) {
 						this.cinematicPortrait.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
@@ -232,23 +235,30 @@ final class MeleeUICinematics {
 	/**
 	 * The cinematic panel spans the whole screen instead of the centered 4:3 area: the letterbox bars reach both
 	 * screen edges and the portrait with its frame, anchored to the panel's bottom left corner, sits at the left
-	 * screen edge as in the Reforged Classic interface.
+	 * screen edge as in the Reforged Classic interface. On a screen narrower than 4:3 it goes on under and over the
+	 * design too.
 	 */
 	void anchorCinematicPanel() {
 		final float screenLeft = Math.min(0,
 				(this.ui.uiViewport.getMinWorldWidth() - this.ui.uiViewport.getWorldWidth()) / 2);
 		final float screenWidth = this.ui.uiViewport.getMinWorldWidth() - (2 * screenLeft);
+		final float below = Math.min(0,
+				(this.ui.uiViewport.getMinWorldHeight() - this.ui.uiViewport.getWorldHeight()) / 2);
+		// The portrait and the text stay clear of cut-outs and corners; the bars go on under them.
+		final float side = HudScreen.corner(this.ui.uiViewport);
 		final AbstractRenderableFrame panel = (AbstractRenderableFrame) this.ui.cinematicPanel;
 		panel.clearFramePointAssignments();
-		panel.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.rootFrame, FramePoint.BOTTOMLEFT, screenLeft, 0));
-		panel.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, this.ui.rootFrame, FramePoint.TOPRIGHT, -screenLeft, 0));
+		panel.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.rootFrame, FramePoint.BOTTOMLEFT,
+				screenLeft + side, below));
+		panel.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, this.ui.rootFrame, FramePoint.TOPRIGHT,
+				-screenLeft - side, -below));
 		for (final String name : new String[] { "CinematicBottomBorder", "HDCinematicBackground" }) {
 			final AbstractRenderableFrame frame = (AbstractRenderableFrame) this.ui.rootFrame.getFrameByName(name, 0);
 			if (frame != null) {
 				frame.clearFramePointAssignments();
 				frame.setWidth(screenWidth);
-				frame.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.cinematicPanel, FramePoint.BOTTOMLEFT, 0,
-						0));
+				frame.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.cinematicPanel, FramePoint.BOTTOMLEFT,
+						-side, 0));
 			}
 		}
 		final AbstractRenderableFrame top = (AbstractRenderableFrame) this.ui.rootFrame
@@ -256,7 +266,7 @@ final class MeleeUICinematics {
 		if (top != null) {
 			top.clearFramePointAssignments();
 			top.setWidth(screenWidth);
-			top.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.cinematicPanel, FramePoint.TOPLEFT, 0, 0));
+			top.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.cinematicPanel, FramePoint.TOPLEFT, -side, 0));
 		}
 		panel.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 	}
@@ -446,6 +456,13 @@ final class MeleeUICinematics {
 		return this.ui.isScriptDialogShown() && !isInterfaceFading() && this.interfaceShown;
 	}
 
+	/** The game ends on its score screen, which takes the place of the interface at once. */
+	void endForScoreScreen() {
+		this.interfaceFadeRate = 0f;
+		updateInterfaceVisibility(false);
+		this.ui.cinematicPanel.setVisible(false);
+	}
+
 	boolean isInterfaceFading() {
 		return this.interfaceFadeRate != 0f;
 	}
@@ -524,6 +541,10 @@ final class MeleeUICinematics {
 	 * follows ShowInterface alone. Outside a fade the interface stays as it is.
 	 */
 	private void applyInterfaceVisibility() {
+		// The game has ended, maybe in the middle of a fade: neither the interface nor the letterbox comes back.
+		if ((this.ui.scoreScreen != null) && this.ui.scoreScreen.isVisible()) {
+			return;
+		}
 		if (isInterfaceFading()) {
 			updateInterfaceVisibility(this.ui.userUIEnabled);
 			this.ui.cinematicPanel.setVisible(true);
@@ -579,9 +600,23 @@ final class MeleeUICinematics {
 		}
 	}
 
+	/** The time of the frame for what a script lets last: it waits for it in game time, which the speed of the game changes. */
+	float sceneTime(final float deltaTime) {
+		final War3MapViewer viewer = this.ui.war3MapViewer;
+		return viewer.isGamePaused() ? 0 : deltaTime * viewer.getTimeScale() * viewer.getReplaySpeed();
+	}
+
 	void advanceScene(final float deltaTime) {
+		final float sceneTime = sceneTime(deltaTime);
+		// A fade goes on while the game is paused, as the rest of the interface does.
+		final float fadeTime = this.ui.war3MapViewer.isGamePaused() ? deltaTime : sceneTime;
+		updateInterfaceFade(fadeTime);
+		this.ui.cineFilter.update(fadeTime);
 		if (this.scene != null) {
-			this.scene.elapsed += deltaTime;
+			this.scene.elapsed += sceneTime;
+		}
+		if (this.ui.cinematicPanel.isVisible()) {
+			this.ui.cinematicPortrait.update(sceneTime);
 		}
 	}
 
@@ -620,6 +655,57 @@ final class MeleeUICinematics {
 	public void setCinematicScene(final int portraitUnitId, final CPlayerColor color, final String speakerTitle,
 			final String text, final float sceneDuration, final float voiceoverDuration) {
 		this.scene = new Scene(portraitUnitId, color, speakerTitle, text, sceneDuration, voiceoverDuration);
+		final War3MapViewer viewer = this.ui.war3MapViewer;
+		if (viewer.isFastForwarding()) {
+			if (!this.ui.cinematicPanel.isVisible() && areSubtitlesShown()) {
+				showSceneText(speakerTitle, text, sceneDuration);
+			}
+			viewer.getSkippedMoments().hold(this, new SkippedScene(this.scene, viewer.getSkipTick()),
+					viewer.getSkipTick());
+			return;
+		}
+		showScene(portraitUnitId, color, speakerTitle, text, sceneDuration, voiceoverDuration);
+		if (!this.ui.cinematicPanel.isVisible() && areSubtitlesShown()) {
+			showSceneText(speakerTitle, text, sceneDuration);
+		}
+	}
+
+	private void showSceneText(final String speakerTitle, final String text, final float sceneDuration) {
+		this.ui.messages.showGameMessage("|Cffffcc00" + speakerTitle + "|r: " + text, sceneDuration);
+	}
+
+	/** The scene a script set in a skip, unless another or its end came since. */
+	private final class SkippedScene implements SkippedMoments.Moment {
+		private final Scene set;
+		private final int start;
+
+		private SkippedScene(final Scene set, final int start) {
+			this.set = set;
+			this.start = start;
+		}
+
+		private float elapsed(final int tick) {
+			return (tick - this.start) * WarsmashConstants.SIMULATION_STEP_TIME;
+		}
+
+		/** Outside cinematic mode a scene that has run out leaves nothing on the screen (see {@link #restoreScene}). */
+		@Override
+		public boolean isOver(final int tick) {
+			return (MeleeUICinematics.this.scene != this.set) || (!MeleeUICinematics.this.ui.cinematicPanel.isVisible()
+					&& (elapsed(tick) >= this.set.sceneDuration));
+		}
+
+		@Override
+		public void show(final int tick) {
+			final float elapsed = elapsed(tick);
+			this.set.elapsed = elapsed;
+			showScene(this.set.portraitUnitId, this.set.color, this.set.speakerTitle, this.set.text,
+					Math.max(0, this.set.sceneDuration - elapsed), Math.max(0, this.set.voiceoverDuration - elapsed));
+		}
+	}
+
+	private void showScene(final int portraitUnitId, final CPlayerColor color, final String speakerTitle,
+			final String text, final float sceneDuration, final float voiceoverDuration) {
 		final RenderUnitType unitTypeData = this.ui.war3MapViewer.getUnitTypeData(new War3ID(portraitUnitId));
 		// Scripts pass no color for a line without a speaker (SetCinematicScene(0, nil, ...)).
 		final int colorId = color == null ? 0 : color.getHandleId();
@@ -640,9 +726,6 @@ final class MeleeUICinematics {
 						unitTypeData.getRequiredAnimationNames(), sceneDuration, null, voiceoverDuration);
 				this.ui.lipSync().sceneStarted(() -> this.ui.portrait.modelInstance);
 			}
-			if (areSubtitlesShown()) {
-				this.ui.messages.showGameMessage("|Cffffcc00" + speakerTitle + "|r: " + text, sceneDuration);
-			}
 		}
 	}
 
@@ -651,7 +734,9 @@ final class MeleeUICinematics {
 		this.ui.cinematicPortrait.endCinematicSequence();
 		this.ui.rootFrame.setText(this.cinematicSpeakerText, "");
 		this.ui.rootFrame.setText(this.cinematicDialogueText, "");
-		this.ui.portrait.faceLockTime = 0;
+		if (this.ui.portrait.faceLockTime != 0) {
+			this.ui.portrait.resetCinematicSequence();
+		}
 		this.ui.input.selectUnit(this.ui.selectedUnit);
 	}
 
@@ -683,7 +768,8 @@ final class MeleeUICinematics {
 			this.ui.activeCommandUnit = null;
 			this.ui.activeCommand = null;
 			this.ui.activeCommandOrderId = -1;
-			this.ui.mouseDownUIFrame = null;
+			this.ui.input.cancelPointerDrag();
+			this.ui.cameraManager.dropKeys();
 			this.ui.war3MapViewer.clearUnitMouseOverHighlight();
 			this.ui.dragSelectPreviewUnits.clear();
 			this.ui.mouseOverUnit = null;

@@ -35,7 +35,7 @@ public class CAbilityResurrect extends CAbilityNoTargetSpellBase {
 	}
 
 	private List<CUnit> findCorpses(final CSimulation simulation, final CUnit caster) {
-		final List<CUnit> unitsToResurrect = new ArrayList<>(numberOfCorpsesRaised);
+		final List<CUnit> unitsToResurrect = new ArrayList<>();
 		simulation.getWorldCollision().enumCorpsesInRange(caster.getX(), caster.getY(), this.areaOfEffect,
 				(enumUnit) -> {
 					if (unitsToResurrect.size() < numberOfCorpsesRaised) {

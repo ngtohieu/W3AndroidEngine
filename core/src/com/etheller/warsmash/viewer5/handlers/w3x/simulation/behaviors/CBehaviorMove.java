@@ -11,11 +11,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWayGate;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -26,20 +28,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CWayGatePoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CUnitClock;
 
 public class CBehaviorMove implements CBehavior {
-	/**
-	 * Measured on 1.29: a unit turns its heading by turnRate radians every 0.029 s and walks once the
-	 * heading is inside the propulsion window, straight toward its next point; the drawn facing turns slower and on its
-	 * own.
-	 */
-	private static final float ORIGINAL_TURN_PERIOD = 0.029f;
-
-	/** Degrees the heading turns in one simulation step; the same rate when turning to attack or cast. */
+	/** Degrees the heading turns in one simulation step when turning to attack or cast; turnRate is per unit tick. */
 	public static float getTurnStep(final CUnit unit) {
 		return (float) StrictMath.toDegrees(unit.getTurnRate())
-				* (WarsmashConstants.SIMULATION_STEP_TIME / ORIGINAL_TURN_PERIOD);
+				* (WarsmashConstants.SIMULATION_STEP_TIME / CUnitClock.PERIOD);
 	}
 	/** Ticks a unit waits behind walking units before it searches a way around them. */
 	private static final int WAIT_FOR_WALKERS_TICKS = 10;
@@ -50,6 +47,10 @@ public class CBehaviorMove implements CBehavior {
 	 */
 	private static final int FREE_TARGET_SEARCHES = 1;
 	private static final int WALK_KEEP_WAIT_TICKS = 2;
+	/** Read in the original: a chaser searches again at the soonest 0.3 s after its last search. */
+	private static final int CHASE_SEARCH_TICKS = CTimer.wholeSteps(0.3f);
+	/** The pathing cells along one side of the squares of 64 units its target has to leave for that. */
+	private static final int CHASE_SQUARE_CELLS = 2;
 	private static final float MAX_DETOUR_AROUND_UNITS = 320f;
 	private static final float GIVE_UP_NEAR_TARGET = 384f;
 	private static final int START_TICKS = 4;
@@ -58,14 +59,34 @@ public class CBehaviorMove implements CBehavior {
 	 * crowd packs round the point over a few seconds) before it stops there.
 	 */
 	private static final int BLOCKED_NEAR_TARGET_TICKS = 50;
-	// Measured on 1.29: a move to a point ends once the unit is within this distance of it, after a whole step of
-	// 0.03 s of walking.
-	static final float MOVE_END_DISTANCE = 14.5f;
-	private static final float MOVE_END_STEP_TIME = 0.03f;
+	// Read in the original: a move to a point ends once the unit is within this distance of it (0.49 of a pathing cell),
+	// after a whole step of 0.03 s of walking. Measured on 1.29: between 14.43 and 15.71.
+	static final float MOVE_END_DISTANCE = 15.68f;
+	/** The heading may be this far off the point for the move to end there; further off the unit turns first. */
+	private static final float MOVE_END_ANGLE = (float) StrictMath.toDegrees(0.2);
+	/** No unit walks further than this in one unit tick, or it could step over the end of its way. */
+	private static final float MAX_WALK_SPEED = MOVE_END_DISTANCE / CUnitClock.PERIOD;
+	/**
+	 * The points on the way are walked up to themselves, since the way found leads past the walls from there; this is
+	 * room for float rounding.
+	 */
+	private static final float ON_POINT_DISTANCE = 0.05f;
+	/** Float rounding may carry a unit this far off the straight line to its point before its heading is set anew. */
+	private static final float STRAIGHT_LINE_MISS = 0.02f;
 	private static final int APPROACH_SEARCH_CELLS = 65536;
 	private static final int UNREACHABLE_TARGET_SEARCHES = 3;
 	private static final int SHUT_IN_SEARCHES = 2;
 	private static final float SHUT_IN_STEP = 16f;
+	/** A unit that waits behind others on their way looks this often whether there is another way by now. */
+	private static final int QUEUE_SEARCH_TICKS = CTimer.wholeSteps(5);
+	private static final int RING_LOOK_TICKS = CTimer.wholeSteps(0.5f);
+	private static final int MOST_IN_RING = 64;
+	private static final int STEP_ASIDE_TICKS = CTimer.wholeSteps(8);
+	/** One that has gone out of the way of others leaves them this long to walk past. */
+	private static final int LET_PAST_TICKS = CTimer.wholeSteps(3);
+	/** In the crowd round a place that is taken a unit that has not come on for so long stays where it is. */
+	private static final int CROWD_TICKS = CTimer.wholeSteps(10);
+	private static final float CROWD_STEP = 128f;
 	private static final int SHUT_IN_PATROL_SEARCH_TICKS = CTimer.wholeSteps(0.5f);
 	/**
 	 * Measured on 1.29: a group order over a long way takes its lanes within about a thousand units and then walks one
@@ -99,7 +120,7 @@ public class CBehaviorMove implements CBehavior {
 	/** The searches made before the unit was last put somewhere else; they say nothing of the way from there. */
 	private int searchCyclesBeforePlaced;
 	private CUnit followUnit;
-	/** The followed unit of an ordered attack was seen by the owner since the order, and where it stood last. */
+	/** The followed unit of an ordered attack, a follow or a cast was seen by the owner since the order, and where last. */
 	private boolean followSeen;
 	private float followSeenX;
 	private float followSeenY;
@@ -118,21 +139,46 @@ public class CBehaviorMove implements CBehavior {
 	private boolean firstPathfindJob = false;
 	private int firstSearchTick = NOT_A_TICK;
 	private int firstSearchQueuedBehind;
+	private int lastSearchTick = NOT_A_TICK;
+	/** The square of the fixed grid the followed unit was in at the last search. */
+	private int searchedSquareX;
+	private int searchedSquareY;
 	private boolean pathfindingFailedGiveUp;
 	private int giveUpUntilTurnTick;
-	private int prevSpeed = 0;
+	private float prevSpeed = 0;
 	private boolean pathReachesGoal = true;
 	private boolean followSearch = false;
 	private int waitForWalkersTicks = 0;
 	private boolean searchAfterBlock = false;
 	private double pathLengthWhenBlocked;
 	private double pathStartDistance;
+	/** Where the unit stood then; a save from before this was kept has the corner of the map. */
+	private float pathStartX;
+	private float pathStartY;
 	private CGroupMove group;
 	private CDestructable approachTarget;
 	private final int[] approachWindow = new int[4];
 	private int resetCount;
 	private boolean takenOver;
 	private int blockedNearTargetTicks;
+	/** The way found leads through units that are held up on their own way: this one waits behind them for its turn. */
+	private boolean behindOthers;
+	private boolean knownBehindOthers;
+	/** The unit on its way that is before this one while it waits so. */
+	private CUnit heldBy;
+	/** The path leads off the way of another unit, not to the target. */
+	private boolean steppingAside;
+	private int stepAsideTick;
+	private float asideFromX;
+	private float asideFromY;
+	/** The unit that steps aside and needs the place this one stands on. */
+	private CUnit askedAsideBy;
+	private int ringLookTick;
+	private int pathFoundTick;
+	/** Where and since when the unit has not come on. */
+	private float stayX;
+	private float stayY;
+	private int stayTick;
 	private float laneX;
 	private float laneY;
 	private CPathPoint sharedGoal;
@@ -143,6 +189,30 @@ public class CBehaviorMove implements CBehavior {
 	 */
 	private boolean replacingPath;
 	private boolean carryPath;
+	/** What the unit took up at its last unit tick, in units a second; it walks on so until the next one. */
+	private float velocityX;
+	private float velocityY;
+	/** Its heading was not yet turned onto the point it walks to. */
+	private boolean velocityOffCourse;
+	/** The speed and the facing it walks straight at its point with, a speed of 0 when it does not. */
+	private float straightSpeed;
+	private float straightFacing;
+	/** The game step the velocity was last walked in: after a step without this move the unit stood. */
+	private int velocityStep = NOT_A_TICK;
+	/** The game time of the unit's next tick on the unit clock. */
+	private double nextWalkTick;
+	/** The game time at which it comes onto the point it walks to, when that is before its next tick, or 0. */
+	private double onPointTime;
+	/** Degrees it may still turn before its next tick. */
+	private float turnLeft;
+	/** The square of pathing cells found without another unit in this step, no cells when none was. */
+	@SavedTransient
+	private int clearX;
+	@SavedTransient
+	private int clearY;
+	@SavedTransient
+	private int clearCells;
+	private boolean heldUp;
 
 	public CBehaviorMove reset(final int highlightOrderId, final AbilityTarget target) {
 		if (!continuesSameMove(highlightOrderId, target)) {
@@ -256,6 +326,45 @@ public class CBehaviorMove implements CBehavior {
 		this.group = group;
 	}
 
+	/** Whether the unit walks or waits to walk on, so that the place it stands on becomes free. */
+	public static boolean isUnderWay(final CUnit unit) {
+		return (unit.getCurrentBehavior() instanceof CBehaviorMove) && !unit.isPaused() && !unit.isMovementDisabled();
+	}
+
+	private boolean leadsHardlyNearer(final List<CPathPoint> way) {
+		if (way.isEmpty()) {
+			return true;
+		}
+		final CPathPoint end = way.get(way.size() - 1);
+		return (this.unit.distance(this.target.x, this.target.y)
+				- end.distance(this.target.x, this.target.y)) < GIVE_UP_NEAR_TARGET;
+	}
+
+	/** Whether the unit has not come on since a search found that there is no way but through the ones before it. */
+	public boolean isKnownBehindOthers() {
+		return this.knownBehindOthers;
+	}
+
+	/** Whether a way that only others on their way close is waited for; not in the crowd round a point that is taken. */
+	public boolean waitsBehindOthers(final CSimulation simulation) {
+		if (!isPlainMove()) {
+			return false;
+		}
+		final MovementType movementType = this.unit.getMovementType();
+		return (this.unit.distance(this.target.x, this.target.y) > GIVE_UP_NEAR_TARGET)
+				|| !blockedByUnit(simulation.getWorldCollision(), simulation.getPathingGrid(), this.target.x,
+						this.target.y, movementType, this.unit.getUnitType().getCollisionSize(), NOT_A_TICK);
+	}
+
+	public void pathLeadsBehindOthers(final boolean behind) {
+		this.behindOthers = behind;
+	}
+
+	/** Whether something was in the way when the unit last tried to walk on. */
+	boolean isHeldUp() {
+		return this.heldUp;
+	}
+
 	/** The point this walk heads for, when it is a plain walk to a point (a slot of a group order). */
 	CPathPoint getPointGoal() {
 		return walksToPoint() ? this.target : null;
@@ -330,6 +439,14 @@ public class CBehaviorMove implements CBehavior {
 			walked += segment;
 			rawX = point.x;
 			rawY = point.y;
+			if (point instanceof CWayGatePoint) {
+				shifted.add(point);
+				rawX = ((CWayGatePoint) point).toX;
+				rawY = ((CWayGatePoint) point).toY;
+				fromX = rawX;
+				fromY = rawY;
+				continue;
+			}
 			if (last) {
 				final float endX = point.x + this.laneX;
 				final float endY = point.y + this.laneY;
@@ -380,6 +497,7 @@ public class CBehaviorMove implements CBehavior {
 		this.replacingPath = this.carryPath && (this.path != null);
 		if (!this.replacingPath) {
 			this.path = null;
+			stand();
 		}
 		this.searchCycles = 0;
 		this.searchCyclesBeforePlaced = 0;
@@ -392,6 +510,14 @@ public class CBehaviorMove implements CBehavior {
 		this.followSearch = false;
 		this.waitForWalkersTicks = 0;
 		this.blockedNearTargetTicks = 0;
+		this.behindOthers = false;
+		this.knownBehindOthers = false;
+		this.heldBy = null;
+		this.askedAsideBy = null;
+		this.steppingAside = false;
+		this.stepAsideTick = 0;
+		this.stayTick = 0;
+		this.heldUp = false;
 		this.searchAfterBlock = false;
 		this.approachTarget = null;
 	}
@@ -405,6 +531,7 @@ public class CBehaviorMove implements CBehavior {
 		this.sharedRouteOff = false;
 		this.replacingPath = false;
 		this.path = null;
+		stand();
 		this.searchCycles = 0;
 		this.searchCyclesBeforePlaced = 0;
 		this.followUnit = followUnit;
@@ -418,7 +545,25 @@ public class CBehaviorMove implements CBehavior {
 		this.followSearch = false;
 		this.waitForWalkersTicks = 0;
 		this.blockedNearTargetTicks = 0;
+		this.behindOthers = false;
+		this.knownBehindOthers = false;
+		this.heldBy = null;
+		this.askedAsideBy = null;
+		this.steppingAside = false;
+		this.stepAsideTick = 0;
+		this.stayTick = 0;
+		this.heldUp = false;
 		this.searchAfterBlock = false;
+		this.approachTarget = null;
+	}
+
+	/** For a unit gone from the game: the walk no longer holds what it led to. A search still queued asks for it. */
+	public void forgetTargets() {
+		if (this.pathfindingActive) {
+			return;
+		}
+		this.followUnit = null;
+		this.unseenTarget = null;
 		this.approachTarget = null;
 	}
 
@@ -451,8 +596,8 @@ public class CBehaviorMove implements CBehavior {
 				this.pathfindingActive = false;
 			}
 		}
-		if ((this.rangedBehavior != null) && (this.rangedBehavior.isWithinRange(simulation)
-				|| isUnorderedChaseOfLostTarget(simulation))) {
+		if ((this.rangedBehavior != null) && !isWalkPastUnseenTarget()
+				&& (this.rangedBehavior.isWithinRange(simulation) || isUnorderedChaseOfLostTarget(simulation))) {
 			if (this.pathfindingActive) {
 				simulation.removeFromPathfindingQueue(this);
 				this.pathfindingActive = false;
@@ -489,6 +634,10 @@ public class CBehaviorMove implements CBehavior {
 		if (this.pathfindingFailedGiveUp) {
 			onMoveGiveUp(simulation);
 			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		if ((this.path != null) && !this.path.isEmpty() && (this.path.get(0) instanceof CWayGatePoint)
+				&& !enterWayGate(simulation, (CWayGatePoint) this.path.get(0))) {
+			return this.unit.getCurrentBehavior();
 		}
 		final float prevX = this.unit.getX();
 		final float prevY = this.unit.getY();
@@ -530,6 +679,7 @@ public class CBehaviorMove implements CBehavior {
 					}
 				}
 				this.firstSearchQueuedBehind = simulation.getPathfindingQueueLength(this.unit.getPlayerIndex());
+				rememberSearch(simulation);
 				simulation.findNaiveSlowPath(this.unit, this.followUnit, startFloatingX, startFloatingY, searchGoal(),
 						movementType, collisionSize, smoothsPath(simulation), this);
 				this.pathfindingActive = true;
@@ -538,18 +688,18 @@ public class CBehaviorMove implements CBehavior {
 			}
 		}
 		else if (this.replacingPath && !this.pathfindingActive) {
+			rememberSearch(simulation);
 			simulation.findNaiveSlowPath(this.unit, null, startFloatingX, startFloatingY, searchGoal(), movementType,
 					collisionSize, smoothsPath(simulation), this);
 			this.pathfindingActive = true;
 			this.followSearch = true;
 		}
-		else if ((this.followUnit != null) && (this.path.size() > 1) && (this.target.distance(this.followUnit.getX(),
-				this.followUnit.getY()) > (0.1 * this.target.distance(this.unit.getX(), this.unit.getY())))) {
+		else if ((this.followUnit != null) && (this.path.size() > 1) && !this.pathfindingActive
+				&& (simulation.getGameTurnTick() >= (this.lastSearchTick + CHASE_SEARCH_TICKS))
+				&& hasLeftSearchedSquare(this.followUnit, pathingGrid)) {
 			this.target.x = this.followUnit.getX();
 			this.target.y = this.followUnit.getY();
-			if (this.pathfindingActive) {
-				simulation.removeFromPathfindingQueue(this);
-			}
+			rememberSearch(simulation);
 			simulation.findNaiveSlowPath(this.unit, this.followUnit, startFloatingX, startFloatingY, this.target,
 					movementType, collisionSize, this.searchCycles < 4, this);
 			this.pathfindingActive = true;
@@ -558,73 +708,37 @@ public class CBehaviorMove implements CBehavior {
 		if ((this.path != null) && this.path.isEmpty() && !this.pathReachesGoal && !this.pathfindingActive) {
 			return endOfPartialPath(simulation, movementType, collisionSize);
 		}
-		float currentTargetX;
-		float currentTargetY;
-		if ((this.path == null) || this.path.isEmpty()) {
-			if (this.followUnit != null) {
-				currentTargetX = this.followUnit.getX();
-				currentTargetY = this.followUnit.getY();
-			}
-			else {
-				currentTargetX = this.target.x;
-				currentTargetY = this.target.y;
-			}
-		}
-		else {
-			if (isLastLegToFollowedUnit()) {
-				currentTargetX = this.followUnit.getX();
-				currentTargetY = this.followUnit.getY();
-			}
-			else {
-				final CPathPoint nextPathElement = this.path.get(0);
-				currentTargetX = nextPathElement.x;
-				currentTargetY = nextPathElement.y;
-			}
-		}
+		return walk(simulation, movementType, collisionSize, walkThrough);
+	}
 
-		float deltaX = currentTargetX - prevX;
-		float deltaY = currentTargetY - prevY;
-		double goalAngleRad = StrictMath.atan2(deltaY, deltaX);
-		float goalAngle = (float) StrictMath.toDegrees(goalAngleRad);
-		if (goalAngle < 0) {
-			goalAngle += 360;
+	/**
+	 * Walks the unit through one game step. Read in the original: the heading, the speed and the arrival are decided only
+	 * at the unit's own ticks of 0.03 s, and in between it goes on as it did. Measured on 1.29: it turns by its turn rate
+	 * every 0.03 s. The game step is walked in those parts: first
+	 * the rest of the tick the last step ended in, then the ticks that lie in this step, the last of them as far as the
+	 * step's end. What is walked on one leg of the way is put onto the map at once.
+	 */
+	private CBehavior walk(final CSimulation simulation, final MovementType movementType, final float collisionSize,
+			final boolean walkThrough) {
+		final float prevX = this.unit.getX();
+		final float prevY = this.unit.getY();
+		final int step = simulation.getGameTurnTick();
+		final double stepStart = step * (double) WarsmashConstants.SIMULATION_STEP_TIME;
+		final double stepEnd = (step + 1) * (double) WarsmashConstants.SIMULATION_STEP_TIME;
+		if ((this.velocityStep != (step - 1)) || (this.nextWalkTick < stepStart)) {
+			stand();
+			this.nextWalkTick = simulation.getUnitClock().nextTickAfter(stepStart);
 		}
-		float facing = this.unit.getFacing();
-		float delta = goalAngle - facing;
+		this.velocityStep = step;
+		this.clearCells = 0;
+
+		final float turnRate = (float) StrictMath.toDegrees(this.unit.getTurnRate());
 		final float propulsionWindow = this.unit.getPropWindow();
-		final int speed = this.group == null ? this.unit.getSpeed()
+		final float speed = this.group == null ? this.unit.getSpeed()
 				: this.group.limitSpeed(this.unit, this.unit.getSpeed());
 		final boolean speedChange = speed != prevSpeed;
 		this.prevSpeed = speed;
-
-		if (delta < -180) {
-			delta = 360 + delta;
-		}
-		if (delta > 180) {
-			delta = -360 + delta;
-		}
-		float absDelta = Math.abs(delta);
-		final float turnStep = getTurnStep(this.unit);
-		// part of this tick left for walking once the heading comes inside the window
-		final float walkFraction;
-		if (absDelta < propulsionWindow) {
-			walkFraction = 1;
-		}
-		else if ((turnStep > 0) && ((absDelta - turnStep) < propulsionWindow)) {
-			walkFraction = 1 - ((absDelta - propulsionWindow) / turnStep);
-		}
-		else {
-			walkFraction = 0;
-		}
-
-		if ((absDelta <= Math.max(1.0f, turnStep)) && (absDelta != 0)) {
-			this.unit.setFacing(goalAngle);
-		}
-		else if (absDelta != 0) {
-			facing += Math.signum(delta) * turnStep;
-			this.unit.setFacing(facing);
-		}
-		final boolean blockedByGiveUpUntilTickDelay = simulation.getGameTurnTick() < this.giveUpUntilTurnTick;
+		final float walkSpeed = Math.min(speed, MAX_WALK_SPEED);
 		// While a first path or a new path toward a moving target is searched, the unit keeps walking toward the target
 		// or along its old path (1.29 starts walking at once; the search takes a tick). A first search queued behind
 		// several searches of its own player's units and still waiting after that tick leaves the unit standing:
@@ -633,272 +747,530 @@ public class CBehaviorMove implements CBehavior {
 		// ordered at once (an AI wave of three, units leaving a Flame Strike) all walk at once.
 		final boolean walkWhileSearching = this.pathfindingActive && ((this.path == null)
 				? (this.firstPathfindJob && ((this.firstSearchQueuedBehind < CROWD_SEARCHES_AHEAD)
-						|| (this.firstSearchTick == simulation.getGameTurnTick())))
+						|| (this.firstSearchTick == step)))
 				: (this.followSearch && !this.path.isEmpty()));
-		if (!blockedByGiveUpUntilTickDelay && ((this.path != null) || walkWhileSearching)
-				&& (!this.pathfindingActive || walkWhileSearching) && (walkFraction > 0)) {
-			final float speedTick = speed * WarsmashConstants.SIMULATION_STEP_TIME * walkFraction;
-			double continueDistance = speedTick;
-			float walkX = prevX;
-			float walkY = prevY;
-			do {
-				boolean done;
-				boolean endsShort = false;
-				float nextX, nextY;
-				deltaX = currentTargetX - walkX;
-				deltaY = currentTargetY - walkY;
-				final double travelDistance = Math.sqrt((deltaX * deltaX) + (deltaY * deltaY));
-				if ((this.path == null ? !walkThrough : ((this.path.size() == 1) && this.pathReachesGoal))
-						&& (this.followUnit == null)
-						&& ((this.rangedBehavior == null) || (this.rangedBehavior instanceof CBehaviorAttackMove))
-						&& (this.group == null) && !this.replacingPath && (travelDistance > 0)
-						&& (travelDistance <= (continueDistance + MOVE_END_DISTANCE))) {
-					final double stepDistance = speed * MOVE_END_STEP_TIME;
-					final double wholeWay = this.movedDistance + travelDistance;
-					final double walked = (travelDistance > MOVE_END_DISTANCE) && (stepDistance > 0)
-							? Math.max(0, Math.min(travelDistance, (Math.ceil((wholeWay - MOVE_END_DISTANCE) / stepDistance)
-									* stepDistance) - this.movedDistance))
-							: 0;
-					nextX = walkX + (float) ((deltaX / travelDistance) * walked);
-					nextY = walkY + (float) ((deltaY / travelDistance) * walked);
-					continueDistance = 0;
-					done = true;
-					endsShort = true;
+		final boolean mayWalk = (step >= this.giveUpUntilTurnTick) && ((this.path != null) || walkWhileSearching)
+				&& (!this.pathfindingActive || walkWhileSearching);
+
+		final CBehavior behavior = this.unit.getCurrentBehavior();
+		final int resets = this.resetCount;
+		float x = prevX;
+		float y = prevY;
+		double time = stepStart;
+		boolean headed = false;
+		boolean waiting = false;
+		while (true) {
+			final double tickOrEnd = Math.min(this.nextWalkTick, stepEnd);
+			final boolean comesOntoPoint = (this.onPointTime > 0) && (this.onPointTime < tickOrEnd);
+			final double until = comesOntoPoint ? this.onPointTime : tickOrEnd;
+			if ((this.velocityX != 0) || (this.velocityY != 0)) {
+				x += (float) (this.velocityX * (until - time));
+				y += (float) (this.velocityY * (until - time));
+			}
+			time = until;
+			if (!comesOntoPoint) {
+				if (this.nextWalkTick >= stepEnd) {
+					break;
 				}
-				else if (travelDistance <= continueDistance) {
-					nextX = currentTargetX;
-					nextY = currentTargetY;
-					continueDistance = continueDistance - travelDistance;
-					done = true;
+				this.nextWalkTick = CTimer.timeAfter(this.nextWalkTick, CUnitClock.PERIOD);
+				this.turnLeft = turnRate;
+			}
+			this.onPointTime = 0;
+			boolean walked = (this.velocityX != 0) || (this.velocityY != 0);
+			while (true) {
+				final float pointX;
+				final float pointY;
+				if ((this.path == null) || this.path.isEmpty()) {
+					pointX = (this.followUnit != null) ? this.followUnit.getX() : this.target.x;
+					pointY = (this.followUnit != null) ? this.followUnit.getY() : this.target.y;
 				}
-				else {
-					nextX = walkX + (float) ((deltaX / travelDistance) * continueDistance);
-					nextY = walkY + (float) ((deltaY / travelDistance) * continueDistance);
-					continueDistance = 0;
-					done = false;
-				}
-				if (this.unit.getCollisionRectangle() != null) {
-					tempRect.set(this.unit.getCollisionRectangle());
+				else if (isLastLegToFollowedUnit()) {
+					pointX = this.followUnit.getX();
+					pointY = this.followUnit.getY();
 				}
 				else {
-					tempRect.set(nextX, nextY, 0, 0);
+					final CPathPoint nextPathElement = this.path.get(0);
+					pointX = nextPathElement.x;
+					pointY = nextPathElement.y;
 				}
-				tempRect.setCenter(nextX, nextY);
-				if (walkThrough || (movementType == null) || (pathingGrid.isPathableFrom(walkX, walkY, nextX, nextY, movementType,
-						collisionSize)
-						&& !blockedByUnit(worldCollision, pathingGrid, nextX, nextY, movementType, collisionSize,
-								NOT_A_TICK))) {
-					this.movedDistance += StrictMath.hypot(nextX - walkX, nextY - walkY);
-					this.unit.walkTo(nextX, nextY, worldCollision, simulation.getRegionManager(),
-							simulation.getGameTurnTick());
-					this.unit.markWalked(simulation.getGameTurnTick());
-					this.waitForWalkersTicks = 0;
-					this.blockedNearTargetTicks = 0;
-					walkX = nextX;
-					walkY = nextY;
-					if (endsShort) {
-						if (this.pathfindingActive) {
-							simulation.removeFromPathfindingQueue(this);
-							this.pathfindingActive = false;
-						}
-						onMoveGiveUp(simulation);
-						return this.unit.pollNextOrderBehavior(simulation);
+				final float deltaX = pointX - x;
+				final float deltaY = pointY - y;
+				final double distance = Math.sqrt((deltaX * deltaX) + (deltaY * deltaY));
+				final boolean endOfMove = endsWithinReach(walkThrough);
+				final boolean near = distance <= (endOfMove ? MOVE_END_DISTANCE : ON_POINT_DISTANCE);
+				if (mayWalk && near && !endOfMove) {
+					x = pointX;
+					y = pointY;
+					if (!walkTo(x, y, movementType, collisionSize, walkThrough, simulation, true)) {
+						return onBlocked(x, y, prevX, prevY, movementType, collisionSize, simulation);
 					}
-					if (done) {
+					if (hasNewOrder(behavior, resets)) {
+						return this.unit.getCurrentBehavior();
+					}
+					if (walked && hasWalkedSinceSearch()) {
 						// if we're making headway along the path then it's OK to start thinking fast
 						// again
-						if (travelDistance > 0) {
-							this.searchCycles = 0;
-							this.searchCyclesBeforePlaced = 0;
-						}
-						if (this.path == null) {
-							// reached the target before the first search finished
-							simulation.removeFromPathfindingQueue(this);
-							this.pathfindingActive = false;
-							onMoveGiveUp(simulation);
-							return this.unit.pollNextOrderBehavior(simulation);
-						}
-						if (this.path.isEmpty()) {
-							if (!this.pathReachesGoal) {
-								return endOfPartialPath(simulation, movementType, collisionSize);
-							}
-							onMoveGiveUp(simulation);
-							return this.unit.pollNextOrderBehavior(simulation);
-						}
-						else if (this.replacingPath && (this.path.size() == 1)) {
-							// the way found for the earlier point is walked to its end: the unit waits for the new one
-							standWhileBlocked();
-							break;
-						}
-						else {
-							this.path.remove(0);
-							final boolean emptyPath = this.path.isEmpty();
-							if (emptyPath && !this.pathReachesGoal) {
-								return endOfPartialPath(simulation, movementType, collisionSize);
-							}
-							if (emptyPath) {
-								if (this.followUnit != null) {
-									currentTargetX = this.followUnit.getX();
-									currentTargetY = this.followUnit.getY();
-								}
-								else {
-									currentTargetX = this.target.x;
-									currentTargetY = this.target.y;
-								}
-							}
-							else {
-								if (isLastLegToFollowedUnit()) {
-									currentTargetX = this.followUnit.getX();
-									currentTargetY = this.followUnit.getY();
-								}
-								else {
-									final CPathPoint firstPathElement = this.path.get(0);
-									currentTargetX = firstPathElement.x;
-									currentTargetY = firstPathElement.y;
-								}
-							}
-							deltaY = currentTargetY - nextY;
-							deltaX = currentTargetX - nextX;
-							if ((deltaX == 0.000f) && (deltaY == 0.000f) && this.path.isEmpty()) {
-								onMoveGiveUp(simulation);
-								return this.unit.pollNextOrderBehavior(simulation);
-							}
-							goalAngleRad = StrictMath.atan2(deltaY, deltaX);
-							goalAngle = (float) StrictMath.toDegrees(goalAngleRad);
-							if (goalAngle < 0) {
-								goalAngle += 360;
-							}
-							facing = this.unit.getFacing();
-							delta = goalAngle - facing;
-
-							if (delta < -180) {
-								delta = 360 + delta;
-							}
-							if (delta > 180) {
-								delta = -360 + delta;
-							}
-							absDelta = Math.abs(delta);
-							if (absDelta >= propulsionWindow) {
-								if (this.wasWithinPropWindow) {
-									playStandAnimation();
-								}
-								this.wasWithinPropWindow = false;
-								return this;
-							}
-						}
+						this.searchCycles = 0;
+						this.searchCyclesBeforePlaced = 0;
+						walked = false;
 					}
-				}
-				else {
-					// As in 1.29, a unit stopped by group-mates walking across its way waits for them instead of
-					// searching a way around units that will have moved on.
-					if ((this.waitForWalkersTicks < WAIT_FOR_WALKERS_TICKS)
-							&& pathingGrid.isPathable(nextX, nextY, movementType, collisionSize)
-							&& !blockedByUnit(worldCollision, pathingGrid, nextX, nextY, movementType, collisionSize,
-									simulation.getGameTurnTick())) {
-						this.waitForWalkersTicks++;
-						// a tick or two of waiting between steps keeps the walk; a longer wait stands
-						if (this.waitForWalkersTicks > WALK_KEEP_WAIT_TICKS) {
-							standWhileBlocked();
-						}
-						break;
+					if ((this.path == null) || (this.path.isEmpty() && this.pathReachesGoal)) {
+						// reached the target, perhaps before the first search finished
+						return endMove(simulation);
 					}
-					this.waitForWalkersTicks = 0;
-					if (this.followUnit != null) {
-						this.target.x = this.followUnit.getX();
-						this.target.y = this.followUnit.getY();
-						// Measured on 1.29: a unit following a target it was ordered to attack but cannot hit (a
-						// Paladin on a flyer) stops once it stands blocked next to it, as a move to a taken point
-						// does.
-						if ((this.rangedBehavior == null) && (this.highlightOrderId == OrderIds.attack)
-								&& (this.unit.distance(this.target.x, this.target.y) <= Math.max(128f,
-										collisionSize * 4))) {
-							onMoveGiveUp(simulation);
-							return this.unit.pollNextOrderBehavior(simulation);
-						}
-						if (isSpellOnUnreachableUnit()) {
-							onMoveGiveUp(simulation);
-							return this.unit.pollNextOrderBehavior(simulation);
-						}
-						if (isAttackOnUnreachableUnit(simulation)) {
-							this.unit.rememberUnreachable(simulation, this.followUnit);
-							onMoveGiveUp(simulation);
-							return this.unit.pollNextOrderBehavior(simulation);
-						}
+					if (this.path.isEmpty()) {
+						stand();
+						return endOfPartialPath(simulation, movementType, collisionSize);
 					}
-					// A point taken by other units is never reached; arriving next to it ends the move, otherwise
-					// the unit searches a path every tick and starves the pathfinding queue of other units. A plain
-					// move to a free point searches once more first: standing units beside the way are walked round.
-					else if (((this.rangedBehavior == null) || (this.rangedBehavior instanceof CBehaviorAttackMove)
-								|| isSpellAtPoint())
-							&& (this.unit.distance(this.target.x, this.target.y) <= Math.max(128f, collisionSize * 4))
-							&& ((this.rangedBehavior != null) || this.unit.isWanderer()
-									|| (this.searchCycles >= FREE_TARGET_SEARCHES) || blockedByUnit(worldCollision, pathingGrid,
-									this.target.x, this.target.y, movementType, collisionSize,
-									simulation.getGameTurnTick()))) {
-						if ((this.rangedBehavior != null) && (this.blockedNearTargetTicks < BLOCKED_NEAR_TARGET_TICKS)) {
-							this.blockedNearTargetTicks++;
-							standWhileBlocked();
-							break;
-						}
-						onMoveGiveUp(simulation);
-						return this.unit.pollNextOrderBehavior(simulation);
-					}
-					if (!this.pathfindingActive && isMoveShutIn(simulation, worldCollision, pathingGrid, movementType, nextX, nextY,
-							collisionSize)) {
-						onMoveGiveUp(simulation);
-						return this.unit.pollNextOrderBehavior(simulation);
-					}
-					if (!this.pathfindingActive) {
-						if ((this.followUnit == null) && (this.rangedBehavior instanceof CBehaviorAttack)
-								&& (this.rangedBehavior.getTarget() instanceof CDestructable)) {
-							aimAtApproachCell(simulation, (CDestructable) this.rangedBehavior.getTarget(), pathingGrid,
-									movementType, collisionSize);
-						}
-						simulation.findNaiveSlowPath(this.unit, this.followUnit, startFloatingX, startFloatingY,
-								this.target, movementType, collisionSize, smoothsPath(simulation) && (this.searchCycles < 4),
-								this);
-						this.pathfindingActive = true;
-						this.searchAfterBlock = true;
-						// Measured on 1.29: of two units that block each other head-on only the one that searches
-						// first goes round; the other keeps waiting for it to walk off instead of searching the same
-						// way.
-						if (meetsHeadOn(simulation, worldCollision, pathingGrid, movementType, nextX, nextY, collisionSize)) {
-							this.unit.markWalked(simulation.getGameTurnTick());
-						}
-						// The way the unit was on is the way around the terrain; only what the units add to it counts as
-						// a detour.
-						this.pathLengthWhenBlocked = (this.path == null) ? 0 : pathLength(this.path);
-						this.searchCycles++;
+					if (this.replacingPath && (this.path.size() == 1)) {
+						// the way found for the earlier point is walked to its end: the unit waits for the new one
+						stand();
 						standWhileBlocked();
 						return this;
 					}
-					// The search is under way and the unit is blocked: it waits for the result instead of retrying the
-					// same step again and again within this tick.
-					standWhileBlocked();
+					if (this.path.get(0) instanceof CWayGatePoint) {
+						// the next update takes the unit through the gate
+						stand();
+						return this;
+					}
+					this.path.remove(0);
+					stand();
+					waiting = false;
+					if (this.path.isEmpty() && !this.pathReachesGoal) {
+						return endOfPartialPath(simulation, movementType, collisionSize);
+					}
+					continue;
+				}
+				final boolean lastStep = !endOfMove && (distance <= (walkSpeed * (this.nextWalkTick - time)));
+				final float facing = this.unit.getFacing();
+				if (mayWalk ? (!near && !lastStep && (propulsionWindow > 0) && (walkSpeed == this.straightSpeed)
+						&& (facing == this.straightFacing) && leadsTo(deltaX, deltaY)) : waiting) {
+					// on the straight line to its point, or standing turned to it: the heading and the speed stay
+					headed = mayWalk;
 					break;
 				}
-				if (this.unit.isScriptAnimationHeld()) {
-					this.unit.getUnitAnimationListener().replayEndedAnimation();
+				float goalAngle = (float) StrictMath.toDegrees(StrictMath.atan2(deltaY, deltaX));
+				if (goalAngle < 0) {
+					goalAngle += 360;
 				}
-				else if (speed > 0) {
-					this.unit.getUnitAnimationListener().playWalkAnimation(speedChange, speed, true);
+				float delta = goalAngle - facing;
+				if (delta < -180) {
+					delta = 360 + delta;
+				}
+				if (delta > 180) {
+					delta = -360 + delta;
+				}
+				final float absDelta = Math.abs(delta);
+				if (mayWalk && near && ((absDelta <= MOVE_END_ANGLE) || (distance == 0) || (turnRate <= 0))) {
+					if (!walkTo(x, y, movementType, collisionSize, walkThrough, simulation, false)) {
+						return onBlocked(x, y, prevX, prevY, movementType, collisionSize, simulation);
+					}
+					if (hasNewOrder(behavior, resets)) {
+						return this.unit.getCurrentBehavior();
+					}
+					return endMove(simulation);
+				}
+				final boolean offCourse = absDelta > this.turnLeft;
+				if (offCourse) {
+					this.unit.setFacing(facing + (Math.signum(delta) * this.turnLeft));
+					this.turnLeft = 0;
+				}
+				else if (delta != 0) {
+					this.unit.setFacing(goalAngle);
+					this.turnLeft -= absDelta;
+				}
+				headed = mayWalk && !near && (absDelta < propulsionWindow);
+				waiting = !offCourse && !mayWalk;
+				stand();
+				if (!headed || (walkSpeed <= 0)) {
+					break;
+				}
+				if (lastStep) {
+					// it comes onto the point before its next tick and goes on from there at once
+					this.velocityX = (float) ((deltaX / distance) * walkSpeed);
+					this.velocityY = (float) ((deltaY / distance) * walkSpeed);
+					this.onPointTime = time + (distance / walkSpeed);
+				}
+				else if (offCourse && turnsOntoPoint(distance, delta, turnRate, walkSpeed)
+						&& walksBow(simulation, x, y, pointX, pointY, walkSpeed, movementType, collisionSize, walkThrough,
+								time)) {
+					this.velocityOffCourse = turnRate > 0;
 				}
 				else {
-					playStandAnimation();
+					this.velocityX = (float) ((deltaX / distance) * walkSpeed);
+					this.velocityY = (float) ((deltaY / distance) * walkSpeed);
+					if (!offCourse) {
+						this.straightSpeed = walkSpeed;
+						this.straightFacing = this.unit.getFacing();
+					}
 				}
-				this.wasWithinPropWindow = true;
+				break;
 			}
-			while (continueDistance > 0);
+		}
+		if (!walkTo(x, y, movementType, collisionSize, walkThrough, simulation, false)) {
+			return onBlocked(x, y, prevX, prevY, movementType, collisionSize, simulation);
+		}
+		if (hasNewOrder(behavior, resets)) {
+			return this.unit.getCurrentBehavior();
+		}
+		if (headed) {
+			this.unit.markWalked(step);
+			if (this.unit.isScriptAnimationHeld()) {
+				this.unit.getUnitAnimationListener().replayEndedAnimation();
+			}
+			else if (speed > 0) {
+				this.unit.getUnitAnimationListener().playWalkAnimation(speedChange, speed, true);
+			}
+			else {
+				playStandAnimation();
+			}
+			this.wasWithinPropWindow = true;
 		}
 		else {
 			// If this happens, the unit is facing the wrong way, and has to turn before
 			// moving.
-			if (this.wasWithinPropWindow) {
-				playStandAnimation();
-			}
-			this.wasWithinPropWindow = false;
+			standWhileBlocked();
 		}
+		return this;
+	}
 
+	/** The unit stands until its next tick. */
+	private void stand() {
+		this.velocityX = 0;
+		this.velocityY = 0;
+		this.velocityOffCourse = false;
+		this.straightSpeed = 0;
+		this.onPointTime = 0;
+	}
+
+	/**
+	 * Whether the unit comes onto its point when it walks on along its heading and turns the while. A point within the
+	 * circle it would walk is never reached so, nor any by a unit a script has stopped from turning.
+	 */
+	private static boolean turnsOntoPoint(final double distance, final float delta, final float turnRate,
+			final float walkSpeed) {
+		if (turnRate <= 0) {
+			return false;
+		}
+		final double radius = (walkSpeed * CUnitClock.PERIOD) / StrictMath.toRadians(turnRate);
+		return (distance >= (2 * radius))
+				|| (distance >= (2 * radius * Math.abs(StrictMath.sin(StrictMath.toRadians(delta)))));
+	}
+
+	/**
+	 * Whether a unit that still turns goes along its new heading. That takes it off the line the search found free, so it
+	 * stays on that line when it could not stand where the bow takes it, or not walk straight to its point from there.
+	 */
+	private boolean walksBow(final CSimulation simulation, final float x, final float y, final float pointX,
+			final float pointY, final float walkSpeed, final MovementType movementType, final float collisionSize,
+			final boolean walkThrough, final double time) {
+		final double heading = StrictMath.toRadians(this.unit.getFacing());
+		final double cos = StrictMath.cos(heading);
+		final double sin = StrictMath.sin(heading);
+		if (!walkThrough) {
+			final PathingGrid pathingGrid = simulation.getPathingGrid();
+			final float length = (float) (walkSpeed * (this.nextWalkTick - time));
+			final float bowX = x + (float) (cos * length);
+			final float bowY = y + (float) (sin * length);
+			if (!isLineFree(pathingGrid, x, y, bowX, bowY, movementType, collisionSize)
+					|| !isLineFree(pathingGrid, bowX, bowY, pointX, pointY, movementType, collisionSize)
+					|| isTaken(simulation.getWorldCollision(), pathingGrid, bowX, bowY, movementType, collisionSize,
+							true)) {
+				return false;
+			}
+		}
+		this.velocityX = (float) (cos * walkSpeed);
+		this.velocityY = (float) (sin * walkSpeed);
+		return true;
+	}
+
+	/**
+	 * Whether another unit is in the way at the point. A step with a bend asks for places close together: the first
+	 * asks for the cells round its own as well, and where nobody is in them the others need no look at the units.
+	 */
+	private boolean isTaken(final CWorldCollision worldCollision, final PathingGrid pathingGrid, final float x,
+			final float y, final MovementType movementType, final float collisionSize, final boolean more) {
+		if (usesFootprint(movementType) && (more || (this.clearCells > 0))) {
+			final int cells = PathingGrid.getFootprintCells(collisionSize);
+			final int cellX = pathingGrid.getFootprintCellX(x, cells);
+			final int cellY = pathingGrid.getFootprintCellY(y, cells);
+			if ((cellX >= this.clearX) && (cellY >= this.clearY) && ((cellX + cells) <= (this.clearX + this.clearCells))
+					&& ((cellY + cells) <= (this.clearY + this.clearCells))) {
+				return false;
+			}
+			if (more) {
+				final int around = cells + 2;
+				if (!worldCollision.intersectsFootprintOtherThan(pathingGrid,
+						pathingGrid.getWorldX((cellX - 1) + (around / 2)), pathingGrid.getWorldY((cellY - 1) + (around / 2)),
+						around, this.unit, null, movementType, NOT_A_TICK)) {
+					this.clearX = cellX - 1;
+					this.clearY = cellY - 1;
+					this.clearCells = around;
+					return false;
+				}
+			}
+		}
+		return blockedByUnit(worldCollision, pathingGrid, x, y, movementType, collisionSize, NOT_A_TICK);
+	}
+
+	private static boolean usesFootprint(final MovementType movementType) {
+		return (movementType == MovementType.FOOT) || (movementType == MovementType.HORSE)
+				|| (movementType == MovementType.HOVER) || (movementType == MovementType.AMPHIBIOUS);
+	}
+
+	/** Whether a unit can stand in every pathing cell the straight line goes through. */
+	private static boolean isLineFree(final PathingGrid pathingGrid, final float fromX, final float fromY,
+			final float toX, final float toY, final MovementType movementType, final float collisionSize) {
+		// asked for the lowest cell of the footprint; a unit without one stands on the cell of its point
+		final int cells = PathingGrid.getFootprintCells(collisionSize);
+		final int below = cells / 2;
+		int cellX = pathingGrid.getCellX(fromX);
+		int cellY = pathingGrid.getCellY(fromY);
+		final int endX = pathingGrid.getCellX(toX);
+		final int endY = pathingGrid.getCellY(toY);
+		int left = Math.abs(endX - cellX) + Math.abs(endY - cellY);
+		if (left == 0) {
+			return true;
+		}
+		final double deltaX = toX - fromX;
+		final double deltaY = toY - fromY;
+		final int stepX = deltaX > 0 ? 1 : -1;
+		final int stepY = deltaY > 0 ? 1 : -1;
+		// the part of the line at which it enters the next column and the next row
+		final double perColumn = deltaX == 0 ? Double.POSITIVE_INFINITY : 32 / Math.abs(deltaX);
+		final double perRow = deltaY == 0 ? Double.POSITIVE_INFINITY : 32 / Math.abs(deltaY);
+		double nextColumn = deltaX == 0 ? Double.POSITIVE_INFINITY
+				: ((pathingGrid.getWorldX(cellX) + (stepX * 16)) - fromX) / deltaX;
+		double nextRow = deltaY == 0 ? Double.POSITIVE_INFINITY
+				: ((pathingGrid.getWorldY(cellY) + (stepY * 16)) - fromY) / deltaY;
+		for (; left > 0; left--) {
+			if (nextColumn < nextRow) {
+				cellX += stepX;
+				nextColumn += perColumn;
+			}
+			else {
+				cellY += stepY;
+				nextRow += perRow;
+			}
+			if (collisionSize == 0f ? !pathingGrid.isCellPathable(cellX, cellY, movementType, collisionSize)
+					: !pathingGrid.isFootprintPathable(cellX - below, cellY - below, cells, movementType)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Whether the straight line the unit walks on still meets the point that lies this far from it. */
+	private boolean leadsTo(final float deltaX, final float deltaY) {
+		return (((this.velocityX * deltaX) + (this.velocityY * deltaY)) > 0) && (Math
+				.abs((this.velocityX * deltaY) - (this.velocityY * deltaX)) <= (STRAIGHT_LINE_MISS * this.straightSpeed));
+	}
+
+	/** Whether the last leg of the way ends near its point; other moves walk up to the point itself. */
+	private boolean endsWithinReach(final boolean walkThrough) {
+		return (this.path == null ? !walkThrough : ((this.path.size() == 1) && this.pathReachesGoal)) && isPlainMove()
+				&& (this.group == null) && !this.replacingPath;
+	}
+
+	private void rememberSearch(final CSimulation simulation) {
+		this.lastSearchTick = simulation.getGameTurnTick();
+		if (this.followUnit != null) {
+			this.searchedSquareX = chaseSquare(simulation.getPathingGrid().getCellX(this.followUnit.getX()));
+			this.searchedSquareY = chaseSquare(simulation.getPathingGrid().getCellY(this.followUnit.getY()));
+		}
+	}
+
+	private boolean hasLeftSearchedSquare(final CUnit target, final PathingGrid pathingGrid) {
+		return (chaseSquare(pathingGrid.getCellX(target.getX())) != this.searchedSquareX)
+				|| (chaseSquare(pathingGrid.getCellY(target.getY())) != this.searchedSquareY);
+	}
+
+	private static int chaseSquare(final int cell) {
+		return Math.floorDiv(cell, CHASE_SQUARE_CELLS);
+	}
+
+	private CBehavior endMove(final CSimulation simulation) {
+		if (this.pathfindingActive) {
+			simulation.removeFromPathfindingQueue(this);
+			this.pathfindingActive = false;
+		}
+		onMoveGiveUp(simulation);
+		return this.unit.pollNextOrderBehavior(simulation);
+	}
+
+	/**
+	 * Puts the unit where its way has brought it, unless terrain or another unit is in the way there; with more when it
+	 * may walk on in this step.
+	 */
+	private boolean walkTo(final float x, final float y, final MovementType movementType, final float collisionSize,
+			final boolean walkThrough, final CSimulation simulation, final boolean more) {
+		final float fromX = this.unit.getX();
+		final float fromY = this.unit.getY();
+		if ((x == fromX) && (y == fromY)) {
+			return true;
+		}
+		final PathingGrid pathingGrid = simulation.getPathingGrid();
+		if (!walkThrough && (!pathingGrid.isPathableFrom(fromX, fromY, x, y, movementType, collisionSize)
+				|| isTaken(simulation.getWorldCollision(), pathingGrid, x, y, movementType, collisionSize, more))) {
+			return false;
+		}
+		this.movedDistance += StrictMath.hypot(x - fromX, y - fromY);
+		final int unitChanges = simulation.getWorldCollision().getUnitChanges();
+		this.unit.walkTo(x, y, simulation.getWorldCollision(), simulation.getRegionManager(),
+				simulation.getGameTurnTick());
+		if (((simulation.getWorldCollision().getUnitChanges() - unitChanges) != 1) || !this.unit.staysInItsRegions()) {
+			// a trigger of a region ran and may have put, moved or shown units here
+			this.clearCells = 0;
+		}
+		this.unit.markWalked(simulation.getGameTurnTick());
+		this.waitForWalkersTicks = 0;
+		this.blockedNearTargetTicks = 0;
+		this.heldUp = false;
+		return true;
+	}
+
+	/** Whether a trigger of a region the unit has come into gave it another order. */
+	private boolean hasNewOrder(final CBehavior behavior, final int resets) {
+		return (this.resetCount != resets) || (this.unit.getCurrentBehavior() != behavior);
+	}
+
+	/** The way to the place the unit was to walk to in this step is not free. */
+	private CBehavior onBlocked(final float nextX, final float nextY, final float startFloatingX,
+			final float startFloatingY, final MovementType movementType, final float collisionSize,
+			final CSimulation simulation) {
+		final PathingGrid pathingGrid = simulation.getPathingGrid();
+		final CWorldCollision worldCollision = simulation.getWorldCollision();
+		final boolean offCourse = this.velocityOffCourse;
+		stand();
+		this.heldUp = true;
+		if (offCourse) {
+			// its way is not blocked, only the bow the unit makes while it turns onto it: it turns on where it is
+			if (++this.waitForWalkersTicks > WALK_KEEP_WAIT_TICKS) {
+				standWhileBlocked();
+			}
+			return this;
+		}
+		// As in 1.29, a unit stopped by group-mates walking across its way waits for them instead of
+		// searching a way around units that will have moved on.
+		if ((this.waitForWalkersTicks < WAIT_FOR_WALKERS_TICKS)
+				&& pathingGrid.isPathable(nextX, nextY, movementType, collisionSize)
+				&& !blockedByUnit(worldCollision, pathingGrid, nextX, nextY, movementType, collisionSize,
+						simulation.getGameTurnTick())) {
+			this.waitForWalkersTicks++;
+			// a tick or two of waiting between steps keeps the walk; a longer wait stands
+			if (this.waitForWalkersTicks > WALK_KEEP_WAIT_TICKS) {
+				standWhileBlocked();
+			}
+			return this;
+		}
+		this.waitForWalkersTicks = 0;
+		if (this.steppingAside) {
+			if ((simulation.getGameTurnTick() < (this.stepAsideTick + STEP_ASIDE_TICKS))
+					&& isHeldByUnitUnderWay(worldCollision, pathingGrid, movementType, nextX, nextY, collisionSize)) {
+				if (this.heldBy != null) {
+					((CBehaviorMove) this.heldBy.getCurrentBehavior()).askedAsideBy = this.unit;
+				}
+				standWhileBlocked();
+				return this;
+			}
+			this.path.clear();
+			return endOfPartialPath(simulation, movementType, collisionSize);
+		}
+		if (this.followUnit != null) {
+			this.target.x = this.followUnit.getX();
+			this.target.y = this.followUnit.getY();
+			// Measured on 1.29: a unit following a target it was ordered to attack but cannot hit (a
+			// Paladin on a flyer) stops once it stands blocked next to it, as a move to a taken point
+			// does.
+			if ((this.rangedBehavior == null) && (this.highlightOrderId == OrderIds.attack)
+					&& (this.unit.distance(this.target.x, this.target.y) <= Math.max(128f,
+							collisionSize * 4))) {
+				onMoveGiveUp(simulation);
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
+			if (isSpellOnUnreachableUnit()) {
+				onMoveGiveUp(simulation);
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
+			if (isAttackOnUnreachableUnit(simulation)) {
+				this.unit.rememberUnreachable(simulation, this.followUnit);
+				onMoveGiveUp(simulation);
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
+		}
+		// A point taken by other units is never reached; arriving next to it ends the move, otherwise
+		// the unit searches a path every tick and starves the pathfinding queue of other units. A plain
+		// move to a free point searches once more first: standing units beside the way are walked round.
+		else if (((this.rangedBehavior == null) || (this.rangedBehavior instanceof CBehaviorAttackMove)
+					|| isSpellAtPoint() || isWalkToLastSighting())
+				&& (this.unit.distance(this.target.x, this.target.y) <= Math.max(128f, collisionSize * 4))
+				&& ((this.rangedBehavior != null) || this.unit.isWanderer()
+						|| (this.searchCycles >= FREE_TARGET_SEARCHES) || blockedByUnit(worldCollision, pathingGrid,
+						this.target.x, this.target.y, movementType, collisionSize,
+						simulation.getGameTurnTick()))) {
+			if ((this.rangedBehavior != null) && (this.blockedNearTargetTicks < BLOCKED_NEAR_TARGET_TICKS)) {
+				this.blockedNearTargetTicks++;
+				standWhileBlocked();
+				return this;
+			}
+			onMoveGiveUp(simulation);
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		boolean waitsItsTurn = false;
+		if ((this.behindOthers || (searchesFromHere() > SHUT_IN_SEARCHES)) && !this.pathfindingActive
+				&& waitsBehindOthers(simulation)) {
+			if (hasWalkedSinceSearch()) {
+				this.searchCycles = 0;
+				this.searchCyclesBeforePlaced = 0;
+			}
+			waitsItsTurn = isHeldByUnitUnderWay(worldCollision, pathingGrid, movementType, nextX, nextY, collisionSize);
+			if (waitsItsTurn && (stepsAside(simulation)
+					|| (simulation.getGameTurnTick() < (this.pathFoundTick + QUEUE_SEARCH_TICKS)))) {
+				standWhileBlocked();
+				return this;
+			}
+		}
+		if (!this.pathfindingActive && isMoveShutIn(simulation, worldCollision, pathingGrid, movementType, nextX, nextY,
+				collisionSize)) {
+			onMoveGiveUp(simulation);
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		// the way a search found round what stands there led no nearer
+		if (!this.pathfindingActive && (this.rangedBehavior != null) && (this.searchCycles > 0)
+				&& gotNoNearer() && this.rangedBehavior.actsWhereHeldUp(simulation)) {
+			return this.unit.finishMoveBehavior(simulation, this.rangedBehavior);
+		}
+		if (!this.pathfindingActive) {
+			if ((this.followUnit == null) && (this.rangedBehavior instanceof CBehaviorAttack)
+					&& (this.rangedBehavior.getTarget() instanceof CDestructable)) {
+				aimAtApproachCell(simulation, (CDestructable) this.rangedBehavior.getTarget(), pathingGrid,
+						movementType, collisionSize);
+			}
+			rememberSearch(simulation);
+			simulation.findNaiveSlowPath(this.unit, this.followUnit, startFloatingX, startFloatingY,
+					this.target, movementType, collisionSize, smoothsPath(simulation) && (this.searchCycles < 4),
+					this);
+			this.pathfindingActive = true;
+			this.searchAfterBlock = true;
+			// Measured on 1.29: of two units that block each other head-on only the one that searches
+			// first goes round; the other keeps waiting for it to walk off instead of searching the same
+			// way.
+			if (meetsHeadOn(simulation, worldCollision, pathingGrid, movementType, nextX, nextY, collisionSize)) {
+				this.unit.markWalked(simulation.getGameTurnTick());
+			}
+			// The way the unit was on is the way around the terrain; only what the units add to it counts as
+			// a detour.
+			this.pathLengthWhenBlocked = (this.path == null) ? 0 : pathLength(this.path);
+			this.knownBehindOthers = waitsItsTurn && this.behindOthers && !hasWalkedSinceSearch();
+			if (!waitsItsTurn) {
+				this.searchCycles++;
+			}
+			standWhileBlocked();
+			return this;
+		}
+		// The search is under way and the unit is blocked: it waits for the result instead of retrying the
+		// same step again and again within this tick.
+		standWhileBlocked();
 		return this;
 	}
 
@@ -910,7 +1282,8 @@ public class CBehaviorMove implements CBehavior {
 	private boolean isMoveShutIn(final CSimulation simulation, final CWorldCollision worldCollision,
 			final PathingGrid pathingGrid, final MovementType movementType, final float x, final float y,
 			final float collisionSize) {
-		if (!isPlainMove() || (searchesFromHere() < SHUT_IN_SEARCHES) || !standsWhereSearched()) {
+		if (!isPlainMove() || (searchesFromHere() < SHUT_IN_SEARCHES) || !gotNoNearer()
+				|| hasWalkedSinceSearch()) {
 			return false;
 		}
 		final int footprintCells = PathingGrid.getFootprintCells(collisionSize);
@@ -918,6 +1291,112 @@ public class CBehaviorMove implements CBehavior {
 		return isHeldByStandingUnit(worldCollision, pathingGrid, movementType, x, y, footprintCells)
 				&& !isHeldByStandingUnit(worldCollision, pathingGrid, movementType, this.unit.getX(), this.unit.getY(),
 						footprintCells);
+	}
+
+	private boolean isHeldByUnitUnderWay(final CWorldCollision worldCollision, final PathingGrid pathingGrid,
+			final MovementType movementType, final float x, final float y, final float collisionSize) {
+		this.heldBy = null;
+		if (!usesFootprint(movementType)) {
+			return blockedByUnit(worldCollision, pathingGrid, x, y, movementType, collisionSize, NOT_A_TICK);
+		}
+		if (blockedByUnit(worldCollision, pathingGrid, x, y, movementType, collisionSize, NOT_A_TICK)) {
+			final CUnit blocker = worldCollision.getFootprintBlocker();
+			this.heldBy = isUnderWay(blocker) ? blocker : null;
+		}
+		return this.heldBy != null;
+	}
+
+	/**
+	 * Units before a gap may stand so that each needs the place of the next one, round to the first: none of them would
+	 * ever walk on. One of the smallest of them then goes out of the way of the one it holds up, and comes back.
+	 */
+	private boolean stepsAside(final CSimulation simulation) {
+		final int step = simulation.getGameTurnTick();
+		if (this.askedAsideBy != null) {
+			final CUnit asking = this.askedAsideBy;
+			this.askedAsideBy = null;
+			if (isUnderWay(asking)) {
+				final CBehaviorMove move = (CBehaviorMove) asking.getCurrentBehavior();
+				if (move.steppingAside && (move.heldBy == this.unit)) {
+					return stepAsideFor(simulation, asking, move, move.asideFromX, move.asideFromY);
+				}
+			}
+		}
+		if ((this.heldBy == null) || (step < (this.ringLookTick + RING_LOOK_TICKS)) || !mayStepAside(step)) {
+			return false;
+		}
+		this.ringLookTick = step;
+		CUnit behind = this.unit;
+		CUnit held = this.heldBy;
+		for (int i = 0; held != this.unit; i++) {
+			if ((held == null) || (i == MOST_IN_RING) || !isUnderWay(held)) {
+				return false;
+			}
+			final CBehaviorMove move = (CBehaviorMove) held.getCurrentBehavior();
+			if (!move.heldUp || (move.mayStepAside(step) && stepsAsideBefore(held, this.unit))) {
+				return false;
+			}
+			behind = held;
+			held = move.heldBy;
+		}
+		final CBehaviorMove waiting = (CBehaviorMove) behind.getCurrentBehavior();
+		return (waiting.path != null) && !waiting.path.isEmpty()
+				&& stepAsideFor(simulation, behind, waiting, waiting.path.get(0).x, waiting.path.get(0).y);
+	}
+
+	private boolean stepAsideFor(final CSimulation simulation, final CUnit other, final CBehaviorMove move,
+			final float awayFromX, final float awayFromY) {
+		this.stepAsideTick = simulation.getGameTurnTick();
+		final List<CPathPoint> aside = StepAside.find(simulation, this.unit, other, move.path, awayFromX, awayFromY);
+		if (aside == null) {
+			return false;
+		}
+		// while it turns the other one waits for it instead of stepping aside as well
+		this.heldUp = false;
+		this.heldBy = null;
+		this.asideFromX = awayFromX;
+		this.asideFromY = awayFromY;
+		this.path = aside;
+		this.pathReachesGoal = false;
+		this.steppingAside = true;
+		return true;
+	}
+
+	private boolean mayStepAside(final int step) {
+		return !this.steppingAside && ((this.stepAsideTick == 0) || (step >= (this.stepAsideTick + STEP_ASIDE_TICKS)));
+	}
+
+	private static boolean stepsAsideBefore(final CUnit unit, final CUnit other) {
+		final int cells = PathingGrid.getFootprintCells(unit.getUnitType().getCollisionSize());
+		final int otherCells = PathingGrid.getFootprintCells(other.getUnitType().getCollisionSize());
+		return (cells < otherCells) || ((cells == otherCells) && (unit.getHandleId() > other.getHandleId()));
+	}
+
+	/**
+	 * Whether no side of the unit is free and a unit that is to walk off itself stands at one of them: the middle of a
+	 * group that sets out, which waits for the others as in {@link #isMoveShutIn}.
+	 */
+	private boolean isShutInByUnitsOnTheirWay(final CSimulation simulation, final MovementType movementType,
+			final float collisionSize) {
+		final PathingGrid pathingGrid = simulation.getPathingGrid();
+		final CWorldCollision worldCollision = simulation.getWorldCollision();
+		final int footprintCells = PathingGrid.getFootprintCells(collisionSize);
+		boolean waitsForWalker = false;
+		for (int side = 0; side < 4; side++) {
+			final float x = this.unit.getX() + (side == 0 ? 32f : side == 1 ? -32f : 0f);
+			final float y = this.unit.getY() + (side == 2 ? 32f : side == 3 ? -32f : 0f);
+			if (!pathingGrid.isPathable(x, y, movementType, collisionSize)) {
+				continue;
+			}
+			worldCollision.intersectsFootprintOtherThan(pathingGrid, x, y, footprintCells, this.unit, null, movementType,
+					NOT_A_TICK);
+			final CUnit blocker = worldCollision.getFootprintBlocker();
+			if (blocker == null) {
+				return false;
+			}
+			waitsForWalker |= blocker.getCurrentBehavior() instanceof CBehaviorMove;
+		}
+		return waitsForWalker;
 	}
 
 	private boolean isHeldByStandingUnit(final CWorldCollision worldCollision, final PathingGrid pathingGrid,
@@ -941,8 +1420,19 @@ public class CBehaviorMove implements CBehavior {
 	 * Whether the unit got nowhere since its last search. A search takes a way through standing units when there is no
 	 * other, so the length of the way found does not tell.
 	 */
-	private boolean standsWhereSearched() {
+	private boolean gotNoNearer() {
 		return Math.abs(this.unit.distance(this.target.x, this.target.y) - this.pathStartDistance) <= SHUT_IN_STEP;
+	}
+
+	private void notePathStart() {
+		this.pathStartDistance = this.unit.distance(this.target.x, this.target.y);
+		this.pathStartX = this.unit.getX();
+		this.pathStartY = this.unit.getY();
+	}
+
+	/** A unit on its way round others comes no nearer to its goal for a while, but it is not shut in by them. */
+	private boolean hasWalkedSinceSearch() {
+		return StrictMath.hypot(this.unit.getX() - this.pathStartX, this.unit.getY() - this.pathStartY) > SHUT_IN_STEP;
 	}
 
 	/** Whether the unit that holds this one up is a walker that came the other way and was stopped lately. */
@@ -1103,7 +1593,7 @@ public class CBehaviorMove implements CBehavior {
 		final float reachSquare = reach * reach;
 		for (int j = 0; j < pathingMap.getHeight(); j++) {
 			for (int i = 0; i < pathingMap.getWidth(); i++) {
-				if (((pathingMap.getRGB(i, pathingMap.getHeight() - 1 - j) & 0xFF0000) >>> 16) <= 127) {
+				if (!PathingGrid.textureBlocksWalking(pathingMap.getRGB(i, pathingMap.getHeight() - 1 - j))) {
 					continue;
 				}
 				// the same layout PathingGrid.blitPathingOverlayTexture gives the texture
@@ -1153,8 +1643,7 @@ public class CBehaviorMove implements CBehavior {
 	 */
 	private boolean blockedByUnit(final CWorldCollision worldCollision, final PathingGrid pathingGrid, final float x,
 			final float y, final MovementType movementType, final float collisionSize, final int gameTurnTick) {
-		if ((movementType == MovementType.FOOT) || (movementType == MovementType.HORSE)
-				|| (movementType == MovementType.HOVER) || (movementType == MovementType.AMPHIBIOUS)) {
+		if (usesFootprint(movementType)) {
 			return worldCollision.intersectsFootprintOtherThan(pathingGrid, x, y,
 					PathingGrid.getFootprintCells(collisionSize), this.unit, null, movementType, gameTurnTick);
 		}
@@ -1178,7 +1667,7 @@ public class CBehaviorMove implements CBehavior {
 	/**
 	 * Measured on 1.29: a unit ordered to attack a target that leaves its owner's sight (out in the fog, or invisible)
 	 * does not keep up with it; it walks on to the spot where the target was last seen and stops there, as it does
-	 * when the target dies.
+	 * when the target dies. A unit that follows or walks up for a cast does the same.
 	 */
 	private void walkOnToLastSightingOfOrderedTarget(final CSimulation simulation) {
 		if (this.unseenTarget != null) {
@@ -1186,7 +1675,8 @@ public class CBehaviorMove implements CBehavior {
 			// the owner's other units far away it is not.
 			if (this.unseenTarget.isDead() || this.unseenTarget.isRemovedFromGame()
 					|| (this.unseenTarget.isVisible(simulation, this.unit.getPlayerIndex())
-							&& (this.unit.distance(this.unseenTarget) <= this.unit.getAcquisitionRange()))) {
+							&& (isWalkPastUnseenTarget()
+									|| (this.unit.distance(this.unseenTarget) <= this.unit.getAcquisitionRange())))) {
 				final CUnit again = this.unseenTarget;
 				this.unseenTarget = null;
 				if (!again.isDead() && !again.isRemovedFromGame()) {
@@ -1200,8 +1690,7 @@ public class CBehaviorMove implements CBehavior {
 			}
 			return;
 		}
-		if (!(this.rangedBehavior instanceof CBehaviorAttack) || !(this.unit.getCurrentOrder() instanceof COrderTargetWidget)
-				|| this.followUnit.isDead() || this.followUnit.isRemovedFromGame()) {
+		if (!losesUnseenTarget() || this.followUnit.isDead() || this.followUnit.isRemovedFromGame()) {
 			return;
 		}
 		if (this.followUnit.isVisible(simulation, this.unit.getPlayerIndex())) {
@@ -1218,13 +1707,86 @@ public class CBehaviorMove implements CBehavior {
 		}
 	}
 
-	private void cancelSearchForNewPath(final CSimulation simulation) {
+	private boolean losesUnseenTarget() {
+		if (this.rangedBehavior instanceof CBehaviorAttack) {
+			return this.unit.getCurrentOrder() instanceof COrderTargetWidget;
+		}
+		// a player always knows where his own units are, also one that sees nothing
+		return ((this.rangedBehavior instanceof CBehaviorFollow) || isSpellOnUnit())
+				&& (this.followUnit.getPlayerIndex() != this.unit.getPlayerIndex());
+	}
+
+	/** Coming near the unseen target must not end a follow or start a cast: the unit does not know that it is there. */
+	private boolean isWalkPastUnseenTarget() {
+		return (this.unseenTarget != null) && !(this.rangedBehavior instanceof CBehaviorAttack);
+	}
+
+	/** The walk to where a unit was last seen that went out of sight while this one stood beside it. */
+	CBehaviorMove resetToLastSighting(final CUnit unseen, final float x, final float y,
+			final CRangedBehavior rangedBehavior) {
+		reset(new AbilityPointTarget(x, y), rangedBehavior, false);
+		this.unseenTarget = unseen;
+		return this;
+	}
+
+	/** Where the unit about to be followed stands, seen by the owner. */
+	void setFollowSeenAt(final float x, final float y) {
+		this.followSeen = true;
+		this.followSeenX = x;
+		this.followSeenY = y;
+	}
+
+	/**
+	 * The way goes on through a Way Gate: the unit is moved as soon as it is in the gate's area. A gate that has been
+	 * switched off, removed or given another destination since the way was found makes the unit look for a new one.
+	 *
+	 * @return false when a trigger of a region at the other side gave the unit another order
+	 */
+	private boolean enterWayGate(final CSimulation simulation, final CWayGatePoint point) {
+		final CAbilityWayGate wayGate = point.gate.getFirstAbilityOfType(CAbilityWayGate.class);
+		if ((wayGate == null) || !wayGate.isOpenTo(simulation.getPathingGrid(), point.gate, this.unit.getMovementType())
+				|| (wayGate.getDestination().x != point.toX) || (wayGate.getDestination().y != point.toY)
+				|| !wayGate.isInArea(point.gate, point.x, point.y)) {
+			dropPath(simulation);
+			return true;
+		}
+		final CBehavior behavior = this.unit.getCurrentBehavior();
+		final int resets = this.resetCount;
+		if (wayGate.isInArea(point.gate, this.unit.getX(), this.unit.getY())
+				&& wayGate.teleport(simulation, point.gate, this.unit)) {
+			if (hasNewOrder(behavior, resets)) {
+				return false;
+			}
+			stand();
+			if (this.pathfindingActive) {
+				// asked from the near side of the gate
+				simulation.removeFromPathfindingQueue(this);
+				this.pathfindingActive = false;
+				this.followSearch = false;
+			}
+			this.path.remove(0);
+			stand();
+			notePathStart();
+		}
+		return true;
+	}
+
+	/** Whether the way may lead through Way Gates; an order on a gate has rules of its own for that. */
+	public boolean mayTakeWayGates() {
+		return !(this.rangedBehavior instanceof CBehaviorMoveThroughWayGate);
+	}
+
+	private void dropPath(final CSimulation simulation) {
 		if (this.pathfindingActive) {
 			simulation.removeFromPathfindingQueue(this);
 			this.pathfindingActive = false;
 		}
 		this.path = null;
 		this.replacingPath = false;
+	}
+
+	private void cancelSearchForNewPath(final CSimulation simulation) {
+		dropPath(simulation);
 		this.searchCycles = 0;
 		this.searchCyclesBeforePlaced = 0;
 	}
@@ -1234,13 +1796,19 @@ public class CBehaviorMove implements CBehavior {
 		this.unit.clearStepDistance();
 		// An attack-move whose point cannot be reached ends where the walk ended (1.29), instead of starting again
 		// as the unit's default behaviour.
-		if (this.rangedBehavior instanceof CBehaviorAttackMove) {
+		if ((this.rangedBehavior instanceof CBehaviorAttackMove)
+				|| ((this.rangedBehavior instanceof CBehaviorFollow) && (this.unseenTarget != null))) {
 			this.unit.setDefaultBehavior(this.unit.getStopBehavior());
 		}
 		else if (isAttackOnStandingUnit(simulation)) {
 			this.unit.delayNextIdleLook(simulation, this.movedDistance > 0);
 		}
+		else if (isSpellOnUnit() && isAutoOrder()) {
+			// Otherwise a healer's next look, a moment later, sends it to the same ally again without end.
+			this.unit.rememberCastGivenUp(simulation, this.followUnit);
+		}
 		if (this.rangedBehavior != null) {
+			this.rangedBehavior.onWalkGivenUp(simulation);
 			this.rangedBehavior.endMove(simulation, true);
 		}
 	}
@@ -1296,6 +1864,22 @@ public class CBehaviorMove implements CBehavior {
 			this.rangedBehavior.endMove(game, interrupted);
 		}
 		this.takenOver = false;
+		if (!((this.rangedBehavior instanceof CBehaviorAttackMove)
+				&& ((CBehaviorAttackMove) this.rangedBehavior).isGivenAgain())) {
+			withdrawSearch(game);
+		}
+	}
+
+	/**
+	 * Takes the search of a unit that no longer walks (it died, stopped, began to fight, was removed) out of the queue, so
+	 * that the searches behind it do not wait for a way nobody walks. A walk that begins right after has its place.
+	 */
+	public void withdrawSearch(final CSimulation simulation) {
+		if (this.pathfindingActive) {
+			simulation.removeFromPathfindingQueue(this);
+			this.pathfindingActive = false;
+			this.followSearch = false;
+		}
 	}
 
 	public CUnit getUnit() {
@@ -1348,6 +1932,18 @@ public class CBehaviorMove implements CBehavior {
 		this.replacingPath = false;
 		this.path = waypoints;
 		this.pathReachesGoal = reachesGoal;
+		this.steppingAside = false;
+		this.knownBehindOthers = false;
+		this.pathFoundTick = simulation.getGameTurnTick();
+		if ((this.stayTick == 0) || (this.unit.distance(this.stayX, this.stayY) > CROWD_STEP)) {
+			this.stayX = this.unit.getX();
+			this.stayY = this.unit.getY();
+			this.stayTick = this.pathFoundTick;
+		}
+		else if (!reachesGoal && isPlainMove() && (this.pathFoundTick >= (this.stayTick + CROWD_TICKS))
+				&& leadsHardlyNearer(waypoints)) {
+			this.pathfindingFailedGiveUp = true;
+		}
 		final boolean searchedAfterBlock = this.searchAfterBlock;
 		this.searchAfterBlock = false;
 		if (searchedAfterBlock && isPlainMove()
@@ -1359,8 +1955,8 @@ public class CBehaviorMove implements CBehavior {
 			// walking far around them.
 			this.pathfindingFailedGiveUp = true;
 		}
-		final boolean gotNowhere = searchedAfterBlock && standsWhereSearched();
-		this.pathStartDistance = this.unit.distance(this.target.x, this.target.y);
+		final boolean gotNowhere = searchedAfterBlock && gotNoNearer();
+		notePathStart();
 		if (!reachesGoal && isAttackOnStandingUnit(simulation) && endsNoNearer(waypoints)) {
 			// as near as it gets already: more searches would find the same
 			this.pathfindingFailedGiveUp = true;
@@ -1490,8 +2086,9 @@ public class CBehaviorMove implements CBehavior {
 		float y = this.unit.getY();
 		for (final CPathPoint point : waypoints) {
 			length += point.distance(x, y);
-			x = point.x;
-			y = point.y;
+			final boolean throughGate = point instanceof CWayGatePoint;
+			x = throughGate ? ((CWayGatePoint) point).toX : point.x;
+			y = throughGate ? ((CWayGatePoint) point).toY : point.y;
 		}
 		return length;
 	}
@@ -1502,6 +2099,12 @@ public class CBehaviorMove implements CBehavior {
 	private boolean isSpellOnUnit() {
 		return ((this.rangedBehavior instanceof ABBehavior) || (this.rangedBehavior instanceof CBehaviorTargetSpellBase))
 				&& (this.followUnit != null);
+	}
+
+	/** The way of an ordered attack or a follow to where its target was last seen. */
+	private boolean isWalkToLastSighting() {
+		return ((this.rangedBehavior instanceof CBehaviorAttack) || (this.rangedBehavior instanceof CBehaviorFollow))
+				&& (this.followUnit == null) && (this.rangedBehavior.getTarget() instanceof CUnit);
 	}
 
 	/**
@@ -1538,7 +2141,7 @@ public class CBehaviorMove implements CBehavior {
 	private boolean isUnorderedChaseInsideMinimumRange() {
 		return (this.rangedBehavior instanceof CBehaviorAttack) && (this.followUnit != null)
 				&& !(this.unit.getCurrentOrder() instanceof COrderTargetWidget)
-				&& (this.unit.distance(this.followUnit) < this.unit.getUnitType().getMinimumAttackRange());
+				&& (this.unit.distance(this.followUnit) < this.unit.getMinimumAttackRange());
 	}
 
 	private boolean endsNoNearer(final List<CPathPoint> waypoints) {
@@ -1576,11 +2179,28 @@ public class CBehaviorMove implements CBehavior {
 				onMoveGiveUp(simulation);
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
+			if (this.rangedBehavior.actsWhereHeldUp(simulation)) {
+				return this.unit.finishMoveBehavior(simulation, this.rangedBehavior);
+			}
 			this.pathReachesGoal = true;
 			return this;
 		}
 		final double distance = this.unit.distance(this.target.x, this.target.y);
-		if ((distance > (this.pathStartDistance - 64)) || (this.searchCycles > 9)
+		if (this.steppingAside) {
+			this.steppingAside = false;
+			this.knownBehindOthers = this.behindOthers;
+			this.giveUpUntilTurnTick = simulation.getGameTurnTick() + LET_PAST_TICKS;
+		}
+		else if ((this.searchCycles <= 9) && isPlainMove() && !hasWalkedSinceSearch()
+				&& isShutInByUnitsOnTheirWay(simulation, movementType, collisionSize)) {
+			if (this.waitForWalkersTicks < WAIT_FOR_WALKERS_TICKS) {
+				this.waitForWalkersTicks++;
+				standWhileBlocked();
+				return this;
+			}
+			this.waitForWalkersTicks = 0;
+		}
+		else if ((distance > (this.pathStartDistance - 64)) || (this.searchCycles > 9)
 				|| simulation.getPathingGrid().isTerrainScripted(this.unit.getX(), this.unit.getY(), 4)) {
 			onMoveGiveUp(simulation);
 			return this.unit.pollNextOrderBehavior(simulation);
@@ -1589,6 +2209,7 @@ public class CBehaviorMove implements CBehavior {
 			this.target.x = this.followUnit.getX();
 			this.target.y = this.followUnit.getY();
 		}
+		rememberSearch(simulation);
 		simulation.findNaiveSlowPath(this.unit, this.followUnit, this.unit.getX(), this.unit.getY(), this.target,
 				movementType, collisionSize, smoothsPath(simulation), this);
 		this.pathfindingActive = true;

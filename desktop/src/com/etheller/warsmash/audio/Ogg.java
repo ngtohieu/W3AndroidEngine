@@ -64,6 +64,15 @@ public class Ogg {
 
 	static OggPcm decode(final InputStream source) {
 		final BufferedInputStream stream = new BufferedInputStream(source);
+		try {
+			return decodeStream(stream);
+		}
+		finally {
+			StreamUtils.closeQuietly(stream);
+		}
+	}
+
+	private static OggPcm decodeStream(final BufferedInputStream stream) {
 		final OggPcm other = AudioContent.decodeOther(stream, AudioContent.OGG);
 		if (other != null) {
 			return other;

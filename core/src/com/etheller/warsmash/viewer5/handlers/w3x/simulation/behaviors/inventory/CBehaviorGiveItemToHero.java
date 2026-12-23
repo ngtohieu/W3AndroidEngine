@@ -33,7 +33,7 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
-		if (receivesItems(simulation)) {
+		if (receivesItems(simulation, this.targetHero)) {
 			// Measured on 1.29: the hand-over counts from the centers and needs the distance below the range.
 			return distanceBetweenCenters() < simulation.getGameplayConstants().getGiveItemRange();
 		}
@@ -44,10 +44,10 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 		return distanceBetweenCenters() <= simulation.getGameplayConstants().getDropItemRange();
 	}
 
-	private boolean receivesItems(final CSimulation simulation) {
-		final CAbilityInventory targetInventory = this.targetHero.getInventoryData();
-		return (targetInventory != null) && targetInventory.isCanGetItems()
-				&& targetInventory.isRequirementsMet(simulation, this.targetHero);
+	private static boolean receivesItems(final CSimulation simulation, final CUnit receiver) {
+		final CAbilityInventory targetInventory = receiver.getInventoryData();
+		return (targetInventory != null) && targetInventory.isCanGetItems() && !receiver.isIllusion()
+				&& targetInventory.isRequirementsMet(simulation, receiver);
 	}
 
 	private double distanceBetweenCenters() {
@@ -80,57 +80,68 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 			// pawned on arrival; the order only runs out.
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
-		if (receivesItems(simulation)) {
+		final CItem item = this.targetItem;
+		endWalkToTarget(simulation);
+		handOver(simulation, item, this.targetHero);
+		if ((this.unit.getCurrentBehavior() != this) || (this.targetItem != item)) {
+			// A script of the drop or the pawn event gave the unit a new order.
+			return this.unit.getCurrentBehavior();
+		}
+		return this.unit.pollNextOrderBehavior(simulation);
+	}
+
+	private void handOver(final CSimulation simulation, final CItem item, final CUnit receiver) {
+		if (receivesItems(simulation, receiver)) {
 			// Measured on 1.29: the item keeps the position it had, it does not move to the new holder.
-			this.inventory.dropItem(simulation, this.unit, this.targetItem, this.targetItem.getX(),
-					this.targetItem.getY(), true);
-			if (isItemFree()) {
-				this.targetHero.getInventoryData().giveItem(simulation, this.targetHero, this.targetItem, false);
+			this.inventory.dropItem(simulation, this.unit, item, item.getX(), item.getY(), true);
+			// The drop event's trigger may have removed the receiver or its inventory: the item stays where it is then.
+			if (isFree(item) && receivesItems(simulation, receiver) && !receiver.isRemovalPending()
+					&& !receiver.isRemovedFromGame()) {
+				receiver.getInventoryData().giveItem(simulation, receiver, item, false);
 			}
 		}
 		else {
-			final CAbilityShopPurhaseItem shopPurchaseItemAbility = this.targetHero
+			final CAbilityShopPurhaseItem shopPurchaseItemAbility = receiver
 					.getFirstAbilityOfType(CAbilityShopPurhaseItem.class);
 			/*
 			 * note: below: pawnable check is not enforced by ability targeting because of
 			 * the dual targets "drop item @ unit" concept, which is a bit of a hack
 			 */
-			if ((shopPurchaseItemAbility != null) && !this.targetItem.isPawnable()) {
+			if ((shopPurchaseItemAbility != null) && !item.isPawnable()) {
 				simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(),
 						CommandStringErrorKeys.ITEM_CANNOT_BE_PAWNED);
 			}
 			else if (shopPurchaseItemAbility != null) {
-				this.inventory.dropItem(simulation, this.unit, this.targetItem, this.target.getX(),
-						this.target.getY(), true);
-				if (!isItemFree()) {
+				this.inventory.dropItem(simulation, this.unit, item, receiver.getX(),
+						receiver.getY(), true);
+				if (!isFree(item)) {
 					// A drop event's trigger took the item again: nothing is sold.
-					return this.unit.pollNextOrderBehavior(simulation);
+					return;
 				}
 				final CPlayer player = simulation.getPlayer(this.unit.getPlayerIndex());
 
-				final int goldCost = this.targetItem.getItemType().getGoldCost();
+				final int goldCost = item.getItemType().getGoldCost();
 				if (goldCost != 0) {
 					final int goldGained = simulation.getGameplayConstants().getPawnItemValue(goldCost);
 					player.addGold(goldGained);
-					simulation.unitGainResourceEvent(this.targetHero, player.getId(), ResourceType.GOLD, goldGained);
+					simulation.unitGainResourceEvent(receiver, player.getId(), ResourceType.GOLD, goldGained);
 				}
-				final int lumberCost = this.targetItem.getItemType().getLumberCost();
+				final int lumberCost = item.getItemType().getLumberCost();
 				if (lumberCost != 0) {
 					final int lumberGained = simulation.getGameplayConstants().getPawnItemValue(lumberCost);
 					player.addLumber(lumberGained);
-					simulation.unitGainResourceEvent(this.targetHero, player.getId(), ResourceType.LUMBER,
+					simulation.unitGainResourceEvent(receiver, player.getId(), ResourceType.LUMBER,
 							lumberGained);
 				}
-				CShopEvents.firePawnItemEvents(simulation, this.unit, this.targetItem, this.targetHero);
-				simulation.removeItem(this.targetItem);
-				simulation.unitSoundEffectEvent(this.targetHero, shopPurchaseItemAbility.getAlias());
+				CShopEvents.firePawnItemEvents(simulation, this.unit, item, receiver);
+				simulation.removeItem(item);
+				simulation.unitSoundEffectEvent(receiver, shopPurchaseItemAbility.getAlias());
 			}
 			else {
-				this.inventory.dropItem(simulation, this.unit, this.targetItem, this.target.getX(),
-						this.target.getY(), true);
+				this.inventory.dropItem(simulation, this.unit, item, receiver.getX(),
+						receiver.getY(), true);
 			}
 		}
-		return this.unit.pollNextOrderBehavior(simulation);
 	}
 
 	private boolean isItemHeldByGiver() {
@@ -138,8 +149,8 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 				|| (this.inventory.getLoadoutSlot(this.targetItem) >= 0));
 	}
 
-	private boolean isItemFree() {
-		return !this.targetItem.isRemoved() && (this.targetItem.getContainedInventory() == null);
+	private static boolean isFree(final CItem item) {
+		return !item.isRemoved() && (item.getContainedInventory() == null);
 	}
 
 	@Override

@@ -173,6 +173,7 @@ class LuaHandleReleaseTest {
 		final LuaHandles before = new LuaHandles();
 		before.idOf(new HandleJassValue(type, first));
 		before.idOf(new HandleJassValue(type, second));
+		first.releaseHandle();
 		before.release(first);
 
 		final LuaHandles after = new LuaHandles();
@@ -235,6 +236,28 @@ class LuaHandleReleaseTest {
 		final Unit next = allocator.assign(new Unit());
 		assertEquals(unit.getHandleId(), next.getHandleId());
 		assertEquals(2, handles.idOf(new HandleJassValue(type, next)));
+	}
+
+	@Test
+	void anObjectMadeAfterALoadIsNotTheDestroyedOneWhoseIdItTakes() throws Exception {
+		final HandleIdAllocator allocator = new HandleIdAllocator();
+		final LuaHandles before = new LuaHandles();
+		before.setReuseIds(true);
+		final HandleJassType type = new HandleJassType(null, "unit");
+		final Unit gone = allocator.assign(new Unit());
+		before.idOf(new HandleJassValue(type, gone));
+		allocator.setReleaseListener(before::release);
+		allocator.release(gone);
+		allocator.endStep();
+
+		final LuaHandles after = new LuaHandles();
+		after.setReuseIds(true);
+		after.restore(before.snapshot(), before.snapshotReleasedIds());
+		final Unit next = allocator.assign(new Unit());
+		assertEquals(gone.getHandleId(), next.getHandleId());
+		final long number = after.idOf(new HandleJassValue(type, next));
+		assertEquals(2, number);
+		assertEquals(next, after.objectOf(number));
 	}
 
 	@Test

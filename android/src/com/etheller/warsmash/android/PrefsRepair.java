@@ -9,6 +9,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
+
 import android.content.Context;
 import android.util.Log;
 import android.util.Xml;
@@ -51,9 +53,16 @@ final class PrefsRepair {
 					repaired.append("    ").append(matcher.group()).append('\n');
 				}
 				repaired.append("</map>\n");
-				final File part = new File(file.getPath() + ".part");
-				Files.write(part.toPath(), repaired.toString().getBytes(StandardCharsets.UTF_8));
-				Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+				AtomicFileWrite.sweep(file, ".part");
+				final File part = AtomicFileWrite.temporary(file, ".part");
+				try {
+					Files.write(part.toPath(), repaired.toString().getBytes(StandardCharsets.UTF_8));
+					Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+				}
+				catch (final IOException e) {
+					part.delete();
+					throw e;
+				}
 				Log.w(TAG, file.getName() + " was cut off; kept the whole settings, the original is " + file.getName() + ".corrupt");
 			}
 			catch (final IOException | RuntimeException e) {

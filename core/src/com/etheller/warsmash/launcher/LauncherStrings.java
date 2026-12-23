@@ -69,7 +69,7 @@ public final class LauncherStrings {
 			value /= 1000;
 			unit++;
 		}
-		return String.format(Locale.ROOT, value < 10 ? "%.1f %s" : "%.0f %s", value, units[unit]);
+		return LauncherNumbers.decimals(value, value < 10 ? 1 : 0) + " " + units[unit];
 	}
 
 	/** A text with its %1$s / %1$d arguments filled in. */

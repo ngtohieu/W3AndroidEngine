@@ -19,10 +19,24 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  * destructables, script text tags, unit looks, blight and terrain shape) still go to the given controller, which owns
  * how they are created, so the world is whole again when presenting resumes, as after a replay skips ahead. A game
  * must keep the same state, step by step, whichever way it runs.
+ * <p>
+ * While the game {@link #beginSkip skips ahead} what is not made is over by the time the picture is shown again, but
+ * for the art that lasts (see {@link SkippedArt}): that is kept, and made at the {@link #endSkip end of the skip}.
  */
 public class NoRenderController implements SimulationRenderController {
+	/** How long a lightning shows whose maker gives no time. */
+	public interface LightningTimes {
+		/** Seconds, negative when it stays until it is removed and 0 when none is shown. */
+		float ofType(String lightningId);
+
+		float ofAbility(War3ID alias, int index);
+	}
+
 	private final SimulationRenderController world;
 	private boolean presenting;
+	/** What the steps of a skip made that lasts; null when none runs. */
+	private SkippedArt skipped;
+	private LightningTimes lightningTimes;
 
 	public NoRenderController(final SimulationRenderController world) {
 		this.world = world;
@@ -32,11 +46,41 @@ public class NoRenderController implements SimulationRenderController {
 		this.presenting = presenting;
 	}
 
+	public void setLightningTimes(final LightningTimes lightningTimes) {
+		this.lightningTimes = lightningTimes;
+	}
+
+	/** The steps from now on are not seen, until {@link #endSkip}. */
+	public void beginSkip() {
+		if (this.skipped == null) {
+			this.skipped = new SkippedArt();
+		}
+		this.presenting = false;
+	}
+
+	/** The picture is shown again from the step after this one: what lasts from the steps not seen is made now. */
+	public void endSkip(final int tick) {
+		final SkippedArt lasting = this.skipped;
+		this.skipped = null;
+		this.presenting = true;
+		if (lasting != null) {
+			lasting.show(tick);
+		}
+	}
+
+	public boolean isSkipping() {
+		return this.skipped != null;
+	}
+
 	@Override
 	public void spawnProjectileArt(final CProjectile projectile, final CUnit source,
 			final CUnitAttackSettings settings, final int bounceIndex) {
 		if (this.presenting) {
 			this.world.spawnProjectileArt(projectile, source, settings, bounceIndex);
+		}
+		else if (this.skipped != null) {
+			this.skipped.missile(projectile, source,
+					() -> this.world.spawnProjectileArt(projectile, source, settings, bounceIndex));
 		}
 	}
 
@@ -45,6 +89,10 @@ public class NoRenderController implements SimulationRenderController {
 		if (this.presenting) {
 			this.world.spawnProjectileArt(projectile, source, spellAlias);
 		}
+		else if (this.skipped != null) {
+			this.skipped.missile(projectile, source,
+					() -> this.world.spawnProjectileArt(projectile, source, spellAlias));
+		}
 	}
 
 	@Override
@@ -52,6 +100,13 @@ public class NoRenderController implements SimulationRenderController {
 			final CUnit source, final CUnit target) {
 		if (this.presenting) {
 			return this.world.createLightning(simulation, lightningId, source, target);
+		}
+		if ((this.skipped != null) && (this.lightningTimes != null)) {
+			final float time = this.lightningTimes.ofType(lightningId);
+			if (time != 0) {
+				return this.skipped.lightning(simulation, source, target, time,
+						left -> this.world.createLightning(simulation, lightningId, source, target, left));
+			}
 		}
 		return SimulationRenderComponentLightning.DO_NOTHING;
 	}
@@ -62,6 +117,10 @@ public class NoRenderController implements SimulationRenderController {
 		if (this.presenting) {
 			return this.world.createLightning(simulation, lightningId, source, target, duration);
 		}
+		if ((this.skipped != null) && (duration != null) && (duration != 0)) {
+			return this.skipped.lightning(simulation, source, target, duration,
+					left -> this.world.createLightning(simulation, lightningId, source, target, left));
+		}
 		return SimulationRenderComponentLightning.DO_NOTHING;
 	}
 
@@ -70,6 +129,13 @@ public class NoRenderController implements SimulationRenderController {
 			final War3ID lightningId, final CUnit source, final CUnit target, final int index) {
 		if (this.presenting) {
 			return this.world.createAbilityLightning(simulation, lightningId, source, target, index);
+		}
+		if ((this.skipped != null) && (this.lightningTimes != null)) {
+			final float time = this.lightningTimes.ofAbility(lightningId, index);
+			if (time != 0) {
+				return this.skipped.lightning(simulation, source, target, time, left -> this.world
+						.createAbilityLightning(simulation, lightningId, source, target, index, left));
+			}
 		}
 		return SimulationRenderComponentLightning.DO_NOTHING;
 	}
@@ -80,6 +146,10 @@ public class NoRenderController implements SimulationRenderController {
 		if (this.presenting) {
 			return this.world.createAbilityLightning(simulation, lightningId, source, target, index, duration);
 		}
+		if ((this.skipped != null) && (duration != null) && (duration != 0)) {
+			return this.skipped.lightning(simulation, source, target, duration, left -> this.world
+					.createAbilityLightning(simulation, lightningId, source, target, index, left));
+		}
 		return SimulationRenderComponentLightning.DO_NOTHING;
 	}
 
@@ -87,6 +157,9 @@ public class NoRenderController implements SimulationRenderController {
 	public SimulationRenderComponent createStaticUberSplat(final float x, final float y, final War3ID id) {
 		if (this.presenting) {
 			return this.world.createStaticUberSplat(x, y, id);
+		}
+		if (this.skipped != null) {
+			return this.skipped.component(null, () -> this.world.createStaticUberSplat(x, y, id));
 		}
 		return SimulationRenderComponent.DO_NOTHING;
 	}
@@ -144,16 +217,25 @@ public class NoRenderController implements SimulationRenderController {
 
 	@Override
 	public void removeUnit(final CUnit unit) {
+		if (this.skipped != null) {
+			this.skipped.removed(unit);
+		}
 		this.world.removeUnit(unit);
 	}
 
 	@Override
 	public void removeItem(final CItem item) {
+		if (this.skipped != null) {
+			this.skipped.removed(item);
+		}
 		this.world.removeItem(item);
 	}
 
 	@Override
 	public void removeDestructable(final CDestructable dest) {
+		if (this.skipped != null) {
+			this.skipped.removed(dest);
+		}
 		this.world.removeDestructable(dest);
 	}
 
@@ -243,6 +325,10 @@ public class NoRenderController implements SimulationRenderController {
 		if (this.presenting) {
 			return this.world.spawnPersistentSpellEffectOnUnit(unit, alias, effectType);
 		}
+		if (this.skipped != null) {
+			return this.skipped.model(unit, null,
+					() -> this.world.spawnPersistentSpellEffectOnUnit(unit, alias, effectType));
+		}
 		return SimulationRenderComponentModel.DO_NOTHING;
 	}
 
@@ -252,6 +338,10 @@ public class NoRenderController implements SimulationRenderController {
 		if (this.presenting) {
 			return this.world.spawnPersistentSpellEffectOnUnit(unit, alias, effectType, index);
 		}
+		if (this.skipped != null) {
+			return this.skipped.model(unit, null,
+					() -> this.world.spawnPersistentSpellEffectOnUnit(unit, alias, effectType, index));
+		}
 		return SimulationRenderComponentModel.DO_NOTHING;
 	}
 
@@ -260,6 +350,10 @@ public class NoRenderController implements SimulationRenderController {
 			final War3ID alias, final CEffectType effectType, final int index) {
 		if (this.presenting) {
 			return this.world.spawnSpellEffectOnPoint(x, y, facing, alias, effectType, index);
+		}
+		if (this.skipped != null) {
+			return this.skipped.model(null, null,
+					() -> this.world.spawnSpellEffectOnPoint(x, y, facing, alias, effectType, index));
 		}
 		return SimulationRenderComponentModel.DO_NOTHING;
 	}
@@ -299,12 +393,20 @@ public class NoRenderController implements SimulationRenderController {
 		if (this.presenting) {
 			return this.world.loopAbilitySoundEffect(caster, alias);
 		}
+		if (this.skipped != null) {
+			return this.skipped.sound(caster, alias, () -> this.world.loopAbilitySoundEffect(caster, alias));
+		}
 		return SimulationRenderComponent.DO_NOTHING;
 	}
 
 	@Override
 	public void stopAbilitySoundEffect(final CUnit caster, final War3ID alias) {
 		if (this.presenting) {
+			this.world.stopAbilitySoundEffect(caster, alias);
+		}
+		else if (this.skipped != null) {
+			this.skipped.stopSounds(caster, alias);
+			// one that began before the skip
 			this.world.stopAbilitySoundEffect(caster, alias);
 		}
 	}
@@ -314,6 +416,9 @@ public class NoRenderController implements SimulationRenderController {
 			final boolean looping) {
 		if (this.presenting) {
 			return this.world.spawnAbilitySoundEffect(x, y, alias, looping);
+		}
+		if ((this.skipped != null) && looping) {
+			return this.skipped.component(null, () -> this.world.spawnAbilitySoundEffect(x, y, alias, looping));
 		}
 		return SimulationRenderComponent.DO_NOTHING;
 	}
@@ -325,7 +430,8 @@ public class NoRenderController implements SimulationRenderController {
 
 	@Override
 	public void heroRevived(final CUnit trainedUnit, final boolean doEyecandy) {
-		this.world.heroRevived(trainedUnit, doEyecandy);
+		// the light and the sound of it are over before the picture is shown again
+		this.world.heroRevived(trainedUnit, doEyecandy && (this.skipped == null));
 	}
 
 	@Override
@@ -338,6 +444,10 @@ public class NoRenderController implements SimulationRenderController {
 			final CDestructable target, final War3ID alias, final float artAttachmentHeight) {
 		if (this.presenting) {
 			return this.world.createSpellEffectOverDestructable(source, target, alias, artAttachmentHeight);
+		}
+		if (this.skipped != null) {
+			return this.skipped.model(source, target,
+					() -> this.world.createSpellEffectOverDestructable(source, target, alias, artAttachmentHeight));
 		}
 		return SimulationRenderComponentModel.DO_NOTHING;
 	}

@@ -1,11 +1,14 @@
 package com.etheller.warsmash.parsers.jass;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -19,6 +22,7 @@ import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
+import com.etheller.interpreter.ast.value.JassType;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.JassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
@@ -29,6 +33,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
+import com.etheller.warsmash.NoSurvivedErrors;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -50,16 +55,18 @@ import com.etheller.warsmash.util.War3ID;
  * value of the native back; the native must not fail on the dereference and take the whole trigger thread with it.
  * Every registered native is called with every mix of a null handle and plain values.
  */
+@NoSurvivedErrors.Expected("Natives called in a world without data, map or interface")
 class NativeNullHandlesTest {
 	private static final String[] NATIVE_CLASSES = { "AbilityBehaviorNatives", "AbilityDataNatives", "AbilityNatives",
 			"AINatives", "CameraNatives", "DestructableNatives", "EffectNatives", "GroupNatives", "HashtableNatives",
-			"HeroNatives", "InterfaceNatives", "ItemNatives", "OrderNatives", "PlayerNatives",
+			"HeroNatives", "InterfaceNatives", "ItemNatives", "OrderNatives", "PlayerNatives", "PoolNatives",
 			"ProjectileBuffNatives", "QuestNatives", "RegionNatives", "ScriptNatives", "SoundNatives",
 			"TimerNatives", "TriggerNatives", "UnitNatives", "WorldNatives" };
 
 	private static final String[] VIEWER_NATIVE_CLASSES = { "BlzNatives", "CustomMapNatives", "ObjectFieldNatives",
 			"ReforgedEffectNatives", "AbilityFieldNatives", "WeaponFieldNatives", "ReforgedMiscNatives",
-			"ReforgedDoodadNatives", "ScriptObjectNatives" };
+			"ReforgedDoodadNatives", "ScriptObjectNatives", "CampaignNatives", "PlatformNatives",
+			"ReforgedInputNatives", "FrameNatives" };
 
 	private static JassValue[] palette(final HandleJassType handle) {
 		return new JassValue[] { handle.getNullValue(), IntegerJassValue.of(0), RealJassValue.of(0),
@@ -69,7 +76,8 @@ class NativeNullHandlesTest {
 	/** The test simulation has no data, allocators or pathing of its own; those are not handles a script passed. */
 	private static boolean isMissingSimulationPart(final String message) {
 		return message.startsWith("(inside ") || message.contains("\"this.") || message.contains("simulation.CSimulation.get") || message.contains("w3x.War3MapViewer.get") || message.contains("\"handleIds\"")
-				|| message.contains("\"pathingGrid\"") || message.contains("\"war3MapViewer\"");
+				|| message.contains("\"pathingGrid\"") || message.contains("\"war3MapViewer\"")
+				|| message.contains("\"viewport\"") || message.contains("FrameNatives.gameUI()");
 	}
 
 	private static final int ARGUMENTS = 12;
@@ -250,7 +258,7 @@ class NativeNullHandlesTest {
 		return list;
 	}
 
-	private static Object instanceOf(final Class<?> type) {
+	static Object instanceOf(final Class<?> type) {
 		if (world != null) {
 			if (type == CUnit.class) {
 				return world.unit;
@@ -292,7 +300,7 @@ class NativeNullHandlesTest {
 		}
 	}
 
-	private static final java.util.regex.Pattern CAST = java.util.regex.Pattern
+	static final java.util.regex.Pattern CAST = java.util.regex.Pattern
 			.compile("class ([\\w.$]+) cannot be cast to class ([\\w.$]+)");
 
 	/**
@@ -433,8 +441,8 @@ class NativeNullHandlesTest {
 		return null;
 	}
 
-	@Test
-	void nativesTakeNullHandles() throws Exception {
+	/** A program with the engine's natives on the test simulation; no script declared any of them yet. */
+	static JassProgram registerNatives() throws Exception {
 		world = buildWorld();
 		final JassProgram program = new JassProgram();
 		final GlobalScope globals = program.getGlobalScope();
@@ -464,6 +472,8 @@ class NativeNullHandlesTest {
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "scriptUiState", new com.etheller.warsmash.viewer5.handlers.w3x.ScriptUiState());
 		viewer.doodads = new ArrayList<>();
+		viewer.simulation = world.simulation;
+		TestObjects.set(viewer, "scriptUbersplats", new ArrayList<>());
 		for (final String name : VIEWER_NATIVE_CLASSES) {
 			final Class<?> type = Class.forName("com.etheller.warsmash.parsers.jass." + name);
 			for (final java.lang.reflect.Method method : type.getDeclaredMethods()) {
@@ -490,6 +500,13 @@ class NativeNullHandlesTest {
 				}
 			}
 		}
+		return program;
+	}
+
+	@Test
+	void nativesTakeNullHandles() throws Exception {
+		final JassProgram program = registerNatives();
+		final GlobalScope globals = program.getGlobalScope();
 		final HandleJassType handle = globals.getHandleType("handle");
 		final TriggerExecutionScope triggerScope = TestObjects.allocate(TriggerExecutionScope.class);
 		final Set<String> failures = new TreeSet<>();
@@ -510,6 +527,84 @@ class NativeNullHandlesTest {
 		}
 		assertTrue(failures.isEmpty(), failures.size() + " natives fail on a null handle: " + failures);
 	}
+
+	/** The plain values a script hands over for a type, with nothing in every handle. */
+	private static List<JassValue> defaults(final NativeDeclaration declaration, final HandleJassType handle) {
+		final List<JassValue> values = new ArrayList<>();
+		for (final String type : declaration.types) {
+			switch (type) {
+			case "integer":
+				values.add(IntegerJassValue.of(0));
+				break;
+			case "real":
+				values.add(RealJassValue.of(0));
+				break;
+			case "string":
+				values.add(StringJassValue.of(""));
+				break;
+			case "boolean":
+				values.add(BooleanJassValue.of(false));
+				break;
+			case "code":
+				values.add(JassType.CODE.getNullValue());
+				break;
+			default:
+				values.add(handle.getNullValue());
+				break;
+			}
+		}
+		return values;
+	}
+
+	private static Set<String> failOnNullHandles(final JassProgram program,
+			final List<NativeDeclaration> declarations) {
+		final GlobalScope globals = program.getGlobalScope();
+		final Set<String> names = new TreeSet<>();
+		for (final NativeDeclaration declaration : declarations) {
+			final JassFunction function = program.getJassNativeManager().getUndeclaredNative(declaration.name);
+			if ((function == null) || !declaration.takesHandle()) {
+				continue;
+			}
+			if (!globals.getTypes().containsKey(declaration.returnType)) {
+				globals.loadTypeDefinition(declaration.returnType, "handle");
+			}
+			try {
+				function.call(defaults(declaration, globals.getHandleType("handle")), globals,
+						TestObjects.allocate(TriggerExecutionScope.class));
+			}
+			catch (final RuntimeException exc) {
+				if (!isMissingSimulationPart(String.valueOf(exc.getMessage()))) {
+					names.add(declaration.name);
+				}
+			}
+		}
+		return names;
+	}
+
+	/**
+	 * With the arguments the scripts declare, not the ones a native happens to read. A call from a script does not
+	 * show such a failure: it logs the native once and reads as nothing.
+	 */
+	@Test
+	void declaredNativesTakeNullHandles() throws Exception {
+		final List<NativeDeclaration> declarations = NativeRegistryDeclarationsTest.gameDeclarations();
+		declarations.addAll(NativeRegistryDeclarationsTest.supplementDeclarations());
+		assertEquals(new TreeSet<>(), failOnNullHandles(registerNatives(), declarations));
+		assertEquals(new TreeSet<>(), failOnNullHandles(NativeRegistryDeclarationsTest.registerInterfaceNatives(),
+				NativeDeclaration.inScript("common.jui")));
+	}
+
+	/** The test above gives the native no unit either, which already ends it. */
+	@Test
+	void projectileOfAUnitWithoutATargetIsNull() throws Exception {
+		final JassProgram program = registerNatives();
+		final GlobalScope globals = program.getGlobalScope();
+		final List<JassValue> arguments = new ArrayList<>(Arrays.asList(
+				new HandleJassValue(globals.getHandleType("unit"), TestObjects.allocate(CUnit.class)),
+				IntegerJassValue.ZERO, RealJassValue.ZERO, RealJassValue.ZERO, RealJassValue.ZERO, RealJassValue.ZERO,
+				BooleanJassValue.FALSE, globals.getHandleType("abilitytarget").getNullValue()));
+		final JassValue projectile = program.getJassNativeManager().getUndeclaredNative("CreateJassProjectile")
+				.call(arguments, globals, TestObjects.allocate(TriggerExecutionScope.class));
+		assertNull(projectile.visit(ObjectJassValueVisitor.getInstance()));
+	}
 }
-
-

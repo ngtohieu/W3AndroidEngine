@@ -44,6 +44,6 @@ public class CUpgradeEffectThorns implements CUpgradeEffect {
 
 	@Override
 	public void unapply(final CSimulation simulation, final CUnit unit, final int level) {
-		unit.removeNonStackingStatBuff(simulation, getBuff(level));
+		unit.removeNonStackingStatBuffOrAlike(simulation, getBuff(level));
 	}
 }

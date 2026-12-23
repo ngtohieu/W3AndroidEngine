@@ -483,11 +483,11 @@ final class OptionCells {
 				enabled ? this.g.palette.text : SkinArt.Palette.DISABLED, Align.left)).kept().tight();
 	}
 
-	/** A value or a note: text that is cut to the width it is given and shows in full over the mouse. */
+	/** A value or a note: text that is set to the width it is given and, when it is cut, shows in full over the mouse. */
 	Cell info(final String value, final float maxW, final int colour, final String tip) {
 		final float w = Math.min(maxW, text(value));
 		return new Cell(w, (x, y, cw, h) -> {
-			final boolean cut = this.g.text(value, x, y, cw, h, this.b.body, colour, Align.left);
+			final boolean cut = this.g.fittedText(value, x, y, cw, h, this.b.body, colour, Align.left);
 			if (cut && this.g.over(x, y, cw, h)) {
 				this.g.tip(value);
 			}
@@ -512,7 +512,7 @@ final class OptionCells {
 			else {
 				this.g.checkOff(x, cy, c, on);
 			}
-			this.g.text(name, x + c + gap, y, cw - c - gap, h, this.b.body,
+			this.g.fittedText(name, x + c + gap, y, cw - c - gap, h, this.b.body,
 					enabled ? this.g.palette.text : SkinArt.Palette.DISABLED, Align.left);
 			hover(x, y, cw, h, tip);
 			if (clicked) {
@@ -612,7 +612,7 @@ final class OptionCells {
 				final boolean open = (enabled == null) || enabled[choice];
 				final boolean clicked = this.g.radio("radio" + id + choice, x, y + ((h - c) / 2), c, choice == selected,
 						cw);
-				this.g.text(choices[choice], x + c + LauncherBoard.RADIO_NAME_GAP, y,
+				this.g.fittedText(choices[choice], x + c + LauncherBoard.RADIO_NAME_GAP, y,
 						cw - c - LauncherBoard.RADIO_NAME_GAP, h, this.b.body,
 						open ? this.g.palette.text : SkinArt.Palette.DISABLED, Align.left);
 				if ((tips != null) && (tips[choice] != null)) {
@@ -701,7 +701,7 @@ final class OptionCells {
 			for (int i = 0; i < facts.size(); i++) {
 				final float fx = x + ((i / rows) * colW);
 				final float fy = y + ((i % rows) * lineH);
-				this.g.text(facts.get(i)[0], fx, fy, nameW - 8, lineH, size, this.g.palette.text2, Align.left);
+				this.g.fittedText(facts.get(i)[0], fx, fy, nameW - 8, lineH, size, this.g.palette.text2, Align.left);
 				if (facts.get(i).length > 2) {
 					if (this.g.link("fact" + facts.get(i)[0], facts.get(i)[1], fx + nameW, fy, colW - nameW - 16, lineH,
 							size, this.g.palette.gold)) {
@@ -710,7 +710,7 @@ final class OptionCells {
 					}
 					continue;
 				}
-				final boolean cut = this.g.text(facts.get(i)[1], fx + nameW, fy, colW - nameW - 16, lineH, size,
+				final boolean cut = this.g.fittedText(facts.get(i)[1], fx + nameW, fy, colW - nameW - 16, lineH, size,
 						this.g.palette.text, Align.left);
 				if (cut && this.g.over(fx + nameW, fy, colW - nameW - 16, lineH)) {
 					this.g.tip(facts.get(i)[1]);
@@ -719,8 +719,9 @@ final class OptionCells {
 		};
 	}
 
+	/** High enough for a value on two small lines. */
 	float factsLine() {
-		return this.b.tablet ? 52 : 40;
+		return this.b.tablet ? 52 : 48;
 	}
 
 	float factsHeight(final int count) {

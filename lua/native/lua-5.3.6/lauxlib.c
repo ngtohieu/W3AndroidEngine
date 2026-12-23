@@ -821,8 +821,12 @@ static lua_Integer wc_objid (lua_State *L, int idx) {
   if (lua_rawget(L, -2) == LUA_TNUMBER)
     id = lua_tointeger(L, -1);
   else {
-    id = ++wc_getctx(L)->next_objid;
     lua_pop(L, 1);
+    /* the count is in the table itself, so that both go into a saved game */
+    id = (lua_getfield(L, -1, "n") == LUA_TNUMBER) ? lua_tointeger(L, -1) + 1 : 1;
+    lua_pop(L, 1);
+    lua_pushinteger(L, id);
+    lua_setfield(L, -2, "n");
     lua_pushvalue(L, idx);
     lua_pushinteger(L, id);
     lua_rawset(L, -3);

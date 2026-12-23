@@ -182,9 +182,9 @@ public class CAbilityAbilityBuilderNoIcon extends AbstractGenericNoIconAbility i
 	public float getCooldownRemainingTicks(CSimulation game, CUnit unit) {
 		War3ID cdID = getCooldownId();
 		if (cdID != War3ID.NONE) {
-			return unit.getCooldownRemainingTicks(game, cdID);
+			return unit.getCooldownRemainingTicks(game, this, cdID);
 		}
-		return unit.getCooldownRemainingTicks(game, this.getCode());
+		return unit.getCooldownRemainingTicks(game, this, this.getCode());
 	}
 
 	@Override
@@ -349,7 +349,7 @@ public class CAbilityAbilityBuilderNoIcon extends AbstractGenericNoIconAbility i
 	public boolean isRequirementsMet(CSimulation game, CUnit unit) {
 		List<CUnitTypeRequirement> reqs = this.levelData.get(this.getLevel() - 1).getRequirements();
 		CPlayer player = game.getPlayer(unit.getPlayerIndex());
-		boolean requirementsMet = player.isTechtreeAllowedByMax(this.getAlias());
+		boolean requirementsMet = true;
 		if (reqs != null) {
 			for (final CUnitTypeRequirement requirement : reqs) {
 				if (!player.isRequirementMet(requirement.getRequirement(), requirement.getRequiredLevel())) {

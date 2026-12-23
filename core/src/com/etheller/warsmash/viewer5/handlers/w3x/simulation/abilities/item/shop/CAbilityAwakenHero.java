@@ -48,7 +48,7 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 	}
 
 	public static boolean isAwakenable(final CUnit hero, final int playerIndex) {
-		if ((hero == null) || (hero.getPlayerIndex() != playerIndex) || !hero.isDead()) {
+		if ((hero == null) || (hero.getPlayerIndex() != playerIndex) || !hero.isDead() || hero.isRemovalPending()) {
 			return false;
 		}
 		final CAbilityHero heroData = hero.getHeroData();
@@ -153,15 +153,25 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 			return;
 		}
 		final CPlayer player = game.getPlayer(playerIndex);
-		if (!player.charge(getGoldCost(game, hero), getLumberCost(game, hero))) {
-			return;
-		}
+		final int goldCost = getGoldCost(game, hero);
+		final int lumberCost = getLumberCost(game, hero);
 		final CGameplayConstants gameplayConstants = game.getGameplayConstants();
 		final CUnitType heroType = hero.getUnitType();
 		hero.reviveHeroAt(game, tavern, gameplayConstants.getHeroAwakenLifeFactor(),
 				gameplayConstants.getHeroAwakenManaFactor(), gameplayConstants.getHeroAwakenManaStart());
-		player.setUnitFoodUsed(hero, heroType.getFoodUsed());
-		player.setUnitFoodMade(hero, heroType.getFoodMade());
+		// The hero is back before the price is taken: a script that awakens it again when the gold changes is refused.
+		// What a script spent during the revival is not owed.
+		player.setGold(Math.max(0, player.getGold() - goldCost));
+		player.setLumber(Math.max(0, player.getLumber() - lumberCost));
+		if (hero.isDead() || hero.isRemovalPending()) {
+			// A script ended it again while the price was taken.
+			return;
+		}
+		// What a script did to its life and mana meanwhile does not last.
+		hero.setLife(game, hero.getMaximumLife() * gameplayConstants.getHeroAwakenLifeFactor());
+		hero.setMana((hero.getMaximumMana() * gameplayConstants.getHeroAwakenManaFactor())
+				+ (gameplayConstants.getHeroAwakenManaStart() * heroType.getManaInitial()));
+		game.countFood(hero);
 		game.heroReviveEvent(tavern, hero);
 		// Measured on 1.29: an instant revive at a tavern fires the finish events only, with the hero back and its
 		// food used.

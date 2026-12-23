@@ -1,7 +1,9 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.List;
 
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
@@ -130,6 +132,38 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 	public void clearFramePointAssignments() {
 		this.framePointToAssignment.clear();
 		this.filledPoints.clear();
+	}
+
+	/** What places the frame, in the order of the points. */
+	public List<FramePointAssignment> getFramePointAssignments() {
+		return new ArrayList<>(this.framePointToAssignment.values());
+	}
+
+	/** The points the frame has, in the same order. */
+	public List<FramePoint> getFramePoints() {
+		return new ArrayList<>(this.framePointToAssignment.keySet());
+	}
+
+	/** Whether SetAllPoints filled the point in, so that a point set on the same edge decides it. */
+	public boolean isFilledPoint(final FramePoint framePoint) {
+		return this.filledPoints.contains(framePoint);
+	}
+
+	/** Whether the frame has points and SetAllPoints filled in every one; asked every frame, so it makes nothing. */
+	public boolean hasOnlyFilledPoints() {
+		return !this.framePointToAssignment.isEmpty()
+				&& (this.filledPoints.size() == this.framePointToAssignment.size());
+	}
+
+	public void removeFramePoint(final FramePoint framePoint) {
+		this.framePointToAssignment.remove(framePoint);
+		this.filledPoints.remove(framePoint);
+	}
+
+	/** Puts back a point that SetAllPoints had filled in. */
+	public void addFilledPoint(final SetPoint setPoint) {
+		this.framePointToAssignment.put(setPoint.getMyPoint(), setPoint);
+		this.filledPoints.add(setPoint.getMyPoint());
 	}
 
 	/** Whether the frame has no point but this one (none when null), so nothing else has placed it since. */
@@ -323,6 +357,11 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 		this.framePointToAssignment.put(setPointDefinition.getMyPoint(), setPointDefinition);
 	}
 
+	protected final void setFramePointAssignment(final FramePoint framePoint, final FramePointAssignment assignment) {
+		this.filledPoints.remove(framePoint);
+		this.framePointToAssignment.put(framePoint, assignment);
+	}
+
 	@Override
 	public void positionBounds(final GameUI gameUI, final Viewport viewport) {
 		if (this.parent == null) {
@@ -353,10 +392,11 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 				}
 			}
 			else if (rightAnchor != null) {
-				this.renderBounds.x = rightAnchor.getX(gameUI, viewport) - this.renderBounds.width;
-				if (centerHorizontalAnchor != null) {
-					this.renderBounds.width = (this.renderBounds.x - centerHorizontalAnchor.getX(gameUI, viewport)) * 2;
+				final float right = rightAnchor.getX(gameUI, viewport);
+				if ((this.assignedWidth == 0) && (centerHorizontalAnchor != null)) {
+					this.renderBounds.width = (right - centerHorizontalAnchor.getX(gameUI, viewport)) * 2;
 				}
+				this.renderBounds.x = right - this.renderBounds.width;
 			}
 			else if (centerHorizontalAnchor != null) {
 				this.renderBounds.x = centerHorizontalAnchor.getX(gameUI, viewport) - (this.renderBounds.width / 2);
@@ -374,10 +414,11 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 				}
 			}
 			else if (topAnchor != null) {
-				this.renderBounds.y = topAnchor.getY(gameUI, viewport) - this.renderBounds.height;
-				if (centerVerticalAnchor != null) {
-					this.renderBounds.height = (this.renderBounds.y - centerVerticalAnchor.getY(gameUI, viewport)) * 2;
+				final float top = topAnchor.getY(gameUI, viewport);
+				if ((this.assignedHeight == 0) && (centerVerticalAnchor != null)) {
+					this.renderBounds.height = (top - centerVerticalAnchor.getY(gameUI, viewport)) * 2;
 				}
+				this.renderBounds.y = top - this.renderBounds.height;
 			}
 			else if (centerVerticalAnchor != null) {
 				this.renderBounds.y = centerVerticalAnchor.getY(gameUI, viewport) - (this.renderBounds.height / 2);
@@ -416,6 +457,14 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	public void setWatcher(final FrameWatcher watcher) {
 		this.watcher = watcher;
+	}
+
+	/** Tells the watcher that the text, the value, the opacity or the enabling of this frame is not what it was. */
+	protected final void notifyValues() {
+		final FrameWatcher watching = this.watcher;
+		if (watching != null) {
+			watching.valuesChanged(this);
+		}
 	}
 
 	/** Tells the watcher that the visibility, the parent or the children of this frame are not what they were. */
@@ -705,6 +754,7 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 	 */
 	public void setRenderAlpha(final float renderAlpha) {
 		this.renderAlpha = renderAlpha;
+		notifyValues();
 	}
 
 	public float getRenderAlpha() {

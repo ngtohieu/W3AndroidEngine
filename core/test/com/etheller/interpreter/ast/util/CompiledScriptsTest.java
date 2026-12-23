@@ -1,10 +1,12 @@
 package com.etheller.interpreter.ast.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -102,6 +104,32 @@ class CompiledScriptsTest {
 			}
 		}
 		assertNotSame(0, checks);
+	}
+
+	private static boolean readsNumbers(final String... lines) throws Exception {
+		final JassProgram lobby = program(3);
+		final CompiledScripts scripts = compile(lobby, SCRIPT + "native Find takes nothing returns unit\n"
+				+ "globals\nunit array units\nendglobals\n" + String.join("\n", lines) + "\n");
+		final JassProgram game = program(5);
+		game.useCompiledScripts(scripts);
+		game.initialize();
+		assertEquals(lobby.getGlobalScope().isNumberReadAsHandle(), game.getGlobalScope().isNumberReadAsHandle());
+		return game.getGlobalScope().isNumberReadAsHandle();
+	}
+
+	@Test
+	void aScriptThatReturnsANumberAsAHandleIsKnown() throws Exception {
+		final String first = "function U takes integer i, unit p returns unit";
+		assertFalse(readsNumbers(first, "local unit l = p", "if i == 1 then", "return p", "elseif i == 2 then",
+				"return u", "elseif i == 3 then", "return units[i]", "elseif i == 4 then", "return Find()", "endif",
+				"return null", "endfunction", "function V takes nothing returns unit", "return U(3, null)", "endfunction"));
+		assertTrue(readsNumbers(first, "return i", "return null", "endfunction"));
+		assertTrue(readsNumbers(first, "return g", "endfunction"));
+		assertTrue(readsNumbers(first, "return list[i]", "endfunction"));
+		assertTrue(readsNumbers(first, "return Next(i)", "endfunction"));
+		assertTrue(readsNumbers(first, "return Start()", "endfunction"));
+		assertTrue(readsNumbers(first, "return i + 1", "endfunction"));
+		assertTrue(readsNumbers(first, "return 1048576", "endfunction"));
 	}
 
 	@Test

@@ -38,15 +38,19 @@ public class CBuffDarkConversion extends CBuffTimed {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		this.convertTick++;
+		super.onTickHeldByPause(game, unit);
+	}
+
+	@Override
 	protected void onBuffRemove(final CSimulation game, final CUnit unit) {
 		final CUnitType newType = game.getUnitData().getUnitType(this.convertedUnitId);
 		if (!unit.isDead() && (game.getGameTurnTick() >= this.convertTick) && (newType != null)) {
 			// Measured on 1.29: the same unit (handle, owner, facing) becomes the new type at the same life share;
 			// the summon event sees it without the buff but still stunned.
 			unit.setTypeId(game, this.convertedUnitId, true);
-			final CPlayer player = game.getPlayer(unit.getPlayerIndex());
-			player.setUnitFoodUsed(unit, newType.getFoodUsed());
-			player.setUnitFoodMade(unit, newType.getFoodMade());
+			game.countFood(unit);
 			game.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.EFFECT);
 			game.unitSummoned(this.caster, unit);
 		}

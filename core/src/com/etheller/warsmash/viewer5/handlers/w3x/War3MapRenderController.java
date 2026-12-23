@@ -71,7 +71,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	public void spawnProjectileArt(final CProjectile projectile, final CUnit source,
 			final CUnitAttackSettings settings, final int bounceIndex) {
 		final float launchZ = settings.getZ() != null ? settings.getZ()
-				: source.getFlyHeight() + this.viewer.simulation.getUnitData().getProjectileLaunchZ(source.getTypeId());
+				: source.getFlyHeight() + this.viewer.simulation.getUnitData().getProjectileLaunchZ(this.viewer.simulation, source);
 		launchProjectileArt(projectile, null, settings, bounceIndex, projectile.getX(), projectile.getY(), launchZ,
 				this.viewer.getMissileTeamColor(source), War3MapViewer.isDrawnOnFlyerHeight(source));
 	}
@@ -127,7 +127,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	@Override
 	public void spawnProjectileArt(final CProjectile projectile, final CUnit source, final War3ID spellAlias) {
 		launchSpellProjectileArt(projectile, null, spellAlias, projectile.getX(), projectile.getY(), source.getFlyHeight(),
-				this.viewer.simulation.getUnitData().getProjectileLaunchZ(source.getTypeId()),
+				this.viewer.simulation.getUnitData().getProjectileLaunchZ(this.viewer.simulation, source),
 				this.viewer.getMissileTeamColor(source), War3MapViewer.isDrawnOnFlyerHeight(source));
 	}
 
@@ -183,7 +183,8 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 				- (projectileLaunchX * cosFacing);
 
 		spawnInstantAttackEffect(unitAttack.getProjectileArt(), x, y, target.getX(), target.getY(),
-				target.getFlyHeight(), target.getImpactZ(), source.getPlayerIndex(),
+				target.getFlyHeight(), cSimulation.getUnitData().getProjectileImpactZ(cSimulation, target),
+				source.getPlayerIndex(),
 				War3MapViewer.isDrawnOnFlyerHeight(target));
 	}
 
@@ -261,6 +262,24 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	}
 
 	@Override
+	public SimulationRenderComponentLightning createLightning(final String lightningId, final CUnit source,
+			final CUnit target, final Float duration, final float sourceHeight, final float targetHeight) {
+		return this.viewer.createLightning(lightningId, this.viewer.getRenderPeer(source),
+				this.viewer.getRenderPeer(target), duration, sourceHeight, targetHeight);
+	}
+
+	@Override
+	public SimulationRenderComponentLightning createAbilityLightning(final War3ID lightningId, final CUnit source,
+			final CUnit target, final int index, final Float duration, final float sourceHeight,
+			final float targetHeight) {
+		final String lightning = War3MapViewer.lightningAt(this.viewer.getLightningEffectList(lightningId), index);
+		if (lightning == null) {
+			return SimulationRenderComponentLightning.DO_NOTHING;
+		}
+		return createLightning(lightning, source, target, duration, sourceHeight, targetHeight);
+	}
+
+	@Override
 	public SimulationRenderComponent createStaticUberSplat(final float x, final float y,
 			final War3ID uberId) {
 		if (uberId != null) {
@@ -287,6 +306,15 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			public void remove() {
 			}
 		};
+	}
+
+	/** {@link UnitSound#releaseUnplayedFor} of the sounds of hits. */
+	int releaseHitSoundsUnplayedFor(final long idleMillis) {
+		int released = 0;
+		for (final UnitSound sound : this.keyToCombatSound.values()) {
+			released += sound.releaseUnplayedFor(idleMillis);
+		}
+		return released;
 	}
 
 	@Override
@@ -387,6 +415,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 
 	@Override
 	public void removeDestructable(final CDestructable dest) {
+		this.viewer.createdDestructables.remove(dest);
 		final RenderDestructable renderPeer = this.viewer.destructableToRenderPeer
 				.remove(dest);
 		if (renderPeer == null) {
@@ -433,7 +462,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		}
 		MapViewerUnits.buildUnitPeer(this.viewer, data);
 		if (data.creepLevel != WorldPeerData.NO_CREEP) {
-			this.viewer.addInitialCreep(data.requestedX, data.requestedY, data.creepLevel);
+			this.viewer.addInitialCreep(data.unit, data.requestedX, data.requestedY, data.creepLevel);
 		}
 		return data.unit;
 	}
@@ -444,10 +473,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		final GameObject row = this.viewer.allObjectData.getDestructibles().get(typeId);
 		final float x = row == null ? requestedX : this.viewer.snapRunTimeDestructableX(row, requestedX, facing);
 		final float y = row == null ? requestedY : this.viewer.snapRunTimeDestructableY(row, requestedY, facing);
-		return createDestructableZ(typeId, x, y,
-				Math.max(this.viewer.getWalkableRenderHeight(x, y),
-						this.viewer.terrain.getGroundHeight(x, y)),
-				facing, scale, variation);
+		return createDestructableZ(typeId, x, y, Float.NaN, facing, scale, variation);
 	}
 
 	@Override

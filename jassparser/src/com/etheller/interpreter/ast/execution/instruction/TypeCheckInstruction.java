@@ -1,6 +1,8 @@
 package com.etheller.interpreter.ast.execution.instruction;
 
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.value.BooleanJassValue;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassType;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
@@ -25,6 +27,12 @@ public class TypeCheckInstruction implements JassInstruction {
 			if (!this.type.isNullable()) {
 				throw new RuntimeException("Type " + this.type.getName() + " cannot be assigned to null!");
 			}
+		}
+		else if (((this.type == JassType.INTEGER) && (value instanceof IntegerJassValue))
+				|| ((this.type == JassType.REAL) && (value instanceof RealJassValue))
+				|| ((this.type == JassType.BOOLEAN) && (value instanceof BooleanJassValue))) {
+			// The usual case: nothing to check or convert.
+			return;
 		}
 		else {
 			final JassType valueType = value.visit(JassTypeGettingValueVisitor.getInstance());

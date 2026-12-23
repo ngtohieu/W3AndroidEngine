@@ -2,9 +2,9 @@ package com.etheller.warsmash.parsers.w3x.w3r;
 
 import java.io.IOException;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class Region {
@@ -20,18 +20,18 @@ public class Region {
 	// Version 7 (the Reforged editor) ends every region with two more ints of unknown meaning, kept as they are.
 	private final int[] v7Fields = new int[2];
 
-	public void load(final LittleEndianDataInputStream stream, final int version) throws IOException {
+	public void load(final MapFileInput stream, final int version) throws IOException {
 		this.left = stream.readFloat();
 		this.bottom = stream.readFloat();
 		this.right = stream.readFloat();
 		this.top = stream.readFloat();
-		this.name = ParseUtils.readUntilNull(stream);
+		this.name = stream.readString();
 		this.creationNumber = stream.readInt();
-		this.weatherId = ParseUtils.readWar3ID(stream);
-		this.ambientId = ParseUtils.readUntilNull(stream);
-		ParseUtils.readUInt8Array(stream, this.color);
+		this.weatherId = stream.readId();
+		this.ambientId = stream.readString();
+		stream.readUInt8s(this.color);
 		if (version >= 7) {
-			ParseUtils.readInt32Array(stream, this.v7Fields);
+			stream.readInts(this.v7Fields);
 		}
 	}
 

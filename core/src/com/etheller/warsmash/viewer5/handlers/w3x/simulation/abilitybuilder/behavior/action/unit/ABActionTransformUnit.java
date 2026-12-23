@@ -73,6 +73,7 @@ public class ABActionTransformUnit implements ABAction {
 			return;
 		}
 
+		final CUnitType baseType = game.getUnitData().getUnitType(baseId);
 		CUnitType targetType = null;
 
 		boolean onlyToAlt = false;
@@ -82,8 +83,8 @@ public class ABActionTransformUnit implements ABAction {
 
 		if (!onlyToAlt && u1.getTypeId().equals(altId)) {
 			// Transforming back
-			targetType = game.getUnitData().getUnitType(baseId);
-			if (targetType.equals(u1.getUnitType())) {
+			targetType = baseType;
+			if (baseId.equals(u1.getTypeId())) {
 				// No need to do anything
 				return;
 			}
@@ -91,6 +92,11 @@ public class ABActionTransformUnit implements ABAction {
 			// Transforming to alt
 			addAlternateTagAfter = true;
 			targetType = game.getUnitData().getUnitType(altId);
+		}
+		if ((targetType == null) || (baseType == null)) {
+			// An id of the map that is no unit type fails the same as none.
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
+			return;
 		}
 
 		int goldCost = 0;
@@ -166,6 +172,12 @@ public class ABActionTransformUnit implements ABAction {
 			instant = instantTransformAtDurationEnd.callback(game, caster, localStore, castId);
 		}
 
+		if ((baseType == null) && addAlternateTagAfter && (dur > 0)) {
+			// Nothing to turn back into.
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
+			return;
+		}
+
 		if (transTime > 0) {
 			int orderId = -1;
 			if (abil instanceof AbilityBuilderActiveAbility) {
@@ -177,7 +189,7 @@ public class ABActionTransformUnit implements ABAction {
 			localStore.put(ABLocalStoreKeys.NEWBEHAVIOR,
 					new CBehaviorFinishTransformation(caster, localStore, u1, abil, targetType, isKeepRatios, actions,
 							addAlternateTagAfter, orderId, perm, dur, transTime, landTime, atlAdDelay, altAdTime,
-							imLand, imTakeOff, theBuffId, game.getUnitData().getUnitType(baseId), instant));
+							imLand, imTakeOff, theBuffId, baseType, instant));
 		} else {
 			TransformationHandler.instantTransformation(game, localStore, u1, targetType, isKeepRatios, actions, abil,
 					addAlternateTagAfter, perm, true);
@@ -185,7 +197,7 @@ public class ABActionTransformUnit implements ABAction {
 				OnTransformationActions unActions = new OnTransformationActions(-goldCost, -lumberCost, null, null,
 						onUntransformActions, castId);
 				TransformationHandler.createInstantTransformBackBuff(game, caster, localStore, u1,
-						game.getUnitData().getUnitType(baseId), isKeepRatios, unActions, abil, theBuffId,
+						baseType, isKeepRatios, unActions, abil, theBuffId,
 						addAlternateTagAfter, transTime, dur, perm);
 			}
 			u1.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, abil, null);

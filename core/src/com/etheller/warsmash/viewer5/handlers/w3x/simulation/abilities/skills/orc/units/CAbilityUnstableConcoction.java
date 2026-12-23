@@ -32,6 +32,12 @@ public class CAbilityUnstableConcoction extends CAbilityTargetSpellBase {
 		super(handleId, alias);
 	}
 
+	// A magic-immune unit is dived at like any other; the damage itself is still magic.
+	@Override
+	protected boolean isResistedByMagicImmunity() {
+		return false;
+	}
+
 	@Override
 	public int getBaseOrderId() {
 		return OrderIds.unstableconcoction;
@@ -58,8 +64,9 @@ public class CAbilityUnstableConcoction extends CAbilityTargetSpellBase {
 		final CTimer dive = new CTimer() {
 			@Override
 			public void onFire(final CSimulation game) {
-				if (caster.isDead()) {
+				if (caster.isDead() || caster.isRemovedFromGame()) {
 					pause(game);
+					caster.setPaused(false);
 					return;
 				}
 				final float dx = targetUnit.getX() - caster.getX();

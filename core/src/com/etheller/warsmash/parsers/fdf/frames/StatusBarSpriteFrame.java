@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.fdf.frames;
 
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.viewer5.Scene;
+import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 
 /**
@@ -24,7 +25,8 @@ public class StatusBarSpriteFrame extends SpriteFrame {
 
 	/** The fill from 0 (the animation's start) to 1 (its end). */
 	public void setValue(final float value) {
-		this.value = Math.max(0, Math.min(1, value));
+		this.value = Float.isNaN(value) ? 0 : Math.max(0, Math.min(1, value));
+		notifyValues();
 		applyValue();
 	}
 
@@ -34,6 +36,8 @@ public class StatusBarSpriteFrame extends SpriteFrame {
 
 	private void applyValue() {
 		setAnimationSpeed(0);
+		// A stand that repeats would start again at its end, so a full bar would show as an empty one.
+		setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 		setSequence(PrimaryTag.STAND);
 		setFrameByRatio(this.value);
 	}

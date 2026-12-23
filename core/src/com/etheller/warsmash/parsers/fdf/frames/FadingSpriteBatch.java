@@ -35,6 +35,13 @@ public class FadingSpriteBatch extends SpriteBatch {
 	private static final int SPRITE_SIZE = 4 * BATCH_VERTEX_SIZE;
 	private static final int COLOR_OFFSET = 2;
 
+	/**
+	 * Defines COORDS, the precision for a place in a texture: half floats have 1024 steps over the second half of it,
+	 * and the letters and pictures of the interface lie in larger ones.
+	 */
+	public static final String COORDS = "#if defined(GL_ES) && defined(GL_FRAGMENT_PRECISION_HIGH)\n"
+			+ "#define COORDS highp\n#else\n#define COORDS\n#endif\n";
+
 	private static final String VERTEX_SHADER = "attribute vec4 " + ShaderProgram.POSITION_ATTRIBUTE + ";\n"
 			+ "attribute vec4 " + ShaderProgram.COLOR_ATTRIBUTE + ";\n" + "attribute vec2 "
 			+ ShaderProgram.TEXCOORD_ATTRIBUTE + "0;\n" + "attribute float a_texIndex;\n"
@@ -47,7 +54,8 @@ public class FadingSpriteBatch extends SpriteBatch {
 	private static String fragmentShader() {
 		final StringBuilder source = new StringBuilder();
 		source.append("#ifdef GL_ES\n#define LOWP lowp\nprecision mediump float;\n#else\n#define LOWP\n#endif\n");
-		source.append("varying LOWP vec4 v_color;\nvarying vec2 v_texCoords;\nvarying float v_texIndex;\n");
+		source.append(COORDS);
+		source.append("varying LOWP vec4 v_color;\nvarying COORDS vec2 v_texCoords;\nvarying float v_texIndex;\n");
 		source.append("uniform sampler2D u_texture;\n");
 		for (int i = 1; i < TEXTURE_UNITS; i++) {
 			source.append("uniform sampler2D u_texture").append(i).append(";\n");

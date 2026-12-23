@@ -8,14 +8,20 @@ public class SetPoint implements FramePointAssignment {
 	private final FramePoint myPoint;
 	private final UIFrame other;
 	private final FramePoint otherPoint;
-	private final float x;
-	private final float y;
+	private float x;
+	private float y;
 
 	public SetPoint(final FramePoint myPoint, final UIFrame other, final FramePoint otherPoint, final float x,
 			final float y) {
 		this.myPoint = myPoint;
 		this.other = other;
 		this.otherPoint = otherPoint;
+		this.x = x;
+		this.y = y;
+	}
+
+	/** Another distance from the same point: for a frame that is moved every frame, which would need a new one each time. */
+	public void moveTo(final float x, final float y) {
 		this.x = x;
 		this.y = y;
 	}

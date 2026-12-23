@@ -19,7 +19,6 @@ import java.util.regex.Pattern;
 import com.etheller.warsmash.WarsmashGdxMapScreen;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
-import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.units.DataTable;
 
 /** The glue strings of the game data and their colour codes, as the launcher shows them. */
@@ -65,7 +64,7 @@ public final class GlueText {
 
 	/**
 	 * The strings of the glue string lists by upper case key, the first definition winning; null when the game
-	 * data has no string list.
+	 * data has no string list. A list that cannot be read is one without its strings, which the launcher words itself.
 	 */
 	public static Map<String, String> read(final DataSource data) throws IOException {
 		if (!data.has(SkinArt.STRING_FILES[0])) {
@@ -86,6 +85,9 @@ public final class GlueText {
 					}
 				}
 			}
+			catch (final IOException | RuntimeException e) {
+				LauncherLog.w("Unable to read " + path, e);
+			}
 		}
 		return found;
 	}
@@ -99,9 +101,7 @@ public final class GlueText {
 	 */
 	public static Map<String, String> read(final DataTable ini, final DataSource data) throws IOException {
 		final Map<String, String> found = read(data);
-		final String chosen = GameLanguage.configured(ini);
-		if ((found == null) || chosen.isEmpty()
-				|| chosen.equals(GameLanguage.canonical(GraphicsSettings.locale(ini)))) {
+		if ((found == null) || GameLanguage.effective(ini).equals(GameLanguage.ofData(ini))) {
 			return found;
 		}
 		final DataSource base = WarsmashGdxMapScreen.parseDataSources(ini, "");

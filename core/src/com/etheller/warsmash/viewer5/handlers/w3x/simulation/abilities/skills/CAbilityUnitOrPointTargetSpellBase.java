@@ -28,6 +28,14 @@ public abstract class CAbilityUnitOrPointTargetSpellBase extends CAbilitySpellBa
 	}
 
 	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		// made only once the ability is first switched on
+		if (unit.isDead() && (this.behavior != null)) {
+			this.behavior.forgetTarget();
+		}
+	}
+
+	@Override
 	public CBehavior begin(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder, final CWidget target) {
 		final CBehavior started = this.behavior.reset(game, target);

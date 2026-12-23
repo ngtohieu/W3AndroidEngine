@@ -20,6 +20,10 @@ public class ABBuffSlow extends ABGenericTimedBuff {
 	private SimulationRenderComponent sfx;
 	private SimulationRenderComponent lsfx;
 
+	/** The color of the unit before this slow and the one it gave it; null in games saved before they were kept. */
+	private float[] colorBefore;
+	private float[] slowColor;
+
 	public ABBuffSlow(final CSimulation game, final int handleId, final War3ID alias, Map<String, Object> localStore,
 			CAbility sourceAbility, CUnit sourceUnit, final float duration, boolean leveled) {
 		super(handleId, alias, localStore, sourceAbility, sourceUnit, duration, false, leveled, false, false);
@@ -65,10 +69,9 @@ public class ABBuffSlow extends ABGenericTimedBuff {
 			this.lsfx = game.unitLoopSoundEffectEvent(unit, getAlias());
 		}
 
-		float[] color = game.getUnitVertexColor(unit);
-		color[0] *= 0.6;
-		color[1] *= 0.6;
-		game.changeUnitVertexColor(unit, color[0], color[1], color[2]);
+		this.colorBefore = game.getUnitVertexColor(unit);
+		this.slowColor = slowed(this.colorBefore);
+		game.changeUnitVertexColor(unit, this.slowColor[0], this.slowColor[1], this.slowColor[2], this.slowColor[3]);
 	}
 
 	@Override
@@ -84,7 +87,47 @@ public class ABBuffSlow extends ABGenericTimedBuff {
 		if (this.lsfx != null) {
 			this.lsfx.remove();
 		}
-		game.changeUnitVertexColor(unit, 1, 1, 1);
+		if (this.slowColor == null) {
+			game.changeUnitVertexColor(unit, 1, 1, 1);
+		} else {
+			takeColorBack(game, unit);
+		}
+	}
+
+	private static float[] slowed(final float[] color) {
+		final float[] slowed = color.clone();
+		slowed[0] *= 0.6;
+		slowed[1] *= 0.6;
+		return slowed;
+	}
+
+	/**
+	 * Takes the tint of this slow out of the colors that later slows were laid on. A color something else gave the unit
+	 * in the meantime, as a script does, stays.
+	 */
+	private void takeColorBack(final CSimulation game, final CUnit unit) {
+		float[] oldColor = this.slowColor;
+		float[] newColor = this.colorBefore;
+		// Buffs are in the order they were put on.
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability instanceof ABBuffSlow) && (ability != this)
+					&& sameTint(((ABBuffSlow) ability).colorBefore, oldColor)) {
+				final ABBuffSlow later = (ABBuffSlow) ability;
+				oldColor = later.slowColor;
+				later.colorBefore = newColor;
+				later.slowColor = slowed(newColor);
+				newColor = later.slowColor;
+			}
+		}
+		final float[] color = game.getUnitVertexColor(unit);
+		if (sameTint(color, oldColor)) {
+			game.changeUnitVertexColor(unit, newColor[0], newColor[1], newColor[2], color[3]);
+		}
+	}
+
+	/** Without the alpha, which an invisibility put on or taken off during the slow has changed. */
+	private static boolean sameTint(final float[] a, final float[] b) {
+		return (a != null) && (a[0] == b[0]) && (a[1] == b[1]) && (a[2] == b[2]);
 	}
 
 	@Override

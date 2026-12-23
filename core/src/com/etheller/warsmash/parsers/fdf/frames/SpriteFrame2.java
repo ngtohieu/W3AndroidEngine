@@ -98,8 +98,10 @@ public class SpriteFrame2 extends AbstractUIFrame {
 			Gdx.gl30.glBindVertexArray(WarsmashGdxGame.VAO);
 
 			this.scene.startFrame();
-			this.scene.renderOpaque();
-			this.scene.renderTranslucent();
+			if (isReadyToDraw(this.instance)) {
+				this.scene.renderOpaque();
+				this.scene.renderTranslucent();
+			}
 
 			Gdx.gl30.glDisable(GL30.GL_SCISSOR_TEST);
 
@@ -113,6 +115,14 @@ public class SpriteFrame2 extends AbstractUIFrame {
 			this.uiViewport.apply();
 		}
 
+	}
+
+	/**
+	 * Drawn before all its textures are there, a model shows only the parts that are. Asks again for textures that were
+	 * let go, so it is called for every drawn frame and only while the batch does not draw.
+	 */
+	static boolean isReadyToDraw(final MdxComplexInstance instance) {
+		return (instance == null) || !instance.hasPendingTexture();
 	}
 
 	@Override

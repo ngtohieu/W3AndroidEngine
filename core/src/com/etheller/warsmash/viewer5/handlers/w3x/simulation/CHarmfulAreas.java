@@ -7,11 +7,13 @@ import java.util.List;
 import java.util.Map;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.BehaviorTargetUnitVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorHoldPosition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
@@ -23,6 +25,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
  * caster of another player's spell, and goes on towards the centre of its own spell.
  */
 public class CHarmfulAreas {
+	/**
+	 * Measured on 1.29 for a computer player without an AI script, whatever hurt the unit; by the rule of the units with a
+	 * script it would be the range of the source and 100 more, which is 700 only for a source with a range of 600.
+	 */
 	private static final float ESCAPE_DISTANCE = 700;
 	private static final int THINK_TICKS = CTimer.wholeSteps(1.0f / 3);
 	/** Measured on 1.29: a run from an attacker that the unit's attack cannot hurt lasts 1.35 s, then it thinks again. */
@@ -63,7 +69,7 @@ public class CHarmfulAreas {
 		private int returnTick;
 		private float homeX;
 		private float homeY;
-		private int restoreSpeed = -1;
+		private float restoreSpeed = -1;
 		private boolean speedRaised;
 		private int cutTick = -1;
 	}
@@ -93,9 +99,13 @@ public class CHarmfulAreas {
 	public Area add(final CSimulation game, final CUnit source, final float x, final float y, final float radius,
 			final float hurtDelay, final float duration, final boolean hurtOnly, final boolean stay) {
 		final int tick = game.getGameTurnTick();
+		// Only a computer player's units clear the list as they walk, and a game may have none.
+		this.areas.removeIf((ended) -> (tick >= ended.endTick) || ended.source.isRemovedFromGame());
 		// A unit that is hit answers the hit on its next update, so the area sends nobody away before that.
 		final Area area = new Area(source, x, y, radius, tick + CTimer.wholeSteps(hurtDelay) + 1,
 				tick + CTimer.wholeSteps(duration), hurtOnly, stay);
+		// Without a computer player's unit to look at them, nothing else drops the ones that are over.
+		this.areas.removeIf((over) -> tick >= over.endTick);
 		this.areas.add(area);
 		return area;
 	}
@@ -163,7 +173,8 @@ public class CHarmfulAreas {
 			else if ((tick >= area.hurtTick) && (inside == null) && !area.stay
 					&& (!area.hurtOnly || (unit.aggro.lastHurtTick >= area.firstHurtTick))
 					&& ((StrictMath.hypot(unit.getX() - area.x, unit.getY() - area.y)
-							- unit.getUnitType().getCollisionSize()) <= area.radius)) {
+							- unit.getUnitType().getCollisionSize()) <= area.radius)
+					&& (!isFriendly(game, area, unit) || isDrivenOutByFriend(area, unit))) {
 				inside = area;
 			}
 		}
@@ -228,18 +239,22 @@ public class CHarmfulAreas {
 		}
 		float fromX = unit.getX() - inside.source.getX();
 		float fromY = unit.getY() - inside.source.getY();
+		if (isFriendly(game, inside, unit)) {
+			fromX = unit.getX() - inside.x;
+			fromY = unit.getY() - inside.y;
+		}
 		if (inside.source == unit) {
 			fromX = inside.x - unit.getX();
 			fromY = inside.y - unit.getY();
 		}
 		current.cutTick = -1;
-		beginEscape(game, unit, current, fromX, fromY);
+		beginEscape(game, unit, current, fromX, fromY, escapeDistance(game, unit, inside.source));
 	}
 
 	/**
 	 * Measured on 1.29: a computer player's unit without an AI script that is hit by something it cannot hit back (an
-	 * unreachable or invulnerable attacker, a spell's caster) runs the same 700 away from it and walks back when
-	 * it is out of reach, instead of the short run of a unit of a human player.
+	 * unreachable or invulnerable attacker, a spell's caster) runs the same 700 away from it and walks back when it is
+	 * there, instead of the short run of a unit of a human player.
 	 */
 	public void runFrom(final CSimulation game, final CUnit unit, final CUnit source, final boolean shortRun) {
 		final int tick = game.getGameTurnTick();
@@ -258,13 +273,33 @@ public class CHarmfulAreas {
 				&& (behavior.getBehaviorCategory() == CBehaviorCategory.MOVEMENT)) {
 			return;
 		}
-		beginEscape(game, unit, current, unit.getX() - source.getX(), unit.getY() - source.getY());
+		beginEscape(game, unit, current, unit.getX() - source.getX(), unit.getY() - source.getY(),
+				escapeDistance(game, unit, source));
 		current.cutTick = shortRun ? (tick + SHORT_RUN_TICKS) : -1;
+	}
+
+	private static float escapeDistance(final CSimulation game, final CUnit unit, final CUnit source) {
+		if ((source == unit) || (game.getPlayer(unit.getPlayerIndex()).getAiScript() == null)) {
+			return ESCAPE_DISTANCE;
+		}
+		return CUnitFlight.computerDistance(game, unit, source);
 	}
 
 	/** Measured (1.29): a unit on its way to a spell target keeps the order; the area does not send it away. */
 	private static boolean isWalkingToCast(final CBehavior ranged) {
 		return (ranged != null) && (ranged.getBehaviorCategory() == CBehaviorCategory.SPELL);
+	}
+
+	private static boolean isFriendly(final CSimulation game, final Area area, final CUnit unit) {
+		return (area.source != unit) && game.getPlayer(unit.getPlayerIndex()).hasAlliance(area.source.getPlayerIndex(),
+				CAllianceType.PASSIVE);
+	}
+
+	/** Only a hero that was hurt leaves the spell of a friend, and not one the friend aims at. */
+	private static boolean isDrivenOutByFriend(final Area area, final CUnit unit) {
+		final CBehavior aim = area.source.getCurrentBehavior();
+		return (unit.getHeroData() != null) && (unit.aggro.lastHurtTick >= area.firstHurtTick)
+				&& ((aim == null) || (aim.visit(BehaviorTargetUnitVisitor.INSTANCE) != unit));
 	}
 
 	private static boolean isStunned(final CBehavior behavior) {
@@ -280,15 +315,15 @@ public class CHarmfulAreas {
 	}
 
 	private void beginEscape(final CSimulation game, final CUnit unit, final Escape current, float fromX,
-			float fromY) {
+			float fromY, final float distance) {
 		if (!current.escaping) {
 			current.escaping = true;
 			current.homeX = unit.getX();
 			current.homeY = unit.getY();
 			final float length = (float) StrictMath.hypot(fromX, fromY);
 			if (length < 1) {
-				fromX = (float) StrictMath.cos(Math.toRadians(unit.getFacing()));
-				fromY = (float) StrictMath.sin(Math.toRadians(unit.getFacing()));
+				fromX = (float) StrictMath.cos(StrictMath.toRadians(unit.getFacing()));
+				fromY = (float) StrictMath.sin(StrictMath.toRadians(unit.getFacing()));
 			}
 			else {
 				fromX /= length;
@@ -301,11 +336,11 @@ public class CHarmfulAreas {
 		// Measured: a unit whose speed was set to 0 still walks out of the area.
 		if (!current.speedRaised && (unit.getSpeed() <= 0) && !unit.isMovementDisabled()
 				&& (unit.getUnitType().getSpeed() > 0)) {
-			current.restoreSpeed = unit.getSpeed();
+			current.restoreSpeed = unit.getBaseSpeed();
 			current.speedRaised = true;
 			unit.setSpeed(unit.getUnitType().getSpeed());
 		}
-		unit.order(game, OrderIds.move, new AbilityPointTarget(unit.getX() + (current.directionX * ESCAPE_DISTANCE),
-				unit.getY() + (current.directionY * ESCAPE_DISTANCE)), true);
+		unit.order(game, OrderIds.move, new AbilityPointTarget(unit.getX() + (current.directionX * distance),
+				unit.getY() + (current.directionY * distance)), true);
 	}
 }

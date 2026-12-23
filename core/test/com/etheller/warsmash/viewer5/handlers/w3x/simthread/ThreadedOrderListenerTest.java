@@ -41,9 +41,10 @@ class ThreadedOrderListenerTest {
 		l.syncData("prefix", "data");
 		l.keyEvent(36, 3, false);
 		l.frameEvent(37, 38, 0.5f, "text");
+		l.setAlliedVictory(true);
 	}
 
-	private static final int COMMAND_TYPES = CPlayerCommandCodec.FRAME_EVENT;
+	private static final int COMMAND_TYPES = CPlayerCommandCodec.SET_ALLIED_VICTORY;
 
 	@Test
 	void everyCommandSurvivesEncodeInboxDrainDecode() {

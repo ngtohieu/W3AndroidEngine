@@ -35,16 +35,40 @@ public class JassStackFrame {
 		this.contents = new ArrayList<>();
 	}
 
+	/** Makes an empty frame the frame of a call and moves the arguments, the caller's last values, into it. */
+	void beginCall(final JassStackFrame caller, final int argumentCount, final int returnAddressInstructionPtr) {
+		this.stackBase = caller;
+		this.parameterCount = argumentCount;
+		this.returnAddressInstructionPtr = returnAddressInstructionPtr;
+		if (argumentCount != 0) {
+			final List<JassValue> values = caller.contents;
+			final int end = values.size();
+			for (int i = end - argumentCount; i < end; i++) {
+				this.contents.add(values.get(i));
+			}
+			for (int i = 0; i < argumentCount; i++) {
+				caller.pop();
+			}
+		}
+	}
+
 	/** Back to the state of a new frame that has no caller and no arguments. */
 	void resetForReuse() {
 		this.functionNameMetaData = null;
 		this.returnAddressInstructionPtr = -1;
 		this.stackBase = null;
-		this.contents.clear();
+		if (!this.contents.isEmpty()) {
+			this.contents.clear();
+		}
 		this.debugLineNo = 0;
 		this.parameterCount = 0;
-		this.countedSlots = null;
-		this.uninitializedSlots = null;
+		// Kept and cleared, not dropped: almost every call that sets a local or declares one without a value needs them.
+		if (this.countedSlots != null) {
+			Arrays.fill(this.countedSlots, false);
+		}
+		if (this.uninitializedSlots != null) {
+			Arrays.fill(this.uninitializedSlots, false);
+		}
 	}
 
 	/** Makes room for this many values, so that pushing up to them does not copy the frame's array again. */
@@ -89,6 +113,19 @@ public class JassStackFrame {
 			HandleReferences.change(jassValue, -1);
 		}
 		return jassValue;
+	}
+
+	/** The same as a {@link #pop()} and a {@link #push} of this value, without shrinking and growing the frame. */
+	public void replaceTop(final JassValue value) {
+		final int slot = this.contents.size() - 1;
+		if ((this.uninitializedSlots != null) && (slot < this.uninitializedSlots.length)) {
+			this.uninitializedSlots[slot] = false;
+		}
+		final JassValue old = this.contents.set(slot, value);
+		if ((this.countedSlots != null) && (slot < this.countedSlots.length) && this.countedSlots[slot]) {
+			this.countedSlots[slot] = false;
+			HandleReferences.change(old, -1);
+		}
 	}
 
 	public JassValue peek() {
@@ -147,7 +184,7 @@ public class JassStackFrame {
 			if (value instanceof HandleJassValue) {
 				final Object handle = ((HandleJassValue) value).getJavaValue();
 				if (handle instanceof CAllocatedHandle) {
-					((CAllocatedHandle) handle).keepHandleId();
+					HandleReferences.keepId((CAllocatedHandle) handle);
 				}
 			}
 		}

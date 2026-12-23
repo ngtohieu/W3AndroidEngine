@@ -2,6 +2,7 @@ package com.etheller.interpreter.ast.scope;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -9,6 +10,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.Set;
 
 import com.etheller.interpreter.ast.util.EventLists;
@@ -21,6 +24,8 @@ import com.etheller.interpreter.ast.definition.JassModuleDefinitionBlock;
 import com.etheller.interpreter.ast.execution.CapturingThreadPool;
 import com.etheller.interpreter.ast.execution.JassStackFrame;
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.execution.ScriptWatch;
+import com.etheller.interpreter.ast.execution.SlowCallbackLog;
 import com.etheller.interpreter.ast.execution.ThreadStopLog;
 import com.etheller.interpreter.ast.execution.instruction.BeginFunctionInstruction;
 import com.etheller.interpreter.ast.execution.instruction.BranchInstruction;
@@ -69,26 +74,44 @@ public final class GlobalScope {
 	public static final String KEYWORD_SCOPE_PRIVATE = "SCOPE_PRIVATE";
 	public static final String KEYNAME_THIS = "{this}";
 	private final List<GlobalScopeAssignable> indexedGlobals = new ArrayList<GlobalScopeAssignable>();
-	private final ArrayList<JassInstruction> instructions = new ArrayList<>();
+	private final InstructionList instructions = new InstructionList();
 	/** Only while scripts are compiled: a running game does not need to find an instruction by what is in it. */
 	private InstructionPool instructionPool;
 	private boolean instructionsTrimmed;
-	private final Map<String, Integer> globals = new HashMap<>();
-	private final Map<String, GlobalScopeAssignable> fastGlobals = new HashMap<>();
+	private final SharedBaseMap<Integer> globals = new SharedBaseMap<>();
+	private final SharedBaseMap<GlobalScopeAssignable> fastGlobals = new SharedBaseMap<>();
 	private final Map<Object, TriggerBooleanExpression> functionBoolExprs = new HashMap<>();
-	private final Map<String, UserJassFunction> functionNameToDefinition = new HashMap<>();
-	private final Map<String, Integer> functionNameToInstructionPtr = new HashMap<>();
-	private final Map<String, Integer> functionNameToNativeId = new HashMap<>();
+	private final SharedBaseMap<UserJassFunction> functionNameToDefinition = new SharedBaseMap<>();
+	private final SharedBaseMap<Integer> functionNameToInstructionPtr = new SharedBaseMap<>();
+	private final SharedBaseMap<Integer> functionNameToNativeId = new SharedBaseMap<>();
 	private final List<NativeJassFunction> indexedNativeFunctions = new ArrayList<>();
-	private final Map<String, JassType> types = new HashMap<>();
-	private final Map<String, JassModuleDefinitionBlock> modules = new HashMap<>();
+	private final SharedBaseMap<JassType> types = new SharedBaseMap<>();
+	private final SharedBaseMap<JassModuleDefinitionBlock> modules = new SharedBaseMap<>();
 	private final HandleTypeSuperTypeLoadingVisitor handleTypeSuperTypeLoadingVisitor = new HandleTypeSuperTypeLoadingVisitor();
 	private final ArrayDeque<QueuedCallback> triggerQueue = new ArrayDeque<>();
 	private final ArrayDeque<QueuedCallback> runningTriggerQueue = new ArrayDeque<>();
 	private final List<JassThread> threads = new ArrayList<>();
 	private final List<JassThread> newThreads = new ArrayList<>();
 	private JassThread currentThread;
+	/**
+	 * How many threads may wait for one another: ExecuteFunc, TriggerExecute, TriggerEvaluate, an enumeration or an event
+	 * that a thread raises run another one on the Java stack of the first. Without a limit a chain that never ends stops
+	 * where the stack does, at another count on every device and out of step in a network game. The threads that play the
+	 * game have a stack for this many.
+	 */
+	public static final int MAX_NESTED_THREADS = 1000;
+	/** A chain deeper than this may branch only so often: one that starts two threads in each would double every level. */
+	private static final int DEEP_NESTING = 100;
+	private static final int MAX_DEEP_BRANCHES = 10000;
+	/** A deep thread that ends in an error counts as so many: its report, with the whole stack, takes that much longer. */
+	private static final int BRANCHES_OF_FAILURE = 100;
+	private int nestedThreads;
+	private int nestedStarts;
+	private int deepBranches;
+	private boolean nestingStopped;
 	private final ThreadStopLog threadStopLog = new ThreadStopLog();
+	private BooleanSupplier callbackTiming;
+	private final SlowCallbackLog slowCallbackLog = new SlowCallbackLog(System::nanoTime);
 	private boolean yieldedCurrentThread = false;
 	private int lastGlobalsBlockEndInstructionPtr = -1;
 
@@ -103,6 +126,11 @@ public final class GlobalScope {
 
 	public List<JassInstruction> getInstructions() {
 		return this.instructions;
+	}
+
+	/** Whether instructions that often follow each other run as one, which only takes less time; on by default. */
+	public void setInstructionsJoined(final boolean joined) {
+		this.instructions.setJoining(joined);
 	}
 
 	public Map<String, UserJassFunction> getFunctionDefinitions() {
@@ -150,6 +178,57 @@ public final class GlobalScope {
 		this.runningTriggerQueue.addAll((ArrayDeque<QueuedCallback>) runningTriggerQueue);
 		this.currentThread = null;
 		this.yieldedCurrentThread = false;
+		this.nestedThreads = 0;
+		this.deepBranches = 0;
+		this.nestingStopped = false;
+	}
+
+	/** Whether another thread may run on top of those that wait for it; if not, whatever would start it does not happen. */
+	public boolean canNestThread() {
+		if (!this.nestingStopped && (this.nestedThreads < MAX_NESTED_THREADS)) {
+			return true;
+		}
+		refuseNestedThread();
+		return false;
+	}
+
+	// Apart from the question above, which every start of a thread asks and which stays small enough to be inlined.
+	private void refuseNestedThread() {
+		this.nestedStarts++;
+		final int total = this.threadStopLog.count(null, ThreadStopLog.NESTED_THREADS, 0, 0);
+		if (total != 0) {
+			Log.warn("Script not run: " + this.nestedThreads + " threads wait for one another in "
+					+ (this.currentThread == null ? "no thread" : this.currentThread.describeCallStack())
+					+ ThreadStopLog.suffix(total));
+		}
+	}
+
+	private void leaveNestedThread(final int nestedBefore, final int startsBefore, final boolean failed) {
+		if ((this.nestedThreads > DEEP_NESTING) && (failed || (this.nestedStarts != startsBefore))) {
+			this.deepBranches += failed ? BRANCHES_OF_FAILURE : 1;
+			if (this.deepBranches >= MAX_DEEP_BRANCHES) {
+				// Nothing more starts until the chain is back at its first thread.
+				this.nestingStopped = true;
+			}
+		}
+		this.nestedThreads = nestedBefore;
+		if (nestedBefore <= 1) {
+			this.deepBranches = 0;
+			this.nestingStopped = false;
+		}
+	}
+
+	/** The report of a deep thread names every thread that waits for it: a chain that fails at its end would write megabytes. */
+	private void reportFailure(final JassException failure) {
+		if (this.nestedThreads > DEEP_NESTING) {
+			final int total = this.threadStopLog.count(null, ThreadStopLog.NESTED_FAILURE, 0, 0);
+			if (total == 0) {
+				return;
+			}
+			Log.warn("Script failed with " + this.nestedThreads + " threads that wait for one another"
+					+ ThreadStopLog.suffix(total));
+		}
+		JassLog.report(failure);
 	}
 
 	/** The boolexpr Condition or Filter made for the function at this instruction, or null. */
@@ -161,7 +240,12 @@ public final class GlobalScope {
 		this.functionBoolExprs.put(functionKey, boolExpr);
 	}
 
+	public Collection<TriggerBooleanExpression> getFunctionBoolExprs() {
+		return this.functionBoolExprs.values();
+	}
+
 	private HandleIdSource handleIdSource;
+	private boolean numberReadAsHandle;
 
 	public GlobalScope() {
 		this.handleType = registerHandleType("handle");// the handle type
@@ -210,6 +294,18 @@ public final class GlobalScope {
 
 	public HandleIdSource getHandleIdSource() {
 		return this.handleIdSource;
+	}
+
+	/**
+	 * Whether a function of the scripts returns what may be an integer as a handle. Where none does, no script can come
+	 * from the id of a handle back to it.
+	 */
+	public boolean isNumberReadAsHandle() {
+		return this.numberReadAsHandle;
+	}
+
+	public void noteNumberReadAsHandle() {
+		this.numberReadAsHandle = true;
 	}
 
 	public void setHandleIdSource(final HandleIdSource handleIdSource) {
@@ -308,6 +404,19 @@ public final class GlobalScope {
 			return -1;
 		}
 		return globalId;
+	}
+
+	/** Whether trigger actions are timed for the performance log; asked each time, as the log may be turned on late. */
+	public void setCallbackTiming(final BooleanSupplier timing) {
+		this.callbackTiming = timing;
+	}
+
+	public boolean isTimingCallbacks() {
+		return (this.callbackTiming != null) && this.callbackTiming.getAsBoolean();
+	}
+
+	public SlowCallbackLog getSlowCallbackLog() {
+		return this.slowCallbackLog;
 	}
 
 	public ThreadStopLog getThreadStopLog() {
@@ -748,10 +857,18 @@ public final class GlobalScope {
 	}
 
 	/**
-	 * Runs the thread on the caller's stack until it finishes or sleeps. A thread that fails stops alone, as in the
-	 * original game: its caller (ForGroup, ExecuteFunc, a timer or an event of the game) goes on.
+	 * Runs the thread on the caller's stack until it finishes or sleeps; nothing resumes one that sleeps. A thread
+	 * that fails stops alone, as in the original game: its caller (ForGroup, ExecuteFunc, a timer or an event of the
+	 * game) goes on.
 	 */
 	public void runThreadUntilCompletion(final JassThread thread) {
+		runThreadUntilCompletionOrHalt(thread);
+		if (thread.isSleeping() && !thread.isHalted()) {
+			thread.logWaitStop();
+		}
+	}
+
+	private void runThreadUntilCompletionOrHalt(final JassThread thread) {
 		try {
 			runThreadUntilCompletionOrFail(thread);
 		}
@@ -767,11 +884,18 @@ public final class GlobalScope {
 			}
 			// Threads started from threads (ExecuteFunc, TriggerEvaluate) nest on the Java stack.
 			Log.error("JASS thread stopped: threads nested too deeply");
+			this.nestingStopped = this.nestedThreads > 0;
 			thread.halt();
 		}
 	}
 
 	private void runThreadUntilCompletionOrFail(final JassThread thread) {
+		if (!canNestThread()) {
+			thread.halt();
+			return;
+		}
+		final int nestedBefore = this.nestedThreads++;
+		final int startsBefore = ++this.nestedStarts;
 		final JassThread parentThread = this.currentThread;
 		thread.parent = parentThread;
 		this.currentThread = thread;
@@ -780,6 +904,9 @@ public final class GlobalScope {
 		}
 		boolean failed = false;
 		try {
+			if (this.scriptWatch != null) {
+				runWatched(thread);
+			}
 			while (!thread.isSleeping()) {
 				if (thread.instructionPtr == -1) {
 					if (!thread.advance()) {
@@ -787,7 +914,7 @@ public final class GlobalScope {
 					}
 				}
 				else {
-					final JassInstruction instruction = this.instructions.get(thread.instructionPtr++);
+					final JassInstruction instruction = this.instructions.running(thread.instructionPtr++);
 					if (thread.countOps(instruction.opCost())) {
 						instruction.run(thread);
 					}
@@ -797,18 +924,65 @@ public final class GlobalScope {
 		catch (final Exception exc) {
 			failed = true;
 			final JassException jassException = new JassException(this, "runThreads() encountered exception", exc);
-			JassLog.report(jassException);
+			reportFailure(jassException);
 			throw jassException;
+		}
+		catch (final StackOverflowError error) {
+			failed = true;
+			// The chain is at its end: threads that try again further up would only end the stack again and again.
+			this.nestingStopped = true;
+			throw error;
 		}
 		finally {
 			if (JassProfiler.ENABLED) {
 				JassProfiler.sliceEnd(thread, failed);
 			}
 			this.currentThread = parentThread;
+			leaveNestedThread(nestedBefore, startsBefore, failed);
 			if (parentThread == null) {
 				runThreadEndHook();
 			}
 		}
+	}
+
+	private ScriptWatch scriptWatch;
+
+	/** Has the threads that are run at once run by the watch, null for none; returns the one before. */
+	public ScriptWatch setScriptWatch(final ScriptWatch watch) {
+		final ScriptWatch before = this.scriptWatch;
+		this.scriptWatch = watch;
+		return before;
+	}
+
+	public ScriptWatch getScriptWatch() {
+		return this.scriptWatch;
+	}
+
+	/** The loop of the thread as without a watch; apart, so that it costs the others nothing. */
+	private void runWatched(final JassThread thread) {
+		final ScriptWatch watch = this.scriptWatch;
+		while (!thread.isSleeping()) {
+			if (thread.instructionPtr == -1) {
+				if (!thread.advance()) {
+					break;
+				}
+			}
+			else {
+				final JassInstruction instruction = this.instructions.get(thread.instructionPtr++);
+				if (thread.countOps(instruction.opCost())) {
+					watch.run(instruction, thread);
+				}
+			}
+		}
+	}
+
+	/** The innermost thread run by {@link #runThreadUntilSleep}, null for none. */
+	private JassThread resumedThread;
+
+	/** Whether the running thread goes on after a wait; one that is run to its end, as a condition, does not. */
+	public boolean canCurrentThreadWait() {
+		return (this.currentThread != null) && !this.currentThread.isSleepEndsThread()
+				&& ((this.nestedThreads == 0) || (this.currentThread == this.resumedThread));
 	}
 
 	/**
@@ -818,7 +992,14 @@ public final class GlobalScope {
 	 * @return true if the thread is still running
 	 */
 	public boolean runThreadUntilSleep(final JassThread thread) {
-		runThreadUntilCompletion(thread);
+		final JassThread resumedBefore = this.resumedThread;
+		this.resumedThread = thread;
+		try {
+			runThreadUntilCompletionOrHalt(thread);
+		}
+		finally {
+			this.resumedThread = resumedBefore;
+		}
 		if (thread.isSleeping() && !thread.isHalted()) {
 			queueThread(thread);
 			return true;
@@ -835,6 +1016,9 @@ public final class GlobalScope {
 				jassReturnValue = thread.stackFrame.getLast(0);
 			}
 			else {
+				if (thread.isSleeping() && !thread.isHalted()) {
+					thread.logWaitStop();
+				}
 				if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
 					throw new IllegalStateException("The " + contextNameForError
 							+ " created a thread that did not immediately return; did you call TriggerSleepAction where it is unsupported??");
@@ -850,10 +1034,34 @@ public final class GlobalScope {
 				throw jassException;
 			}
 			// As in the original game, a failing condition ends alone and reads as its default; the game goes on.
-			JassLog.report(jassException);
+			reportFailure(jassException);
+			return defaultValue;
+		}
+		catch (final StackOverflowError error) {
+			if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR || (defaultValue == null)) {
+				throw error;
+			}
+			Log.error("JASS condition stopped: threads nested too deeply");
+			this.nestingStopped = this.nestedThreads > 0;
 			return defaultValue;
 		}
 		return jassReturnValue;
+	}
+
+	private Consumer<JassThread> operationLimitWait;
+
+	/** Makes a thread of the queue wait at the operation limit, by the given wait, in place of ending there. */
+	public void setOperationLimitWait(final Consumer<JassThread> wait) {
+		this.operationLimitWait = wait;
+	}
+
+	/** @return true if the thread sleeps now and is woken later; one that runs on top of another cannot */
+	public boolean suspendAtOperationLimit(final JassThread thread) {
+		if ((this.operationLimitWait == null) || (this.nestedThreads != 0)) {
+			return false;
+		}
+		this.operationLimitWait.accept(thread);
+		return true;
 	}
 
 	private Runnable threadEndHook;
@@ -880,6 +1088,12 @@ public final class GlobalScope {
 		for (int threadIndex = this.threads.size() - 1; threadIndex >= 0; threadIndex--) {
 			final JassThread thread = this.threads.get(threadIndex);
 			this.currentThread = thread;
+			if (!thread.isSleeping() && isTimingCallbacks()) {
+				final CodeJassValue action = thread.getRunningAction();
+				if (action != null) {
+					this.slowCallbackLog.startAction(thread, action, this.instructions);
+				}
+			}
 			if (JassProfiler.ENABLED) {
 				JassProfiler.sliceStart(thread);
 			}
@@ -893,7 +1107,7 @@ public final class GlobalScope {
 						}
 					}
 					else {
-						final JassInstruction instruction = this.instructions.get(thread.instructionPtr++);
+						final JassInstruction instruction = this.instructions.running(thread.instructionPtr++);
 						if (thread.countOps(instruction.opCost())) {
 							instruction.run(thread);
 						}
@@ -920,6 +1134,9 @@ public final class GlobalScope {
 				this.yieldedCurrentThread = false;
 				continue;
 			}
+			finally {
+				this.slowCallbackLog.endAction(thread, this.instructions);
+			}
 			runThreadEndHook();
 			if (this.yieldedCurrentThread) {
 				this.currentThread.setSleeping(false);
@@ -934,6 +1151,15 @@ public final class GlobalScope {
 	}
 
 	private final Map<String, List<VariableEvent>> scriptVariableEvents = new HashMap<>();
+
+	public Map<String, List<VariableEvent>> getScriptVariableEvents() {
+		return this.scriptVariableEvents;
+	}
+
+	public void restoreScriptVariableEvents(final Map<String, List<VariableEvent>> events) {
+		this.scriptVariableEvents.clear();
+		this.scriptVariableEvents.putAll(events);
+	}
 
 	/** The variable events of a variable the script keeps, as for a global: they fire when the value comes to match. */
 	public void scriptVariableChanged(final String varName, final double previous, final double current) {
@@ -950,7 +1176,11 @@ public final class GlobalScope {
 
 	public RemovableTriggerEvent registerVariableEvent(final Trigger trigger, final String varName,
 			final CLimitOp limitOp, final double doubleValue) {
-		final VariableEvent variableEvent = new VariableEvent(trigger, limitOp, doubleValue);
+		return registerVariableEvent(varName, new VariableEvent(trigger, limitOp, doubleValue));
+	}
+
+	public RemovableTriggerEvent registerVariableEvent(final String varName, final VariableEvent variableEvent) {
+		final Trigger trigger = variableEvent.getTrigger();
 		final GlobalScopeAssignable assignableGlobal = getAssignableGlobal(varName);
 		if (assignableGlobal == null) {
 			// A script that keeps its variables itself (Lua) reports their changes by name.
@@ -1002,10 +1232,8 @@ public final class GlobalScope {
 			final Trigger trigger, final TriggerExecutionScope evaluateScope,
 			final TriggerExecutionScope executeScope) {
 		if (trigger.isEnabled()) {
-			if (filter != null) {
-				if (!filter.evaluate(this, filterScope)) {
-					return;
-				}
+			if ((filter != null) && !filter.evaluate(this, filterScope)) {
+				return;
 			}
 			trigger.fire(this, evaluateScope, executeScope);
 		}
@@ -1048,28 +1276,25 @@ public final class GlobalScope {
 		return (HandleJassType) parseType(typeName);
 	}
 
+	/**
+	 * Makes this scope start as the other one is now. The instructions and the tables of names, by far the most of a
+	 * scope, are held in common until one of the two adds to them.
+	 */
 	public void inheritFrom(final GlobalScope other) {
 		this.indexedGlobals.clear();
 		this.indexedGlobals.addAll(other.indexedGlobals);
-		this.instructions.clear();
-		this.instructions.addAll(other.instructions);
-		this.globals.clear();
-		this.globals.putAll(other.globals);
-		this.fastGlobals.clear();
-		this.fastGlobals.putAll(other.fastGlobals);
-		this.functionNameToDefinition.clear();
-		this.functionNameToDefinition.putAll(other.functionNameToDefinition);
-		this.functionNameToInstructionPtr.clear();
-		this.functionNameToInstructionPtr.putAll(other.functionNameToInstructionPtr);
-		this.functionNameToNativeId.clear();
-		this.functionNameToNativeId.putAll(other.functionNameToNativeId);
+		this.instructions.shareFrom(other.instructions);
+		this.globals.shareFrom(other.globals);
+		this.fastGlobals.shareFrom(other.fastGlobals);
+		this.functionNameToDefinition.shareFrom(other.functionNameToDefinition);
+		this.functionNameToInstructionPtr.shareFrom(other.functionNameToInstructionPtr);
+		this.functionNameToNativeId.shareFrom(other.functionNameToNativeId);
 		this.indexedNativeFunctions.clear();
 		this.indexedNativeFunctions.addAll(other.indexedNativeFunctions);
-		this.types.clear();
-		this.types.putAll(other.types);
-		this.modules.clear();
-		this.modules.putAll(other.modules);
+		this.types.shareFrom(other.types);
+		this.modules.shareFrom(other.modules);
 		this.handleIdSource = other.handleIdSource;
+		this.numberReadAsHandle = other.numberReadAsHandle;
 	}
 
 }

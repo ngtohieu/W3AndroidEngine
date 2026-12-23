@@ -14,7 +14,7 @@ public class ABCallbackGetReactionAbilityProjectile extends ABProjectileCallback
 	@Override
 	public CProjectile callback(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
-		return (CProjectile) localStore.get(ABLocalStoreKeys.ABILITYPROJ);
+		return (CProjectile) localStore.get(ABLocalStoreKeys.ABILITYPROJ + castId);
 	}
 
 	@Override

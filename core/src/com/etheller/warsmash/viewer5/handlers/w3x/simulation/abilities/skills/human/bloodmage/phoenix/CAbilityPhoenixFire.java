@@ -72,7 +72,21 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		startIntervalAnew(game);
+	}
+
+	/** The first fire comes a full interval after the pause, or after whatever switched the ability off. */
+	private void startIntervalAnew(final CSimulation game) {
+		this.nextFireTick = game.getGameTurnTick() + 1 + CTimer.wholeSteps(this.cooldown);
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		if (isDisabled()) {
+			startIntervalAnew(game);
+			return;
+		}
 		final int gameTurnTick = game.getGameTurnTick();
 		if (gameTurnTick < this.nextFireTick) {
 			return;
@@ -130,12 +144,12 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 		if (this.plainSource != attack) {
 			final CUnitAttackMissile m = (CUnitAttackMissile) attack;
 			this.plainSource = attack;
-			this.plainMissile = new CUnitAttackMissile(m.getAnimationBackswingPoint(), m.getAnimationDamagePoint(),
-					m.getAttackType(), m.getCooldownTime(), m.getDamageBase(), m.getDamageDice(),
-					m.getDamageSidesPerDie(), m.getDamageUpgradeAmount(), m.getRange(), m.getRangeMotionBuffer(),
-					m.isShowUI(), m.getTargetsAllowed(), m.getWeaponSound(), m.getWeaponType(), m.getAnimationTag(),
-					m.getProjectileArc(), m.getProjectileArt(), m.isProjectileHomingEnabled(),
-					m.getProjectileSpeed());
+			this.plainMissile = new CUnitAttackMissile(m.getAnimationBackswingPointBase(),
+					m.getAnimationDamagePointBase(), m.getAttackType(), m.getCooldownTimeBase(), m.getDamageBase(),
+					m.getDamageDice(), m.getDamageSidesPerDie(), m.getDamageUpgradeAmount(), m.getRange(),
+					m.getRangeMotionBuffer(), m.isShowUI(), m.getTargetsAllowed(), m.getWeaponSound(),
+					m.getWeaponType(), m.getAnimationTag(), m.getProjectileArc(), m.getProjectileArt(),
+					m.isProjectileHomingEnabled(), m.getProjectileSpeed());
 			this.plainMissile.initialSettings();
 		}
 		return this.plainMissile;
@@ -143,7 +157,7 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 
 	private boolean isBurning(final CUnit target) {
 		for (final CAbility ability : target.getAbilities()) {
-			if ((ability instanceof CBuffPhoenixFire) && (((CBuffPhoenixFire) ability).getAlias().equals(this.buffId))) {
+			if ((ability instanceof CBuffPhoenixFire) && this.buffId.equals(ability.getAlias())) {
 				return true;
 			}
 		}

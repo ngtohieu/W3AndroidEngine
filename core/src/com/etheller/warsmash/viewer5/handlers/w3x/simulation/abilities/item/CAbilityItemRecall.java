@@ -7,6 +7,7 @@ import java.util.List;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTeleportPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
@@ -92,13 +93,17 @@ public class CAbilityItemRecall extends CAbilityPointTargetSpellBase {
 		// same in every run of a game but neither creation nor position order, and drawn from no random numbers. The
 		// handle order stands in for it, so a recall leaves the game's random numbers alone.
 		units.sort(Comparator.comparingInt(CUnit::getHandleId));
-		while (units.size() > this.numberOfUnits) {
+		while (units.size() > Math.max(0, this.numberOfUnits)) {
 			units.remove(units.size() - 1);
 		}
 		final float casterX = caster.getX();
 		final float casterY = caster.getY();
 		simulation.spawnSpellEffectOnPoint(casterX, casterY, 0, getAlias(), CEffectType.CASTER, 0).remove();
+		final List<CUnit> flying = new ArrayList<>();
 		for (final CUnit unit : units) {
+			if (!CTeleportPlacement.canStillGo(unit)) {
+				continue;
+			}
 			simulation.spawnSpellEffectOnPoint(unit.getX(), unit.getY(), 0, getAlias(), CEffectType.SPECIAL, 0)
 					.remove();
 			final float startX = unit.getX();
@@ -115,21 +120,25 @@ public class CAbilityItemRecall extends CAbilityPointTargetSpellBase {
 			simulation.unitRepositioned(unit);
 			simulation.spawnSpellEffectOnPoint(unit.getX(), unit.getY(), 0, getAlias(), CEffectType.SPECIAL, 0)
 					.remove();
-			if (this.missileSpeed > 0) {
+			if ((this.missileSpeed > 0) && CTeleportPlacement.canStillGo(unit)) {
 				// Measured on 1.29 (Diamond of Summoning): the units are hidden while their missile flies to the user.
 				final float travel = (float) Math.sqrt((startX - casterX) * (startX - casterX) + (startY - casterY) * (startY - casterY));
 				final CTimer arrival = new CTimer() {
 					@Override
 					public void onFire(final CSimulation game) {
-						if (!unit.isDead()) {
+						if (!unit.isDead() && !unit.isRemovedFromGame()) {
 							unit.setHidden(false);
 						}
 					}
 				};
-				unit.setHidden(true);
+				flying.add(unit);
 				arrival.setTimeoutTime(Math.max(0.05f, travel / this.missileSpeed));
 				arrival.start(simulation);
 			}
+		}
+		// Only now: the next unit is not to be put where one stands that is hidden.
+		for (final CUnit unit : flying) {
+			unit.setHidden(true);
 		}
 	}
 

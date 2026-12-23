@@ -20,7 +20,11 @@ public class ABCallbackGetAbilityTarget extends ABTargetCallback {
 		if (taru != null) {
 			return taru;
 		}
-		return null;
+		final AbilityTarget item = (AbilityTarget) localStore.get(ABLocalStoreKeys.ABILITYTARGETEDITEM + castId);
+		if (item != null) {
+			return item;
+		}
+		return (AbilityTarget) localStore.get(ABLocalStoreKeys.ABILITYTARGETEDDESTRUCTABLE + castId);
 	}
 
 }

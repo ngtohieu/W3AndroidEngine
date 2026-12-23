@@ -9,6 +9,10 @@ import com.badlogic.gdx.InputProcessor;
  * touches, so a click happens at once and a drag draws the selection box; there is no tap delay and no gesture
  * recognition. The side button is the right button. A pen without one gives a right click by holding the tip still
  * for the long press time; the left press already sent is abandoned first so that it selects nothing.
+ * <p>
+ * Without a mouse attached a finger is this mouse too. Its long press is the right click only where the touch schemes
+ * have one, so a button pressed slowly is still pressed, and after a command was given its target by the press none
+ * comes.
  */
 final class PenMouse {
 	private final TouchSettings settings;
@@ -20,6 +24,8 @@ final class PenMouse {
 	private float downY;
 	private long downTime;
 	private int pointerId;
+	private boolean finger;
+	private boolean holdClicks;
 
 	PenMouse(final TouchSettings settings) {
 		this.settings = settings;
@@ -39,7 +45,11 @@ final class PenMouse {
 		switch (event.action) {
 		case DOWN:
 			if (this.down) {
-				return;
+				if (!this.finger || (event.tool == PointerEvent.Tool.FINGER)) {
+					return;
+				}
+				// The hand came down before the pen.
+				cancel(processor);
 			}
 			this.down = true;
 			this.held = false;
@@ -50,12 +60,14 @@ final class PenMouse {
 			this.downX = event.x;
 			this.downY = event.y;
 			this.downTime = event.timeMillis;
+			this.finger = event.tool == PointerEvent.Tool.FINGER;
+			this.holdClicks = !this.finger || isFreeForAnOrder(TouchTarget.of(processor));
 			hover(processor, event.x, event.y);
 			processor.touchDown(x, y, 0, this.button);
 			break;
 		case MOVE:
 			if (this.down && (event.pointerId == this.pointerId) && !this.held) {
-				if (Math.hypot(event.x - this.downX, event.y - this.downY) > this.settings.penSlopPx) {
+				if (Math.hypot(event.x - this.downX, event.y - this.downY) > (this.finger ? this.settings.tapSlopPx : this.settings.penSlopPx)) {
 					this.dragged = true;
 				}
 				VirtualCursor.moveTo(x, y);
@@ -69,12 +81,12 @@ final class PenMouse {
 					VirtualCursor.moveTo(x, y);
 					processor.touchUp(x, y, 0, this.button);
 				}
+				endFingerHover(processor);
 			}
 			break;
 		case CANCEL:
-			if (this.down) {
-				this.down = false;
-				cancelPointerDrag(processor);
+			if (event.pointerId == this.pointerId) {
+				cancel(processor);
 			}
 			break;
 		default:
@@ -82,19 +94,53 @@ final class PenMouse {
 		}
 	}
 
+	/** Drops the press in progress, if there is one. */
+	void cancel(final InputProcessor processor) {
+		if (this.down) {
+			this.down = false;
+			if (processor != null) {
+				cancelPointerDrag(processor);
+				endFingerHover(processor);
+			}
+		}
+	}
+
+	/** A finger that has left the screen rests on nothing, so no tip stays behind. */
+	private void endFingerHover(final InputProcessor processor) {
+		final TouchTarget target = TouchTarget.of(processor);
+		if (this.finger && (target != null)) {
+			target.endTouchHover();
+		}
+	}
+
+	private static boolean isFreeForAnOrder(final TouchTarget target) {
+		return (target != null) && !target.hasActiveCommand() && !target.isPlacingBuilding() && !target.isCarryingItem();
+	}
+
+	private static boolean isRightClickPlace(final TouchTarget target, final int x, final int y) {
+		return target.isOverAutocastButton(x, y) || target.isOverInventorySlot(x, y)
+				|| (!target.isOverClickableUi(x, y) && (target.pointKindAt(x, y) != PointKind.INTERFACE));
+	}
+
 	/** Called once a frame. A tip that has moved is a drag, which never turns into a click. */
 	void update(final long nowMillis) {
-		if (!this.down || this.held || this.dragged || (this.button != Input.Buttons.LEFT) || ((nowMillis - this.downTime) < this.settings.longPressMs)) {
+		if (!this.down || this.held || this.dragged || !this.holdClicks || (this.button != Input.Buttons.LEFT) || ((nowMillis - this.downTime) < this.settings.longPressMs)) {
 			return;
 		}
 		final InputProcessor processor = Gdx.input.getInputProcessor();
-		if (processor == null) {
+		// A menu has no use for a right click: the tip goes on pressing its button.
+		if (TouchTarget.of(processor) == null) {
+			return;
+		}
+		final int x = Math.round(this.downX);
+		final int y = Math.round(this.downY);
+		final TouchTarget target = TouchTarget.of(processor);
+		if (this.finger && ((target == null) || !isRightClickPlace(target, x, y))) {
+			this.holdClicks = false;
 			return;
 		}
 		this.held = true;
 		cancelPointerDrag(processor);
-		final int x = Math.round(this.downX);
-		final int y = Math.round(this.downY);
 		processor.touchDown(x, y, 0, Input.Buttons.RIGHT);
 		processor.touchUp(x, y, 0, Input.Buttons.RIGHT);
 	}
@@ -103,6 +149,9 @@ final class PenMouse {
 		final TouchTarget target = TouchTarget.of(processor);
 		if (target != null) {
 			target.cancelPointerDrag();
+		}
+		else {
+			processor.touchCancelled(VirtualCursor.getX(), VirtualCursor.getY(), 0, Input.Buttons.LEFT);
 		}
 	}
 

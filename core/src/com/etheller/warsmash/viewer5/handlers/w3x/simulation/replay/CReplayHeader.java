@@ -46,7 +46,9 @@ public final class CReplayHeader {
 	private final boolean campaignGame;
 	private final int simulationVersion;
 	private final CGameStartTime startTime;
+	private boolean networkGame;
 	private boolean wholeChecksums;
+	private int formatVersion = CReplay.FORMAT_VERSION;
 
 	/**
 	 * @param dataChecksum the checksum of the game data the game ran on (see {@code GameReplays#dataChecksum})
@@ -168,7 +170,7 @@ public final class CReplayHeader {
 		return new CReplayHeader(this.engineVersion, this.buildCommit, this.officialBuild, this.mapPath,
 				this.mapChecksum, this.mapSize, this.dataChecksum, this.recordedAt, this.seed, this.localPlayerIndex,
 				this.gameSpeed, this.difficulty, this.checksumInterval, this.slots, this.gameCaches, slotMask,
-				this.campaignGame, this.simulationVersion, this.startTime);
+				this.campaignGame, this.simulationVersion, this.startTime).withNetworkGame(this.networkGame);
 	}
 
 	/** The same header with the game's start time (see {@link CGameStartTime}). */
@@ -176,7 +178,27 @@ public final class CReplayHeader {
 		return new CReplayHeader(this.engineVersion, this.buildCommit, this.officialBuild, this.mapPath,
 				this.mapChecksum, this.mapSize, this.dataChecksum, this.recordedAt, this.seed, this.localPlayerIndex,
 				this.gameSpeed, this.difficulty, this.checksumInterval, this.slots, this.gameCaches,
-				this.keyboardAndMouseSlots, this.campaignGame, this.simulationVersion, startTime);
+				this.keyboardAndMouseSlots, this.campaignGame, this.simulationVersion, startTime)
+						.withNetworkGame(this.networkGame);
+	}
+
+	/** The same header, of a network game or not. */
+	public CReplayHeader withNetworkGame(final boolean networkGame) {
+		if (this.networkGame == networkGame) {
+			return this;
+		}
+		final CReplayHeader header = new CReplayHeader(this.engineVersion, this.buildCommit, this.officialBuild,
+				this.mapPath, this.mapChecksum, this.mapSize, this.dataChecksum, this.recordedAt, this.seed,
+				this.localPlayerIndex, this.gameSpeed, this.difficulty, this.checksumInterval, this.slots,
+				this.gameCaches, this.keyboardAndMouseSlots, this.campaignGame, this.simulationVersion,
+				this.startTime);
+		header.networkGame = networkGame;
+		return header;
+	}
+
+	/** Whether the game was a network game; no replay of a format before 12 tells it. */
+	public boolean isNetworkGame() {
+		return this.networkGame;
 	}
 
 	/** When the game started by the wall clock; the replay's scripts see the same dates as the recorded game. */
@@ -264,6 +286,11 @@ public final class CReplayHeader {
 		return this.wholeChecksums;
 	}
 
+	/** The format of the file the header was read from. */
+	int getFormatVersion() {
+		return this.formatVersion;
+	}
+
 	/** Whether the game was a campaign's, so that it is played back with a campaign's rules and graphics. */
 	public boolean isCampaignGame() {
 		return this.campaignGame;
@@ -282,6 +309,10 @@ public final class CReplayHeader {
 	}
 
 	void write(final DataOutputStream out) throws IOException {
+		write(out, this.gameCaches);
+	}
+
+	void write(final DataOutputStream out, final byte[] gameCaches) throws IOException {
 		out.writeUTF(this.engineVersion);
 		out.writeUTF(this.buildCommit);
 		out.writeBoolean(this.officialBuild);
@@ -299,12 +330,12 @@ public final class CReplayHeader {
 		for (final Slot slot : this.slots) {
 			slot.write(out);
 		}
-		if (this.gameCaches == null) {
+		if (gameCaches == null) {
 			out.writeInt(-1);
 		}
 		else {
-			out.writeInt(this.gameCaches.length);
-			out.write(this.gameCaches);
+			out.writeInt(gameCaches.length);
+			out.write(gameCaches);
 		}
 		out.writeInt(this.keyboardAndMouseSlots);
 		out.writeBoolean(this.campaignGame);
@@ -312,6 +343,7 @@ public final class CReplayHeader {
 		out.writeInt(this.simulationVersion);
 		out.writeLong(this.startTime.getSeconds());
 		out.writeInt(this.startTime.getZoneOffsetSeconds());
+		out.writeBoolean(this.networkGame);
 	}
 
 	static CReplayHeader read(final DataInputStream in, final int formatVersion) throws IOException {
@@ -352,7 +384,9 @@ public final class CReplayHeader {
 				mapChecksum, mapSize, dataChecksum, recordedAt, seed,
 				localPlayerIndex, gameSpeed, difficulty, checksumInterval, slots, gameCaches, keyboardAndMouseSlots,
 				campaignGame, simulationVersion, startTime);
+		header.networkGame = (formatVersion >= 12) && in.readBoolean();
 		header.wholeChecksums = formatVersion < 8;
+		header.formatVersion = formatVersion;
 		return header;
 	}
 

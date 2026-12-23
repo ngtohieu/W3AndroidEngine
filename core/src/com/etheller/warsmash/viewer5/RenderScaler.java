@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.gl.TargetMemory;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 
 /**
@@ -22,13 +23,19 @@ public final class RenderScaler {
 	/** The framebuffer the world is drawn into now, for code that must come back to it from another one. */
 	private static int currentTarget;
 
+	/** The GL the targets were made with, which leaves deletes alone once its context is lost. */
+	private GL30 gl;
 	private int framebuffer;
 	private int colorBuffer;
 	private int depthBuffer;
 	private int width;
 	private int height;
-	private boolean failed;
-	private boolean hdrFailed;
+	/**
+	 * Targets of so many pixels or more are not tried again: 0 when the device cannot make any, else the size the memory
+	 * did not do for, as a smaller scale may be set later.
+	 */
+	private long failedFrom = Long.MAX_VALUE;
+	private long hdrFailedFrom = Long.MAX_VALUE;
 	private boolean hdr;
 	/** The 8 bit colour is a texture the sharpen reads, rather than a buffer the stretch copies. */
 	private boolean sharpenTarget;
@@ -74,19 +81,23 @@ public final class RenderScaler {
 	 * @return false when the device cannot make the target, which leaves the drawing on the screen
 	 */
 	public boolean begin(final int fullWidth, final int fullHeight, final float scale, final boolean wantHdr) {
-		if (this.failed) {
+		final int wantedWidth = Math.max(1, (int) Math.ceil(fullWidth * scale));
+		final int wantedHeight = Math.max(1, (int) Math.ceil(fullHeight * scale));
+		final long pixels = (long) wantedWidth * wantedHeight;
+		if (pixels >= this.failedFrom) {
+			dispose();
 			return false;
 		}
-		final boolean useHdr = wantHdr && !this.hdrFailed && hdrDrawable();
+		final boolean useHdr = wantHdr && (pixels < this.hdrFailedFrom) && hdrDrawable();
 		final boolean useSharpenTarget = !useHdr && !this.sharpenFailed && (this.sharpen > 0) && (scale < 1f);
 		if (((this.hdr != useHdr) || (this.sharpenTarget != useSharpenTarget)) && (this.framebuffer != 0)) {
 			dispose();
 		}
-		final int wantedWidth = Math.max(1, (int) Math.ceil(fullWidth * scale));
-		final int wantedHeight = Math.max(1, (int) Math.ceil(fullHeight * scale));
 		final GL30 gl = Gdx.gl30;
 		if ((this.framebuffer == 0) || (wantedWidth != this.width) || (wantedHeight != this.height)) {
 			dispose();
+			this.gl = gl;
+			TargetMemory.begin(gl);
 			this.framebuffer = gl.glGenFramebuffer();
 			this.depthBuffer = gl.glGenRenderbuffer();
 			if (useHdr || useSharpenTarget) {
@@ -125,23 +136,25 @@ public final class RenderScaler {
 			gl.glFramebufferRenderbuffer(GL20.GL_FRAMEBUFFER, GL20.GL_DEPTH_ATTACHMENT, GL20.GL_RENDERBUFFER,
 					this.depthBuffer);
 			final int status = gl.glCheckFramebufferStatus(GL20.GL_FRAMEBUFFER);
-			if (status != GL20.GL_FRAMEBUFFER_COMPLETE) {
+			final boolean outOfMemory = TargetMemory.ranOut(gl);
+			if (outOfMemory || (status != GL20.GL_FRAMEBUFFER_COMPLETE)) {
+				final String cause = outOfMemory ? "has no memory" : "is incomplete (" + status + ")";
 				gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, 0);
 				this.hdr = useHdr;
 				this.sharpenTarget = useSharpenTarget;
 				dispose();
 				if (useHdr) {
-					Log.error("The half float world target is incomplete (" + status + "); drawing without it");
-					this.hdrFailed = true;
+					Log.error("The half float world target " + cause + "; drawing without it");
+					this.hdrFailedFrom = outOfMemory ? pixels : 0;
 					return begin(fullWidth, fullHeight, scale, false);
 				}
 				if (useSharpenTarget) {
-					Log.error("The sharpened render scale target is incomplete (" + status + "); drawing without sharpen");
+					Log.error("The sharpened render scale target " + cause + "; drawing without sharpen");
 					this.sharpenFailed = true;
 					return begin(fullWidth, fullHeight, scale, false);
 				}
-				Log.error("The render scale target is incomplete (" + status + "); drawing at full size");
-				this.failed = true;
+				Log.error("The render scale target " + cause + "; drawing at full size");
+				this.failedFrom = outOfMemory ? pixels : 0;
 				return false;
 			}
 			// A new target holds whatever the driver had; the bloom reads the parts the world does not cover.
@@ -158,6 +171,34 @@ public final class RenderScaler {
 		currentTarget = this.framebuffer;
 		this.active = true;
 		return true;
+	}
+
+	/**
+	 * Compiles what {@link #end} draws a picture begun with these values with: done with the first picture, it held up
+	 * the first frame of the game.
+	 */
+	public void prepare(final WebGL webGL, final float scale, final boolean wantHdr) {
+		final boolean sharpened = (scale < 1f) && (this.sharpen > 0);
+		if (wantHdr && (this.hdrFailedFrom > 0) && hdrDrawable()) {
+			resolve().prepare(webGL, sharpened);
+		}
+		else if (sharpened && !this.sharpenFailed) {
+			sharpenPass().prepare(webGL);
+		}
+	}
+
+	private HdrResolve resolve() {
+		if (this.resolve == null) {
+			this.resolve = new HdrResolve();
+		}
+		return this.resolve;
+	}
+
+	private SharpenPass sharpenPass() {
+		if (this.sharpenPass == null) {
+			this.sharpenPass = new SharpenPass();
+		}
+		return this.sharpenPass;
 	}
 
 	/** Half float colour needs the float colour buffer extension on a phone; a desktop driver always draws to it. */
@@ -181,18 +222,12 @@ public final class RenderScaler {
 		this.active = false;
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, 0);
 		if (this.hdr) {
-			if (this.resolve == null) {
-				this.resolve = new HdrResolve();
-			}
-			this.resolve.draw(webGL, this.colorBuffer, this.width, this.height, world, scale,
+			resolve().draw(webGL, this.colorBuffer, this.width, this.height, world, scale,
 					scale < 1f ? this.sharpen : 0f);
 			return;
 		}
 		if (this.sharpenTarget) {
-			if (this.sharpenPass == null) {
-				this.sharpenPass = new SharpenPass();
-			}
-			this.sharpenPass.draw(webGL, this.colorBuffer, this.width, this.height, world, scale, this.sharpen);
+			sharpenPass().draw(webGL, this.colorBuffer, this.width, this.height, world, scale, this.sharpen);
 			return;
 		}
 		final int sourceX = Scene.scaled(world.x, scale);
@@ -217,14 +252,14 @@ public final class RenderScaler {
 		}
 		this.active = false;
 		if (this.framebuffer != 0) {
-			Gdx.gl30.glDeleteFramebuffer(this.framebuffer);
+			this.gl.glDeleteFramebuffer(this.framebuffer);
 			if (this.hdr || this.sharpenTarget) {
-				Gdx.gl30.glDeleteTexture(this.colorBuffer);
+				this.gl.glDeleteTexture(this.colorBuffer);
 			}
 			else {
-				Gdx.gl30.glDeleteRenderbuffer(this.colorBuffer);
+				this.gl.glDeleteRenderbuffer(this.colorBuffer);
 			}
-			Gdx.gl30.glDeleteRenderbuffer(this.depthBuffer);
+			this.gl.glDeleteRenderbuffer(this.depthBuffer);
 		}
 		this.hdr = false;
 		this.sharpenTarget = false;

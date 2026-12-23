@@ -61,6 +61,9 @@ final class CUnitEvents {
 
 	static void fireSpellEvents(final CUnit self, final CSimulation game, final JassGameEventsWar3 eventId, final CAbility ability,
 			AbilityTarget target) {
+		if (self.isRemovedFromGame()) {
+			return;
+		}
 		// 1.29: finish, and the endcast after it, have no target unit and target
 		// point 0,0; an endcast without finish (interrupted) keeps the target.
 		if (eventId == JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL) {
@@ -106,14 +109,16 @@ final class CUnitEvents {
 			game.spellEffectEvent(self, ability);
 		}
 		final CAbility previousEffectAbility = self.getSpellEffectAbility();
-		if (eventId == JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT) {
+		final boolean beforeCooldown = (eventId == JassGameEventsWar3.EVENT_UNIT_SPELL_CAST)
+				|| (eventId == JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT);
+		if (beforeCooldown) {
 			self.setSpellEffectAbility(ability);
 		}
 		try {
 			dispatchSpellEvents(self, game, eventId, ability, target);
 		}
 		finally {
-			if (eventId == JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT) {
+			if (beforeCooldown) {
 				self.setSpellEffectAbility(previousEffectAbility);
 			}
 		}

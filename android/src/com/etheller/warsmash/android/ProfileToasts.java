@@ -1,6 +1,5 @@
 package com.etheller.warsmash.android;
 
-import java.io.File;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -87,9 +86,17 @@ final class ProfileToasts extends ProfileViews {
 		this.dirty = false;
 		this.running = true;
 		final Thread reader = new Thread(() -> {
+			LauncherDisk.WORK.finish();
 			final ProfileData data = ProfileData.load(this.activity.profiles, name, this.activity.campaigns,
 					this.activity.catalog.achievementDefs());
 			this.activity.runOnUiThread(() -> {
+				if (!name.equals(this.activity.profiles.current())) {
+					// Another profile was chosen meanwhile; its own notices are looked for.
+					this.running = false;
+					this.dirty = true;
+					poke();
+					return;
+				}
 				if (data.progress.pending.isEmpty()) {
 					this.running = false;
 					return;
@@ -130,7 +137,7 @@ final class ProfileToasts extends ProfileViews {
 	}
 
 	private void save(final ProfileData data) {
-		data.progress.write(new File(this.activity.profiles.folder(data.name), ProfileProgress.FILE));
+		LauncherDisk.WORK.run(this.activity.profiles.progressWriter(data.name, data.progress));
 	}
 
 	private void show(final ProfileData data, final ProgressDelta.Toast toast, final int more, final boolean summary) {

@@ -1,8 +1,8 @@
 package com.etheller.warsmash.launcher.lan;
 
-import java.util.Locale;
 
 import com.etheller.warsmash.launcher.LauncherStrings;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
 
@@ -294,7 +294,7 @@ public final class LanText {
 	}
 
 	private static String megabytes(final long bytes) {
-		return String.format(Locale.ROOT, "%.1f", bytes / (1024f * 1024f));
+		return LauncherNumbers.decimals(bytes / (1024f * 1024f), 1);
 	}
 
 	public static String joined(final String name) {
@@ -359,6 +359,46 @@ public final class LanText {
 
 	public static String outOfSync(final int tick) {
 		return t("lan_out_of_sync", tick);
+	}
+
+	/** The lines the game's message area gets about the other players. */
+	public static String newHostLine(final String name) {
+		return t("lan_line_new_host", name);
+	}
+
+	public static String leftLine(final String name) {
+		return t("lan_line_left", name);
+	}
+
+	public static String loadingLine(final String name) {
+		return t("lan_line_loading", name);
+	}
+
+	public static String absentLine(final String name) {
+		return t("lan_line_absent", name);
+	}
+
+	public static String backLine(final String name) {
+		return t("lan_line_back", name);
+	}
+
+	/** Who is not named in the game's setup. */
+	public static String player() {
+		return t("lan_player");
+	}
+
+	/** The mark beside a player's name in the lobby, empty for the others. */
+	public static String tag(final boolean host, final boolean you) {
+		return host && you ? t("lan_tag_host_you") : host ? t("lan_tag_host") : you ? t("lan_tag_you") : "";
+	}
+
+	public static String watcherName(final String name, final boolean you) {
+		return you ? t("lan_name_you", name) : name;
+	}
+
+	/** The role of a watcher in the lobby, with what a referee may do. */
+	public static String watcherRole(final int role) {
+		return role == LanProtocol.ROLE_REFEREE ? role(role) + " · " + t("lan_referee_can") : role(role);
 	}
 
 	public static String missedTurns() {

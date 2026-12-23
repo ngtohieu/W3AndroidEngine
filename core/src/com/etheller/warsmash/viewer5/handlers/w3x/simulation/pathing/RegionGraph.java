@@ -71,10 +71,31 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 	private int heapSize;
 	private int fieldGeneration = -1;
 	private int generated;
+	private int pops;
 	/** Why the last search found no chain: 1 goal closed, 2 start closed, 3 one region, 4 too many regions, 5 no way. */
 	int outcome;
 	private double goalX;
 	private double goalY;
+
+	/** The regions the last search met, as many as it generated. */
+	private int[] met = new int[512];
+	/**
+	 * With gates near the way, several chains as one: to the goal on foot and through each gate. Each region knows the
+	 * best of them, as the point to walk to next and what is left from there; none left is a region of the goal.
+	 */
+	private boolean joined;
+	/** A leg longer than that is not looked for. */
+	private double longest;
+	private int joinedId;
+	private int[] joinedStamp;
+	private double[] joinedCost;
+	private float[] joinedNextX;
+	private float[] joinedNextY;
+	private double[] joinedRest;
+	private int[] legGoalX;
+	private int[] legGoalY;
+	private int[] legStartX;
+	private int[] legStartY;
 
 	private final int[] gatherStamp = new int[PAIRS];
 	private final int[] gatherRect = new int[PAIRS];
@@ -193,6 +214,14 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			this.regionCost = Arrays.copyOf(this.regionCost, length);
 			this.regionParent = Arrays.copyOf(this.regionParent, length);
 			this.regionPos = Arrays.copyOf(this.regionPos, length);
+			this.met = Arrays.copyOf(this.met, length);
+			if (this.joinedStamp != null) {
+				this.joinedStamp = Arrays.copyOf(this.joinedStamp, length);
+				this.joinedCost = Arrays.copyOf(this.joinedCost, length);
+				this.joinedNextX = Arrays.copyOf(this.joinedNextX, length);
+				this.joinedNextY = Arrays.copyOf(this.joinedNextY, length);
+				this.joinedRest = Arrays.copyOf(this.joinedRest, length);
+			}
 		}
 		return this.regionsUsed;
 	}
@@ -399,6 +428,21 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 		this.linked[cluster] = true;
 	}
 
+	/** Makes every cluster now, as the searches would one by one; they find the same chains at the same cost. */
+	void makeAll(final PathingGrid grid) {
+		for (int cluster = 0; cluster < this.linked.length; cluster++) {
+			link(grid, cluster);
+		}
+	}
+
+	int clustersToMake() {
+		int missing = 0;
+		for (final boolean made : this.linked) {
+			missing += made ? 0 : 1;
+		}
+		return missing;
+	}
+
 	/** What the steps of the search cost over an open stretch between two points, in grid points times 32. */
 	private static double walk(final double fromX, final double fromY, final double toX, final double toY) {
 		final double dx = Math.abs(toX - fromX);
@@ -424,8 +468,16 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			reset();
 			this.generation++;
 		}
+		this.joined = false;
+		this.longest = NO_WAY;
+		return search(grid, goalXs, goalYs, goals, startXs, startYs, starts, startAtX, startAtY);
+	}
+
+	private int search(final PathingGrid grid, final int[] goalXs, final int[] goalYs, final int goals,
+			final int[] startXs, final int[] startYs, final int starts, final double startAtX, final double startAtY) {
 		this.queryId++;
 		this.generated = 0;
+		this.pops = 0;
 		this.outcome = 0;
 		this.fieldGeneration = this.generation;
 		this.heapSize = 0;
@@ -467,31 +519,33 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			this.outcome = 2;
 			return -1;
 		}
+		for (int g = 0; g < this.goalRegionCount; g++) {
+			final int region = this.goalRegions[g];
+			this.regionStamp[region] = this.queryId;
+			this.met[this.generated++] = region;
+			this.regionCost[region] = 0;
+			this.regionParent[region] = -1;
+			this.regionPos[region] = -1;
+			push(region);
+		}
 		for (int s = 0; s < this.startRegionCount; s++) {
 			if (isGoalRegion(this.startRegions[s])) {
 				this.outcome = 3;
 				return -1;
 			}
 		}
-		for (int g = 0; g < this.goalRegionCount; g++) {
-			final int region = this.goalRegions[g];
-			this.regionStamp[region] = this.queryId;
-			this.generated++;
-			this.regionCost[region] = 0;
-			this.regionParent[region] = -1;
-			this.regionPos[region] = -1;
-			push(region);
-		}
-		int pops = 0;
 		boolean found = false;
 		while (this.heapSize > 0) {
 			final int region = pop();
-			pops++;
+			this.pops++;
 			if (isStartRegion(region)) {
 				found = true;
 				break;
 			}
-			if (pops >= MAX_POPS) {
+			if (queued(region) > this.longest) {
+				break;
+			}
+			if (this.pops >= MAX_POPS) {
 				this.outcome = 4;
 				break;
 			}
@@ -513,7 +567,7 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 				}
 				if (this.regionStamp[target] != this.queryId) {
 					this.regionStamp[target] = this.queryId;
-					this.generated++;
+					this.met[this.generated++] = target;
 					this.regionPos[target] = -1;
 				}
 				this.regionCost[target] = next;
@@ -527,7 +581,101 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			}
 			return -1;
 		}
-		return pops;
+		return this.pops;
+	}
+
+	/** The end of a leg that no ground joins, or a point no unit fits on. */
+	static final double NO_WAY = Double.MAX_VALUE;
+
+	/**
+	 * Finds the chain from a point to the nearest of an area of points, given by its first point and how many more it
+	 * spans, and tells about how long that way is, {@link #NO_WAY} when it is clearly longer than what is given as the
+	 * longest. The joined chains stay as they are.
+	 */
+	double leg(final PathingGrid grid, final int startX, final int startY, final int minX, final int minY,
+			final int spanX, final int spanY, final double longest) {
+		if (this.legGoalX == null) {
+			this.legGoalX = new int[5];
+			this.legGoalY = new int[5];
+			this.legStartX = new int[1];
+			this.legStartY = new int[1];
+		}
+		if ((spanX < 0) || (spanY < 0)) {
+			return NO_WAY;
+		}
+		final int nearX = Math.max(minX, Math.min(startX, minX + spanX));
+		final int nearY = Math.max(minY, Math.min(startY, minY + spanY));
+		this.legGoalX[0] = nearX;
+		this.legGoalY[0] = nearY;
+		int goals = 1;
+		if ((spanX > 0) || (spanY > 0)) {
+			// the nearest point may be closed
+			for (int i = 0; i < 4; i++) {
+				this.legGoalX[goals] = ((i & 1) == 0) ? minX : (minX + spanX);
+				this.legGoalY[goals++] = ((i & 2) == 0) ? minY : (minY + spanY);
+			}
+		}
+		// the middle of a region is up to half a cluster away from the points at either end
+		this.longest = longest + (STRAIGHT * SIZE);
+		this.legStartX[0] = startX;
+		this.legStartY[0] = startY;
+		for (int d = 0; (d < 8) && (labelAt(grid, this.legStartX[0], this.legStartY[0]) == 0); d++) {
+			// a gate may lead to a closed point, from which a search goes on all the same
+			this.legStartX[0] = startX + STEP_X[d];
+			this.legStartY[0] = startY + STEP_Y[d];
+		}
+		if (search(grid, this.legGoalX, this.legGoalY, goals, this.legStartX, this.legStartY, 1, startX,
+				startY) >= 0) {
+			return estimate(this.legStartX[0], this.legStartY[0], regionAt(grid, this.legStartX[0], this.legStartY[0]));
+		}
+		return (this.outcome == 3) ? walk(startX, startY, nearX, nearY) : NO_WAY;
+	}
+
+	/** Regions the last search settled. */
+	int settled() {
+		return this.pops;
+	}
+
+	/** Makes the chain just found the first of the joined ones. */
+	void joinFirst() {
+		this.joined = true;
+		this.joinedId++;
+		if (this.joinedStamp == null) {
+			this.joinedStamp = new int[this.regionStamp.length];
+			this.joinedCost = new double[this.regionStamp.length];
+			this.joinedNextX = new float[this.regionStamp.length];
+			this.joinedNextY = new float[this.regionStamp.length];
+			this.joinedRest = new double[this.regionStamp.length];
+		}
+		join(0);
+	}
+
+	/** Adds the chain just found to the joined ones: at its end there is that much left to the goal. */
+	void join(final double rest) {
+		for (int i = 0; i < this.generated; i++) {
+			final int region = this.met[i];
+			final double cost = this.regionCost[region] + rest;
+			if ((this.joinedStamp[region] == this.joinedId) && (this.joinedCost[region] <= cost)) {
+				continue;
+			}
+			this.joinedStamp[region] = this.joinedId;
+			this.joinedCost[region] = cost;
+			final int next = this.regionParent[region];
+			if ((next < 0) || (this.regionParent[next] < 0)) {
+				this.joinedNextX[region] = (float) this.goalX;
+				this.joinedNextY[region] = (float) this.goalY;
+				this.joinedRest[region] = ((next < 0) && (rest == 0)) ? -1 : rest;
+			}
+			else {
+				this.joinedNextX[region] = this.regionCenterX[next];
+				this.joinedNextY[region] = this.regionCenterY[next];
+				this.joinedRest[region] = this.regionCost[next] + rest;
+			}
+		}
+	}
+
+	boolean isJoined() {
+		return this.joined;
 	}
 
 	/**
@@ -546,9 +694,20 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			return -1;
 		}
 		final int region = base + local - 1;
+		if (this.joined) {
+			if (this.joinedStamp[region] != this.joinedId) {
+				return -1;
+			}
+			final double rest = this.joinedRest[region];
+			return (rest < 0) ? 0 : (walk(x, y, this.joinedNextX[region], this.joinedNextY[region]) + rest);
+		}
 		if (this.regionStamp[region] != this.queryId) {
 			return -1;
 		}
+		return estimate(x, y, region);
+	}
+
+	private double estimate(final int x, final int y, final int region) {
 		final int next = this.regionParent[region];
 		if (next < 0) {
 			return 0;
@@ -571,7 +730,8 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			return false;
 		}
 		final int local = this.labels[(y * this.width) + x];
-		return (local != 0) && (this.regionStamp[base + local - 1] == this.queryId);
+		return (local != 0) && (this.joined ? (this.joinedStamp[base + local - 1] == this.joinedId)
+				: (this.regionStamp[base + local - 1] == this.queryId));
 	}
 
 	private boolean isStartRegion(final int region) {

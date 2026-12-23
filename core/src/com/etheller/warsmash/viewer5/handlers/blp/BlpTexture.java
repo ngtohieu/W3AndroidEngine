@@ -89,12 +89,15 @@ public class BlpTexture extends RawOpenGLTextureResource {
 						this.prepareError = new RuntimeException("Out of memory reading " + this.fetchUrl, e);
 					}
 					return heldBytes();
-				}, () -> finishLoad(null))) {
+				}, this::finishLoad, this::dropPrepared)) {
 					setPending(true);
 					return;
 				}
 			}
-			final byte[] bytes = StreamBytes.readAll(src);
+			final byte[] bytes;
+			try (InputStream stream = src) {
+				bytes = StreamBytes.readAll(stream);
+			}
 			if (!shadow) {
 				final int limit = this.viewer.getTextureSizeRule();
 				final boolean compress = this.viewer.isTextureCompression();
@@ -109,7 +112,7 @@ public class BlpTexture extends RawOpenGLTextureResource {
 				if (this.viewer.deferTextureLoad(() -> {
 					prepare(queuedBytes(), limit, compress, blocks);
 					return heldBytes();
-				}, () -> finishLoad(null))) {
+				}, this::finishLoad, this::dropPrepared)) {
 					setPending(true);
 					return;
 				}
@@ -185,8 +188,29 @@ public class BlpTexture extends RawOpenGLTextureResource {
 				: this.preparedLevels != null ? this.preparedLevels.byteCount() : 0;
 	}
 
-	private void finishLoad(final byte[] readBytes) {
-		final byte[] bytes = readBytes != null ? readBytes : this.fileBytes;
+	/** The game went before its upload: the memory outside the Java heap is given back at once. */
+	private void dropPrepared() {
+		if (this.queuedFile != null) {
+			this.queuedFile.free();
+			this.queuedFile = null;
+		}
+		if (this.preparedBlocks != null) {
+			this.preparedBlocks.free();
+			this.preparedBlocks = null;
+		}
+		if (this.preparedLevels != null) {
+			this.preparedLevels.free();
+			this.preparedLevels = null;
+		}
+		this.fileBytes = null;
+	}
+
+	/** @return whether it is over: the upload of a large texture goes on the next time */
+	private boolean finishLoad() {
+		if (isUploading()) {
+			return uploadNext();
+		}
+		final byte[] bytes = this.fileBytes;
 		this.fileBytes = null;
 		final CompressedMips blocks = this.preparedBlocks;
 		final MipLevels levels = this.preparedLevels;
@@ -194,6 +218,9 @@ public class BlpTexture extends RawOpenGLTextureResource {
 		this.preparedBlocks = null;
 		this.preparedLevels = null;
 		this.prepareError = null;
+		if ((failure == null) && startUpload(levels, blocks)) {
+			return uploadNext();
+		}
 		setPending(false);
 		if (isDisposed()) {
 			if (levels != null) {
@@ -202,7 +229,7 @@ public class BlpTexture extends RawOpenGLTextureResource {
 			if (blocks != null) {
 				blocks.free();
 			}
-			return;
+			return true;
 		}
 		try {
 			if (failure != null) {
@@ -223,6 +250,7 @@ public class BlpTexture extends RawOpenGLTextureResource {
 		catch (final IOException | RuntimeException e) {
 			error(e);
 		}
+		return true;
 	}
 
 	private void decodeAndUpload(final byte[] bytes) throws IOException {

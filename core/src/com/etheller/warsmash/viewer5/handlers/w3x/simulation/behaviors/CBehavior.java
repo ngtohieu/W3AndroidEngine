@@ -53,5 +53,18 @@ public interface CBehavior {
 		return false;
 	}
 
+	/**
+	 * Whether the unit shows a work animation, which a pause by a script puts to a stand; the work asks for the animation
+	 * again with its first step after the pause.
+	 */
+	default boolean showsWork() {
+		return false;
+	}
+
+	/** Whether it holds something outside its unit, so that it also ends when the unit is removed from the game. */
+	default boolean endsOnRemoval() {
+		return getCastAbility() != null;
+	}
+
 	public <T> T visit(CBehaviorVisitor<T> visitor);
 }

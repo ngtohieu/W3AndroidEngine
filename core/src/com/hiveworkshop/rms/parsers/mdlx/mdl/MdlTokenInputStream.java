@@ -3,6 +3,8 @@ package com.hiveworkshop.rms.parsers.mdlx.mdl;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 
+import com.hiveworkshop.rms.util.BinaryReader;
+
 public class MdlTokenInputStream {
 	private final ByteBuffer buffer;
 	private int index;
@@ -19,9 +21,7 @@ public class MdlTokenInputStream {
 		final int length = this.buffer.remaining();
 
 		while (this.index < length) {
-			// Note: cast from 'byte' to 'char' will cause Java incompatibility with Chinese
-			// and Russian/Cyrillic and others
-			final char c = (char) this.buffer.get(this.buffer.position() + this.index++);
+			final char c = (char) (this.buffer.get(this.buffer.position() + this.index++) & 0xFF);
 
 			if (inComment) {
 				if (c == '\n') {
@@ -30,7 +30,7 @@ public class MdlTokenInputStream {
 			}
 			else if (inString) {
 				if (c == '"') {
-					return token.toString();
+					return BinaryReader.decode(token);
 				}
 				else {
 					token.append(c);
@@ -38,22 +38,23 @@ public class MdlTokenInputStream {
 			}
 			else if ((c == ' ') || (c == ',') || (c == '\t') || (c == '\n') || (c == ':') || (c == '\r')) {
 				if (token.length() > 0) {
-					return token.toString();
+					return BinaryReader.decode(token);
 				}
 			}
 			else if ((c == '{') || (c == '}')) {
 				if (token.length() > 0) {
 					this.index--;
-					return token.toString();
+					return BinaryReader.decode(token);
 				}
 				else {
 					return Character.toString(c);
 				}
 			}
-			else if ((c == '/') && (this.buffer.get(this.buffer.position() + this.index) == '/')) {
+			else if ((c == '/') && (this.index < length)
+					&& (this.buffer.get(this.buffer.position() + this.index) == '/')) {
 				if (token.length() > 0) {
 					this.index--;
-					return token.toString();
+					return BinaryReader.decode(token);
 				}
 				else {
 					inComment = true;
@@ -62,7 +63,7 @@ public class MdlTokenInputStream {
 			else if (c == '"') {
 				if (token.length() > 0) {
 					this.index--;
-					return token.toString();
+					return BinaryReader.decode(token);
 				}
 				else {
 					inString = true;
@@ -89,6 +90,21 @@ public class MdlTokenInputStream {
 
 	public int readInt() {
 		return Integer.parseInt(read());
+	}
+
+	/**
+	 * Reads the number of items that follow, each of valuesPerItem numbers.
+	 *
+	 * @throws IllegalStateException if the text left cannot hold them: a number takes a digit and a separator
+	 */
+	public int readCount(final int valuesPerItem) {
+		final long count = Long.parseLong(read());
+		final int left = this.buffer.remaining() - this.index;
+		if ((count < 0) || (count > (left / (2L * valuesPerItem)))) {
+			throw new IllegalStateException("The model gives a count of " + count + " with " + left
+					+ " bytes of text left");
+		}
+		return (int) count;
 	}
 
 	public float readFloat() {

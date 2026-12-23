@@ -5,15 +5,18 @@ import java.util.List;
 
 import com.badlogic.gdx.audio.Music;
 import com.etheller.warsmash.util.SessionResources;
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 
 public class MusicPlayerLibGDX implements MusicPlayer {
 	private static final float GAME_MSECS_DIVISOR = 1000f;
+	private static final int MAX_VOLUME = 127;
 	private static final long RETRY_NANOS = 1500000000L;
 	private String[] currentPaths;
 	// Only the track that plays is open: every open track holds a decoder (a MediaPlayer on Android) until disposed.
@@ -134,12 +137,18 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 				this.currentMusic.pause();
 			}
 			this.currentMusicActive = false;
+			this.playingBeforeFocusLoss = false;
 		}
 	}
 
 	@Override
+	public boolean isStopped() {
+		return !this.currentMusicActive;
+	}
+
+	@Override
 	public void setVolume(int volume) {
-		this.volume = volume / 127f;
+		this.volume = Math.max(0, Math.min(MAX_VOLUME, volume)) / (float) MAX_VOLUME;
 		optionsChanged();
 	}
 
@@ -152,7 +161,21 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 
 	@Override
 	public void resumeMusic() {
+		if (this.currentMusicActive) {
+			return;
+		}
 		this.currentMusicActive = true;
+		// The stopped track goes on where it was; without this it counts as finished and the next one starts.
+		if (this.currentMusic != null) {
+			this.playingAtCheck = true;
+			this.nextPlayingCheckNanos = System.nanoTime() + PLAYING_CHECK_NANOS;
+			if (this.pausedByFocus) {
+				this.playingBeforeFocusLoss = true;
+			}
+			else {
+				this.currentMusic.play();
+			}
+		}
 	}
 
 	@Override
@@ -247,6 +270,10 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 			if (fromMSecs != 0) {
 				this.currentMusic.setPosition(fromMSecs / GAME_MSECS_DIVISOR);
 			}
+			if (this.pausedByFocus) {
+				this.currentMusic.pause();
+				this.playingBeforeFocusLoss = true;
+			}
 		}
 		catch (final RuntimeException exc) {
 			Log.error(exc);
@@ -254,6 +281,29 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 			return null;
 		}
 		return this.currentMusic;
+	}
+
+	@Override
+	public SavedMusicPlace getPlace() {
+		if ((this.currentMusic == null) || this.playOnce) {
+			return null;
+		}
+		return new SavedMusicPlace(String.join(";", this.currentPaths), this.currentMusicRandomizeIndex,
+				this.currentMusicIndex, Math.max(0, Math.round(this.currentMusic.getPosition() * GAME_MSECS_DIVISOR)),
+				!this.currentMusicActive);
+	}
+
+	@Override
+	public void goOnFrom(final SavedMusicPlace place) {
+		// A game saved with other graphics data can name files this one has not: the music then starts anew.
+		if (findMusicFile(this.dataSource, place.tracks.split(";")[place.index]) == null) {
+			return;
+		}
+		playMusicEx(place.tracks, false, place.index, place.positionMSecs, -1);
+		this.currentMusicRandomizeIndex = place.random;
+		if (place.stopped) {
+			stopMusic();
+		}
 	}
 
 	private void closeCurrentMusic() {
@@ -285,6 +335,7 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 				}
 			}
 		}
-		return null;
+		final String normalized = AssetPathFallback.normalize(path);
+		return normalized.equals(path) ? null : findMusicFile(dataSource, normalized);
 	}
 }

@@ -6,6 +6,7 @@ import com.etheller.interpreter.ast.debug.JassException;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
+import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.HandleJassType;
@@ -13,6 +14,7 @@ import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.JassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
+import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -36,7 +38,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerSleepA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightning;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -135,6 +139,14 @@ abstract class CommonNatives {
 	 */
 	static final int SCRIPT_WAIT_LATENCY_STEPS = 3;
 	static final int SCRIPT_WAIT_MIN_STEPS = 4;
+	/** Over a year; the step a longer wait ends at would not fit an int. */
+	private static final int SCRIPT_WAIT_MAX_STEPS = 1 << 30;
+
+	static int scriptWaitSteps(final float seconds) {
+		final float steps = Math.min(SCRIPT_WAIT_MAX_STEPS,
+				Math.max(0, seconds) / WarsmashConstants.SIMULATION_STEP_TIME);
+		return Math.max(SCRIPT_WAIT_MIN_STEPS, Math.round(steps) + SCRIPT_WAIT_LATENCY_STEPS);
+	}
 
 	/**
 	 * TriggerSleepAction and TriggerWaitForSound: the thread resumes on a whole simulation step.
@@ -142,16 +154,14 @@ abstract class CommonNatives {
 	static void scriptWait(final CSimulation simulation, final GlobalScope globalScope, final float seconds) {
 		final JassThread currentThread = globalScope.getCurrentThread();
 		if ((currentThread != null) && currentThread.isSleepEndsThread()) {
+			currentThread.logWaitStop();
 			currentThread.halt();
 		}
 		else if (currentThread != null) {
 			currentThread.setSleeping(true);
 			final CTimerSleepAction timer = new CTimerSleepAction(currentThread);
 			timer.setRepeats(false);
-			final int steps = Math.max(SCRIPT_WAIT_MIN_STEPS,
-					Math.round(Math.max(0, seconds) / WarsmashConstants.SIMULATION_STEP_TIME)
-							+ SCRIPT_WAIT_LATENCY_STEPS);
-			timer.setTimeoutTime(steps * WarsmashConstants.SIMULATION_STEP_TIME);
+			timer.setTimeoutTime(scriptWaitSteps(seconds) * WarsmashConstants.SIMULATION_STEP_TIME);
 			timer.start(simulation);
 		}
 		else {
@@ -199,6 +209,23 @@ abstract class CommonNatives {
 			return null;
 		}
 		return arg.visit(visitor);
+	}
+
+	/** The element of a list a script asks for by its index; null when there is no such list or place in it. */
+	static <T> T elementOf(final List<T> list, final int index) {
+		return (list != null) && (index >= 0) && (index < list.size()) ? list.get(index) : null;
+	}
+
+	/** The store an ability's actions share; one of its own for an effect made without any. */
+	static Map<String, Object> localStoreOf(final List<JassValue> arguments, final int index) {
+		final Map<String, Object> localStore = nullable(arguments, index, ObjectJassValueVisitor.getInstance());
+		return localStore == null ? new HashMap<>() : localStore;
+	}
+
+	/** A handle argument a native works on: a destroyed one is as good as none. */
+	static <T extends AllocatedHandle> T live(final List<JassValue> arguments, final int index) {
+		final T handle = nullable(arguments, index, ObjectJassValueVisitor.<T>getInstance());
+		return (handle == null) || handle.isHandleReleased() ? null : handle;
 	}
 
 	/** The constant a script names by its text; a text that is null or names none gives a null handle. */

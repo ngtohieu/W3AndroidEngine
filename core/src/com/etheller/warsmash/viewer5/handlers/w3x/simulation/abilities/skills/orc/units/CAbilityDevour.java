@@ -77,6 +77,10 @@ public class CAbilityDevour extends CAbilityTargetSpellBase implements CCreepCas
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
+		if (caster.isDead() || simulation.isRemovalPending(caster)) {
+			// Ended in the event of the effect: nothing would let the devoured unit out again.
+			return false;
+		}
 		final CAbilityDevourCargo cargo = caster.getFirstAbilityOfType(CAbilityDevourCargo.class);
 		if ((targetUnit != null) && !targetUnit.isDead() && (cargo != null) && cargo.isEmpty()) {
 			simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.SPECIAL);

@@ -87,10 +87,9 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 	@Override
 	public void onAddDisabled(final CSimulation game, final CUnit unit) {
 		final List<War3ID> pool = new ArrayList<>(this.spellList);
-		final int spellCount = Math.min(pool.size(),
-				this.minimumSpells + ((this.maximumSpells > this.minimumSpells)
-						? game.getSeededRandom().nextInt(this.maximumSpells - this.minimumSpells + 1)
-						: 0));
+		final long counts = (long) this.maximumSpells - this.minimumSpells + 1;
+		final int spellCount = Math.min(pool.size(), this.minimumSpells
+				+ (counts > 1 ? game.getSeededRandom().nextInt((int) Math.min(Integer.MAX_VALUE, counts)) : 0));
 		while ((this.spells.size() < spellCount) && !pool.isEmpty()) {
 			final War3ID spellId = pool.remove(game.getSeededRandom().nextInt(pool.size()));
 			final CAbilityType<?> abilityType = game.getAbilityData().getAbilityType(spellId);

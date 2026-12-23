@@ -8,10 +8,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 import com.badlogic.gdx.Application.ApplicationType;
 import com.badlogic.gdx.graphics.GL20;
@@ -28,8 +28,10 @@ import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.launcher.CustomCampaigns;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.MapFiles;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapIssueException;
+import com.etheller.warsmash.launcher.MapScriptException;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.lan.LockstepTurnManager;
 import com.etheller.warsmash.networking.GameTurnManager;
@@ -37,7 +39,6 @@ import com.etheller.warsmash.networking.WarsmashClient;
 import com.etheller.warsmash.networking.WarsmashClientSendingOrderListener;
 import com.etheller.warsmash.networking.WarsmashClientWriter;
 import com.etheller.warsmash.parsers.jass.Jass2;
-import com.etheller.warsmash.parsers.lua.LuaMapScript;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
@@ -88,11 +89,12 @@ final class MenuMapStart {
 	 * without it the map's folder tells.
 	 */
 	static final String CAMPAIGN_GAME_PROPERTY = "warsmash.campaignGame";
-	private static final String OUT_OF_MEMORY = "Not enough memory to load this map.";
-	/** Shown only when a failure gave no reason at all. */
-	private static final String MAP_LOAD_ERROR = "The map could not be started.";
 	/** The part of the loading bar the game screen's setup takes when no tap comes between. */
 	private static final float SETUP_BAR_SHARE = 0.1f;
+	/** The word before a player's number in the editor's own player names, by the editor's language. */
+	private static final String[] DEFAULT_PLAYER_NAMES = { "Player", "Spieler", "Joueur", "Jugador", "Giocatore",
+			"Jogador", "Gracz", "Hr\u00e1\u010d", "\u0418\u0433\u0440\u043e\u043a",
+			"\u30d7\u30ec\u30a4\u30e4\u30fc", "\ud50c\ub808\uc774\uc5b4", "\u73a9\u5bb6" };
 	private final MenuUI menu;
 	/** The map being loaded, for the error when it cannot be. */
 	private String loadingMapFilename;
@@ -132,6 +134,21 @@ final class MenuMapStart {
 	private int mapLoadErrorCount;
 	private String mapLoadFailureReason;
 	private MapIssue mapLoadFailureIssue = MapIssue.NONE;
+
+	/** The menu goes with its context or its activity: so does the game it was loading. */
+	void dispose() {
+		final WarsmashGdxMapScreen starting = this.startingScreen;
+		final LoadingMap loading = this.loadingMap;
+		this.startingScreen = null;
+		this.startingClient = null;
+		this.loadingMap = null;
+		if (starting != null) {
+			starting.dispose();
+		}
+		else if (loading != null) {
+			loading.viewer.dispose();
+		}
+	}
 
 	void setMapLoadFailureListener(final Predicate<String> listener) {
 		this.mapLoadFailureListener = listener;
@@ -220,7 +237,6 @@ final class MenuMapStart {
 
 	void showMapLoadError() {
 		this.menu.loadDeferredMenuModels();
-		this.mapLoadErrorCount++;
 		this.menu.finishReturnFromGame();
 		// A start refused before any loading began leaves the startup preview of the map's loading screen up.
 		this.menu.loadingScreen.abandon();
@@ -230,21 +246,26 @@ final class MenuMapStart {
 		this.menu.glueSpriteLayerTopRight.setVisible(true);
 		this.menu.setGlueLayersSequence("Death");
 		this.menu.menuState = MenuState.GOING_TO_MAIN_MENU;
+		showStartFailure();
+	}
+
+	/** Shows the error over the screen the map was chosen on, for a start refused before the menu was left. */
+	void showStartFailure() {
+		this.mapLoadErrorCount++;
 		this.menu.dialog.showError(failureDialogText(), null);
+	}
+
+	private static String outOfMemory() {
+		return LauncherText.get("map_out_of_memory");
 	}
 
 	/** A known issue says its sentence; any other failure shows its reason, so that the dialog is never left blank. */
 	private String failureDialogText() {
 		if (this.mapLoadFailureIssue != MapIssue.NONE) {
-			return issueText(this.mapLoadFailureIssue);
+			return LauncherText.get(this.mapLoadFailureIssue.message);
 		}
-		return (this.mapLoadFailureReason == null) || this.mapLoadFailureReason.isEmpty() ? MAP_LOAD_ERROR
+		return (this.mapLoadFailureReason == null) || this.mapLoadFailureReason.isEmpty() ? LauncherText.get("map_not_started")
 				: this.mapLoadFailureReason;
-	}
-
-	/** What a map's issue says on the menu's error dialog: the engine's text for the game language, else the English one. */
-	private String issueText(final MapIssue issue) {
-		return this.menu.rootFrame.smashString("SMASH_" + issue.message.toUpperCase(Locale.ROOT), issue.english);
 	}
 
 	/**
@@ -362,6 +383,7 @@ final class MenuMapStart {
 		final GraphicsSettings.MemoryTier memoryTier = GraphicsSettings.memoryTier();
 		viewer.setTextureSkippedLevels(memoryTier.skippedLevels());
 		viewer.setTextureBudget(memoryTier.textureBudget());
+		viewer.setTextureStandIns(Gdx.app.getType() == ApplicationType.Android);
 		logStartFacts(memoryTier, viewer, gameGraphics(mapFilename));
 		viewer.setRenderScale(GraphicsSettings.renderScale(this.menu.warsmashIni));
 		viewer.setHdrWanted(GraphicsSettings.hdr(this.menu.warsmashIni));
@@ -409,7 +431,7 @@ final class MenuMapStart {
 			try {
 				this.loadingReplayHeader = lan != null
 						? GameReplays.header(codebase, mapFilename, viewer, this.menu.currentMapConfig,
-								localPlayerIndex, lan.recordedAt(), lan.play().keyboardAndMouseSlots())
+								localPlayerIndex, lan.recordedAt(), lan.play().keyboardAndMouseSlots()).withNetworkGame(true)
 						: GameReplays.header(codebase, mapFilename, viewer, this.menu.currentMapConfig,
 								localPlayerIndex);
 			}
@@ -425,6 +447,7 @@ final class MenuMapStart {
 		try {
 			viewer.setMapFileName(mapFilename);
 			final War3Map map = War3MapViewer.beginLoadingMap(codebase, mapFilename);
+			requireSameGame(map, this.menu.beginGameInformation);
 			final War3MapW3i mapInfo = map.readMapInformation();
 			final DataTable worldEditData = viewer.loadWorldEditData(map);
 			final WTS wts = viewer.preloadWTS(map);
@@ -435,6 +458,16 @@ final class MenuMapStart {
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
+		}
+	}
+
+	/**
+	 * A game of several machines starts only with every file of the map that the simulation is made from. A replay was
+	 * recorded with the same map, data and program, so the same files are missing in it.
+	 */
+	static void requireSameGame(final War3Map map, final BeginGameInformation game) {
+		if ((game.lan != null) || (game.hostInetAddress != null)) {
+			map.getLeftOutFiles().requireSameGame();
 		}
 	}
 
@@ -502,6 +535,10 @@ final class MenuMapStart {
 						return true;
 					}
 					loadingScreen.markMapStarted();
+					final List<String> leftOut = this.loadingMap.map.getLeftOutFiles().getFiles();
+					if (!leftOut.isEmpty()) {
+						Log.warn("The game starts without these files of the map, which do not read: " + leftOut);
+					}
 					PerfStats.loadMark("map loaded, game screen made", false);
 					CPlayerUnitOrderListener uiOrderListener;
 					final WarsmashClient warsmashClient;
@@ -604,7 +641,7 @@ final class MenuMapStart {
 		catch (final OutOfMemoryError e) {
 			this.startingScreen = null;
 			this.startingClient = null;
-			mapLoadFailed(this.loadingMapFilename, e, OUT_OF_MEMORY);
+			mapLoadFailed(this.loadingMapFilename, e, outOfMemory());
 		}
 		return true;
 	}
@@ -676,12 +713,41 @@ final class MenuMapStart {
 		final BeginGameInformation beginGameInformation = new BeginGameInformation();
 		this.menu.beginGameInformation = beginGameInformation;
 		beginGameInformation.gameMapLookup = new CurrentNetGameMapLookupPath(mapFilename);
+		int localPlayerIndex = seatPlayers(currentMapConfig, computerSlots, this.loadedFixedPlayerSettings,
+				this.menu.rootFrame.getTemplates()::getDecoratedString);
+		if (this.pendingSavedGame != null) {
+			localPlayerIndex = applySavedPlayerSlots(currentMapConfig, localPlayerIndex);
+		}
+		if (localPlayerIndex != -1) {
+			currentMapConfig.getPlayer(localPlayerIndex).setName(this.menu.profileManager.getCurrentProfile());
+		}
+		else {
+			localPlayerIndex = observerSlot(currentMapConfig);
+			if (localPlayerIndex == -1) {
+				this.menu.beginGameInformation = null;
+				Log.error("No slot is left to watch the game from: " + mapFilename);
+				return false;
+			}
+		}
+		beginGameInformation.localPlayerIndex = localPlayerIndex;
+		this.menu.menuState = MenuState.GOING_TO_MAP;
+		return true;
+	}
+
+	/**
+	 * The players of a map started without a lobby: its own users and computers, and the given slots as computers.
+	 *
+	 * @param computerSlots comma separated "slot:race:difficulty", the last two optional, or null
+	 * @return the local player's slot, -1 when only computers play
+	 */
+	static int seatPlayers(final War3MapConfig config, final String computerSlots, final boolean fixedPlayerSettings,
+			final UnaryOperator<String> labels) {
 		int localPlayerIndex = -1;
+		final boolean[] filled = new boolean[WarsmashConstants.MAX_PLAYERS];
 		// Measured: with fixed player settings the original's -loadfile plays only the first user slot, the local
 		// player's; the other user slots stay empty and get no starting units.
-		final boolean fixedPlayerSettings = this.loadedFixedPlayerSettings;
 		for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
-			final CBasePlayer player = currentMapConfig.getPlayer(i);
+			final CBasePlayer player = config.getPlayer(i);
 			if (player.getController() == CMapControl.USER) {
 				if (fixedPlayerSettings && (localPlayerIndex != -1)) {
 					player.setSlotState(CPlayerSlotState.EMPTY);
@@ -700,15 +766,17 @@ final class MenuMapStart {
 		}
 		if (computerSlots != null) {
 			for (final String slot : computerSlots.split(",")) {
-				final String[] slotAndRace = slot.split(":");
-				final CBasePlayer player = currentMapConfig.getPlayer(Integer.parseInt(slotAndRace[0].trim()));
+				final String[] parts = slot.split(":");
+				final CBasePlayer player = config.getPlayer(Integer.parseInt(parts[0].trim()));
+				filled[player.getId()] |= player.getController() != CMapControl.COMPUTER;
 				player.setController(CMapControl.COMPUTER);
 				player.setSlotState(CPlayerSlotState.PLAYING);
-				player.setAIDifficulty(AIDifficulty.NORMAL);
-				if (slotAndRace.length > 1) {
+				player.setAIDifficulty(parts.length > 2 ? AIDifficulty.valueOf(parts[2].trim()) : AIDifficulty.NORMAL);
+				final String race = parts.length > 1 ? parts[1].trim() : "";
+				if (!race.isEmpty()) {
 					for (int i = 0; i < WarsmashConstants.RACE_MANAGER.getEntryCount(); i++) {
 						final CRaceManagerEntry entry = WarsmashConstants.RACE_MANAGER.get(i);
-						if (entry.getKey().equalsIgnoreCase(slotAndRace[1].trim())) {
+						if (entry.getKey().equalsIgnoreCase(race)) {
 							player.setRacePref(
 									WarsmashConstants.RACE_MANAGER.getRacePreferenceById(entry.getRacePrefId()));
 						}
@@ -720,31 +788,40 @@ final class MenuMapStart {
 			}
 			if (localPlayerIndex == -1) {
 				for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
-					if (currentMapConfig.getPlayer(i).getController() == CMapControl.USER) {
-						currentMapConfig.getPlayer(i).setSlotState(CPlayerSlotState.PLAYING);
+					if (config.getPlayer(i).getController() == CMapControl.USER) {
+						config.getPlayer(i).setSlotState(CPlayerSlotState.PLAYING);
 						localPlayerIndex = i;
 						break;
 					}
 				}
 			}
 		}
-		if (this.pendingSavedGame != null) {
-			localPlayerIndex = applySavedPlayerSlots(currentMapConfig, localPlayerIndex);
-		}
-		if (localPlayerIndex != -1) {
-			currentMapConfig.getPlayer(localPlayerIndex).setName(this.menu.profileManager.getCurrentProfile());
-		}
-		else {
-			localPlayerIndex = observerSlot(currentMapConfig);
-			if (localPlayerIndex == -1) {
-				this.menu.beginGameInformation = null;
-				Log.error("No slot is left to watch the game from: " + mapFilename);
-				return false;
+		for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
+			final CBasePlayer player = config.getPlayer(i);
+			// Measured: a computer in a user slot has the lobby's label, one the map sets up keeps the map's name.
+			if (filled[i] && hasDefaultName(player)) {
+				player.setName(labels.apply(MenuLoadingScreen.getComputerSlotKey(player.getAIDifficulty())));
 			}
 		}
-		beginGameInformation.localPlayerIndex = localPlayerIndex;
-		this.menu.menuState = MenuState.GOING_TO_MAP;
-		return true;
+		return localPlayerIndex;
+	}
+
+	/** Whether the map left the player the name its editor, in whichever language, gives every new player. */
+	private static boolean hasDefaultName(final CBasePlayer player) {
+		final String name = player.getName() == null ? "" : player.getName().trim();
+		if (name.isEmpty()) {
+			return true;
+		}
+		final String number = Integer.toString(player.getId() + 1);
+		if (name.endsWith(number)) {
+			final String word = name.substring(0, name.length() - number.length()).trim();
+			for (final String defaultWord : DEFAULT_PLAYER_NAMES) {
+				if (defaultWord.equalsIgnoreCase(word)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1001,6 +1078,16 @@ final class MenuMapStart {
 		catch (final IllegalArgumentException e) {
 			throw new MapIssueException(MapIssue.MISSING, mapFilename);
 		}
+		// The game that starts reads the map again for itself.
+		try {
+			cacheMapConfigs(map, mapFilename);
+		}
+		finally {
+			map.close();
+		}
+	}
+
+	private void cacheMapConfigs(final War3Map map, final String mapFilename) throws IOException {
 		final War3MapW3i mapInfo = map.readMapInformation();
 		this.reforgedGraphicsMapSet = War3MapViewer.mapGraphics(mapInfo);
 		if ((this.reforgedGraphicsMapSet == GraphicsSet.DE) && !LayeredDataSource.holdsGraphics(this.menu.dataSource,
@@ -1032,13 +1119,14 @@ final class MenuMapStart {
 			throw (MapIssueException) scriptError;
 		}
 		if (scriptError != null) {
-			throw new IOException("The map's script does not compile: " + scriptError.getMessage());
+			throw new MapScriptException(scriptError);
 		}
 	}
 
 	static void requireJassScript(final War3Map map, final String mapFilename) throws IOException {
-		if (!map.hasJassScript() && !(LuaMapScript.isEnabled() && map.hasLuaScript())) {
-			throw new MapIssueException(map.hasLuaScript() ? MapIssue.LUA : MapIssue.NO_SCRIPT, mapFilename);
+		final MapIssue issue = MapIssue.of(map);
+		if (issue != MapIssue.NONE) {
+			throw new MapIssueException(issue, mapFilename);
 		}
 	}
 
@@ -1065,7 +1153,7 @@ final class MenuMapStart {
 			// The script of a big map does not fit next to what the phone's heap holds; the player goes back with
 			// the reason instead of the application closing.
 			Log.error("Out of memory reading the map " + mapFilename + ": " + e);
-			this.mapLoadFailureReason = OUT_OF_MEMORY;
+			this.mapLoadFailureReason = outOfMemory();
 			this.mapLoadFailureIssue = MapIssue.NONE;
 			return false;
 		}
@@ -1140,12 +1228,19 @@ final class MenuMapStart {
 			teams.computeIfAbsent(config.getPlayer(i).getTeam(), (team) -> new ArrayList<>()).add(i);
 		}
 		for (final List<Integer> members : teams.values()) {
-			final War3MapConfigStartLoc first = config.getStartLoc(locations.get(0));
+			// a script may have given a player a location the map does not define
+			War3MapConfigStartLoc first = null;
+			for (int k = 0; (first == null) && (k < locations.size()); k++) {
+				first = config.findStartLoc(locations.get(k));
+			}
 			for (final int member : members) {
 				int nearest = 0;
 				float nearestDistance = Float.MAX_VALUE;
 				for (int k = 0; k < locations.size(); k++) {
-					final War3MapConfigStartLoc candidate = config.getStartLoc(locations.get(k));
+					final War3MapConfigStartLoc candidate = config.findStartLoc(locations.get(k));
+					if (candidate == null) {
+						continue;
+					}
 					final float dx = candidate.getX() - first.getX();
 					final float dy = candidate.getY() - first.getY();
 					final float distance = (dx * dx) + (dy * dy);

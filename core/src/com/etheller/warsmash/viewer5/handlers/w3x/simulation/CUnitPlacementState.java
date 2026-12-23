@@ -10,5 +10,7 @@ final class CUnitPlacementState {
 	Rectangle collisionRectangle;
 	/** The collision trees the unit is in (CWorldCollision); 0 in a save from before it was kept. */
 	int collisionTrees;
+	/** Counts the times units came into other cells of the map (CUnitCells); 0 in a save from before it was kept. */
+	long cellEntry;
 	RemovablePathingMapInstance pathingInstance;
 }

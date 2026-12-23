@@ -97,6 +97,11 @@ public class StructScope implements Scope {
 	}
 
 	@Override
+	public void noteNumberReadAsHandle() {
+		this.parent.noteNumberReadAsHandle();
+	}
+
+	@Override
 	public NativeJassFunction getNative(final String functionName) {
 		return this.parent.getNative(functionName);
 	}

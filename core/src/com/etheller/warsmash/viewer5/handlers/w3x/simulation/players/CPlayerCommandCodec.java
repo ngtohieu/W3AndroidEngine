@@ -3,8 +3,9 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.players;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+
+import com.etheller.interpreter.ast.util.JassStrings;
 
 /**
  * One player command as bytes, the form a network game sends and a replay keeps: the encoder records a call on the
@@ -35,6 +36,7 @@ public final class CPlayerCommandCodec {
 	public static final byte SYNC_DATA = 22;
 	public static final byte KEY_EVENT = 23;
 	public static final byte FRAME_EVENT = 24;
+	public static final byte SET_ALLIED_VICTORY = 25;
 
 	/** A network packet holds a command, so the text of one stays well under its size. */
 	public static final int MAX_STRING_BYTES = 512;
@@ -104,7 +106,7 @@ public final class CPlayerCommandCodec {
 		}
 
 		private void putString(final String value) {
-			byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+			byte[] bytes = JassStrings.toBytes(value == null ? "" : value);
 			if (bytes.length > MAX_STRING_BYTES) {
 				bytes = Arrays.copyOf(bytes, MAX_STRING_BYTES);
 			}
@@ -222,6 +224,12 @@ public final class CPlayerCommandCodec {
 			type(SET_ALLIANCE);
 			putInt(otherPlayerIndex);
 			putInt(allianceType);
+			putBoolean(value);
+		}
+
+		@Override
+		public void setAlliedVictory(final boolean value) {
+			type(SET_ALLIED_VICTORY);
 			putBoolean(value);
 		}
 
@@ -478,13 +486,20 @@ public final class CPlayerCommandCodec {
 			listener.frameEvent(frameId, eventType, value, getString(buffer));
 			break;
 		}
+		case SET_ALLIED_VICTORY:
+			listener.setAlliedVictory(getBoolean(buffer));
+			break;
 		default:
 			throw new IllegalArgumentException("Unknown player command " + type);
 		}
 	}
 
 	private static boolean getBoolean(final ByteBuffer buffer) {
-		return buffer.get() != 0;
+		final byte value = buffer.get();
+		if ((value != 0) && (value != 1)) {
+			throw new IllegalArgumentException("Player command with a flag of " + value);
+		}
+		return value == 1;
 	}
 
 	private static int[] getInts(final ByteBuffer buffer) {
@@ -510,6 +525,6 @@ public final class CPlayerCommandCodec {
 		}
 		final byte[] bytes = new byte[length];
 		buffer.get(bytes);
-		return new String(bytes, StandardCharsets.UTF_8);
+		return JassStrings.fromBytes(bytes, 0, length);
 	}
 }

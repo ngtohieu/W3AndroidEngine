@@ -4,10 +4,16 @@ import java.util.function.ToIntFunction;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.Array;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
 public class Quadtree<T> {
 	private static final int MAX_DEPTH = 9; // 2^9 = 512, and 512 is the biggest map size...
 	private static final int SPLIT_THRESHOLD = 6;
+	private static final int NORTHEAST = 1;
+	private static final int NORTHWEST = 2;
+	private static final int SOUTHWEST = 4;
+	private static final int SOUTHEAST = 8;
+	private static final int ALL_QUARTERS = NORTHEAST | NORTHWEST | SOUTHWEST | SOUTHEAST;
 
 	private final Rectangle bounds;
 	private Quadtree<T> northeast;
@@ -15,6 +21,12 @@ public class Quadtree<T> {
 	private Quadtree<T> southwest;
 	private Quadtree<T> southeast;
 	private final Array<Node<T>> nodes = new Array<>(SPLIT_THRESHOLD);
+	/**
+	 * The quarters of a node that {@link #translateUnwalked} merged, kept for its next split: a unit that walks in a
+	 * full node is taken out and put in again each step, which merges and splits the node each time.
+	 */
+	@SavedTransient
+	private Quadtree<T>[] quarters;
 	private boolean leaf = true;
 	private final boolean keepCoveringLeaves;
 	private LeafMasks<T> masks;
@@ -96,11 +108,28 @@ public class Quadtree<T> {
 	}
 
 	public void remove(final T object, final Rectangle bounds) {
-		remove(object, bounds, null);
+		remove(object, bounds, false);
 	}
 
 	public void translate(final T object, final Rectangle prevBoundsToUpdate, final float xShift, final float yShift) {
-		Node<T> node = remove(object, prevBoundsToUpdate, null);
+		translate(object, prevBoundsToUpdate, xShift, yShift, false);
+	}
+
+	/**
+	 * {@link #translate} for a tree whose objects are never moved during a walk over it. Such a walk may stand in a
+	 * quarter that is merged meanwhile, so only without one may the quarters be used again.
+	 */
+	public void translateUnwalked(final T object, final Rectangle prevBoundsToUpdate, final float xShift,
+			final float yShift) {
+		translate(object, prevBoundsToUpdate, xShift, yShift, true);
+	}
+
+	private void translate(final T object, final Rectangle prevBoundsToUpdate, final float xShift, final float yShift,
+			final boolean keepQuarters) {
+		if (translateInLeaf(object, prevBoundsToUpdate, xShift, yShift)) {
+			return;
+		}
+		Node<T> node = remove(object, prevBoundsToUpdate, keepQuarters);
 		prevBoundsToUpdate.x += xShift;
 		prevBoundsToUpdate.y += yShift;
 		if (node == null) {
@@ -108,6 +137,67 @@ public class Quadtree<T> {
 			node = new Node<T>(object, prevBoundsToUpdate);
 		}
 		add(node, 0);
+	}
+
+	/**
+	 * Moves an object that stays in the one leaf it is in, which is where nearly every step of a unit ends: it goes to
+	 * the end of that leaf, as when it is taken out and put in again. False, with nothing changed, when it is in
+	 * several leaves, goes to another one, or its leaf would have been merged or split meanwhile.
+	 */
+	private boolean translateInLeaf(final T object, final Rectangle bounds, final float xShift, final float yShift) {
+		final float newX = bounds.x + xShift;
+		final float newY = bounds.y + yShift;
+		final float left = Math.min(bounds.x, newX);
+		final float bottom = Math.min(bounds.y, newY);
+		final float right = Math.max(bounds.x + bounds.width, newX + bounds.width);
+		final float top = Math.max(bounds.y + bounds.height, newY + bounds.height);
+		Quadtree<T> parent = null;
+		Quadtree<T> tree = this;
+		while (!tree.leaf) {
+			parent = tree;
+			switch (tree.quartersOverlapped(left, bottom, right, top)) {
+			case NORTHEAST:
+				tree = tree.northeast;
+				break;
+			case NORTHWEST:
+				tree = tree.northwest;
+				break;
+			case SOUTHWEST:
+				tree = tree.southwest;
+				break;
+			case SOUTHEAST:
+				tree = tree.southeast;
+				break;
+			default:
+				return false;
+			}
+		}
+		final Array<Node<T>> nodes = tree.nodes;
+		if ((nodes.size > SPLIT_THRESHOLD) || !tree.bounds.overlaps(bounds) || !((tree.bounds.x < (newX + bounds.width))
+				&& ((tree.bounds.x + tree.bounds.width) > newX) && (tree.bounds.y < (newY + bounds.height))
+				&& ((tree.bounds.y + tree.bounds.height) > newY))) {
+			return false;
+		}
+		if ((parent != null) && parent.mergesWith(-1)) {
+			return false;
+		}
+		for (int i = 0; i < nodes.size; i++) {
+			final Node<T> node = nodes.get(i);
+			if (node.object == object) {
+				if (node.bounds != bounds) {
+					return false;
+				}
+				nodes.removeIndex(i);
+				if (tree.coverState == COVER_SOME_NOT) {
+					tree.coverState = COVER_UNKNOWN;
+				}
+				bounds.x = newX;
+				bounds.y = newY;
+				tree.appendNode(node);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public boolean intersect(final Rectangle bounds, final QuadtreeIntersector<T> intersector) {
@@ -150,6 +240,46 @@ public class Quadtree<T> {
 			}
 			return false;
 		}
+	}
+
+	/**
+	 * {@link #intersect(Rectangle, QuadtreeIntersector)} for an intersector that only looks: one that changes neither
+	 * the tree nor the bounds asked for. The objects come in the same order.
+	 */
+	public boolean intersectLooking(final Rectangle bounds, final QuadtreeIntersector<T> intersector) {
+		Quadtree<T> tree = this;
+		while (!tree.leaf) {
+			final int overlapped = tree.quartersOverlapped(bounds);
+			switch (overlapped) {
+			case 0:
+				return false;
+			case NORTHEAST:
+				tree = tree.northeast;
+				break;
+			case NORTHWEST:
+				tree = tree.northwest;
+				break;
+			case SOUTHWEST:
+				tree = tree.southwest;
+				break;
+			case SOUTHEAST:
+				tree = tree.southeast;
+				break;
+			default:
+				return (((overlapped & NORTHEAST) != 0) && tree.northeast.intersectLooking(bounds, intersector))
+						|| (((overlapped & NORTHWEST) != 0) && tree.northwest.intersectLooking(bounds, intersector))
+						|| (((overlapped & SOUTHWEST) != 0) && tree.southwest.intersectLooking(bounds, intersector))
+						|| (((overlapped & SOUTHEAST) != 0) && tree.southeast.intersectLooking(bounds, intersector));
+			}
+		}
+		final Array<Node<T>> nodes = tree.nodes;
+		for (int i = 0; i < nodes.size; i++) {
+			final Node<T> node = nodes.get(i);
+			if (node.bounds.overlaps(bounds) && intersector.onIntersect(node.object)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -291,32 +421,57 @@ public class Quadtree<T> {
 			this.southeast.add(node, depth + 1);
 			return;
 		}
-		final boolean overlapsAny = overlapsAnyChild(node.bounds);
-		if (meets(this.northeast, node.bounds, overlapsAny)) {
+		final int met = quartersMet(node.bounds);
+		if ((met & NORTHEAST) != 0) {
 			this.northeast.add(node, depth + 1);
 		}
-		if (meets(this.northwest, node.bounds, overlapsAny)) {
+		if ((met & NORTHWEST) != 0) {
 			this.northwest.add(node, depth + 1);
 		}
-		if (meets(this.southwest, node.bounds, overlapsAny)) {
+		if ((met & SOUTHWEST) != 0) {
 			this.southwest.add(node, depth + 1);
 		}
-		if (meets(this.southeast, node.bounds, overlapsAny)) {
+		if ((met & SOUTHEAST) != 0) {
 			this.southeast.add(node, depth + 1);
 		}
 	}
 
-	private boolean overlapsAnyChild(final Rectangle bounds) {
-		return this.northeast.bounds.overlaps(bounds) || this.northwest.bounds.overlaps(bounds)
-				|| this.southwest.bounds.overlaps(bounds) || this.southeast.bounds.overlaps(bounds);
+	/** The quarters the bounds overlap. They share their borders, so each side is asked once and not per quarter. */
+	private int quartersOverlapped(final Rectangle bounds) {
+		return quartersOverlapped(bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height);
+	}
+
+	private int quartersOverlapped(final float left, final float bottom, final float right, final float top) {
+		final Rectangle upperRight = this.northeast.bounds;
+		final Rectangle lowerLeft = this.southwest.bounds;
+		int columns = 0;
+		if ((upperRight.x < right) && ((upperRight.x + upperRight.width) > left)) {
+			columns = NORTHEAST | SOUTHEAST;
+		}
+		if ((lowerLeft.x < right) && ((lowerLeft.x + lowerLeft.width) > left)) {
+			columns |= NORTHWEST | SOUTHWEST;
+		}
+		int rows = 0;
+		if ((upperRight.y < top) && ((upperRight.y + upperRight.height) > bottom)) {
+			rows = NORTHEAST | NORTHWEST;
+		}
+		if ((lowerLeft.y < top) && ((lowerLeft.y + lowerLeft.height) > bottom)) {
+			rows |= SOUTHWEST | SOUTHEAST;
+		}
+		return columns & rows;
 	}
 
 	/**
 	 * A rect without width or height (a script rect made from one point, or one pressed against the map edge) overlaps
 	 * nothing: it belongs to the quarters it touches, both of them when it lies on their border.
 	 */
-	private static <T> boolean meets(final Quadtree<T> child, final Rectangle bounds, final boolean overlapsAny) {
-		return overlapsAny ? child.bounds.overlaps(bounds) : touches(child.bounds, bounds);
+	private int quartersMet(final Rectangle bounds) {
+		final int overlapped = quartersOverlapped(bounds);
+		return overlapped != 0 ? overlapped
+				: (touches(this.northeast.bounds, bounds) ? NORTHEAST : 0)
+						| (touches(this.northwest.bounds, bounds) ? NORTHWEST : 0)
+						| (touches(this.southwest.bounds, bounds) ? SOUTHWEST : 0)
+						| (touches(this.southeast.bounds, bounds) ? SOUTHEAST : 0);
 	}
 
 	private static boolean isFlat(final Rectangle bounds) {
@@ -371,6 +526,24 @@ public class Quadtree<T> {
 
 	private void split(final int depth) {
 		final int splitDepth = depth + 1;
+		if (this.quarters != null) {
+			this.northeast = this.quarters[0];
+			this.northwest = this.quarters[1];
+			this.southwest = this.quarters[2];
+			this.southeast = this.quarters[3];
+		}
+		else {
+			makeQuarters();
+		}
+		this.leaf = false;
+		for (int i = 0; i < this.nodes.size; i++) {
+			add(this.nodes.get(i), splitDepth);
+		}
+		this.nodes.clear();
+		this.coverState = COVER_ALL;
+	}
+
+	private void makeQuarters() {
 		final float halfWidth = this.bounds.width / 2;
 		final float x = this.bounds.x;
 		final float xMidpoint = x + halfWidth;
@@ -382,15 +555,9 @@ public class Quadtree<T> {
 		this.northwest = new Quadtree<>(new Rectangle(x, yMidpoint, halfWidth, halfHeight), this.keepCoveringLeaves, this.masks);
 		this.southwest = new Quadtree<>(new Rectangle(x, y, halfWidth, halfHeight), this.keepCoveringLeaves, this.masks);
 		this.southeast = new Quadtree<>(new Rectangle(xMidpoint, y, halfWidth, halfHeight), this.keepCoveringLeaves, this.masks);
-		this.leaf = false;
-		for (int i = 0; i < this.nodes.size; i++) {
-			add(this.nodes.get(i), splitDepth);
-		}
-		this.nodes.clear();
-		this.coverState = COVER_ALL;
 	}
 
-	private Node<T> remove(final T object, final Rectangle bounds, final Quadtree<T> parent) {
+	private Node<T> remove(final T object, final Rectangle bounds, final boolean keepQuarters) {
 		Node<T> returnValue = null;
 		if (this.leaf) {
 			for (int i = 0; i < this.nodes.size; i++) {
@@ -405,51 +572,73 @@ public class Quadtree<T> {
 			}
 		}
 		else {
-			final boolean coversWhole = coversWhole(bounds);
-			final boolean overlapsAny = coversWhole || overlapsAnyChild(bounds);
-			if (coversWhole || meets(this.northeast, bounds, overlapsAny)) {
-				final Node<T> removed = this.northeast.remove(object, bounds, this);
+			final int met = coversWhole(bounds) ? ALL_QUARTERS : quartersMet(bounds);
+			if ((met & NORTHEAST) != 0) {
+				final Node<T> removed = this.northeast.remove(object, bounds, keepQuarters);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			if (coversWhole || meets(this.northwest, bounds, overlapsAny)) {
-				final Node<T> removed = this.northwest.remove(object, bounds, this);
+			if ((met & NORTHWEST) != 0) {
+				final Node<T> removed = this.northwest.remove(object, bounds, keepQuarters);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			if (coversWhole || meets(this.southwest, bounds, overlapsAny)) {
-				final Node<T> removed = this.southwest.remove(object, bounds, this);
+			if ((met & SOUTHWEST) != 0) {
+				final Node<T> removed = this.southwest.remove(object, bounds, keepQuarters);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			if (coversWhole || meets(this.southeast, bounds, overlapsAny)) {
-				final Node<T> removed = this.southeast.remove(object, bounds, this);
+			if ((met & SOUTHEAST) != 0) {
+				final Node<T> removed = this.southeast.remove(object, bounds, keepQuarters);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			mergeIfNecessary();
+			mergeIfNecessary(keepQuarters);
 		}
 		return returnValue;
 	}
 
-	private void mergeIfNecessary() {
-		if (this.northeast.leaf && this.northwest.leaf && this.southwest.leaf && this.southeast.leaf) {
-			final int children = this.northeast.nodes.size + this.northwest.nodes.size + this.southwest.nodes.size
-					+ this.southeast.nodes.size; // might include duplicates
-			if (children <= SPLIT_THRESHOLD) {
-				this.leaf = true;
-				this.leafMaskValid = false;
-				addAllUnique(this.northeast.nodes);
-				addAllUnique(this.northwest.nodes);
-				addAllUnique(this.southwest.nodes);
-				addAllUnique(this.southeast.nodes);
-				this.northeast = this.northwest = this.southwest = this.southeast = null;
+	private void mergeIfNecessary(final boolean keepQuarters) {
+		if (mergesWith(0)) {
+			this.leaf = true;
+			this.leafMaskValid = false;
+			addAllUnique(this.northeast.nodes);
+			addAllUnique(this.northwest.nodes);
+			addAllUnique(this.southwest.nodes);
+			addAllUnique(this.southeast.nodes);
+			if (keepQuarters) {
+				keepQuarters();
 			}
+			else {
+				this.quarters = null;
+			}
+			this.northeast = this.northwest = this.southwest = this.southeast = null;
 		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private void keepQuarters() {
+		if (this.quarters == null) {
+			this.quarters = new Quadtree[] { this.northeast, this.northwest, this.southwest, this.southeast };
+		}
+		for (final Quadtree<T> quarter : this.quarters) {
+			quarter.nodes.clear();
+			quarter.leafMaskValid = false;
+			quarter.coverState = COVER_ALL;
+			// One level is enough, or the empty nodes would pile up wherever a crowd once stood.
+			quarter.quarters = null;
+		}
+	}
+
+	/** Whether the quarters are leaves with so few objects, after so many more, that this becomes a leaf again. */
+	private boolean mergesWith(final int more) {
+		return this.northeast.leaf && this.northwest.leaf && this.southwest.leaf && this.southeast.leaf
+				&& ((this.northeast.nodes.size + this.northwest.nodes.size + this.southwest.nodes.size
+						+ this.southeast.nodes.size + more) <= SPLIT_THRESHOLD); // might include duplicates
 	}
 
 	private void addAllUnique(final Array<Node<T>> nodes) {

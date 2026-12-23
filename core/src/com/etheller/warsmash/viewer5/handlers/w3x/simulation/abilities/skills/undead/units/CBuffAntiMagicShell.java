@@ -49,7 +49,7 @@ public class CBuffAntiMagicShell extends CBuffTimed implements CUnitAttackFinalD
 			final CDamageFlags flags, final CAttackType attackType, final CDamageType damageType,
 			final float previousDamage) {
 		if (this.magicImmuneBuff != null) {
-			if ((attackType == CAttackType.MAGIC) && (this.magicDamageReduction > 0)) {
+			if ((attackType == CAttackType.MAGIC) && (this.magicDamageReduction > 0) && !target.isIllusion()) {
 				return previousDamage * (1 - this.magicDamageReduction);
 			}
 			return previousDamage;

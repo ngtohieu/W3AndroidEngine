@@ -4,8 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+
 import org.junit.jupiter.api.Test;
 
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.g2d.Batch;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.utils.Array;
 import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.util.FrameSampler;
 
@@ -56,6 +65,91 @@ class PerfIndicatorTest {
 		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), hot, new StringBuilder());
 		assertTrue(text.contains("Temp: 41.5 C (thermal 3)"), text);
 		assertTrue(text.contains("Native: 300 MB"), text);
+	}
+
+	@Test
+	void textStandsUnderTheBarsAtTheTop() {
+		assertEquals(792, PerfIndicator.top(800, Double.NaN, 8));
+		assertEquals(752, PerfIndicator.top(800, 760, 8));
+		assertEquals(792, PerfIndicator.top(800, 900, 8));
+	}
+
+	/** Letters ten wide; keeps where the last text was drawn. */
+	private static final class LetterFont extends BitmapFont {
+		private static int asked;
+		private float top;
+		private int draws;
+
+		LetterFont() {
+			super(new BitmapFontData() {
+				@Override
+				public Glyph getGlyph(final char ch) {
+					asked++;
+					final Glyph glyph = new Glyph();
+					glyph.id = ch;
+					glyph.width = 10;
+					glyph.xadvance = 10;
+					return glyph;
+				}
+			}, Array.with(new TextureRegion()), true);
+		}
+
+		@Override
+		public void draw(final Batch batch, final GlyphLayout layout, final float x, final float y) {
+			this.top = y;
+			this.draws++;
+			final int color = layout.colors.isEmpty() ? 0 : layout.colors.get(1);
+			assertEquals(Color.YELLOW.toIntBits(), color);
+		}
+	}
+
+	private static float drawnTop(final float left, final float barsLeft, final double barsBottom) {
+		final PerfIndicator indicator = new PerfIndicator();
+		final LetterFont font = new LetterFont();
+		for (long now = 1_000_000_000L; now < 4_000_000_000L; now += 16_000_000L) {
+			indicator.draw(null, font, now, left, 1200, barsLeft, barsBottom, 8);
+		}
+		return font.top;
+	}
+
+	@Test
+	void theTextGoesUnderTheBarsOnlyWhereItReachesThem() throws Exception {
+		final Field current = GameOptions.class.getDeclaredField("current");
+		current.setAccessible(true);
+		final Object saved = current.get(null);
+		final Constructor<GameOptions> constructor = GameOptions.class.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		final GameOptions options = constructor.newInstance();
+		options.setPerfIndicator(LauncherOptions.PERF_FPS);
+		current.set(null, options);
+		try {
+			checkPlaces();
+			checkLayouts();
+		}
+		finally {
+			current.set(null, saved);
+		}
+	}
+
+	private static void checkPlaces() {
+		// a screen of the design's own shape leaves no room beside the menu buttons, a wide one does
+		assertEquals(1142, drawnTop(8, 0, 1150));
+		assertEquals(1192, drawnTop(-258, 0, 1150));
+		assertEquals(1142, drawnTop(-60, 0, 1150));
+		assertEquals(1192, drawnTop(8, Float.POSITIVE_INFINITY, Double.NaN));
+	}
+
+	private static void checkLayouts() {
+		final PerfIndicator indicator = new PerfIndicator();
+		final LetterFont font = new LetterFont();
+		int laidOut = 0;
+		for (long now = 1_000_000_000L; now < 11_000_000_000L; now += 16_000_000L) {
+			LetterFont.asked = 0;
+			indicator.draw(null, font, now, 0, 1200, 0, Double.NaN, 8);
+			laidOut += LetterFont.asked > 0 ? 1 : 0;
+		}
+		assertTrue(font.draws > 500, font.draws + " frames");
+		assertTrue(laidOut <= 40, laidOut + " layouts in " + font.draws + " frames");
 	}
 
 	@Test

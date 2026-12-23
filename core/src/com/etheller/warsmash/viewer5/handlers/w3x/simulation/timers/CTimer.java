@@ -27,6 +27,8 @@ public abstract class CTimer implements SavedAddedFields {
 	private static final double TIME_SPAN = 300;
 	/** A script timer longer than this waits in whole parts of it, then the rest. */
 	private static final float SCRIPT_TIMER_PART = 120f;
+	/** Float steps in a second between 256 and 512 s, where the largest sums within a span lie. */
+	private static final double PART_SUM_STEPS = 0x1p15;
 
 	private int engineFireTick;
 	private double dueTime;
@@ -235,11 +237,24 @@ public abstract class CTimer implements SavedAddedFields {
 		if (isCountedInParts(remaining)) {
 			final int parts = ((int) remaining) / (int) SCRIPT_TIMER_PART;
 			remaining = Math.max(remaining % SCRIPT_TIMER_PART, MIN_EXACT_LENGTH);
-			for (int i = 0; i < parts; i++) {
-				time = timeAfter(time, SCRIPT_TIMER_PART);
-			}
+			time = timeAfterParts(time, parts);
 		}
 		return timeAfter(time, remaining);
+	}
+
+	/**
+	 * A game time after that many whole parts of a long wait, each added by {@link #timeAfter}. No bit is dropped any
+	 * more once the time is a multiple of the float step of a sum past 256 s, which takes a few parts at most, so the
+	 * rest of them, millions for a timer started for good, are added at once.
+	 */
+	static double timeAfterParts(final double startTime, final int parts) {
+		double time = startTime;
+		int left = parts;
+		while ((left > 0) && ((time * PART_SUM_STEPS) != Math.rint(time * PART_SUM_STEPS))) {
+			time = timeAfter(time, SCRIPT_TIMER_PART);
+			left--;
+		}
+		return time + (left * (double) SCRIPT_TIMER_PART);
 	}
 
 	/** A game time plus a float length, counted within the 300 s span the time is in (its end belongs to it). */

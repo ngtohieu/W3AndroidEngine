@@ -18,6 +18,20 @@ public final class OnscreenKeyboard {
 		coveredHeightPixels = Math.max(0, pixels);
 	}
 
+	/**
+	 * How much of a window's bottom the keyboard covers where the platform only tells which part of the screen is left
+	 * visible (Android before 11). That part ends at the system's bars too, which split screen always shows.
+	 *
+	 * @param windowTop where the window begins on the screen, which is not 0 in the lower half of a split one
+	 * @param visibleBottom where the visible part of the window ends on the screen
+	 * @param barsHeight how much of the window's bottom the system's bars take when they are shown
+	 */
+	public static int coveredHeight(final int windowTop, final int windowHeight, final int visibleBottom,
+			final int barsHeight) {
+		final int covered = (windowTop + windowHeight) - visibleBottom;
+		return covered > barsHeight ? Math.min(covered, windowHeight) : 0;
+	}
+
 	/** Set by the platform while a physical keyboard is connected: text boxes then need no on-screen keyboard. */
 	public static void setPhysicalKeyboard(final boolean present) {
 		physicalKeyboard = present;

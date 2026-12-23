@@ -39,7 +39,7 @@ public class ABTimer extends CTimer {
 	}
 
 	public void kill(CSimulation simulation) {
-		simulation.unregisterTimer(this);
+		super.kill(simulation);
 		this.alive  = false;
 		this.caster = null;
 		this.localStore = null;

@@ -284,6 +284,10 @@ public class CAbilityAttack extends AbstractCAbility {
 			}
 		}
 		if (behavior == null) {
+			if (caster.getMoveBehavior() == null) {
+				// a building cannot walk to what it cannot attack
+				return caster.pollNextOrderBehavior(game);
+			}
 			if (isUnseenOnly(game, caster, target)) {
 				behavior = caster.getMoveBehavior().reset(OrderIds.attack,
 						new AbilityPointTarget(target.getX(), target.getY()));
@@ -314,6 +318,9 @@ public class CAbilityAttack extends AbstractCAbility {
 					behavior = caster.getAttackBehavior().delayFirstSwing(game, behavior);
 					break;
 				}
+			}
+			if ((behavior == null) && (caster.getMoveBehavior() == null)) {
+				return caster.pollNextOrderBehavior(game);
 			}
 			if (behavior == null) {
 				final CUnitAttack walkAttack = caster.getCurrentAttacks().isEmpty() ? null

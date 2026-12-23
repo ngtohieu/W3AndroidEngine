@@ -86,6 +86,20 @@ class CPlayerMouseEventTest {
 	}
 
 	@Test
+	void aPlayersOwnKeysFireAndItsDefeatDoesNot() {
+		for (final JassGameEventsWar3 event : new JassGameEventsWar3[] { JassGameEventsWar3.EVENT_PLAYER_DEFEAT,
+				JassGameEventsWar3.EVENT_PLAYER_LEAVE, JassGameEventsWar3.EVENT_PLAYER_UNIT_DEATH }) {
+			final List<CommonTriggerExecutionScope> fired = new ArrayList<>();
+			new CPlayerUnitOrderExecutor(gameListeningTo(event, fired), 1).issueGuiPlayerEvent(event.getEventId());
+			assertEquals(0, fired.size(), event.name());
+		}
+		final JassGameEventsWar3 escape = JassGameEventsWar3.EVENT_PLAYER_END_CINEMATIC;
+		final List<CommonTriggerExecutionScope> fired = new ArrayList<>();
+		new CPlayerUnitOrderExecutor(gameListeningTo(escape, fired), 1).issueGuiPlayerEvent(escape.getEventId());
+		assertEquals(1, fired.size());
+	}
+
+	@Test
 	void moveHasNoButton() {
 		final List<CommonTriggerExecutionScope> fired = new ArrayList<>();
 		final CSimulation game = gameListeningTo(JassGameEventsWar3.EVENT_PLAYER_MOUSE_MOVE, fired);

@@ -3,10 +3,10 @@ package com.etheller.warsmash.input.touch;
 import java.util.function.Consumer;
 
 /**
- * The touch target of a game whose simulation may make its steps on a thread of its own. What reads or changes the
- * game's units (their abilities, what a target accepts, the selection and its orders) runs inside the hold, while no
- * step runs; what only looks at the interface, the camera or the frame on screen goes straight through, as some of it
- * is asked on every pointer move.
+ * The touch target of a game whose simulation may make its steps on a thread of its own. What changes the selection or
+ * gives it orders runs inside the hold, while no step runs. What is asked on every touch or on every pointer move goes
+ * straight through: the game answers it from the interface, the camera and the frame on screen, and holds the
+ * simulation itself for the few answers only a unit can give.
  */
 public final class HeldTouchTarget implements TouchTarget {
 	private final TouchTarget game;
@@ -22,23 +22,17 @@ public final class HeldTouchTarget implements TouchTarget {
 
 	@Override
 	public PointKind pointKindAt(final int screenX, final int screenY) {
-		final PointKind[] kind = new PointKind[1];
-		this.hold.accept(() -> kind[0] = this.game.pointKindAt(screenX, screenY));
-		return kind[0];
+		return this.game.pointKindAt(screenX, screenY);
 	}
 
 	@Override
 	public int selectionRoles() {
-		final int[] roles = new int[1];
-		this.hold.accept(() -> roles[0] = this.game.selectionRoles());
-		return roles[0];
+		return this.game.selectionRoles();
 	}
 
 	@Override
 	public boolean isOwnOrderTargetAt(final int screenX, final int screenY) {
-		final boolean[] target = new boolean[1];
-		this.hold.accept(() -> target[0] = this.game.isOwnOrderTargetAt(screenX, screenY));
-		return target[0];
+		return this.game.isOwnOrderTargetAt(screenX, screenY);
 	}
 
 	@Override
@@ -89,6 +83,11 @@ public final class HeldTouchTarget implements TouchTarget {
 	@Override
 	public boolean isOverInterface(final int screenX, final int screenY) {
 		return this.game.isOverInterface(screenX, screenY);
+	}
+
+	@Override
+	public Object touchedButtonAt(final int screenX, final int screenY) {
+		return this.game.touchedButtonAt(screenX, screenY);
 	}
 
 	@Override
@@ -165,7 +164,7 @@ public final class HeldTouchTarget implements TouchTarget {
 
 	@Override
 	public void touchCenterOnHero() {
-		this.hold.accept(this.game::touchCenterOnHero);
+		this.game.touchCenterOnHero();
 	}
 
 	@Override
@@ -200,16 +199,12 @@ public final class HeldTouchTarget implements TouchTarget {
 	@Override
 	public boolean touchArenaHud(final PointerEvent.Action action, final int pointerId, final float screenX,
 			final float screenY, final long timeMillis) {
-		final boolean[] taken = new boolean[1];
-		this.hold.accept(() -> taken[0] = this.game.touchArenaHud(action, pointerId, screenX, screenY, timeMillis));
-		return taken[0];
+		return this.game.touchArenaHud(action, pointerId, screenX, screenY, timeMillis);
 	}
 
 	@Override
 	public boolean touchItemPickup(final PointerEvent.Action action, final int pointerId, final float screenX,
 			final float screenY) {
-		final boolean[] taken = new boolean[1];
-		this.hold.accept(() -> taken[0] = this.game.touchItemPickup(action, pointerId, screenX, screenY));
-		return taken[0];
+		return this.game.touchItemPickup(action, pointerId, screenX, screenY);
 	}
 }

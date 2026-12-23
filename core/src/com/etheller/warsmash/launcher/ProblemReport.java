@@ -20,6 +20,8 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
+
 /**
  * A problem report made with Report a Bug: one zip for a GitHub issue with what the game ran on, the session logs, the
  * crash logs, the replay of the latest game with the moments the player marked in it and the screenshot of the last
@@ -83,6 +85,9 @@ public final class ProblemReport {
 		/** The logs of the map scripts' errors, newest first; the newest goes in. */
 		public final List<File> scriptLogs = new ArrayList<>();
 		public File map;
+		/** The file name of the game's map when it is one of the game data, which is not sent; else null. */
+		public String dataMap;
+		/** The newest save: of the game's map when the game was chosen or marked, else of any. */
 		public File save;
 	}
 
@@ -127,7 +132,7 @@ public final class ProblemReport {
 			throw new IOException("The folder " + folder + " cannot be made");
 		}
 		final File file = new File(folder, fileName(request.time, zone));
-		final File part = new File(folder, file.getName() + ".part");
+		final File part = AtomicFileWrite.temporary(file, ".part");
 		final List<String> included = new ArrayList<>();
 		final List<String> leftOut = new ArrayList<>();
 		try (OutputStream out = new FileOutputStream(part)) {
@@ -238,6 +243,9 @@ public final class ProblemReport {
 			own.add(request.map);
 			ownFolders.add(MAP_FOLDER);
 			ownLabels.add("Map");
+		}
+		else if (request.dataMap != null) {
+			leftOut.add("Map: " + request.dataMap + " is part of the game data, not included");
 		}
 		if ((request.save != null) && request.save.isFile()) {
 			final int at = own.isEmpty() || (request.save.length() >= own.get(0).length()) ? own.size() : 0;

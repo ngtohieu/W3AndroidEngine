@@ -56,6 +56,11 @@ class OrderReceiversReentrancyTest {
 		}
 
 		@Override
+		public boolean goesOnWithOrder(final COrder order, final CAbility ability) {
+			return true;
+		}
+
+		@Override
 		public void endChannelBeforeRecast(final CSimulation game, final CAbility ability) {
 		}
 

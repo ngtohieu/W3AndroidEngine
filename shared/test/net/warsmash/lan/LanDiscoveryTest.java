@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -15,9 +16,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import net.warsmash.lan.protocol.LanMessage;
+import net.warsmash.lan.protocol.LanMessages;
+import net.warsmash.lan.client.LanClient;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.transport.DefaultLanNetwork;
 import net.warsmash.lan.transport.LanDiscovery;
+import net.warsmash.lan.transport.LanConnection;
 import net.warsmash.lan.transport.LanLoop;
 import net.warsmash.lan.transport.LanNetwork;
 
@@ -185,6 +190,231 @@ class LanDiscoveryTest {
 	}
 
 	@Test
+	void aHostThatGaveWayTakesItsGameBackAndAnnouncesNoOther() throws Exception {
+		final int hostUdp = freeUdpPort();
+		final int searchUdp = freeUdpPort();
+		this.env.timings.hostGoneMs = 60000;
+		this.env.startHost();
+		final LanTestSupport.Node own = this.env.joinAndWait("Host");
+		final LanTestSupport.Node a = this.env.joinAndWait("A");
+		final LanTestSupport.Node b = this.env.joinAndWait("B");
+		this.env.startGame(own, a, b);
+		final LanLoop searchLoop = this.env.newLoop("searcher");
+		final LanDiscovery hostDisc = new LanDiscovery(this.env.hostLoop, new LoopbackNetwork(), hostUdp, searchUdp);
+		final LanDiscovery searchDisc = new LanDiscovery(searchLoop, new LoopbackNetwork(), searchUdp, hostUdp);
+		final Listener l = new Listener();
+		searchDisc.setListener(l);
+		hostDisc.open();
+		searchDisc.open();
+		this.env.host.setDiscovery(hostDisc);
+		waitFor("announcement", () -> !l.found.isEmpty());
+		a.loop.shutdown();
+		b.loop.shutdown();
+		waitFor("the loss of both", () -> !this.env.host.hasOtherPlayersInGame());
+
+		// B has taken the game over for A and itself
+		final int id = b.client.participantId();
+		own.loop.connect(new java.net.InetSocketAddress("127.0.0.1", this.env.port), 2000,
+				new LanLoop.ConnectCallback() {
+					@Override
+					public void onConnected(final LanConnection c) {
+						c.setListener(new LanConnection.Listener() {
+							@Override
+							public void onMessage(final LanConnection connection, final LanMessage m) {
+								c.send(m);
+							}
+
+							@Override
+							public void onClosed(final LanConnection connection, final String reason) {
+							}
+						});
+						c.send(new LanMessages.HostChanged(id, 1));
+						c.send(new LanMessages.Presence(own.client.participantId(), LanProtocol.PRESENCE_ABSENT));
+						c.send(new LanMessages.Presence(a.client.participantId(), LanProtocol.PRESENCE_PLAYING));
+						c.send(new LanMessages.Presence(id, LanProtocol.PRESENCE_PLAYING));
+						c.send(new LanMessages.MigrateHello(id, b.rec.welcome.slotToken, 1,
+								new java.util.ArrayList<net.warsmash.lan.protocol.LanData.CmdEntry>()));
+					}
+
+					@Override
+					public void onFailed(final java.io.IOException error) {
+					}
+				});
+		waitFor("the host gives way", () -> this.env.host.hasGivenWay());
+		waitFor("the game is taken back", () -> l.lost.contains(this.env.host.gameId()));
+		final int before = l.found.size();
+		searchDisc.search();
+		Thread.sleep(400);
+		assertEquals(before, l.found.size(), "a dead game is announced");
+		assertTrue(l.found.stream().allMatch(f -> f.info.tcpPort != 0));
+		searchDisc.close();
+		hostDisc.close();
+	}
+
+	@Test
+	void aHostThatGaveWayGoesOnWhenTheOtherHostIsGoneBeforeItsPlayerGetsThere() throws Exception {
+		this.env.startHost();
+		final net.warsmash.lan.client.LanClient.Config config = LanTestSupport.clientConfig("Host");
+		config.templateOnceGuest = LanTestSupport.hostConfig();
+		config.reconnectMs = 20000;
+		final java.util.concurrent.atomic.AtomicReference<net.warsmash.lan.host.LanHost> made = new java.util.concurrent.atomic.AtomicReference<net.warsmash.lan.host.LanHost>();
+		final LanTestSupport.Node own = this.env.joinAt(config, new LanTestSupport.Recorder() {
+			@Override
+			public void onPromoted(final net.warsmash.lan.host.LanHost host) {
+				made.set(host);
+			}
+		}, this.env.address());
+		waitFor("the host's player", () -> own.rec.welcome != null);
+		final LanTestSupport.Node a = this.env.joinAndWait("A");
+		final LanTestSupport.Node b = this.env.joinAndWait("B");
+		this.env.startGame(own, a, b);
+		waitFor("some turns", () -> own.client.lastTurn() > 20);
+		a.loop.shutdown();
+		b.loop.shutdown();
+		waitFor("the loss of both", () -> !this.env.host.hasOtherPlayersInGame());
+
+		// A has taken the game over for B and itself, and both are gone as soon as this host has given way to it
+		final int id = a.client.participantId();
+		final java.net.ServerSocket nobody = new java.net.ServerSocket(0);
+		final int port = nobody.getLocalPort();
+		nobody.close();
+		own.loop.connect(new java.net.InetSocketAddress("127.0.0.1", this.env.port), 2000,
+				new LanLoop.ConnectCallback() {
+					@Override
+					public void onConnected(final LanConnection c) {
+						c.setListener(new LanConnection.Listener() {
+							@Override
+							public void onMessage(final LanConnection connection, final LanMessage m) {
+								c.send(m);
+							}
+
+							@Override
+							public void onClosed(final LanConnection connection, final String reason) {
+							}
+						});
+						c.send(new LanMessages.HostChanged(id, 1));
+						c.send(new LanMessages.Presence(own.client.participantId(), LanProtocol.PRESENCE_ABSENT));
+						c.send(new LanMessages.Presence(b.client.participantId(), LanProtocol.PRESENCE_PLAYING));
+						c.send(new LanMessages.Presence(id, LanProtocol.PRESENCE_PLAYING));
+						c.send(new LanMessages.MigrateHello(id, a.rec.welcome.slotToken, 1, 1,
+								new java.util.ArrayList<net.warsmash.lan.protocol.LanData.CmdEntry>(), port));
+					}
+
+					@Override
+					public void onFailed(final java.io.IOException error) {
+					}
+				});
+		waitFor("the host gives way", () -> this.env.host.hasGivenWay());
+		waitFor("a host again", () -> made.get() != null);
+		final int from = own.client.lastTurn();
+		waitFor("turns", () -> own.client.lastTurn() > from + 10);
+		assertEquals(own.client.participantId(), own.client.hostId());
+	}
+
+	@Test
+	void aHostThatMissesAPlayerAsksWhoeverAnnouncesItsGameToo() throws Exception {
+		this.env.timings.hostGoneMs = 300;
+		final int hostUdp = freeUdpPort();
+		final int otherUdp = freeUdpPort();
+		this.env.startHost();
+		final LanTestSupport.Node own = this.env.joinAndWait("Host");
+		final net.warsmash.lan.client.LanClient.Config config = LanTestSupport.clientConfig("A");
+		config.hostTemplate = LanTestSupport.hostConfig();
+		config.reconnectMs = 20000;
+		final LanTestSupport.Node a = this.env.join(config);
+		waitFor("A in the lobby", () -> a.rec.lobby != null && a.rec.lobby.members.size() > 0);
+		final int listenPort = listenPortOf(a, a.client.participantId());
+		this.env.startGame(own, a);
+		final LanDiscovery hostDisc = new LanDiscovery(this.env.hostLoop, new LoopbackNetwork(), hostUdp, otherUdp);
+		final LanDiscovery otherDisc = new LanDiscovery(this.env.newLoop("other"), new LoopbackNetwork(), otherUdp,
+				hostUdp);
+		hostDisc.open();
+		otherDisc.open();
+		this.env.host.setDiscovery(hostDisc);
+		try (java.net.ServerSocket elsewhere = new java.net.ServerSocket(0)) {
+			final net.warsmash.lan.protocol.LanData.GameInfo info = new net.warsmash.lan.protocol.LanData.GameInfo();
+			info.gameId = this.env.host.gameId();
+			info.hostId = a.client.participantId();
+			info.tcpPort = elsewhere.getLocalPort();
+			otherDisc.announce(info);
+			elsewhere.setSoTimeout(500);
+			org.junit.jupiter.api.Assertions.assertThrows(java.net.SocketTimeoutException.class, elsewhere::accept,
+					"asked though everybody is here");
+			a.loop.shutdown();
+			elsewhere.setSoTimeout((int) LanTestSupport.scaled(5000));
+			elsewhere.accept().close();
+			// where the player was known to listen it may be found again as well
+			try (java.net.ServerSocket known = new java.net.ServerSocket(listenPort)) {
+				known.setSoTimeout((int) LanTestSupport.scaled(5000));
+				known.accept().close();
+				elsewhere.accept().close();
+			}
+		}
+		hostDisc.close();
+		otherDisc.close();
+	}
+
+	@Test
+	void nobodyWhereALobbyIsAnnouncedDoesNotCostAnotherPlayerItsSeat() throws Exception {
+		this.env.timings.hostGoneMs = 300;
+		this.env.startHost();
+		this.env.joinAndWait("Host");
+		final net.warsmash.lan.client.LanClient.Config config = LanTestSupport.clientConfig("A");
+		config.hostTemplate = LanTestSupport.hostConfig();
+		final LanTestSupport.Node a = this.env.join(config);
+		waitFor("A in the lobby", () -> a.rec.lobby != null && a.rec.lobby.members.size() > 0);
+		final int id = a.client.participantId();
+		final int listenPort = listenPortOf(a, id);
+		a.loop.shutdown();
+		// the machine is there and does not say anything, so A may still come back
+		try (java.net.ServerSocket known = new java.net.ServerSocket(listenPort)) {
+			final java.net.ServerSocket nobody = new java.net.ServerSocket(0);
+			final java.net.InetSocketAddress announced = new java.net.InetSocketAddress("127.0.0.1",
+					nobody.getLocalPort());
+			nobody.close();
+			for (int i = 0; i < 15; i++) {
+				this.env.host.announcedElsewhere(announced);
+				Thread.sleep(100);
+			}
+			final LanTestSupport.Node back = this.env.join("X");
+			waitFor("X", () -> back.rec.welcome != null);
+			final java.util.concurrent.BlockingQueue<LanMessage> heard = new java.util.concurrent.LinkedBlockingQueue<LanMessage>();
+			back.loop.connect(this.env.address(), 2000, new LanLoop.ConnectCallback() {
+				@Override
+				public void onConnected(final LanConnection c) {
+					c.setListener(new LanConnection.Listener() {
+						@Override
+						public void onMessage(final LanConnection connection, final LanMessage m) {
+							heard.add(m);
+						}
+
+						@Override
+						public void onClosed(final LanConnection connection, final String reason) {
+						}
+					});
+					c.send(new LanMessages.MigrateHello(id, a.rec.welcome.slotToken, -1,
+							new java.util.ArrayList<net.warsmash.lan.protocol.LanData.CmdEntry>()));
+				}
+
+				@Override
+				public void onFailed(final java.io.IOException error) {
+				}
+			});
+			final LanMessage answer = heard.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+			assertTrue(answer instanceof LanMessages.Welcome, "its seat is kept: " + answer);
+		}
+	}
+
+	private static int listenPortOf(final LanTestSupport.Node n, final int id) {
+		for (final net.warsmash.lan.protocol.LanData.MemberInfo m : n.rec.lobby.members) {
+			if (m.participantId == id) {
+				return m.listenPort;
+			}
+		}
+		throw new AssertionError("no member " + id);
+	}
+
+	@Test
 	void hostsThatStopAnnouncingWithoutGoodbyeExpire() throws Exception {
 		final int searchUdp = freeUdpPort();
 		final LanLoop searchLoop = this.env.newLoop("s");
@@ -206,6 +436,78 @@ class LanDiscoveryTest {
 		assertEquals(1234, l.found.get(0).info.tcpPort);
 		waitFor("expired", 5000, () -> l.lost.contains(42L));
 		assertTrue(searchDisc.games().isEmpty());
+	}
+
+	@Test
+	void anAnnouncementOvertakenByTheEndOfTheGameDoesNotBringItBackAndTheOldHostDoesNotEndTheNewOnesGame()
+			throws Exception {
+		final int searchUdp = freeUdpPort();
+		this.env.timings.announceMs = 4000;
+		this.env.timings.gameExpiryMs = 60000;
+		final LanDiscovery searchDisc = new LanDiscovery(this.env.newLoop("s"), new LoopbackNetwork(), searchUdp,
+				searchUdp);
+		searchDisc.open();
+		final net.warsmash.lan.protocol.LanData.GameInfo info = new net.warsmash.lan.protocol.LanData.GameInfo();
+		info.gameId = 42;
+		info.gameName = "Late";
+		info.tcpPort = 1234;
+		final byte[] first = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+				new net.warsmash.lan.protocol.LanCodec.GameAnnounce(info));
+		info.tcpPort = 5678;
+		final byte[] second = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+				new net.warsmash.lan.protocol.LanCodec.GameAnnounce(info));
+		final byte[] gone = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+				new net.warsmash.lan.protocol.LanCodec.GameGone(42));
+		final InetAddress here = InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
+		final InetAddress there = InetAddress.getByAddress(new byte[] { 127, 0, 0, 2 });
+		try (DatagramSocket old = new DatagramSocket(0, here); DatagramSocket next = new DatagramSocket(0, there)) {
+			for (final byte[] data : new byte[][] { first, first, gone, gone, first }) {
+				old.send(new DatagramPacket(data, data.length, here, searchUdp));
+			}
+			Thread.sleep(200);
+			assertTrue(searchDisc.games().isEmpty(), "a game that is gone is listed");
+			next.send(new DatagramPacket(second, second.length, here, searchUdp));
+			old.send(new DatagramPacket(gone, gone.length, here, searchUdp));
+			Thread.sleep(200);
+			assertEquals(1, searchDisc.games().size(), "the game goes on at another host");
+			assertEquals(5678, searchDisc.games().get(0).info.tcpPort);
+			next.send(new DatagramPacket(gone, gone.length, here, searchUdp));
+			waitFor("the end", () -> searchDisc.games().isEmpty());
+		}
+	}
+
+	/** A player with nothing of the game left, who knows only an address the host has no more. */
+	@Test
+	void aGameWhoseHostHasAnotherAddressIsFoundByItsAnnouncement() throws Exception {
+		final int hostUdp = freeUdpPort();
+		final int playerUdp = freeUdpPort();
+		this.env.startHost();
+		final LanDiscovery hostDisc = new LanDiscovery(this.env.hostLoop, new LoopbackNetwork(), hostUdp, playerUdp);
+		hostDisc.open();
+		this.env.host.setDiscovery(hostDisc);
+		final LanTestSupport.Node a = this.env.join("A");
+		waitFor("the first player", () -> a.rec.welcome != null);
+		final LanClient.Config config = LanTestSupport.clientConfig("B");
+		config.hostTemplate = LanTestSupport.hostConfig();
+		config.reconnectMs = 20000;
+		final LoopbackNetwork network = new LoopbackNetwork();
+		config.discovery = loop -> new LanDiscovery(loop, network, playerUdp, hostUdp);
+		final LanTestSupport.Node b = this.env.join(config);
+		waitFor("the second player", () -> b.rec.welcome != null);
+		this.env.startGame(a, b);
+		waitFor("some turns", () -> b.client.lastTurn() > 10);
+		b.loop.call(() -> {
+			for (final String name : new String[] { "lastAddress", "hostAddress" }) {
+				final java.lang.reflect.Field address = LanClient.class.getDeclaredField(name);
+				address.setAccessible(true);
+				address.set(b.client, new InetSocketAddress("127.0.0.1", 1));
+			}
+			return null;
+		});
+		b.client.rejoinFromStart();
+		waitFor("the game", () -> b.rec.rejoins > 0);
+		waitFor("the end of the search", () -> network.released == 1);
+		assertEquals(1, network.acquired);
 	}
 
 	@Test
@@ -231,6 +533,78 @@ class LanDiscoveryTest {
 			}
 			return false;
 		});
+	}
+
+	@Test
+	void aFloodOfSearchesAndGamesIsAnsweredAndKeptWithinLimits() throws Exception {
+		final int udp = freeUdpPort();
+		this.env.timings.announceMs = 60000;
+		this.env.timings.gameExpiryMs = 120000;
+		final LanLoop loop = this.env.newLoop("s");
+		final LanDiscovery d = new LanDiscovery(loop, new LoopbackNetwork(), udp, freeUdpPort());
+		d.open();
+		final net.warsmash.lan.protocol.LanData.GameInfo own = new net.warsmash.lan.protocol.LanData.GameInfo();
+		own.gameId = 1;
+		d.announce(own);
+		final InetAddress here = InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
+		final byte[] search = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+				new net.warsmash.lan.protocol.LanCodec.Search(LanProtocol.PROTOCOL_VERSION));
+		try (DatagramSocket s = new DatagramSocket(0, here); DatagramSocket other = new DatagramSocket(0,
+				InetAddress.getByAddress(new byte[] { 127, 0, 0, 2 }))) {
+			s.setSoTimeout(300);
+			for (int i = 0; i < 5000; i++) {
+				s.send(new DatagramPacket(search, search.length, here, udp));
+				if (i % 50 == 0) {
+					Thread.sleep(1);
+				}
+			}
+			int answers = 0;
+			try {
+				while (true) {
+					s.receive(new DatagramPacket(new byte[2000], 2000));
+					answers++;
+				}
+			}
+			catch (final java.net.SocketTimeoutException e) {
+				// no more
+			}
+			assertTrue(answers >= 2 && answers <= 400, "answers: " + answers);
+			// one machine fills the list, and takes it back, over and over
+			for (int i = 0; i < 5000; i++) {
+				final net.warsmash.lan.protocol.LanData.GameInfo info = new net.warsmash.lan.protocol.LanData.GameInfo();
+				info.gameId = 100 + i;
+				info.tcpPort = 1;
+				final byte[] game = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+						new net.warsmash.lan.protocol.LanCodec.GameAnnounce(info));
+				final byte[] gone = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+						new net.warsmash.lan.protocol.LanCodec.GameGone(info.gameId));
+				s.send(new DatagramPacket(game, game.length, here, udp));
+				if (i < 4000) {
+					s.send(new DatagramPacket(gone, gone.length, here, udp));
+				}
+				if (i % 20 == 0) {
+					Thread.sleep(1);
+				}
+			}
+			final net.warsmash.lan.protocol.LanData.GameInfo sound = new net.warsmash.lan.protocol.LanData.GameInfo();
+			sound.gameId = 7;
+			final byte[] game = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
+					new net.warsmash.lan.protocol.LanCodec.GameAnnounce(sound));
+			waitFor("another machine's game", 2000, () -> {
+				try {
+					other.send(new DatagramPacket(game, game.length, here, udp));
+				}
+				catch (final java.io.IOException e) {
+					throw new AssertionError(e);
+				}
+				return d.games().stream().anyMatch(g -> g.info.gameId == 7);
+			});
+			assertTrue(d.games().size() <= 64);
+			final java.lang.reflect.Field kept = LanDiscovery.class.getDeclaredField("gone");
+			kept.setAccessible(true);
+			final int gone = loop.call(() -> ((java.util.Map<?, ?>) kept.get(d)).size());
+			assertTrue(gone <= 64, "gone games kept: " + gone);
+		}
 	}
 
 	@Test

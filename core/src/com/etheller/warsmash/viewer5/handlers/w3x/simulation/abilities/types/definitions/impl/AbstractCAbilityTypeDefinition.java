@@ -5,6 +5,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityTypeLevelData;
@@ -16,7 +17,8 @@ public abstract class AbstractCAbilityTypeDefinition<TYPE_LEVEL_DATA extends CAb
 
 	@Override
 	public CAbilityType<?> createAbilityType(final War3ID alias, final GameObject abilityEditorData) {
-		final int levels = abilityEditorData.getFieldAsInteger(LEVELS, 0);
+		// one whose data say that it has no levels works with the fields of the first one, as the other spells do
+		final int levels = Math.max(1, LevelFieldNames.abilityLevels(abilityEditorData));
 		final List<TYPE_LEVEL_DATA> levelData = new ArrayList<>();
 		for (int level = 1; level <= levels; level++) {
 			levelData.add(createLevelData(abilityEditorData, level));

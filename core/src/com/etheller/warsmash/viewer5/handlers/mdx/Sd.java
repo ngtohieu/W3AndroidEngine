@@ -135,6 +135,10 @@ public abstract class Sd<TYPE> {
 		return !this.sequences.isConstant(this.global ? 0 : sequence);
 	}
 
+	boolean hasKeys(final int sequence) {
+		return this.sequences.hasKeys(this.global ? 0 : sequence);
+	}
+
 	protected abstract TYPE convertDefaultValue(float[] defaultValue);
 
 	protected abstract void copy(TYPE out, TYPE value);

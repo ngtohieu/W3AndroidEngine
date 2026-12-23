@@ -7,6 +7,8 @@ public enum CUnitAttackPreDamageListenerPriority {
 	CRITBASH(3),
 	ATTACKREPLACEMENT(4);
 
+	public static final CUnitAttackPreDamageListenerPriority[] VALUES = values();
+
 	private int priority;
 	
 	CUnitAttackPreDamageListenerPriority(int priority) {

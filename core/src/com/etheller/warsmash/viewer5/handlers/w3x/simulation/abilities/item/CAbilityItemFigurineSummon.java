@@ -29,10 +29,12 @@ public class CAbilityItemFigurineSummon extends CAbilityNoTargetSpellBase {
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		final String unitTypeOne = worldEditorAbility.getFieldAsString(AbilityFields.DATA_C + level, 0);
 		this.summonUnitId = unitTypeOne.length() == 4 ? War3ID.fromString(unitTypeOne) : War3ID.NONE;
-		this.summonUnitCount = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		this.summonUnitCount = Math.min(AbilityFields.MOST_AT_ONCE,
+				worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0));
 		final String unitTypeTwo = worldEditorAbility.getFieldAsString(AbilityFields.DATA_D + level, 0);
 		this.summonUnit2Id = unitTypeTwo.length() == 4 ? War3ID.fromString(unitTypeTwo) : War3ID.NONE;
-		this.summonUnit2Count = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_B + level, 0);
+		this.summonUnit2Count = Math.min(AbilityFields.MOST_AT_ONCE,
+				worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_B + level, 0));
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
 	}

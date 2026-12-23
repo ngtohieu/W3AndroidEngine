@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.h
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
@@ -62,6 +63,13 @@ public class CBuffDrainBonus extends CBuffTimed implements CUnitAttackFinalDamag
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		// An illusion that may not restore life or mana gets no bonus of it.
+		if (!CIllusionRules.canRestoreMana(game, unit)) {
+			this.manaBonus = 0;
+		}
+		if (!CIllusionRules.canRestoreLife(game, unit)) {
+			this.lifeBonus = 0;
+		}
 		if ((this.manaBonus > 0) && (unit.getMana() < unit.getMaximumMana())) {
 			final float refill = Math.min(this.manaBonus, unit.getMaximumMana() - unit.getMana());
 			unit.setMana(unit.getMana() + refill);
@@ -89,7 +97,7 @@ public class CBuffDrainBonus extends CBuffTimed implements CUnitAttackFinalDamag
 	public float onDamage(final CSimulation simulation, final CUnit attacker, final CUnit target,
 			final CDamageFlags flags, final CAttackType attackType, final CDamageType damageType,
 			final float previousDamage) {
-		if ((this.lifeBonus <= 0) || (previousDamage <= 0)) {
+		if ((this.lifeBonus <= 0) || (previousDamage <= 0) || !CIllusionRules.canRestoreLife(simulation, target)) {
 			return previousDamage;
 		}
 		final float absorbed = Math.min(previousDamage, this.lifeBonus);

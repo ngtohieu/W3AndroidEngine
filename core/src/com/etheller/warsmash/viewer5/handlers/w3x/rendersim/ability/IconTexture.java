@@ -39,6 +39,24 @@ public final class IconTexture {
 		return this.texture;
 	}
 
+	/**
+	 * Has the icon read and decoded on a helper thread.
+	 *
+	 * @return false when there is nothing to wait for
+	 */
+	public boolean prefetch() {
+		return !this.loaded && this.gameUI.prefetchTexture(this.path);
+	}
+
+	public boolean isPrefetching() {
+		return this.gameUI.isTexturePrefetching(this.path);
+	}
+
+	/** Whether {@link #get()} only has to upload the icon. */
+	public boolean isPrefetched() {
+		return this.gameUI.isTexturePrefetched(this.path);
+	}
+
 	static String unversioned(final String path) {
 		final int dotIndex = path.lastIndexOf('.');
 		final int end = dotIndex == -1 ? path.length() : dotIndex;

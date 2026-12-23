@@ -145,6 +145,8 @@ public final class AchievementRules {
 			return ProfileLogic.hardOnly(def) ? "profile_ach_desc_chapter_hard" : "profile_ach_desc_chapter";
 		case AchievementDefs.TYPE_TOURNAMENT:
 			return lanOf(def) == Lan.ONE_VS_ONE ? "profile_ach_desc_lan_one" : "profile_ach_desc_lan";
+		case AchievementDefs.TYPE_IGR:
+			return "profile_ach_desc_lan_several";
 		default:
 			return null;
 		}

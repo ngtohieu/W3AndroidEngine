@@ -43,6 +43,9 @@ public class TextTag implements CHandle {
 	private int receivingPlayer = NO_RECEIVING_PLAYER;
 	@SavedTransient
 	private ColorCodedText layout;
+	/** The height given last while the render side has yet to tell it, for the copies that do not draw. */
+	@SavedTransient
+	private DrawnHeight drawnHeight;
 
 	public TextTag(final Vector3 position, final Vector2 velocity, final String text, final Color color,
 			final float lifetimeDuration, final float fadeStart, final float fontHeight, final int handleId) {
@@ -64,6 +67,7 @@ public class TextTag implements CHandle {
 
 	/** A copy of the tag's state, for a stand-in that takes its place. */
 	protected TextTag(final TextTag other) {
+		other.settleHeight();
 		this.position = new Vector3(other.position);
 		this.velocity = new Vector2(other.velocity);
 		this.text = other.text;
@@ -91,6 +95,7 @@ public class TextTag implements CHandle {
 	 * passes all of it.
 	 */
 	public void copyStateTo(final TextTag target) {
+		settleHeight();
 		target.setText(this.text);
 		// the setter adds the lift the constructor gave
 		target.setPosition(this.position.x, this.position.y, this.position.z - 10f);
@@ -235,6 +240,26 @@ public class TextTag implements CHandle {
 	public void setPosition(final float x, final float y, final float z) {
 		this.position.set(x, y, z);
 		this.position.z += 10f;
+		this.drawnHeight = null;
+	}
+
+	/** As {@link #setPosition(float, float, float)} with a height the render side tells. */
+	public void setPosition(final float x, final float y, final DrawnHeight height) {
+		setPosition(x, y, height.get());
+	}
+
+	/** For a copy that does not draw: takes the place, and the height once a save asks for it. */
+	protected final void keepPosition(final float x, final float y, final DrawnHeight height) {
+		this.position.set(x, y, 0);
+		this.drawnHeight = height;
+	}
+
+	/** Render thread, before the state is saved or copied: a height still to be told is put into the position. */
+	public final void settleHeight() {
+		if (this.drawnHeight != null) {
+			this.position.z = this.drawnHeight.get() + 10f;
+			this.drawnHeight = null;
+		}
 	}
 
 	public void setColor(final int r, final int g, final int b, final float alpha) {

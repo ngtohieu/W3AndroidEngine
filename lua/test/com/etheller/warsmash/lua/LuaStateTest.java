@@ -425,4 +425,131 @@ class LuaStateTest {
 		lua.close();
 		assertThrows(IllegalStateException.class, lua::getTop);
 	}
+
+	/** What came with the call of a Java function is what its stack holds, for every kind of value and any number. */
+	@Test
+	void theArgumentsThatComeWithACallAreThoseOfTheStack() {
+		try (LuaState lua = new LuaState()) {
+			final int[] calls = new int[1];
+			lua.register("check", state -> {
+				calls[0]++;
+				assertEquals(state.getTop(), state.argumentCount());
+				for (int i = 1; i <= (state.getTop() + 2); i++) {
+					assertEquals(state.type(i), state.argumentType(i), "type " + i);
+					assertEquals(state.isInteger(i), state.isIntegerArgument(i), "integer? " + i);
+					assertEquals(state.toInteger(i), state.integerArgument(i), "integer " + i);
+					assertEquals(Double.doubleToRawLongBits(state.toNumber(i)),
+							Double.doubleToRawLongBits(state.numberArgument(i)), "number " + i);
+					assertEquals(state.toBoolean(i), state.booleanArgument(i), "boolean " + i);
+					assertEquals(state.toLightUserdata(i), state.lightUserdataArgument(i), "handle " + i);
+				}
+				return 0;
+			});
+			for (int i = 0; i < 3; i++) {
+				lua.pushLightUserdata(77 + i);
+				lua.setGlobal("handle" + i);
+			}
+			lua.run("check() check(nil) check(nil, nil)"
+					+ " local v = {1, -1, 2.5, 3.0, -0.0, 1/0, 0/0, '12', '0x10', '2.5', 'x', '', true, false, handle0, handle1,"
+					+ " handle2, {}, print, check, coroutine.create(print), math.maxinteger, math.mininteger}"
+					+ " for first = 1, #v do for count = 1, #v do check(table.unpack(v, first, first + count - 1)) end end",
+					"=chunk");
+			assertEquals(3 + (23 * 23), calls[0]);
+		}
+	}
+
+	@Test
+	void aJavaFunctionEndsWithItsOneResult() {
+		try (LuaState lua = new LuaState()) {
+			lua.register("give", state -> {
+				switch ((int) state.integerArgument(1)) {
+				case 0:
+					return state.returnNil();
+				case 1:
+					return state.returnBoolean(true);
+				case 2:
+					return state.returnBoolean(false);
+				case 3:
+					return state.returnInteger(-5);
+				case 4:
+					return state.returnNumber(2.5);
+				case 5:
+					return state.returnNumber(3);
+				case 6:
+					return state.returnLightUserdata(77);
+				default:
+					return 0;
+				}
+			});
+			lua.pushLightUserdata(77);
+			lua.setGlobal("handle");
+			lua.run("local function kinds(...) local t = {select('#', ...)} for i = 1, select('#', ...) do"
+					+ " local v = select(i, ...) t[#t + 1] = (math.type(v) or type(v)) .. tostring(v == handle or v) end"
+					+ " return table.concat(t, ' ') end"
+					+ " all = {} for i = 0, 7 do all[#all + 1] = kinds(give(i, 'more', {}, i)) end all = table.concat(all, ',')",
+					"=chunk");
+			lua.getGlobal("all");
+			assertEquals("1 nilnil,1 booleantrue,1 booleanfalse,1 integer-5,1 float2.5,1 float3.0,1 userdatatrue,0",
+					lua.toStringValue(-1));
+		}
+	}
+
+	@Test
+	void keptValuesStayAndAFinishedCoroutineGivesItsFirstResult() {
+		try (LuaState lua = new LuaState()) {
+			lua.run("sum = 0 function add(n) sum = sum + n end function fail(n) error('no ' .. n) end"
+					+ " t = {function() return 7, 'more' end, function() return 2.5 end, function() return true end,"
+					+ " function() end, function() return 'text', 1 end, function() return {} end,"
+					+ " function() coroutine.yield(1, 2) return 9 end, 'none'}", "=chunk");
+			lua.getGlobal("add");
+			final int add = lua.reference();
+			lua.getGlobal("fail");
+			final int fail = lua.reference();
+			lua.getGlobal("t");
+			final int table = lua.reference();
+			assertEquals(0, lua.getTop());
+			lua.callReference(add, 40);
+			lua.callReference(add, 2);
+			assertEquals("42", eval(lua, "sum"));
+			final LuaException error = assertThrows(LuaException.class, () -> lua.callReference(fail, 3));
+			assertTrue(error.getMessage().startsWith("chunk:1: no 3"), error.getMessage());
+			assertEquals(0, lua.getTop());
+
+			final int[] onStack = { 0, 0, 0, 0, 1, 1, 2 };
+			final int[] types = { LuaState.TYPE_NUMBER, LuaState.TYPE_NUMBER, LuaState.TYPE_BOOLEAN, LuaState.TYPE_NIL,
+					LuaState.TYPE_STRING, LuaState.TYPE_TABLE };
+			for (int i = 0; i < onStack.length; i++) {
+				final LuaCoroutine coroutine = lua.newCoroutineOf(table, i + 1);
+				assertEquals(0, lua.getTop());
+				assertEquals(onStack[i], lua.resumeForFirstResult(coroutine));
+				assertEquals(onStack[i], lua.getTop());
+				assertEquals(i != 6, coroutine.isFinished());
+				if (i == 6) {
+					lua.pop(2);
+					assertEquals(0, lua.resumeForFirstResult(coroutine));
+					assertTrue(lua.isFirstInteger());
+					assertEquals(9, lua.firstInteger());
+					break;
+				}
+				assertEquals(types[i], lua.firstType());
+				if (i == 0) {
+					assertTrue(lua.isFirstInteger());
+					assertEquals(7, lua.firstInteger());
+				}
+				else if (i == 1) {
+					assertFalse(lua.isFirstInteger());
+					assertEquals(2.5, lua.firstNumber());
+				}
+				else if (i == 4) {
+					assertEquals("text", lua.toStringValue(-1));
+				}
+				lua.setTop(0);
+			}
+			assertThrows(LuaException.class, () -> lua.newCoroutineOf(table, 8));
+			assertEquals(0, lua.getTop());
+			lua.releaseReference(add);
+			lua.releaseReference(fail);
+			lua.releaseReference(table);
+		}
+	}
 }

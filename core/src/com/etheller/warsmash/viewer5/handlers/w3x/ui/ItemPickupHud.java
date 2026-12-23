@@ -1,11 +1,13 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
+import com.etheller.warsmash.util.PerfStats;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
@@ -18,13 +20,15 @@ import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
-import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ItemPickupModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
@@ -32,8 +36,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPla
 /**
  * Under the touch schemes, a round button over each item lying on the ground that one of the player's living units with
  * an inventory can take: the item's picture in a gold ring. A press sends the unit that suits the item to pick it up,
- * by the ordinary order a tap on the item gives; any hero goes before a unit that is not one. The game is read at a
- * few steps a second, between two steps of the simulation; the frame only places what that left and draws it.
+ * by the ordinary order a tap on the item gives; any hero goes before a unit that is not one. The simulation names the
+ * items in its frames a few times a second; they are looked through as often, and each frame only places what that left
+ * and draws it.
  */
 final class ItemPickupHud implements Disposable {
 	/** The ring of the area spells, drawn in the gold of an item. */
@@ -51,8 +56,6 @@ final class ItemPickupHud implements Disposable {
 	/** Items on the screen that are weighed by their nearness to its middle; the nearest few of them get a button. */
 	private static final int SCAN_MAX = 64;
 	private static final long SCAN_MILLIS = 150;
-	/** Units this close to an item (map units) keep their bars clear of its button. */
-	private static final float UNIT_NEAR = 500f;
 	/** Of the unit's bars: how high over its feet they hang, in map units (a hero's composed bar stands well over the head). */
 	private static final float UNIT_HEIGHT = 190f;
 	private static final float HIT_SCALE = 1.2f;
@@ -72,8 +75,9 @@ final class ItemPickupHud implements Disposable {
 	private final Vector2 point = new Vector2();
 	private final Vector3 world = new Vector3();
 
-	// What the last look at the game found. The simulation's objects are only touched while it is held.
-	private final CItem[] items = new CItem[MAX_ITEMS];
+	// What the last look at the game found.
+	private final int[] itemHandle = new int[MAX_ITEMS];
+	private final int[] itemSerial = new int[MAX_ITEMS];
 	private final float[] itemX = new float[MAX_ITEMS];
 	private final float[] itemY = new float[MAX_ITEMS];
 	private final float[] itemZ = new float[MAX_ITEMS];
@@ -84,6 +88,7 @@ final class ItemPickupHud implements Disposable {
 	private final float[] unitZ = new float[MAX_UNITS];
 	private int unitCount;
 	private long lastScan;
+	private int scannedVersion;
 	private final Map<War3ID, Texture> icons = new HashMap<>();
 
 	// The frame's own working places.
@@ -92,7 +97,7 @@ final class ItemPickupHud implements Disposable {
 	private final float[] unitScreenX = new float[MAX_UNITS];
 	private final float[] unitScreenTop = new float[MAX_UNITS];
 	private final float[] scanDistance = new float[SCAN_MAX];
-	private final CItem[] scanItems = new CItem[SCAN_MAX];
+	private final int[] scanItems = new int[SCAN_MAX];
 	private float diameter;
 	private static final int REPLACE_FRAMES = 8;
 	private double placedSignature;
@@ -162,37 +167,33 @@ final class ItemPickupHud implements Disposable {
 			cancelPress();
 			return;
 		}
-		if ((now - this.lastScan) < SCAN_MILLIS) {
+		final ItemPickupModel model = this.ui.commands.frames().current().itemPickup;
+		if ((model.version == this.scannedVersion) && ((now - this.lastScan) < SCAN_MILLIS)) {
 			return;
 		}
 		this.lastScan = now;
-		// Drawn inside the interface's pass: waiting here for a step would play the simulation's frames in the middle
-		// of the draw, so a frame with a step running looks again on the next one.
-		if (!this.ui.war3MapViewer.tryWhileSimulationHeld(this::scan)) {
-			this.lastScan = 0;
-		}
+		this.scannedVersion = model.version;
+		scan(model);
 	}
 
-	private void scan() {
+	private void scan(final ItemPickupModel model) {
 		this.scans++;
 		this.itemCount = 0;
 		this.unitCount = 0;
-		final CSimulation simulation = this.ui.war3MapViewer.simulation;
-		final List<CUnit> takers = livingTakers();
-		if (takers.isEmpty() || !this.ui.touchScrollBounds(this.bounds)) {
+		if ((model.itemCount == 0) || !this.ui.touchScrollBounds(this.bounds)) {
 			return;
 		}
 		final float reach = Math.max(this.diameter, Gdx.graphics.getHeight() * 0.1f);
+		final CSimulation simulation = this.ui.war3MapViewer.simulation;
 		final CPlayerFogOfWar fog = this.ui.war3MapViewer.getFogOfWar();
 		int found = 0;
-		for (final CItem item : simulation.getItems()) {
-			if (item.isHidden() || item.isDead() || item.isRemoved() || (item.getContainedUnit() != null)
-					|| (item.getContainedInventory() != null)
-					|| !fog.isVisible(simulation, simulation.getPathingGrid(), item.getX(), item.getY())) {
+		for (int i = 0; (i < model.itemCount) && (found < this.scanItems.length); i++) {
+			final float x = model.itemPlace[i * 3];
+			final float y = model.itemPlace[(i * 3) + 1];
+			if (!fog.isVisible(simulation, simulation.getPathingGrid(), x, y)) {
 				continue;
 			}
-			final float z = this.ui.war3MapViewer.getFlyHeightBase(false, item.getX(), item.getY()) + item.getFlyHeight();
-			project(item.getX(), item.getY(), z);
+			project(x, y, heightOf(model.itemPlace, i));
 			final float sx = this.point.x;
 			final float sy = this.point.y;
 			if ((sx < (this.bounds[0] - reach)) || (sx > (this.bounds[2] + reach)) || (sy < this.bounds[1])
@@ -202,9 +203,6 @@ final class ItemPickupHud implements Disposable {
 			final float cx = (this.bounds[0] + this.bounds[2]) / 2;
 			final float cy = (this.bounds[1] + this.bounds[3]) / 2;
 			final float d = ((sx - cx) * (sx - cx)) + ((sy - cy) * (sy - cy));
-			if (found >= this.scanItems.length) {
-				continue;
-			}
 			int at = found++;
 			while ((at > 0) && (this.scanDistance[at - 1] > d)) {
 				this.scanDistance[at] = this.scanDistance[at - 1];
@@ -212,75 +210,41 @@ final class ItemPickupHud implements Disposable {
 				at--;
 			}
 			this.scanDistance[at] = d;
-			this.scanItems[at] = item;
+			this.scanItems[at] = i;
 		}
-		final int playerIndex = this.ui.localPlayer.getId();
-		for (int i = 0; (i < found) && (this.itemCount < MAX_ITEMS); i++) {
-			final CItem item = this.scanItems[i];
-			this.scanItems[i] = null;
-			if (!anyoneCanTake(simulation, takers, playerIndex, item)) {
-				continue;
-			}
-			final int at = this.itemCount++;
-			this.items[at] = item;
-			this.itemX[at] = item.getX();
-			this.itemY[at] = item.getY();
-			this.itemZ[at] = this.ui.war3MapViewer.getFlyHeightBase(false, item.getX(), item.getY())
-					+ item.getFlyHeight();
-			this.itemIcon[at] = iconOf(item.getTypeId());
+		this.itemCount = Math.min(found, MAX_ITEMS);
+		for (int at = 0; at < this.itemCount; at++) {
+			final int item = this.scanItems[at];
+			this.itemHandle[at] = model.itemHandle[item];
+			this.itemSerial[at] = model.itemSerial[item];
+			this.itemX[at] = model.itemPlace[item * 3];
+			this.itemY[at] = model.itemPlace[(item * 3) + 1];
+			this.itemZ[at] = heightOf(model.itemPlace, item);
+			this.itemIcon[at] = iconOf(model.itemType[item]);
 		}
-		Arrays.fill(this.scanItems, 0, found, null);
 		if (this.itemCount == 0) {
 			return;
 		}
-		for (final CUnit unit : simulation.getUnits()) {
-			if (this.unitCount >= MAX_UNITS) {
-				break;
-			}
-			if (unit.isDead() || unit.isHidden()) {
-				continue;
-			}
+		for (int unit = 0; (unit < model.unitCount) && (this.unitCount < MAX_UNITS); unit++) {
+			final float x = model.unitPlace[unit * 3];
+			final float y = model.unitPlace[(unit * 3) + 1];
 			for (int i = 0; i < this.itemCount; i++) {
-				final float dx = unit.getX() - this.itemX[i];
-				final float dy = unit.getY() - this.itemY[i];
-				if (((dx * dx) + (dy * dy)) < (UNIT_NEAR * UNIT_NEAR)) {
+				final float dx = x - this.itemX[i];
+				final float dy = y - this.itemY[i];
+				if (((dx * dx) + (dy * dy)) < (ItemPickupModel.UNIT_NEAR * ItemPickupModel.UNIT_NEAR)) {
 					final int at = this.unitCount++;
-					this.unitX[at] = unit.getX();
-					this.unitY[at] = unit.getY();
-					this.unitZ[at] = this.ui.war3MapViewer.getFlyHeightBase(false, unit.getX(), unit.getY())
-							+ unit.getFlyHeight();
+					this.unitX[at] = x;
+					this.unitY[at] = y;
+					this.unitZ[at] = heightOf(model.unitPlace, unit);
 					break;
 				}
 			}
 		}
 	}
 
-	/** The player's living heroes, then the player's other living units that carry an inventory. */
-	private List<CUnit> livingTakers() {
-		final List<CUnit> out = new ArrayList<>(4);
-		for (final CUnit hero : this.ui.localPlayer.getHeroes()) {
-			if (!hero.isDead() && !hero.isHidden() && !hero.isIllusion()) {
-				out.add(hero);
-			}
-		}
-		final int playerIndex = this.ui.localPlayer.getId();
-		for (final CUnit unit : this.ui.war3MapViewer.simulation.getUnits()) {
-			if ((unit.getPlayerIndex() == playerIndex) && !unit.isHero() && (unit.getInventoryData() != null)
-					&& !unit.isBuilding() && !unit.isDead() && !unit.isHidden() && !unit.isIllusion()) {
-				out.add(unit);
-			}
-		}
-		return out;
-	}
-
-	private static boolean anyoneCanTake(final CSimulation simulation, final List<CUnit> takers, final int playerIndex,
-			final CItem item) {
-		for (final CUnit taker : takers) {
-			if (ItemPickupChooser.takingInventory(simulation, taker, playerIndex, item) != null) {
-				return true;
-			}
-		}
-		return false;
+	private float heightOf(final float[] places, final int index) {
+		return this.ui.war3MapViewer.getFlyHeightBase(false, places[index * 3], places[(index * 3) + 1])
+				+ places[(index * 3) + 2];
 	}
 
 	private Texture iconOf(final War3ID typeId) {
@@ -301,8 +265,8 @@ final class ItemPickupHud implements Disposable {
 	// ---- the frame
 
 	/** The diameter of a button, in screen pixels. */
-	private static float diameterFor(final float screenHeight) {
-		return Math.max(56f, Math.min(150f, screenHeight * 0.1f)) * Math.min(1.5f, TouchInputRouter.hudScale());
+	private float diameterFor(final float screenHeight) {
+		return Math.max(56f, Math.min(150f, screenHeight * 0.1f)) * this.ui.chosenSize();
 	}
 
 	/** Places the buttons for this frame; false when there is none to show. */
@@ -339,8 +303,9 @@ final class ItemPickupHud implements Disposable {
 		this.placedFrame = this.frame;
 		// Under the top bars of the interface, which the bars of the units also keep out of.
 		final float top = this.bounds[1] + (Gdx.graphics.getHeight() * 0.06f);
-		this.layout.place(this.itemScreenX, this.itemScreenY, this.itemCount, this.diameter, this.bounds[0], top,
-				this.bounds[2], this.bounds[3], (this.bounds[0] + this.bounds[2]) / 2,
+		final float side = HudScreen.sideShare(this.ui.uiViewport) * this.ui.uiViewport.getScreenWidth();
+		this.layout.place(this.itemScreenX, this.itemScreenY, this.itemCount, this.diameter, this.bounds[0] + side, top,
+				this.bounds[2] - side, this.bounds[3], (this.bounds[0] + this.bounds[2]) / 2,
 				(this.bounds[1] + this.bounds[3]) / 2, this.blocker);
 		return this.layout.size > 0;
 	}
@@ -412,7 +377,7 @@ final class ItemPickupHud implements Disposable {
 			this.buttonY[b] = this.point.y;
 			final int item = this.layout.lead[b];
 			final boolean pressed = (this.pointerId != -1) && !this.pressCancelled
-					&& (this.items[item].getHandleId() == this.pressedHandle);
+					&& (this.itemHandle[item] == this.pressedHandle);
 			this.buttonShade[b] = pressed ? PRESSED_SHADE : 1f;
 		}
 		// One kind of picture at a time: every change of texture ends a batch.
@@ -507,7 +472,7 @@ final class ItemPickupHud implements Disposable {
 				return false;
 			}
 			this.pointerId = pointer;
-			this.pressedHandle = this.items[this.layout.lead[button]].getHandleId();
+			this.pressedHandle = this.itemHandle[this.layout.lead[button]];
 			this.pressCancelled = false;
 			return true;
 		}
@@ -516,7 +481,7 @@ final class ItemPickupHud implements Disposable {
 				return false;
 			}
 			final int button = this.layout.buttonAt(x, y, this.diameter * HIT_SCALE * 1.4f);
-			if ((button < 0) || (this.items[this.layout.lead[button]].getHandleId() != this.pressedHandle)) {
+			if ((button < 0) || (this.itemHandle[this.layout.lead[button]] != this.pressedHandle)) {
 				this.pressCancelled = true;
 			}
 			return true;
@@ -529,7 +494,8 @@ final class ItemPickupHud implements Disposable {
 			final int handle = this.pressedHandle;
 			cancelPress();
 			if (pick) {
-				pickUp(handle);
+				this.ui.war3MapViewer.whileSimulationHeld(PerfStats.Micro.HOLD_TOUCH, PerfStats.Count.HOLDS_TOUCH,
+						() -> pickUp(handle));
 			}
 			return true;
 		}
@@ -552,22 +518,28 @@ final class ItemPickupHud implements Disposable {
 
 	/** Sends the unit that suits the item to pick it up; the simulation is held. */
 	private void pickUp(final int itemHandle) {
+		final CSimulation simulation = this.ui.war3MapViewer.simulation;
 		CItem item = null;
 		for (int i = 0; i < this.itemCount; i++) {
-			if (this.items[i].getHandleId() == itemHandle) {
-				item = this.items[i];
+			if (this.itemHandle[i] == itemHandle) {
+				final CWidget widget = simulation.getWidget(itemHandle);
+				// a handle is given again to a later widget
+				if ((widget instanceof CItem) && (widget.getCreationSerial() == this.itemSerial[i])) {
+					item = (CItem) widget;
+				}
 				break;
 			}
 		}
 		if ((item == null) || item.isDead() || item.isRemoved() || item.isHidden() || (this.ui.unitOrderListener == null)) {
 			return;
 		}
-		final CSimulation simulation = this.ui.war3MapViewer.simulation;
 		final int playerIndex = this.ui.localPlayer.getId();
+		final List<CUnit> livingTakers = new ArrayList<>(4);
+		ItemPickupModel.addLivingTakers(simulation, playerIndex, livingTakers);
 		final List<CUnit> takers = new ArrayList<>(4);
 		final List<CAbilityInventory> inventories = new ArrayList<>(4);
 		final List<ItemPickupChooser.Candidate> candidates = new ArrayList<>(4);
-		for (final CUnit taker : livingTakers()) {
+		for (final CUnit taker : livingTakers) {
 			final CAbilityInventory inventory = ItemPickupChooser.takingInventory(simulation, taker, playerIndex, item);
 			if (inventory != null) {
 				takers.add(taker);
@@ -584,6 +556,21 @@ final class ItemPickupHud implements Disposable {
 		final RenderItem peer = this.ui.war3MapViewer.getRenderPeer(item);
 		if (peer != null) {
 			this.ui.war3MapViewer.showTargetFeedback(peer);
+		}
+		final RenderUnit taker = this.ui.war3MapViewer.getRenderPeer(takers.get(chosen));
+		if (taker != null) {
+			answer(taker, this.ui.getSelectedUnit(), unit -> unit.soundset.yes
+					.playUnitResponse(this.ui.war3MapViewer.worldScene.audioContext, unit), unit -> {
+						this.ui.portraitTalk(unit.soundset.yes);
+						this.ui.selectedSoundCount = 0;
+					});
+		}
+	}
+
+	/** The unit sent answers the order; the portrait speaks with it only when it shows that unit. */
+	static <U> void answer(final U taker, final U shown, final Predicate<U> voice, final Consumer<U> portrait) {
+		if (voice.test(taker) && (taker == shown)) {
+			portrait.accept(taker);
 		}
 	}
 }

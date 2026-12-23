@@ -22,6 +22,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerSelection;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,9 +64,8 @@ final class GroupNatives extends CommonNatives {
 							ObjectJassValueVisitor.<List<CUnit>>getInstance());
 					final CUnit whichUnit = arguments.get(1).visit(ObjectJassValueVisitor.<CUnit>getInstance());
 					if (group != null && whichUnit != null) {
-						if (!group.contains(whichUnit)) {
-							group.add(whichUnit);
-						}
+						// a group takes no unit twice
+						group.add(whichUnit);
 					}
 					return null;
 				});
@@ -84,11 +85,8 @@ final class GroupNatives extends CommonNatives {
 			if ((group == null) || (addGroup == null)) {
 				return null;
 			}
-			// TODO: this is not fast. This is slow. use HashSet<Unit> to be fast.
 			for (final CUnit unit : addGroup) {
-				if (!group.contains(unit)) {
-					group.add(unit);
-				}
+				group.add(unit);
 			}
 			return null;
 		};
@@ -133,7 +131,7 @@ final class GroupNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGroupUnitAt", groupGetUnitAt);
 		jassProgramVisitor.getJassNativeManager().createNative("GroupUnitAt", groupGetUnitAt);
 		// Scripts call these for the local player, usually inside a GetLocalPlayer() check. The change reaches the
-		// game through the player's selection command, as a click does; IsUnitSelected sees it at once.
+		// game through the player's selection command, as a click does; IsUnitSelected sees it at once when nobody else plays.
 		jassProgramVisitor.getJassNativeManager().createNative("SelectUnit",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -156,8 +154,13 @@ final class GroupNatives extends CommonNatives {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final CPlayerJass player = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
-					return BooleanJassValue.of((whichUnit != null) && (player != null)
-							&& this.simulation.getPlayer(player.getId()).getSelection().isSelected(whichUnit));
+					if ((whichUnit == null) || (player == null)) {
+						return BooleanJassValue.FALSE;
+					}
+					final CPlayerSelection selection = this.simulation.getPlayer(player.getId()).getSelection();
+					// what the script of one machine has just selected there, the others do not know yet
+					return BooleanJassValue.of(war3MapViewer.playsNetworkGame() ? selection.getUnits().contains(whichUnit)
+							: selection.isSelected(whichUnit));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsUnitInGroup",
 				(arguments, globalScope, triggerScope) -> {
@@ -166,6 +169,34 @@ final class GroupNatives extends CommonNatives {
 							ObjectJassValueVisitor.<List<CUnit>>getInstance());
 					return BooleanJassValue.of((whichUnit != null) && (group != null) && group.contains(whichUnit));
 				});
+	}
+
+	/**
+	 * All units in the order a search of the whole game offers them to its filter and counts them: the one made last
+	 * first. Where the group then keeps them is up to the group. A unit the filter makes does not join the walk.
+	 */
+	private List<CUnit> unitsNewestFirst() {
+		return new ReversedView(this.simulation.viewUnitsIncludingNew());
+	}
+
+	private static final class ReversedView extends AbstractList<CUnit> {
+		private final List<CUnit> units;
+		private final int size;
+
+		private ReversedView(final List<CUnit> units) {
+			this.units = units;
+			this.size = units.size();
+		}
+
+		@Override
+		public CUnit get(final int index) {
+			return this.units.get(this.size - 1 - index);
+		}
+
+		@Override
+		public int size() {
+			return this.size;
+		}
 	}
 
 	private void registerEnumeration() {
@@ -185,12 +216,11 @@ final class GroupNatives extends CommonNatives {
 						return null;
 					}
 					group.clear();
-					final TriggerBooleanExpression filter = nullable(arguments, 2,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
-					for (final CUnit unit : this.simulation.viewUnitsIncludingNew()) {
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 2,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
+					for (final CUnit unit : unitsNewestFirst()) {
 						if (unitname.equals(unit.getUnitType().getLegacyName())) {
-							if ((filter == null) || filter.evaluate(globalScope,
-									CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+							if (filter.accepts(unit)) {
 								group.add(unit);
 							}
 						}
@@ -207,15 +237,14 @@ final class GroupNatives extends CommonNatives {
 					group.clear();
 					final CPlayerJass player = arguments.get(1)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
-					final TriggerBooleanExpression filter = nullable(arguments, 2,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 2,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					if (player == null) {
 						return null;
 					}
-					for (final CUnit unit : this.simulation.viewUnitsIncludingNew()) {
+					for (final CUnit unit : unitsNewestFirst()) {
 						if (unit.getPlayerIndex() == player.getId()) {
-							if ((filter == null) || filter.evaluate(globalScope,
-									CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+							if (filter.accepts(unit)) {
 								group.add(unit);
 							}
 						}
@@ -235,13 +264,13 @@ final class GroupNatives extends CommonNatives {
 					if (player == null) {
 						return null;
 					}
-					final TriggerBooleanExpression filter = nullable(arguments, 2,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 2,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					final List<CUnit> selected = new ArrayList<>(
 							this.simulation.getPlayer(player.getId()).getSelection().getUnits());
+					selected.sort((a, b) -> Integer.compare(b.getCreationOrder(), a.getCreationOrder()));
 					for (final CUnit unit : selected) {
-						if ((filter == null) || filter.evaluate(globalScope,
-								CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+						if (filter.accepts(unit)) {
 							group.add(unit);
 						}
 					}
@@ -260,14 +289,13 @@ final class GroupNatives extends CommonNatives {
 						return null;
 					}
 					group.clear();
-					final TriggerBooleanExpression filter = nullable(arguments, 2,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 2,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					final Integer countLimit = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					int count = 0;
-					for (final CUnit unit : this.simulation.viewUnitsIncludingNew()) {
+					for (final CUnit unit : unitsNewestFirst()) {
 						if (unitname.equals(unit.getUnitType().getLegacyName())) {
-							if ((filter == null) || filter.evaluate(globalScope,
-									CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+							if (filter.accepts(unit)) {
 								group.add(unit);
 								count++;
 								if (count >= countLimit) {
@@ -288,13 +316,11 @@ final class GroupNatives extends CommonNatives {
 					group.clear();
 					final Rectangle rect = nullable(arguments, 1, ObjectJassValueVisitor.<Rectangle>getInstance());
 					if (rect != null) {
-						final TriggerBooleanExpression filter = nullable(arguments, 2,
-								ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+						final UnitFilter filter = new UnitFilter(nullable(arguments, 2,
+								ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 						// A corpse is enumerated until it decays, as by the range enumeration.
 						this.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(rect, (unit) -> {
-							if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
-									|| filter.evaluate(globalScope,
-											CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
+							if (rectCellsContain(rect, unit.getX(), unit.getY()) && filter.accepts(unit)) {
 								group.add(unit);
 							}
 							return false;
@@ -310,9 +336,12 @@ final class GroupNatives extends CommonNatives {
 						return null;
 					}
 					group.clear();
-					final Rectangle rect = arguments.get(1).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
-					final TriggerBooleanExpression filter = nullable(arguments, 2,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final Rectangle rect = nullable(arguments, 1, ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 2,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					final Integer countLimit = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(rect,
 							new CUnitEnumFunction() {
@@ -320,9 +349,7 @@ final class GroupNatives extends CommonNatives {
 
 								@Override
 								public boolean call(final CUnit unit) {
-									if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
-											|| filter.evaluate(globalScope,
-													CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
+									if (rectCellsContain(rect, unit.getX(), unit.getY()) && filter.accepts(unit)) {
 										group.add(unit);
 										this.count++;
 										if (this.count >= countLimit) {
@@ -345,14 +372,13 @@ final class GroupNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float radius = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final TriggerBooleanExpression filter = nullable(arguments, 4,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 4,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRange(x, y, radius,
 							(unit) -> {
 								// Measured on 1.29: centre to centre, a unit's collision size does not count.
 								if (withinRange(unit.getX() - x, unit.getY() - y, radius)) {
-									if ((filter == null) || filter.evaluate(globalScope,
-											CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+									if (filter.accepts(unit)) {
 										group.add(unit);
 									}
 								}
@@ -376,14 +402,13 @@ final class GroupNatives extends CommonNatives {
 					final float x = whichLocation.x;
 					final float y = whichLocation.y;
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final TriggerBooleanExpression filter = nullable(arguments, 3,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 3,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRange(x, y, radius,
 							(unit) -> {
 								if (withinRange(unit.getX() - x, unit.getY() - y, radius)) {
-									if ((filter == null) || filter.evaluate(globalScope,
-											CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+									if (filter.accepts(unit)) {
 										group.add(unit);
 									}
 								}
@@ -402,8 +427,8 @@ final class GroupNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float radius = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final TriggerBooleanExpression filter = nullable(arguments, 4,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 4,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					final Integer countLimit = arguments.get(5).visit(IntegerJassValueVisitor.getInstance());
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRange(x, y, radius,
 							new CUnitEnumFunction() {
@@ -412,8 +437,7 @@ final class GroupNatives extends CommonNatives {
 								@Override
 								public boolean call(final CUnit unit) {
 									if (withinRange(unit.getX() - x, unit.getY() - y, radius)) {
-										if ((filter == null) || filter.evaluate(globalScope,
-												CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+										if (filter.accepts(unit)) {
 											group.add(unit);
 											this.count++;
 											if (this.count >= countLimit) {
@@ -442,8 +466,8 @@ final class GroupNatives extends CommonNatives {
 					final float x = whichLocation.x;
 					final float y = whichLocation.y;
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final TriggerBooleanExpression filter = nullable(arguments, 3,
-							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 3,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					final Integer countLimit = arguments.get(4).visit(IntegerJassValueVisitor.getInstance());
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRange(x, y, radius,
 							new CUnitEnumFunction() {
@@ -452,8 +476,7 @@ final class GroupNatives extends CommonNatives {
 								@Override
 								public boolean call(final CUnit unit) {
 									if (withinRange(unit.getX() - x, unit.getY() - y, radius)) {
-										if ((filter == null) || filter.evaluate(globalScope,
-												CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+										if (filter.accepts(unit)) {
 											group.add(unit);
 											this.count++;
 											if (this.count >= countLimit) {
@@ -469,8 +492,8 @@ final class GroupNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("ForGroup",
 				(arguments, globalScope, triggerScope) -> {
 					final List<CUnit> group = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					if (group != null) {
-						final CodeJassValue callback = arguments.get(1).visit(CodeJassValueVisitor.getInstance());
+					final CodeJassValue callback = nullable(arguments, 1, CodeJassValueVisitor.getInstance());
+					if ((group != null) && (callback != null)) {
 						try {
 							// Measured on 1.29: the callback may add or remove units of the same group; the loop
 							// still calls it once for each unit the group held when it started.
@@ -508,14 +531,13 @@ final class GroupNatives extends CommonNatives {
 					final float x = whichUnit.getX();
 					final float y = whichUnit.getY();
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final TriggerBooleanExpression filter = nullable(arguments, 3,
-							ObjectJassValueVisitor.getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 3,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(
 							tempRect.set(x - radius, y - radius, radius * 2, radius * 2), (unit) -> {
 								if (whichUnit.canReach(unit, radius)) {
-									if ((filter == null) || filter.evaluate(globalScope,
-											CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+									if (filter.accepts(unit)) {
 										group.add(unit);
 									}
 								}
@@ -536,8 +558,8 @@ final class GroupNatives extends CommonNatives {
 					final float x = whichUnit.getX();
 					final float y = whichUnit.getY();
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final TriggerBooleanExpression filter = nullable(arguments, 3,
-							ObjectJassValueVisitor.getInstance());
+					final UnitFilter filter = new UnitFilter(nullable(arguments, 3,
+							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance()), globalScope, triggerScope);
 					final Integer countLimit = arguments.get(4).visit(IntegerJassValueVisitor.getInstance());
 
 					this.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(
@@ -547,8 +569,7 @@ final class GroupNatives extends CommonNatives {
 								@Override
 								public boolean call(final CUnit unit) {
 									if (whichUnit.canReach(unit, radius)) {
-										if ((filter == null) || filter.evaluate(globalScope,
-												CommonTriggerExecutionScope.filterScope(triggerScope, unit))) {
+										if (filter.accepts(unit)) {
 											group.add(unit);
 											this.count++;
 											if (this.count >= countLimit) {

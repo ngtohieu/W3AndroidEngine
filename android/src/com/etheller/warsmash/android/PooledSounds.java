@@ -24,7 +24,7 @@ final class PooledSounds {
 	// Heard later than this, an answer or a click no longer goes with what caused it; loops start whenever they can.
 	private static final long MAX_LATE_START_MILLIS = 1000;
 	// Plays of a sound kept to be stopped or changed later; a loop is always kept until it is stopped.
-	private static final int MAX_TRACKED_PLAYS = 8;
+	private static final int MAX_TRACKED_PLAYS = 16;
 	// A SoundPool keeps at most 1 MB of a sound once decoded and cuts the rest off, so longer sounds are streamed.
 	private static final long MAX_POOLED_BYTES = 1024 * 1024;
 	private static final String TAG = "Warsmash";

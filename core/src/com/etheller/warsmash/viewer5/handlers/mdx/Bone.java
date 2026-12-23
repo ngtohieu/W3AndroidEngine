@@ -40,4 +40,9 @@ public class Bone extends GenericObject {
 		return -1;
 	}
 
+	@Override
+	boolean isVisibilityVariant(final int sequence) {
+		return (this.geosetAnimation != null) && this.geosetAnimation.isAlphaVariant(sequence);
+	}
+
 }

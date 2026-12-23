@@ -26,8 +26,8 @@ public class ABCallbackReuseSortableList<T extends Comparable<? super T>> extend
 		final String keyS = name.callback(game, caster, localStore, castId);
 		if (config.getReuseCallbacks() != null) {
 			ABCallback callback = config.getReuseCallbacks().get(keyS);
-			if (callback != null && callback instanceof ABListCallback) {
-				return ((ABListCallback<T>) callback).callback(game, caster, localStore, castId);
+			if (callback != null && callback instanceof ABSortableListCallback) {
+				return ((ABSortableListCallback<T>) callback).callback(game, caster, localStore, castId);
 			} else {
 				Log.error("Trying to run ReuseLocationCallback, but key is missing or callback was the wrong type: " + keyS);
 			}

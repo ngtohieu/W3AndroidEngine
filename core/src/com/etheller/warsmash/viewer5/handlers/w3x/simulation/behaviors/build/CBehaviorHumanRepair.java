@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityHumanRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 
@@ -47,11 +48,6 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 	}
 
 	@Override
-	protected boolean stopsWhenUndamaged() {
-		return true;
-	}
-
-	@Override
 	protected float extraCharge(final CUnit targetUnit, final float perUpdate) {
 		// Repairing a destructable (a gate) or a finished unit has no power builders to pay for.
 		if (!isBuildTarget(targetUnit)) {
@@ -61,19 +57,20 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 	}
 
 	@Override
-	protected CBehavior buildStep(final CSimulation simulation, final CUnit targetUnit) {
+	protected boolean buildStep(final CSimulation simulation, final CUnit targetUnit) {
 		final int buildTime = targetUnit.getUnitType().getBuildTime();
+		final float speed = ((targetUnit.getWorker() != null ? 1 : 0)
+				+ (humanAbility().getPowerBuildTimeRatio() * targetUnit.getPowerWorkers())) * simulation.getCheatBuildSpeed();
 		if (targetUnit.getWorker() == this.unit) {
-			targetUnit.setConstructionProgress(targetUnit.getConstructionProgress()
-					+ (WarsmashConstants.SIMULATION_STEP_TIME * simulation.getCheatBuildSpeed()));
+			targetUnit.advanceConstruction(simulation,
+					WarsmashConstants.SIMULATION_STEP_TIME * simulation.getCheatBuildSpeed(), speed);
 			final float healthGain = ((WarsmashConstants.SIMULATION_STEP_TIME * simulation.getCheatBuildSpeed())
 					/ buildTime) * (targetUnit.getMaximumLife() * (1.0f - WarsmashConstants.BUILDING_CONSTRUCT_START_LIFE));
 			targetUnit.setLife(simulation, Math.min(targetUnit.getLife() + healthGain, targetUnit.getMaximumLife()));
 		}
 		else {
-			targetUnit.setConstructionProgress(targetUnit.getConstructionProgress()
-					+ (WarsmashConstants.SIMULATION_STEP_TIME * humanAbility().getPowerBuildTimeRatio()
-							* simulation.getCheatBuildSpeed()));
+			targetUnit.advanceConstruction(simulation, WarsmashConstants.SIMULATION_STEP_TIME
+					* humanAbility().getPowerBuildTimeRatio() * simulation.getCheatBuildSpeed(), speed);
 			targetUnit.setLife(simulation, Math.min(
 					targetUnit.getLife() + (this.hpPerUpdate * simulation.getCheatBuildSpeed()),
 					targetUnit.getMaximumLife()));
@@ -82,7 +79,7 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 			// Measured on 1.29: the worker still holds the repair order while the building's finish events run.
 			this.built = true;
 		}
-		return this;
+		return this.built;
 	}
 
 	@Override
@@ -94,8 +91,13 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 	}
 
 	@Override
-	public void begin(final CSimulation game) {
+	public CBehavior reset(final CSimulation game, final CWidget target, final boolean autoOrder) {
 		this.built = false;
+		return super.reset(game, target, autoOrder);
+	}
+
+	@Override
+	protected void joinWork() {
 		if (this.target instanceof CUnit) {
 			final CUnit taru = (CUnit) this.target;
 			if (isPowerBuildable(taru)) {
@@ -110,7 +112,8 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 	}
 
 	@Override
-	public void end(final CSimulation game, final boolean interrupted) {
+	protected void leaveWork() {
+		this.built = false;
 		if (this.target instanceof CUnit) {
 			final CUnit taru = (CUnit) this.target;
 			if (isPowerBuildable(taru)) {

@@ -17,6 +17,7 @@ import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.MapDownloads;
 import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.MapSources;
+import com.etheller.warsmash.launcher.QuestionLayout;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
@@ -49,6 +50,8 @@ final class MapsDesktopPage {
 	private volatile boolean installing;
 	private String status;
 	private boolean statusError;
+	/** What failed stays on the bar while the other files that became ready with it are installed. */
+	private boolean keepError;
 	private MapDownloads.Installed installed;
 
 	MapsDesktopPage(final LauncherScreen screen) {
@@ -76,30 +79,28 @@ final class MapsDesktopPage {
 	void drawConsent() {
 		final Gui g = this.screen.gui;
 		final LauncherBoard b = this.screen.board;
-		final boolean t = b.tablet;
-		final float w = t ? 1500 : 1100;
-		final float h = t ? 620 : 470;
-		final float x = (b.width - w) / 2;
-		final float y = (b.height - h) / 2;
-		g.dialog(x, y, w, h);
-		final float edge = t ? 48 : 32;
 		final boolean first = this.consentStep == 1;
-		g.text(this.screen.s(first ? "mapdl_disclaimer_title" : "mapdl_disclaimer2_title"), x + edge + 20, y + edge + 10,
-				w - (2 * edge) - 40, t ? 70 : 50, t ? 44 : 32, g.palette.gold, Align.left);
-		g.lines(this.screen.s(first ? "mapdl_disclaimer_text" : "mapdl_disclaimer2_text"), x + edge + 20,
-				y + edge + (t ? 100 : 70), w - (2 * edge) - 40, t ? 300 : 210, t ? 32 : 24, g.palette.text, Align.left);
-		final float buttonW = t ? 360 : 260;
-		final float buttonH = t ? 112 : 96;
-		final float gap = t ? 32 : 20;
-		final float by = (y + h) - edge - 20 - buttonH;
-		final float bx = (x + w) - edge - 20 - (2 * buttonW) - gap;
 		final long left = CONSENT_SECONDS - ((System.nanoTime() - this.consentSince) / 1_000_000_000L);
 		final boolean waiting = left > 0;
-		boolean decline = g.button("consentNo", this.screen.s("mapdl_decline"), bx, by, buttonW, buttonH, t ? 40 : 30,
-				Gui.TONE_NORMAL);
+		final String title = this.screen.s(first ? "mapdl_disclaimer_title" : "mapdl_disclaimer2_title");
+		final String text = this.screen.s(first ? "mapdl_disclaimer_text" : "mapdl_disclaimer2_text");
+		final String declineLabel = this.screen.s("mapdl_decline");
+		final QuestionLayout.Style style = QuestionLayout.Style.desktopNotice(b);
+		// Measured with the counting label, the wider one, so that the box does not change when the count ends.
+		final QuestionLayout at = this.screen.questionLayout(style, title, text,
+				new String[] { declineLabel, this.screen.s("mapdl_agree_wait", CONSENT_SECONDS) });
+		final float x = (b.width - at.width) / 2;
+		final float y = (b.height - at.height) / 2;
+		g.dialog(x, y, at.width, at.height);
+		g.lines(title, x + at.textX, y + at.titleY, at.textW, at.titleH, at.titleSize, g.palette.gold, Align.left);
+		g.lines(text, x + at.textX, y + at.lineY, at.textW, at.lineH, at.lineSize, g.palette.text, Align.left);
+		final float bx = (x + at.width) - style.buttonInset - (2 * at.buttonW) - style.buttonGap;
+		boolean decline = g.button("consentNo", declineLabel, bx, y + at.buttonY, at.buttonW, style.buttonH,
+				at.buttonText, Gui.TONE_NORMAL);
 		final String agreeLabel = waiting ? this.screen.s("mapdl_agree_wait", (int) left) : this.screen.s("mapdl_accept");
 		// While it counts the button is off: it takes no click and no Enter key.
-		final boolean agree = g.button("consentYes", agreeLabel, bx + buttonW + gap, by, buttonW, buttonH, t ? 40 : 30,
+		final boolean agree = g.button("consentYes", agreeLabel, bx + at.buttonW + style.buttonGap, y + at.buttonY,
+				at.buttonW, style.buttonH, at.buttonText,
 				waiting ? Gui.TONE_OFF : this.screen.art.reforged ? Gui.TONE_CONFIRM : Gui.TONE_DOWN)
 				|| (!waiting && g.keys.contains(Input.Keys.ENTER));
 		if (decline) {
@@ -266,7 +267,7 @@ final class MapsDesktopPage {
 		final String text = this.status != null ? this.status
 				: this.watcher != null ? this.screen.s("mapdl_watching") : this.screen.s("mapdl_desktop_hint");
 		final float reserve = this.installed != null ? (t ? 440 : 330) + btn + 24 + pad : pad;
-		g.text(text, x + pad, y, w - pad - reserve - 20, h, t ? 28 : 21, this.statusError ? 0xFFE0564E : g.palette.text,
+		g.fittedText(text, x + pad, y, w - pad - reserve - 20, h, t ? 28 : 21, this.statusError ? 0xFFE0564E : g.palette.text,
 				Align.left);
 		if (this.installed != null) {
 			final float bw = t ? 440 : 330;
@@ -301,12 +302,23 @@ final class MapsDesktopPage {
 			return;
 		}
 		this.lastPoll = System.nanoTime();
-		final List<File> ready = this.watcher.poll();
-		if (ready.isEmpty()) {
+		this.watcher.look();
+		this.keepError = false;
+		installNext(this.watcher);
+	}
+
+	/** One after another, also when the page is left meanwhile: a file the watcher gave is not given again. */
+	private void installNext(final DownloadsWatcher files) {
+		File next = files.next();
+		while ((next != null) && MapDownloads.isUnsupportedArchive(next.getName())) {
+			failed(this.screen.s("mapdl_archive_unsupported", next.getName()));
+			next = files.next();
+		}
+		if (next == null) {
 			return;
 		}
 		this.installing = true;
-		final File file = ready.get(0);
+		final File file = next;
 		final File chosen = this.screen.customFolder();
 		final File root = (chosen != null ? chosen : new File("Custom")).getAbsoluteFile();
 		root.mkdirs();
@@ -317,10 +329,11 @@ final class MapsDesktopPage {
 				made = MapDownloads.install(root, file, file.getName());
 			}
 			catch (final CustomContent.ImportException e) {
-				problem = this.screen.s(e.problem == CustomContent.Problem.UNREADABLE ? "game_import_unreadable"
-						: e.problem == CustomContent.Problem.NO_INFORMATION ? "game_import_no_information"
-								: e.problem == CustomContent.Problem.NOT_A_MAP_NAME ? "mapdl_not_a_map"
-										: "game_import_failed", file.getName());
+				problem = e.problem == CustomContent.Problem.NO_SPACE ? this.screen.noSpaceText(file.getName(), e)
+						: this.screen.s(e.problem == CustomContent.Problem.UNREADABLE ? "game_import_unreadable"
+								: e.problem == CustomContent.Problem.NO_INFORMATION ? "game_import_no_information"
+										: e.problem == CustomContent.Problem.NOT_A_MAP_NAME ? "mapdl_not_a_map"
+												: "game_import_failed", file.getName());
 				LauncherLog.w("The saved map was not installed: " + file, e);
 			}
 			catch (final IOException | RuntimeException e) {
@@ -332,22 +345,31 @@ final class MapsDesktopPage {
 			Gdx.app.postRunnable(() -> {
 				this.installing = false;
 				if (shown != null) {
-					this.status = this.screen.s("mapdl_failed", file.getName(), shown);
-					this.statusError = true;
+					failed(this.screen.s("mapdl_failed", file.getName(), shown));
 				}
 				else if ((result != null) && !result.isEmpty()) {
 					final MapDownloads.Installed first = result.get(0);
 					this.installed = first;
-					this.statusError = false;
-					this.status = result.size() > 1 ? this.screen.s("mapdl_installed_many", result.size(), file.getName())
-							: this.screen.s(first.campaign ? "mapdl_installed_campaign" : "mapdl_installed",
-									first.name());
+					if (!this.keepError) {
+						this.statusError = false;
+						this.status = result.size() > 1
+								? this.screen.s("mapdl_installed_many", result.size(), file.getName())
+								: this.screen.s(first.campaign ? "mapdl_installed_campaign" : "mapdl_installed",
+										first.name());
+					}
 					this.screen.installedFromDownload(first, chosen == null ? root : null);
 				}
+				installNext(files);
 			});
 		}, "MapInstall");
 		thread.setDaemon(true);
 		thread.start();
+	}
+
+	private void failed(final String text) {
+		this.status = text;
+		this.statusError = true;
+		this.keepError = true;
 	}
 
 	private void search(final int page, final boolean fresh) {

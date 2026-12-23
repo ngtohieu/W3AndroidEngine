@@ -67,10 +67,14 @@ public class CItemData {
 	private static final String INCLUDE_AS_RANDOM_CHOICE = "pickRandom"; // replaced from 'iprn'
 
 	private final Map<Integer, RandomItemSet> levelToRandomChoices = new HashMap<>();
+	/** The items of every level, which scripts ask for as the level -1. */
+	private final RandomItemSet randomChoicesOfEveryLevel = new RandomItemSet();
 	private static final String CLASSIFICATION = "class"; // replaced from 'icla'
 
 	private final Map<War3ID, CItemType> itemIdToItemType = new LinkedHashMap<>();
 	private final Map<War3ID, CItemType> availableItemTypes = new HashMap<>();
+	/** The types this map version hides that were created all the same: no random choice may come to include them. */
+	private final Map<War3ID, CItemType> hiddenItemTypes = new HashMap<>();
 	private final ObjectData itemData;
 	private final int mapGameVersion;
 
@@ -94,6 +98,11 @@ public class CItemData {
 		return new CItem(handleId, x, y, itemTypeInstance.getMaxLife(), typeId, itemTypeInstance);
 	}
 
+	/** The row of the type in the item data, or null when they have none. */
+	public GameObject getTypeData(final War3ID typeId) {
+		return this.itemData.get(typeId.asStringValue());
+	}
+
 	public boolean isOutOfMapVersion(final War3ID typeId) {
 		return WarsmashConstants.isOutOfMapVersion(this.itemData.get(typeId.asStringValue()), this.mapGameVersion);
 	}
@@ -114,7 +123,9 @@ public class CItemData {
 	}
 
 	private CItemType getItemTypeInstance(final War3ID typeId, final GameObject itemType) {
-		CItemType itemTypeInstance = this.itemIdToItemType.get(typeId);
+		final boolean hidden = WarsmashConstants.isOutOfMapVersion(itemType, this.mapGameVersion);
+		final Map<War3ID, CItemType> types = hidden ? this.hiddenItemTypes : this.itemIdToItemType;
+		CItemType itemTypeInstance = types.get(typeId);
 		if (itemTypeInstance == null) {
 			final List<String> abilityListStringItems = itemType.getFieldAsList(ABILITY_LIST);
 			final List<War3ID> abilityList = new ArrayList<>();
@@ -181,25 +192,27 @@ public class CItemData {
 					itemClass, requirements);
 			itemTypeInstance.setStockInitial(itemType.getFieldAsInteger(STOCK_INITIAL, 0));
 			itemTypeInstance.setStackMax(itemType.getFieldAsInteger(STACK_MAX, 0));
-			itemTypeInstance.setTint(itemType.getFieldAsInteger(TINT_RED, 0), itemType.getFieldAsInteger(TINT_GREEN, 0),
-					itemType.getFieldAsInteger(TINT_BLUE, 0));
-			itemTypeInstance.setModelScale(itemType.getFieldAsFloat(MODEL_SCALE, 0));
+			// what scripts read, so not the look a graphics package gives the item
+			final GameObject shared = itemType.getClassic();
+			itemTypeInstance.setTint(shared.getFieldAsInteger(TINT_RED, 0), shared.getFieldAsInteger(TINT_GREEN, 0),
+					shared.getFieldAsInteger(TINT_BLUE, 0));
+			itemTypeInstance.setModelScale(shared.getFieldAsFloat(MODEL_SCALE, 0));
 			itemTypeInstance.setEquipmentType(CEquipmentType.fromName(itemType.getFieldAsString(EQUIPMENT, 0)));
 			itemTypeInstance.setItemTag(CItemTag.fromName(itemType.getFieldAsString(TAG, 0)));
-			this.itemIdToItemType.put(typeId, itemTypeInstance);
+			types.put(typeId, itemTypeInstance);
 
-			if (includeAsRandomChoice) {
+			if (includeAsRandomChoice && !hidden) {
 				RandomItemSet levelRandomChoices = this.levelToRandomChoices.get(level);
 				if (levelRandomChoices == null) {
 					levelRandomChoices = new RandomItemSet();
 					this.levelToRandomChoices.put(level, levelRandomChoices);
 				}
-				List<War3ID> itemsOfClass = levelRandomChoices.classificationToItems.get(itemClass);
-				if (itemsOfClass == null) {
-					itemsOfClass = new ArrayList<>();
-					levelRandomChoices.classificationToItems.put(itemClass, itemsOfClass);
+				for (final RandomItemSet choices : new RandomItemSet[] { levelRandomChoices,
+						this.randomChoicesOfEveryLevel }) {
+					for (final CItemTypeJass askedFor : new CItemTypeJass[] { itemClass, CItemTypeJass.ANY }) {
+						choices.classificationToItems.computeIfAbsent(askedFor, key -> new ArrayList<>()).add(typeId);
+					}
 				}
-				itemsOfClass.add(typeId);
 				// ChooseRandomItem without a class picks by the old unclassified level (oldLevel).
 				RandomItemSet levelUnclassifiedRandomChoices = this.levelToRandomChoices.get(levelUnclassified);
 				if (levelUnclassifiedRandomChoices == null) {
@@ -207,6 +220,7 @@ public class CItemData {
 					this.levelToRandomChoices.put(levelUnclassified, levelUnclassifiedRandomChoices);
 				}
 				levelUnclassifiedRandomChoices.unclassifiedItems.add(typeId);
+				this.randomChoicesOfEveryLevel.unclassifiedItems.add(typeId);
 			}
 		}
 		return itemTypeInstance;
@@ -221,14 +235,20 @@ public class CItemData {
 		return randomItemSet.unclassifiedItems.get(seededRandom.nextInt(randomItemSet.unclassifiedItems.size()));
 	}
 
+	/**
+	 * A random item of a class and level. Of the unknown class are all items, by their old unclassified level; the
+	 * level -1 is every level.
+	 */
 	public War3ID chooseRandomItem(final CItemTypeJass itemClass, final int level, final Random seededRandom) {
-		final RandomItemSet randomItemSet = this.levelToRandomChoices.get(level);
+		final RandomItemSet randomItemSet = level == -1 ? this.randomChoicesOfEveryLevel
+				: this.levelToRandomChoices.get(level);
 		if (randomItemSet == null) {
 			Log.warn("chooseRandomItem: no item set: " + level);
 			return null;
 		}
-		final List<War3ID> itemsOfClass = randomItemSet.classificationToItems.get(itemClass);
-		if (itemsOfClass == null) {
+		final List<War3ID> itemsOfClass = itemClass == CItemTypeJass.UNKNOWN ? randomItemSet.unclassifiedItems
+				: randomItemSet.classificationToItems.get(itemClass);
+		if ((itemsOfClass == null) || itemsOfClass.isEmpty()) {
 			Log.warn(
 					"chooseRandomItem: no items of class: " + itemsOfClass + " from " + itemClass + " " + level);
 			return null;
@@ -289,6 +309,24 @@ public class CItemData {
 			}
 		}
 		return techEquivalents;
+	}
+
+	/** The names of what the item profile holds that is no item, among them the tech equivalents ("HERO" too). */
+	public Map<War3ID, String> getTechEquivalentNames() {
+		final Map<War3ID, String> names = new HashMap<>();
+		if (this.itemData instanceof WarcraftData) {
+			final DataTable profile = ((WarcraftData) this.itemData).getTable("Profile");
+			if (profile != null) {
+				for (final String key : profile.keySet()) {
+					final Element element = profile.get(key);
+					if ((key.length() == 4) && (this.itemData.get(key) == null) && (element != null)
+							&& !element.getField("Name").isEmpty()) {
+						names.put(War3ID.fromString(key), element.getField("Name"));
+					}
+				}
+			}
+		}
+		return names;
 	}
 
 	public Collection<CItemType> getAllItemTypes() {

@@ -162,6 +162,13 @@ public final class LanLoop {
 		this("lan-net", new LanTimings());
 	}
 
+	/** Whether a connection failed because the machine is there and nothing listens on it. */
+	public static boolean refused(final IOException error) {
+		final String m = error.getMessage();
+		return error instanceof java.net.ConnectException && m != null
+				&& m.toLowerCase(java.util.Locale.ROOT).contains("refused");
+	}
+
 	public static long nowMs() {
 		return System.nanoTime() / 1000000L;
 	}

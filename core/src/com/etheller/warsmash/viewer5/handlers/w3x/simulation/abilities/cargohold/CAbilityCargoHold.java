@@ -11,6 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.Moveme
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericNoIconAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -18,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -25,9 +27,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	private int cargoCapacity;
 	private final List<CUnit> cargoUnits;
+	/**
+	 * Who comes off next, in this order: an unload of all puts everyone aboard into it from the first place to the
+	 * last, one of a single passenger puts that one behind them. The front leaves once per Duration.
+	 */
+	private final List<CUnit> unloadLine;
+	/** An unload of all takes the units from the line; else the timer of the single unloads does. */
+	private boolean unloadingAll;
+	private CTimer unloadTimer;
 	private int cargoVersion;
 	private float duration;
-	private final float castRange;
+	private float castRange;
 	private float area;
 	private EnumSet<CTargetType> targetsAllowed;
 
@@ -43,6 +53,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 		this.area = area;
 		this.cargoCapacity = cargoCapacity;
 		this.cargoUnits = new ArrayList<>();
+		this.unloadLine = new ArrayList<>();
 		this.duration = duration;
 		this.castRange = castRange;
 		this.targetsAllowed = targetsAllowed;
@@ -55,11 +66,38 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		if (!isKeptThroughPolymorph(this, unit)) {
+			unloadAllInstant(game, unit);
+		}
+	}
+
+	/** Polymorph and Hex only switch the ability off: whoever is inside stays there. Not so when a script does it. */
+	public static boolean isKeptThroughPolymorph(final CAbility ability, final CUnit unit) {
+		return ability.isDisabled() && unit.isUnitType(CUnitTypeJass.POLYMORPHED);
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
 		unloadAllInstant(game, unit);
+	}
+
+	/** While the hold of a transport is switched off, or gone, nothing goes in and nothing comes out. */
+	public static boolean isSwitchedOff(final CUnit transport) {
+		final CAbilityCargoHold cargoData = transport.getCargoData();
+		return (cargoData == null) || cargoData.isDisabled();
+	}
+
+	/** Whether the unit is still a transport: its hold can be switched off or taken from it in the middle of an order. */
+	public static boolean canCarry(final CUnit transport) {
+		return (transport.getCargoData() != null) && !isSwitchedOff(transport);
 	}
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		if (!isEmpty() && isDisabled() && !isKeptThroughPolymorph(this, unit)) {
+			// Something else switched it off while the unit was polymorphed, which is over now.
+			unloadAllInstant(game, unit);
+		}
 	}
 
 	@Override
@@ -68,27 +106,92 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 		if (orderId == OrderIds.unload) {
 			final int targetIndex = this.cargoUnits.indexOf(target);
 			if (targetIndex != -1) {
-				// Measured on 1.29: the unit comes off on the next game step, and the transport's order goes on.
 				final CUnit passenger = this.cargoUnits.get(targetIndex);
-				final CTimer dropTimer = new CTimer() {
-					@Override
-					public void onFire(final CSimulation simulation) {
-						final int index = CAbilityCargoHold.this.cargoUnits.indexOf(passenger);
-						if ((index == -1) || caster.isDead()) {
-							return;
-						}
-						final float[] spot = findDropSpot(simulation, caster, passenger, caster.getX(), caster.getY());
-						if (spot != null) {
-							dropUnitByIndex(simulation, caster, index, spot[0], spot[1]);
-						}
+				if (!this.unloadLine.contains(passenger)) {
+					this.unloadLine.add(passenger);
+					if (!this.unloadingAll && (this.unloadTimer == null)) {
+						// Measured on 1.29: the unit comes off on the next game step, and the transport's order goes on.
+						startUnloadTimer(game, caster, passenger, WarsmashConstants.SIMULATION_STEP_TIME);
 					}
-				};
-				dropTimer.setTimeoutTime(WarsmashConstants.SIMULATION_STEP_TIME);
-				dropTimer.start(game);
+				}
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/** @param passenger who leaves by a timer of a save from before there was a line */
+	private void startUnloadTimer(final CSimulation game, final CUnit caster, final CUnit passenger,
+			final float delay) {
+		final CTimer dropTimer = new CTimer() {
+			@Override
+			public void onFire(final CSimulation simulation) {
+				unloadByTimer(simulation, caster, passenger, this);
+			}
+		};
+		dropTimer.setTimeoutTime(delay);
+		dropTimer.start(game);
+		this.unloadTimer = dropTimer;
+	}
+
+	private void unloadByTimer(final CSimulation game, final CUnit caster, final CUnit passenger, final CTimer timer) {
+		CUnit next = passenger;
+		if (timer == this.unloadTimer) {
+			this.unloadTimer = null;
+			if (this.unloadingAll || this.unloadLine.isEmpty()) {
+				return;
+			}
+			next = this.unloadLine.get(0);
+		}
+		if (isDisabled()) {
+			this.unloadLine.clear();
+			return;
+		}
+		final int index = this.cargoUnits.indexOf(next);
+		if ((index == -1) || caster.isDead()) {
+			return;
+		}
+		final float[] spot = findDropSpot(game, caster, next, caster.getX(), caster.getY());
+		if (spot != null) {
+			dropUnitByIndex(game, caster, index, spot[0], spot[1]);
+		}
+		else {
+			this.unloadLine.remove(next);
+		}
+		if (!this.unloadLine.isEmpty() && !this.unloadingAll && (this.unloadTimer == null)) {
+			startUnloadTimer(game, caster, this.unloadLine.get(0),
+					Math.max(this.duration, WarsmashConstants.SIMULATION_STEP_TIME));
+		}
+	}
+
+	/** Everyone aboard joins the line, from the first place to the last; who waits in it already keeps the turn. */
+	public void startUnloadingAll() {
+		this.unloadingAll = true;
+		for (final CUnit passenger : this.cargoUnits) {
+			if (!this.unloadLine.contains(passenger)) {
+				this.unloadLine.add(passenger);
+			}
+		}
+	}
+
+	public void stopUnloadingAll() {
+		if (this.unloadingAll) {
+			this.unloadingAll = false;
+			this.unloadLine.clear();
+		}
+	}
+
+	public boolean isUnloadingAll() {
+		return this.unloadingAll;
+	}
+
+	public boolean hasUnloadLine() {
+		return !this.unloadLine.isEmpty();
+	}
+
+	/** The front of the line cannot stand where it would come off: it stays aboard. */
+	public void skipNextDrop() {
+		this.unloadLine.remove(0);
 	}
 
 	@Override
@@ -227,6 +330,11 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 		unloadAllInstant(game, unit);
 	}
 
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		unloadAllInstant(game, unit);
+	}
+
 	public int getCargoCapacity() {
 		return this.cargoCapacity;
 	}
@@ -255,6 +363,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 
 	public CUnit removeUnitAtIndex(final CUnit cargoHoldUnit, final int index) {
 		final CUnit removed = this.cargoUnits.remove(index);
+		this.unloadLine.remove(removed);
 		this.cargoVersion++;
 		removed.setLoadedIn(null);
 		return removed;
@@ -263,6 +372,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	/** Measured on 1.29: a unit removed while aboard frees its place, so the next one goes in (Entangled Gold Mine). */
 	public void removeUnit(final CUnit passenger) {
 		if (this.cargoUnits.remove(passenger)) {
+			this.unloadLine.remove(passenger);
 			this.cargoVersion++;
 			passenger.setLoadedIn(null);
 		}
@@ -284,12 +394,13 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 		return this.cargoUnits.size();
 	}
 
-	/**
-	 * The passenger a timed unload puts down next: the hold takes the last of its places that is taken, so the unit
-	 * that went in last comes off first.
-	 */
+	/** The passenger a timed unload puts down next: the front of the line, or with none the first place's, who went in first. */
 	public int getNextDropIndex() {
-		return this.cargoUnits.size() - 1;
+		return this.unloadLine.isEmpty() ? 0 : this.cargoUnits.indexOf(this.unloadLine.get(0));
+	}
+
+	public void setCastRange(final float castRange) {
+		this.castRange = castRange;
 	}
 
 	public void setCargoCapacity(final int cargoCapacity) {

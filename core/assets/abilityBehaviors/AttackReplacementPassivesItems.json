@@ -353,6 +353,18 @@
 					"dataField": "A"
 				}
 			},{
+				"type": "recomputeStatBuffsOnUnit",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buffType": {
+					"type": "getNonStackingStatBuffTypeFromString",
+					"id": {
+						"type": "rawString",
+						"value": "ALLATK"
+					}
+				}
+			},{
 				"type": "updateStateModBuff",
 				"buff": {
 					"type": "getStoredStateModBuffByKey",
@@ -368,6 +380,9 @@
 				"value": {
 					"type": "getAbilityDataAsLong",
 					"dataField": "E"
+				},
+				"targetUnit": {
+					"type": "getCastingUnit"
 				}
 			},{
 				"type": "runReuseAction",
@@ -499,13 +514,22 @@
 						"type": "getLastCreatedNonStackingStatBuff"
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		}
 	},{
@@ -514,19 +538,28 @@
 		"parentId": "AIDB",
 		"reuseActions": {
 			"onHit": [{
-				"type": "addSlowBuff",
-				"buffId": {
-					"type": "getFirstBuffId"
-				},
-				"unit": {
-					"type": "getAttackedUnit"
-				},
-				"duration": {
-					"type": "getAbilityDuration",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
 					}
-				}
+				},
+				"thenActions": [{
+					"type": "addSlowBuff",
+					"buffId": {
+						"type": "getFirstBuffId"
+					},
+					"unit": {
+						"type": "getAttackedUnit"
+					},
+					"duration": {
+						"type": "getAbilityDuration",
+						"target": {
+							"type": "getAttackedUnit"
+						}
+					}
+				}]
 			}]
 		}
 	},{
@@ -535,19 +568,28 @@
 		"parentId": "AIDB",
 		"reuseActions": {
 			"onHit": [{
-				"type": "addStunBuff",
-				"buffId": {
-					"type": "getFirstBuffId"
-				},
-				"unit": {
-					"type": "getAttackedUnit"
-				},
-				"duration": {
-					"type": "getAbilityDuration",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
 					}
-				}
+				},
+				"thenActions": [{
+					"type": "addStunBuff",
+					"buffId": {
+						"type": "getFirstBuffId"
+					},
+					"unit": {
+						"type": "getAttackedUnit"
+					},
+					"duration": {
+						"type": "getAbilityDuration",
+						"target": {
+							"type": "getAttackedUnit"
+						}
+					}
+				}]
 			}]
 		}
 	},{
@@ -1316,13 +1358,22 @@
 								}
 						}]
 					},{
-						"type": "addBuff",
-						"target": {
-							"type": "getAttackedUnit"
+						"type": "if",
+						"condition": {
+							"type": "isUnitAlive",
+							"unit": {
+								"type": "getAttackedUnit"
+							}
 						},
-						"buff": {
-							"type": "getLastCreatedBuff"
-						}
+						"thenActions": [{
+							"type": "addBuff",
+							"target": {
+								"type": "getAttackedUnit"
+							},
+							"buff": {
+								"type": "getLastCreatedBuff"
+							}
+						}]
 					},{
 						"type": "createTimedTickingBuff",
 						"buffId": {
@@ -1493,13 +1544,22 @@
 								}
 						}]
 					},{
-						"type": "addBuff",
-						"target": {
-							"type": "getAttackedUnit"
+						"type": "if",
+						"condition": {
+							"type": "isUnitAlive",
+							"unit": {
+								"type": "getAttackedUnit"
+							}
 						},
-						"buff": {
-							"type": "getLastCreatedBuff"
-						}
+						"thenActions": [{
+							"type": "addBuff",
+							"target": {
+								"type": "getAttackedUnit"
+							},
+							"buff": {
+								"type": "getLastCreatedBuff"
+							}
+						}]
 					}]
 			}]
 		}

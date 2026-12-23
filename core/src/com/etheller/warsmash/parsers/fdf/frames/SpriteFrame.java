@@ -32,6 +32,7 @@ public class SpriteFrame extends AbstractUIFrame {
 	private float modelMinY;
 	private float modelScale = 1f;
 	private float modelAlpha = 1f;
+	private float colorAlpha = 1f;
 	private float appliedX = Float.NaN;
 	private float appliedY = Float.NaN;
 	private float appliedScale = Float.NaN;
@@ -66,6 +67,7 @@ public class SpriteFrame extends AbstractUIFrame {
 		this.appliedX = Float.NaN;
 		this.appliedY = Float.NaN;
 		this.appliedScale = Float.NaN;
+		this.colorAlpha = 1f;
 		this.appliedAlpha = 1f;
 		this.appliedShown = null;
 		applyModelBounds();
@@ -170,6 +172,12 @@ public class SpriteFrame extends AbstractUIFrame {
 		}
 	}
 
+	protected void setSequenceLoopMode(final SequenceLoopMode mode) {
+		if (this.instance != null) {
+			this.instance.setSequenceLoopMode(mode);
+		}
+	}
+
 	public void setAnimationSpeed(final float speedRatio) {
 		if (this.instance != null) {
 			this.instance.setAnimationSpeed(speedRatio);
@@ -226,7 +234,7 @@ public class SpriteFrame extends AbstractUIFrame {
 			this.instance.setUniformScale(totalScale);
 			this.appliedScale = totalScale;
 		}
-		final float totalAlpha = alpha * this.modelAlpha;
+		final float totalAlpha = alpha * this.modelAlpha * this.colorAlpha;
 		if (totalAlpha != this.appliedAlpha) {
 			this.instance.setVertexAlpha(totalAlpha);
 			this.appliedAlpha = totalAlpha;
@@ -273,6 +281,9 @@ public class SpriteFrame extends AbstractUIFrame {
 	public void setVertexColor(final Color color) {
 		if (this.instance != null) {
 			this.instance.setVertexColor(color);
+			this.colorAlpha = color.a;
+			this.appliedAlpha = color.a;
+			updateInstanceLocation(this.uiViewport);
 		}
 	}
 

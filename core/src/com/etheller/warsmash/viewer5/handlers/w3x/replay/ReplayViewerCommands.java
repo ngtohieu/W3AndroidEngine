@@ -70,6 +70,10 @@ final class ReplayViewerCommands implements CPlayerUnitOrderListener {
 	}
 
 	@Override
+	public void setAlliedVictory(final boolean value) {
+	}
+
+	@Override
 	public void transferResources(final int otherPlayerIndex, final int gold, final int lumber) {
 	}
 

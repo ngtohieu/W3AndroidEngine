@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -19,7 +20,7 @@ public class CAbilityTypeDefinitionRally implements CAbilityTypeDefinition {
 	@Override
 	public CAbilityType<?> createAbilityType(final War3ID alias, final GameObject abilityEditorData) {
 		final List<CAbilityTypeLevelData> emptyLevelDatas = new ArrayList<>();
-		final int levels = abilityEditorData.getFieldAsInteger(AbilityFields.LEVELS, 0);
+		final int levels = LevelFieldNames.abilityLevels(abilityEditorData);
 		for (int i = 0; i < levels; i++) {
 			// NOTE: for now, size of this list is getting used for ability's max level for
 			// heroes
@@ -29,7 +30,7 @@ public class CAbilityTypeDefinitionRally implements CAbilityTypeDefinition {
 				abilityEditorData.getFieldAsWar3ID(AbilityFields.CODE, -1), emptyLevelDatas) {
 			@Override
 			public CAbility createAbility(final int handleId) {
-				return new CAbilityRally(handleId);
+				return new CAbilityRally(handleId, getAlias());
 			}
 
 			@Override

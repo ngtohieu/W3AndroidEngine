@@ -70,7 +70,7 @@ public class GetInstantTransformationBuffVisitor implements CAbilityVisitor<ABBu
 	public ABBuff accept(final AbilityBuilderActiveAbility ability) {
 		return new ABTimedTransformationBuff(game.getHandleIdAllocator().createId(), localStore, ability, caster,
 				actions, buffId == null ? ability.getAlias() : buffId, duration, ability, newType,
-				!addAlternateTagAfter, permanent, transformationTime);
+				keepRatios, !addAlternateTagAfter, permanent, transformationTime);
 	}
 
 	@Override

@@ -136,6 +136,42 @@ class LayeredDataSourceTest {
 		assertEquals(0, GraphicsSettings.defaultTextureSize(false, false, 16 * 1024));
 	}
 
+	/** A panel of so many pixels and inches from corner to corner. */
+	private static boolean tablet(final int width, final int height, final double inches, final int madeDensity) {
+		final float dpi = (float) (Math.hypot(width, height) / inches);
+		// How the device is held does not matter.
+		final boolean tablet = GraphicsSettings.isTablet(width, height, dpi, dpi, madeDensity);
+		assertEquals(tablet, GraphicsSettings.isTablet(height, width, dpi, dpi, madeDensity));
+		return tablet;
+	}
+
+	@Test
+	void aTabletIsToldByItsSizeInInches() {
+		// Tablets: 7 inches at 16:9 and 16:10, 8, 8.7, 11 and 14.6 inches, and an opened foldable.
+		assertTrue(tablet(720, 1280, 7.0, 160));
+		assertTrue(tablet(1200, 1920, 7.0, 320));
+		assertTrue(tablet(800, 1280, 8.0, 213));
+		assertTrue(tablet(800, 1340, 8.7, 213));
+		assertTrue(tablet(1600, 2560, 11.0, 320));
+		assertTrue(tablet(1848, 2960, 14.6, 340));
+		assertTrue(tablet(1812, 2176, 7.6, 420));
+		// Phones, up to the widest, a handheld console and the cover of a foldable.
+		assertFalse(tablet(1080, 2400, 6.5, 420));
+		assertFalse(tablet(1440, 3120, 6.8, 560));
+		assertFalse(tablet(1080, 2244, 7.2, 420));
+		assertFalse(tablet(1080, 1920, 6.0, 240));
+		assertFalse(tablet(904, 2316, 6.2, 420));
+	}
+
+	@Test
+	void aScreenThatDoesNotTellItsInchesIsToldByTheDensityItWasMadeWith() {
+		for (final float dpi : new float[] { 0, 1, 25.4f, 2000, Float.NaN, Float.POSITIVE_INFINITY }) {
+			assertTrue(GraphicsSettings.isTablet(800, 1280, dpi, dpi, 213));
+			assertFalse(GraphicsSettings.isTablet(1080, 2400, dpi, dpi, 420));
+		}
+		assertFalse(GraphicsSettings.isTablet(1080, 2400, 420, 210.1f, 420));
+	}
+
 	/** Classic files with both packages over them, as an installed game has them. */
 	private static DataSource installed() {
 		return new Files(FOOTMAN, "units\\orc\\grunt\\grunt.mdx", "doodads\\tree.mdx",

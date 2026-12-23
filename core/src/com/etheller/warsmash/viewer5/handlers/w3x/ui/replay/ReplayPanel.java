@@ -127,24 +127,30 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	private final ReplayPlayback playback;
 	private final GameCameraManager camera;
 	private final Host host;
-	private final boolean phone;
+	private final String panel;
+	private final CommandCardIcon cardTopLeft;
+	private final CommandCardIcon cardBottomRight;
+	/** The height of the screen {@link #phone} was found out for. */
+	private int arrangedForHeight;
+	private boolean phone;
 	private final SimpleFrame holder;
 	private final SimpleFrame content;
-	private final StringFrame elapsedTime;
-	private final StringFrame speedMultiplier;
-	private final UIFrame speedLabel;
-	private final UIFrame speedAt;
-	private final SimpleStatusBarFrame statusBar;
-	private final PopupMenuFrame visionMenu;
-	private final StringFrame visionTitle;
+	private StringFrame elapsedTime;
+	private StringFrame speedMultiplier;
+	private UIFrame speedLabel;
+	private UIFrame speedAt;
+	private SimpleStatusBarFrame statusBar;
+	private PopupMenuFrame visionMenu;
+	private StringFrame visionTitle;
 	/** The menu's item height when it has room; -1 before the menu is filled. */
 	private float visionItemHeight = -1;
 	/** The room the open menu was last fitted to. */
 	private float visionMenuRoom = -1;
-	private final UIFrame visionLabel;
-	private final SimpleCheckBoxFrame fogCheckBox;
-	private final SimpleCheckBoxFrame cameraCheckBox;
+	private UIFrame visionLabel;
+	private SimpleCheckBoxFrame fogCheckBox;
+	private SimpleCheckBoxFrame cameraCheckBox;
 	private final CommandCardIcon[] buttons = new CommandCardIcon[4];
+	private final TextureFrame[] buttonPictures = new TextureFrame[5];
 	private final Timeline timeline;
 	/** The menu's entries: a player index or {@link War3MapViewer#REPLAY_VISION_ALL_PLAYERS}. */
 	private final List<Integer> visionChoices = new ArrayList<>();
@@ -238,79 +244,135 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		this.playback = playback;
 		this.camera = camera;
 		this.host = host;
-		this.phone = phoneScreen();
-		final boolean reforgedPanel = PANEL_V2.equals(panel);
-		final CommandCardIcon topLeft = commandCard[0][0];
-		final CommandCardIcon bottomRight = commandCard[commandCard.length - 1][commandCard[0].length - 1];
+		this.panel = panel;
+		this.cardTopLeft = commandCard[0][0];
+		this.cardBottomRight = commandCard[commandCard.length - 1][commandCard[0].length - 1];
 		this.holder = (SimpleFrame) rootFrame.createFrameByType("SIMPLEFRAME", "SmashReplayPanel", rootFrame, "", 0);
 		this.content = (SimpleFrame) rootFrame.createFrameByType("SIMPLEFRAME", "SmashReplayPanelContent",
 				this.holder, "", 0);
 		this.holder.add(this.content);
-		if (!this.phone) {
-			this.holder.addSetPoint(new SetPoint(FramePoint.TOPLEFT, topLeft, FramePoint.TOPLEFT, 0, 0));
-			if (reforgedPanel) {
-				this.holder.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, bottomRight, FramePoint.BOTTOMRIGHT, 0, 0));
-			}
-			else {
-				this.holder.setWidth(GameUI.convertX(uiViewport, CARD_WIDTH));
-				this.holder.setHeight(GameUI.convertY(uiViewport, CARD_HEIGHT));
-			}
-		}
 		this.content.setSetAllPoints(true);
-		rootFrame.createSimpleFrame(panel, this.content, 0);
-
-		this.elapsedTime = (StringFrame) rootFrame.getFrameByName("ReplayElapsedTime", 0);
-		this.speedMultiplier = (StringFrame) rootFrame.getFrameByName("ReplaySpeedMultiplier", 0);
-		this.speedLabel = rootFrame.getFrameByName("ReplaySpeedLabel", 0);
-		this.statusBar = (SimpleStatusBarFrame) rootFrame.getFrameByName("ReplayStatusBar", 0);
-		this.visionMenu = (PopupMenuFrame) rootFrame.getFrameByName("ReplayVisionMenu", 0);
-		this.visionTitle = (StringFrame) ((GlueTextButtonFrame) this.visionMenu.getPopupTitleFrame()).getButtonText();
-		this.visionLabel = rootFrame.getFrameByName("ReplayVisionLabel", 0);
-		this.fogCheckBox = (SimpleCheckBoxFrame) rootFrame.getFrameByName("ReplayFogCheckBox", 0);
-		this.cameraCheckBox = (SimpleCheckBoxFrame) rootFrame.getFrameByName("ReplayCameraCheckBox", 0);
-		final boolean touch = TouchInputRouter.isActive();
-		final float touchHeight = touch ? GameUI.convertY(uiViewport, TOUCH_HEIGHT) : 0;
-		this.fogCheckBox.setTouchArea(rootFrame.getFrameByName("ReplayFogString", 0), touchHeight);
-		this.cameraCheckBox.setTouchArea(rootFrame.getFrameByName("ReplayCameraString", 0), touchHeight);
-		this.fogCheckBox.setChecked(true);
-		this.fogCheckBox.setOnClick(this::visionChanged);
-		this.cameraCheckBox.setOnClick(() -> this.autoCameraTime = AUTO_CAMERA_INTERVAL);
-
 		final int lastTick = Math.max(1, playback.getLastTick());
 		this.totalText = clock((int) (lastTick * WarsmashConstants.SIMULATION_STEP_TIME));
+		this.timeline = new Timeline(this.holder);
+		listVisionChoices();
+
+		final boolean touch = TouchInputRouter.isActive();
+		final String[][] buttonArt = { { "ReplayPauseIcon", "REPLAY_TOOLTIP_PAUSE" },
+			{ "ReplaySpeedUpIcon", "REPLAY_TOOLTIP_SPEED_UP" }, { "ReplaySpeedDownIcon", "REPLAY_TOOLTIP_SPEED_DOWN" },
+			{ "ReplayRestartIcon", "REPLAY_TOOLTIP_RESTART" } };
+		for (int i = 0; i < this.buttons.length; i++) {
+			this.buttons[i] = button(i, skinTexture(buttonArt[i][0]), tip(buttonArt[i][1], touch));
+		}
+		this.holder.add(this.timeline);
+		arrange(phoneScreen(), defaultVisionIndex(), true, false);
+		this.viewer.setReplayVision(this.visionChoices.get(defaultVisionIndex()), true);
+		lookAtStartOfRecordedPlayer();
+		update(0);
+	}
+
+	/**
+	 * The phone's or the tablet's arrangement. Both move and size nearly every frame of the panel's own file, so going
+	 * from one to the other starts from a fresh one; the buttons, and what the player has set, stay.
+	 */
+	private void arrange(final boolean phone, final int vision, final boolean fogShown, final boolean autoCamera) {
+		this.phone = phone;
+		this.arrangedForHeight = Gdx.graphics.getHeight();
+		int menuPlace = -1;
+		if (this.visionMenu != null) {
+			menuPlace = this.rootFrame.getChildFrames().indexOf(this.visionMenu.getPopupMenuFrame());
+			this.rootFrame.remove(this.visionMenu.getPopupMenuFrame());
+		}
+		for (final UIFrame old : new ArrayList<>(this.content.getChildFrames())) {
+			this.content.remove(old);
+		}
+		final boolean reforgedPanel = PANEL_V2.equals(this.panel);
+		this.holder.clearFramePointAssignments();
+		if (!phone) {
+			this.holder.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.cardTopLeft, FramePoint.TOPLEFT, 0, 0));
+			if (reforgedPanel) {
+				this.holder.setWidth(0);
+				this.holder.setHeight(0);
+				this.holder.addSetPoint(
+						new SetPoint(FramePoint.BOTTOMRIGHT, this.cardBottomRight, FramePoint.BOTTOMRIGHT, 0, 0));
+			}
+			else {
+				this.holder.setWidth(x(CARD_WIDTH));
+				this.holder.setHeight(y(CARD_HEIGHT));
+			}
+		}
+		this.rootFrame.createSimpleFrame(this.panel, this.content, 0);
+
+		this.elapsedTime = (StringFrame) this.rootFrame.getFrameByName("ReplayElapsedTime", 0);
+		this.shownSecond = -1;
+		this.speedMultiplier = (StringFrame) this.rootFrame.getFrameByName("ReplaySpeedMultiplier", 0);
+		this.speedLabel = this.rootFrame.getFrameByName("ReplaySpeedLabel", 0);
+		this.statusBar = (SimpleStatusBarFrame) this.rootFrame.getFrameByName("ReplayStatusBar", 0);
+		this.visionMenu = (PopupMenuFrame) this.rootFrame.getFrameByName("ReplayVisionMenu", 0);
+		if (menuPlace >= 0) {
+			final UIFrame menu = this.visionMenu.getPopupMenuFrame();
+			this.rootFrame.getChildFrames().remove(menu);
+			this.rootFrame.add(menuPlace, menu);
+		}
+		this.visionTitle = (StringFrame) ((GlueTextButtonFrame) this.visionMenu.getPopupTitleFrame()).getButtonText();
+		this.visionLabel = this.rootFrame.getFrameByName("ReplayVisionLabel", 0);
+		this.fogCheckBox = (SimpleCheckBoxFrame) this.rootFrame.getFrameByName("ReplayFogCheckBox", 0);
+		this.cameraCheckBox = (SimpleCheckBoxFrame) this.rootFrame.getFrameByName("ReplayCameraCheckBox", 0);
+		final boolean touch = TouchInputRouter.isActive();
+		final float touchHeight = touch ? y(TOUCH_HEIGHT) : 0;
+		this.fogCheckBox.setTouchArea(this.rootFrame.getFrameByName("ReplayFogString", 0), touchHeight);
+		this.cameraCheckBox.setTouchArea(this.rootFrame.getFrameByName("ReplayCameraString", 0), touchHeight);
+		this.fogCheckBox.setChecked(fogShown);
+		this.fogCheckBox.setOnClick(this::visionChanged);
+		this.cameraCheckBox.setChecked(autoCamera);
+		this.cameraCheckBox.setOnClick(() -> this.autoCameraTime = AUTO_CAMERA_INTERVAL);
 		// The elapsed time is followed by the whole, which leaves no room for the label before it.
 		hide("ReplayElapsedTimeLabel");
-		this.speedAt = rootFrame.getFrameByName("ReplaySpeedAtLabel", 0);
+		this.speedAt = this.rootFrame.getFrameByName("ReplaySpeedAtLabel", 0);
 
 		fillVisionMenu(touch);
 		this.visionMenu.setMenuClickListener((button, index) -> chooseVision(index));
 
-		final String[][] buttonArt = { { "ReplayPauseIcon", "REPLAY_TOOLTIP_PAUSE" },
-			{ "ReplaySpeedUpIcon", "REPLAY_TOOLTIP_SPEED_UP" }, { "ReplaySpeedDownIcon", "REPLAY_TOOLTIP_SPEED_DOWN" },
-			{ "ReplayRestartIcon", "REPLAY_TOOLTIP_RESTART" } };
-		final float buttonSize = this.phone ? PHONE_ROW : reforgedPanel ? REFORGED_BUTTON : CLASSIC_BUTTON;
+		final float buttonSize = phone ? PHONE_ROW : reforgedPanel ? REFORGED_BUTTON : CLASSIC_BUTTON;
 		for (int i = 0; i < this.buttons.length; i++) {
-			this.buttons[i] = button(i, buttonSize, skinTexture(buttonArt[i][0]), tip(buttonArt[i][1], touch));
+			this.buttons[i].clearFramePointAssignments();
+			resizeButton(i, this.buttons[i], buttonSize);
 		}
-		this.timeline = new Timeline(this.holder);
-		this.holder.add(this.timeline);
 		this.timeline.addSetPoint(new SetPoint(FramePoint.LEFT, this.statusBar, FramePoint.LEFT, 0, 0));
 		this.timeline.addSetPoint(new SetPoint(FramePoint.RIGHT, this.statusBar, FramePoint.RIGHT, 0, 0));
-		this.timeline.setHeight(Math.max(GameUI.convertY(uiViewport, 0.012f), touchHeight));
-		if (this.phone) {
-			layoutPhone(touch);
+		this.timeline.setHeight(Math.max(y(0.012f), touchHeight));
+		if (this.collapseButton != null) {
+			this.collapseButton.setVisible(phone);
 		}
-		else if (reforgedPanel) {
-			layoutReforgedCard();
+		if (phone) {
+			layoutPhone();
+			setCollapsed(this.collapsed);
 		}
 		else {
-			layoutClassicCard();
+			showContent(true);
+			if (reforgedPanel) {
+				layoutReforgedCard();
+			}
+			else {
+				layoutClassicCard();
+			}
 		}
-		this.viewer.setReplayVision(this.visionChoices.get(defaultVisionIndex()), true);
-		this.rootFrame.setText(this.visionTitle, this.visionNames.get(defaultVisionIndex()));
-		lookAtStartOfRecordedPlayer();
+		this.rootFrame.setText(this.visionTitle, this.visionNames.get(vision));
 		showSpeed();
-		update(0);
+	}
+
+	/** The screen was folded, unfolded or shared: a card made for a phone's screen is not one for a tablet's. */
+	private void followScreen() {
+		if (this.arrangedForHeight == Gdx.graphics.getHeight()) {
+			return;
+		}
+		this.arrangedForHeight = Gdx.graphics.getHeight();
+		final boolean phone = phoneScreen();
+		if (phone != this.phone) {
+			arrange(phone, Math.max(0, this.visionChoices.indexOf(this.viewer.getReplayVisionPlayer())),
+					this.fogCheckBox.isChecked(), this.cameraCheckBox.isChecked());
+			this.holder.positionBounds(this.rootFrame, this.uiViewport);
+		}
 	}
 
 	private void hide(final String frameName) {
@@ -331,17 +393,13 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		return texture;
 	}
 
-	private CommandCardIcon button(final int index, final float size, final Texture texture, final String tip) {
+	private CommandCardIcon button(final int index, final Texture texture, final String tip) {
 		final String name = "SmashReplayButton_" + index;
 		final CommandCardIcon button = new CommandCardIcon(name, this.holder, this);
 		this.holder.add(button);
-		final float side = GameUI.convertY(this.uiViewport, size);
-		button.setWidth(side);
-		button.setHeight(side);
 		final TextureFrame icon = new TextureFrame(name + "_Icon", this.rootFrame, false, null);
 		icon.addSetPoint(new SetPoint(FramePoint.CENTER, button, FramePoint.CENTER, 0, 0));
-		icon.setWidth(side);
-		icon.setHeight(side);
+		this.buttonPictures[index] = icon;
 		final SpriteFrame cooldown = (SpriteFrame) this.rootFrame.createFrameByType("SPRITE", name + "_Cooldown",
 				this.rootFrame, "", 0);
 		button.set(icon, null, cooldown, null, null, null);
@@ -349,6 +407,14 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		button.setCommandButtonData(texture, 0, index + 1, 0, false, false, false, tip, "", '\0', 0, 0, 0, 0, false,
 				0, 0, -1);
 		return button;
+	}
+
+	private void resizeButton(final int index, final CommandCardIcon button, final float size) {
+		final float side = y(size);
+		button.setWidth(side);
+		button.setHeight(side);
+		this.buttonPictures[index].setWidth(side);
+		this.buttonPictures[index].setHeight(side);
 	}
 
 	/** A touch screen has no keys, so the key in the tip is left out there. */
@@ -489,7 +555,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	 * wider row needs (the texts' own widths, so a longer name or a translation widens it) and as tall as the two
 	 * rows with the border's inset around them.
 	 */
-	private void layoutPhone(final boolean touch) {
+	private void layoutPhone() {
 		final float row = GameUI.convertY(this.uiViewport, PHONE_ROW);
 		final float pad = GameUI.convertX(this.uiViewport, PHONE_PAD);
 		final float insetX = GameUI.convertX(this.uiViewport, PHONE_INSET);
@@ -535,10 +601,13 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		final float right = insetX + inner;
 		float x = insetX;
 
-		this.collapseTexture = reforgedArt(COLLAPSE_ART);
-		this.expandTexture = reforgedArt(EXPAND_ART);
-		final Texture fallback = skinTexture(FALLBACK_COLLAPSE_KEY);
-		this.collapseButton = button(4, PHONE_ROW, this.collapseTexture != null ? this.collapseTexture : fallback, "");
+		if (this.collapseButton == null) {
+			this.collapseTexture = reforgedArt(COLLAPSE_ART);
+			this.expandTexture = reforgedArt(EXPAND_ART);
+			final Texture fallback = skinTexture(FALLBACK_COLLAPSE_KEY);
+			this.collapseButton = button(4, this.collapseTexture != null ? this.collapseTexture : fallback, "");
+			resizeButton(4, this.collapseButton, PHONE_ROW);
+		}
 		place(this.collapseButton, x, rowOneY);
 		x += row + pad;
 
@@ -570,9 +639,6 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		speed.addSetPoint(new SetPoint(FramePoint.RIGHT, this.statusBar, FramePoint.RIGHT, -textPad, 0));
 		this.speedLabel.setVisible(false);
 
-		this.holder.setWidth(this.panelWidth);
-		this.holder.setHeight(this.panelHeight);
-		anchorPhone();
 	}
 
 	/** The width a text frame's text takes as it is drawn. */
@@ -646,13 +712,17 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		this.holder.positionBounds(this.rootFrame, this.uiViewport);
 	}
 
+	private void showContent(final boolean shown) {
+		this.content.setVisible(shown);
+		for (final CommandCardIcon button : this.buttons) {
+			button.setVisible(shown);
+		}
+		this.timeline.setVisible(shown);
+	}
+
 	private void setCollapsed(final boolean collapsed) {
 		this.collapsed = collapsed;
-		this.content.setVisible(!collapsed);
-		for (final CommandCardIcon button : this.buttons) {
-			button.setVisible(!collapsed);
-		}
-		this.timeline.setVisible(!collapsed);
+		showContent(!collapsed);
 		if (collapsed) {
 			this.visionMenu.getPopupMenuFrame().setVisible(false);
 		}
@@ -666,7 +736,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		anchorPhone();
 	}
 
-	private void fillVisionMenu(final boolean touch) {
+	private void listVisionChoices() {
 		final CSimulation game = this.viewer.simulation;
 		int people = 0;
 		for (int i = 0; i < this.viewer.getGameData().getMaxPlayers(); i++) {
@@ -691,7 +761,11 @@ public final class ReplayPanel implements CommandCardCommandListener {
 			this.visionChoices.add(i);
 			this.visionNames.add("|cff" + MeleeChat.playerTextHex(player.getColor()) + playerName(player) + "|r");
 		}
+	}
+
+	private void fillVisionMenu(final boolean touch) {
 		final MenuFrame menu = (MenuFrame) this.visionMenu.getPopupMenuFrame();
+		this.visionMenuRoom = -1;
 		if (touch) {
 			menu.setItemHeight(GameUI.convertY(this.uiViewport, TOUCH_HEIGHT));
 		}
@@ -928,6 +1002,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	}
 
 	public void update(final float deltaTime) {
+		followScreen();
 		if (this.phone && (this.laidOutWidth != uiWidth())) {
 			anchorPhone();
 		}

@@ -18,6 +18,7 @@ public class CAbilityOverlayedMinableMine extends CAbilityOverlayedMine implemen
 	private float miningDuration;
 	private int miningCapacity;
 	private final List<CBehaviorHarvest> activeMiners;
+	private final List<CBehaviorHarvest> waitingMiners = new ArrayList<>();
 	private boolean wasEmpty;
 
 	public CAbilityOverlayedMinableMine(final int handleId, final War3ID code, final War3ID alias, final int maxGold,
@@ -55,15 +56,17 @@ public class CAbilityOverlayedMinableMine extends CAbilityOverlayedMine implemen
 			}
 			this.wasEmpty = empty;
 		}
-		final CAbilityGoldMinable parentGoldMineAbility = getParentGoldMineAbility();
 		for (int i = this.activeMiners.size() - 1; i >= 0; i--) {
 			final CBehaviorHarvest activeMiner = this.activeMiners.get(i);
-			if (game.getGameTurnTick() >= activeMiner.getPopoutFromMineTurnTick()) {
+			if (activeMiner.hasStoppedInMine(game)) {
+				this.activeMiners.remove(i);
+			}
+			else if (game.getGameTurnTick() >= activeMiner.getPopoutFromMineTurnTick()) {
 
 				int goldMined;
-				if (parentGoldMineAbility.getGold() > 0) {
-					goldMined = Math.min(parentGoldMineAbility.getGold(), activeMiner.getGoldCapacity());
-					parentGoldMineAbility.setGold(parentGoldMineAbility.getGold() - goldMined);
+				if (getGold() > 0) {
+					goldMined = Math.min(getGold(), activeMiner.getGoldCapacity());
+					setGold(getGold() - goldMined);
 				}
 				else {
 					goldMined = 0;
@@ -72,8 +75,12 @@ public class CAbilityOverlayedMinableMine extends CAbilityOverlayedMine implemen
 				this.activeMiners.remove(i);
 			}
 		}
-		if (parentGoldMineAbility.getGold() <= 0) {
+		// one that a script made has no mine below it that could run dry
+		if ((getParentGoldMineAbility() != null) && (getGold() <= 0)) {
 			unit.setLife(game, 0);
+		}
+		else {
+			CBehaviorHarvest.enterFromLine(game, unit, this, this.waitingMiners);
 		}
 	}
 
@@ -125,16 +132,6 @@ public class CAbilityOverlayedMinableMine extends CAbilityOverlayedMine implemen
 	}
 
 	@Override
-	public int getGold() {
-		return getParentGoldMineAbility().getGold();
-	}
-
-	@Override
-	public void setGold(final int gold) {
-		getParentGoldMineAbility().setGold(gold);
-	}
-
-	@Override
 	public int getActiveMinerCount() {
 		return this.activeMiners.size();
 	}
@@ -142,6 +139,34 @@ public class CAbilityOverlayedMinableMine extends CAbilityOverlayedMine implemen
 	@Override
 	public void addMiner(final CBehaviorHarvest miner) {
 		this.activeMiners.add(miner);
+	}
+
+	@Override
+	public void onDeath(final CSimulation game, final CUnit cUnit) {
+		super.onDeath(game, cUnit);
+		letMinersOut(game);
+	}
+
+	@Override
+	public void letMinersOut(final CSimulation game) {
+		CBehaviorHarvest.letAllOut(game, this.activeMiners);
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
+		letMinersOut(game);
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		letMinersOut(game);
+	}
+
+	@Override
+	public void waitForPlace(final CBehaviorHarvest miner) {
+		if (!this.waitingMiners.contains(miner)) {
+			this.waitingMiners.add(miner);
+		}
 	}
 
 	@Override

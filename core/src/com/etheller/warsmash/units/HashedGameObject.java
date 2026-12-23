@@ -1,8 +1,11 @@
 package com.etheller.warsmash.units;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -11,6 +14,11 @@ import com.etheller.warsmash.util.SafeParse;
 public abstract class HashedGameObject implements GameObject {
 	FieldMap fields = new FieldMap();
 	private Set<StringKey> blankFields;
+	/**
+	 * What the fields a graphics package gave another value have in the Classic data, null for one those lack; null
+	 * without such fields. Every player of a game has these values, whichever graphics they play with.
+	 */
+	private Map<StringKey, FieldList> classicValues;
 	String id;
 	ObjectData parentTable;
 
@@ -63,22 +71,23 @@ public abstract class HashedGameObject implements GameObject {
 	}
 
 	static FieldList sharedList(final String value) {
+		if ((value != null) && (value.length() > MAX_SHARED_VALUE_LENGTH)) {
+			return FieldList.of(value);
+		}
+		final FieldList known = value == null ? null : SHARED_SINGLE_LISTS.get(value);
+		if (known != null) {
+			return known;
+		}
 		final String shared = sharedValue(value);
-		if ((shared == null) || (shared.length() > MAX_SHARED_VALUE_LENGTH)) {
+		if (shared == null) {
 			return FieldList.of(shared);
 		}
-		FieldList list = SHARED_SINGLE_LISTS.get(shared);
-		if (list == null) {
-			if (SHARED_SINGLE_LISTS.size() > MAX_SHARED_ENTRIES) {
-				SHARED_SINGLE_LISTS.clear();
-			}
-			list = FieldList.of(shared);
-			final FieldList existing = SHARED_SINGLE_LISTS.putIfAbsent(shared, list);
-			if (existing != null) {
-				list = existing;
-			}
+		if (SHARED_SINGLE_LISTS.size() > MAX_SHARED_ENTRIES) {
+			SHARED_SINGLE_LISTS.clear();
 		}
-		return list;
+		final FieldList list = FieldList.of(shared);
+		final FieldList existing = SHARED_SINGLE_LISTS.putIfAbsent(shared, list);
+		return existing == null ? list : existing;
 	}
 
 	static FieldList sharedList(final String[] values) {
@@ -88,6 +97,11 @@ public abstract class HashedGameObject implements GameObject {
 		for (int i = 0; i < values.length; i++) {
 			values[i] = sharedValue(values[i]);
 		}
+		return sharedListOf(values);
+	}
+
+	/** The list of values that are shared already. */
+	private static FieldList sharedListOf(final String[] values) {
 		final FieldList list = FieldList.of(values);
 		if (SHARED_LISTS.size() > MAX_SHARED_ENTRIES) {
 			SHARED_LISTS.clear();
@@ -134,8 +148,39 @@ public abstract class HashedGameObject implements GameObject {
 		for (final String baseName : baseNames) {
 			final FieldList value = findQualityValue(baseName, qualities);
 			if (value != null) {
-				this.fields.put(sharedKey(baseName), value);
+				final StringKey key = sharedKey(baseName);
+				final FieldList classic = this.fields.get(key);
+				if (!value.equals(classic)) {
+					if (this.classicValues == null) {
+						this.classicValues = new HashMap<>(4);
+					}
+					this.classicValues.put(key, classic);
+				}
+				this.fields.put(key, value);
 			}
+		}
+	}
+
+	/** Whether a graphics package gave a field another value than the Classic data have. */
+	boolean hasClassicValues() {
+		return (this.classicValues != null) && !this.classicValues.isEmpty();
+	}
+
+	/** The values of the field without those of a graphics package; null when it has none. */
+	FieldList classicList(final String field) {
+		if (this.classicValues != null) {
+			final StringKey key = new StringKey(field);
+			if (this.classicValues.containsKey(key)) {
+				return this.classicValues.get(key);
+			}
+		}
+		return this.fields.get(field);
+	}
+
+	/** The field got a value that is the same with any graphics. */
+	private void forgetClassic(final StringKey key) {
+		if (this.classicValues != null) {
+			this.classicValues.remove(key);
 		}
 	}
 
@@ -159,22 +204,12 @@ public abstract class HashedGameObject implements GameObject {
 	}
 
 	public void setField(final String field, final String value) {
-		final FieldList list = this.fields.get(field);
-		if (list == null) {
-			this.fields.put(sharedKey(field), sharedList(value));
-		}
-		else if (list.size() == 1) {
-			this.fields.put(sharedKey(field), sharedList(value));
-		}
-		else {
-			final String[] values = list.toArray(list.size());
-			values[0] = value;
-			this.fields.put(sharedKey(field), sharedList(values));
-		}
+		setField(field, value, 0);
 	}
 
 	public void setField(final String field, final List<String> value) {
 		final StringKey key = new StringKey(field);
+		forgetClassic(key);
 		if (value.isEmpty()) {
 			this.fields.remove(key);
 			if (this.blankFields == null) {
@@ -190,6 +225,12 @@ public abstract class HashedGameObject implements GameObject {
 		}
 	}
 
+	/** Gives this object the fields of the other, those left blank too; either can change its own afterwards. */
+	void copyFieldsOf(final HashedGameObject other) {
+		this.fields = other.fields.copy();
+		this.blankFields = other.blankFields == null ? null : new HashSet<>(other.blankFields);
+	}
+
 	/**
 	 * Whether a text file gave the field an empty value ("Targetart="), which keeps a base object's value from being
 	 * inherited as a missing field would.
@@ -201,9 +242,11 @@ public abstract class HashedGameObject implements GameObject {
 	@Override
 	public String getField(final String field) {
 		final FieldList list = this.fields.get(field);
-		if (list == null) {
-			return "";
-		}
+		return list == null ? "" : text(list);
+	}
+
+	/** All values of a field as one text. */
+	static String text(final FieldList list) {
 		final String single = list.single();
 		if (single != null) {
 			return single;
@@ -257,31 +300,17 @@ public abstract class HashedGameObject implements GameObject {
 		return text.isEmpty() || "-".equals(text) || "_".equals(text);
 	}
 
-	public float getFieldWithDefaultValue(final String field, int index, final float defaultValue) {
-		float i = defaultValue;
-		{
-			if (index < 0) {
-				index = 0;
-			}
-			final List<String> fieldList = this.fields.get(field);
-			if (fieldList != null) {
-				final List<String> list = fieldList;
-				if (list != null) {
-					if (list.size() > index) {
-						final String text = list.get(index).trim();
-						if (!isPlaceholder(text)) {
-							try {
-								i = Float.parseFloat(text);
-							}
-							catch (final NumberFormatException e) {
-								// An unreadable entry leaves the default.
-							}
-						}
-					}
-				}
-			}
+	public float getFieldWithDefaultValue(final String field, final int index, final float defaultValue) {
+		final FieldList list = this.fields.get(field);
+		return list == null ? defaultValue : floatAt(list, index, defaultValue);
+	}
+
+	static float floatAt(final FieldList list, final int index, final float defaultValue) {
+		final int place = Math.max(index, 0);
+		if (list.size() > place) {
+			return SafeParse.parseFloat(list.get(place), defaultValue);
 		}
-		return i;
+		return defaultValue;
 	}
 
 	@Override
@@ -298,38 +327,117 @@ public abstract class HashedGameObject implements GameObject {
 			}
 		}
 		else {
-			final String[] values = list.toArray(Math.max(list.size(), index + 1));
-			for (int k = list.size(); k < index; k++) {
-				values[k] = "";
+			this.fields.replace(field, withValues(list, value, index, index + 1));
+		}
+		setClassic(field, value, index, index + 1);
+	}
+
+	/** The list with the value at the indices from the one up to before the other. */
+	private static FieldList withValues(final FieldList list, final String value, final int from, final int to) {
+		final String[] values = list.toArray(Math.max(list.size(), to));
+		if ((values.length == 1) && (from == 0)) {
+			return sharedList(value);
+		}
+		for (int k = list.size(); k < from; k++) {
+			values[k] = "";
+		}
+		Arrays.fill(values, from, to, sharedValue(value));
+		return sharedListOf(values);
+	}
+
+	/** A value set in a list whose other values the graphics package changed goes into the Classic list too. */
+	private void setClassic(final String field, final String value, final int from, final int to) {
+		if (this.classicValues == null) {
+			return;
+		}
+		final StringKey key = new StringKey(field);
+		if (!this.classicValues.containsKey(key)) {
+			return;
+		}
+		final FieldList list = this.classicValues.get(key);
+		if (list != null) {
+			this.classicValues.put(key, withValues(list, value, from, to));
+		}
+		else if (from == 0) {
+			this.classicValues.put(key, to == 1 ? sharedList(value) : withValues(sharedList(value), value, from, to));
+		}
+	}
+
+	@Override
+	public void setFieldRange(final String slk, final String field, final String value, final int from, final int to) {
+		setFieldRange(field, value, from, to);
+	}
+
+	/** As setting each of the indices one after the other, without a list for each of them. */
+	void setFieldRange(final String field, final String value, final int from, final int to) {
+		if (from >= to) {
+			return;
+		}
+		// the first one decides whether a field that is not there comes to be
+		setField(field, value, from);
+		final FieldList list = this.fields.get(field);
+		if ((list == null) || ((from + 1) == to)) {
+			return;
+		}
+		this.fields.replace(field, withValues(list, value, from, to));
+		setClassic(field, value, from, to);
+	}
+
+	void setField(final String field, final FieldList values) {
+		final StringKey key = sharedKey(field);
+		forgetClassic(key);
+		this.fields.put(key, values);
+	}
+
+	/** Gives this object the field of the other, whose list, being immutable, both then share. */
+	void takeField(final HashedGameObject other, final String field) {
+		final StringKey key = sharedKey(field);
+		this.fields.put(key, other.fields.get(field));
+		forgetClassic(key);
+		takeClassic(other, key);
+	}
+
+	/** Without a Classic value of its own a field takes the other's, as the field itself would. */
+	void takeMissingClassic(final HashedGameObject other, final String field) {
+		if (this.classicValues != null) {
+			final StringKey key = sharedKey(field);
+			if (this.classicValues.containsKey(key) && (this.classicValues.get(key) == null)) {
+				this.classicValues.put(key, other.classicList(field));
 			}
-			values[index] = value;
-			this.fields.put(sharedKey(field), sharedList(values));
+		}
+	}
+
+	/** For a row whose fields are a copy of the other's. */
+	void takeAllClassic(final HashedGameObject other) {
+		this.classicValues = other.classicValues == null ? null : new HashMap<>(other.classicValues);
+	}
+
+	private void takeClassic(final HashedGameObject other, final StringKey key) {
+		if ((other.classicValues != null) && other.classicValues.containsKey(key)) {
+			if (this.classicValues == null) {
+				this.classicValues = new HashMap<>(4);
+			}
+			this.classicValues.put(key, other.classicValues.get(key));
 		}
 	}
 
 	@Override
 	public void clearFieldList(final String slk, final String field) {
-		this.fields.remove(new StringKey(field));
+		final StringKey key = new StringKey(field);
+		forgetClassic(key);
+		this.fields.remove(key);
 	}
 
 	@Override
-	public String getField(final String field, int index) {
-		if (index < 0) {
-			index = 0;
-		}
-		String value = "";
-		if (this.fields.get(field) != null) {
-			final List<String> list = this.fields.get(field);
-			if (list != null) {
-				if (list.size() > index) {
-					value = list.get(index);
-				}
-				else if (list.size() > 0) {
-					value = list.get(list.size() - 1);
-				}
-			}
-		}
-		return value;
+	public String getField(final String field, final int index) {
+		final FieldList list = this.fields.get(field);
+		return list == null ? "" : textAt(list, index);
+	}
+
+	/** The value at the index, after the end of the list its last one. */
+	static String textAt(final FieldList list, final int index) {
+		final int size = list.size();
+		return size == 0 ? "" : list.get(Math.min(Math.max(index, 0), size - 1));
 	}
 
 	@Override
@@ -337,36 +445,30 @@ public abstract class HashedGameObject implements GameObject {
 		return getFieldWithDefaultValue(field, index, 0);
 	}
 
-	public int getFieldWithDefaultValue(final String field, int index, final int defaultValue) {
-		int i = defaultValue;
-		{
-			if (index < 0) {
-				index = 0;
-			}
-			final List<String> fieldList = this.fields.get(field);
-			if (fieldList != null) {
-				final List<String> list = fieldList;
-				if (list != null) {
-					if (list.size() > index) {
-						final String text = list.get(index).trim();
-						if (!isPlaceholder(text)) {
-							try {
-								i = Integer.parseInt(text);
-							}
-							catch (final NumberFormatException e) {
-								try {
-									i = (int) Float.parseFloat(text);
-								}
-								catch (final NumberFormatException e2) {
-									// An unreadable entry leaves the default.
-								}
-							}
-						}
+	public int getFieldWithDefaultValue(final String field, final int index, final int defaultValue) {
+		final FieldList list = this.fields.get(field);
+		return list == null ? defaultValue : intAt(list, index, defaultValue);
+	}
+
+	static int intAt(final FieldList list, final int index, final int defaultValue) {
+		final int place = Math.max(index, 0);
+		if (list.size() > place) {
+			final String text = list.get(place).trim();
+			if (!isPlaceholder(text)) {
+				try {
+					return Integer.parseInt(text);
+				}
+				catch (final NumberFormatException e) {
+					try {
+						return (int) Float.parseFloat(text);
+					}
+					catch (final NumberFormatException e2) {
+						// An unreadable entry leaves the default.
 					}
 				}
 			}
 		}
-		return i;
+		return defaultValue;
 	}
 
 	@Override

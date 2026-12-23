@@ -48,9 +48,11 @@ typedef int bool;
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
+#include "ltable.h"
 #include "lzio.h"
 
 /* Eris header. */
@@ -174,6 +176,7 @@ static const lua_Unsigned kMaxComplexity = 10000;
 #define ERIS_ERR_SPER_UPERMNIL "bad permanent value (no value for '%s')"
 #define ERIS_ERR_STACKBOUNDS "stack index out of bounds"
 #define ERIS_ERR_TABLE "bad table value, got a nil value"
+#define ERIS_ERR_TABLE_LAYOUT "bad table layout"
 #define ERIS_ERR_THREAD "cannot persist currently running thread"
 #define ERIS_ERR_THREADCI "invalid callinfo"
 #define ERIS_ERR_THREADCTX "bad C continuation function"
@@ -242,6 +245,7 @@ typedef struct PersistInfo {
 /* State information when unpersisting an object. */
 typedef struct UnpersistInfo {
   ZIO zio;
+  bool layout;  /* WC-PERSIST: written with the layout of the tables and the numbers of the objects */
   size_t sizeof_int;
   size_t sizeof_size_t;
 } UnpersistInfo;
@@ -279,6 +283,8 @@ static const char *const kSettingMaxComplexity = "maxrec";
 
 /* Header we prefix to persisted data for a quick check when unpersisting. */
 static char const kHeader[] = { 'E', 'R', 'I', 'S' };
+/* WC-PERSIST: with the layout of the tables and the numbers of the objects; the other header is that of older saves */
+static char const kLayoutHeader[] = { 'E', 'R', 'I', 'L' };
 #define HEADER_LENGTH sizeof(kHeader)
 
 /* Floating point number used to check compatibility of loaded data. */
@@ -488,30 +494,37 @@ write_uint8_t(Info *info, uint8_t value) {
   WRITE_RAW(&value, sizeof(uint8_t));
 }
 
+/* WC-PERSIST: a number is written and read with one call, not byte by byte: a save is made of little else. */
 static void
 write_uint16_t(Info *info, uint16_t value) {
-  write_uint8_t(info, value);
-  write_uint8_t(info, value >> 8);
+  uint8_t bytes[2];
+  bytes[0] = (uint8_t)value;
+  bytes[1] = (uint8_t)(value >> 8);
+  WRITE_RAW(bytes, sizeof(bytes));
 }
 
 static void
 write_uint32_t(Info *info, uint32_t value) {
-  write_uint8_t(info, value);
-  write_uint8_t(info, value >> 8);
-  write_uint8_t(info, value >> 16);
-  write_uint8_t(info, value >> 24);
+  uint8_t bytes[4];
+  bytes[0] = (uint8_t)value;
+  bytes[1] = (uint8_t)(value >> 8);
+  bytes[2] = (uint8_t)(value >> 16);
+  bytes[3] = (uint8_t)(value >> 24);
+  WRITE_RAW(bytes, sizeof(bytes));
 }
 
 static void
 write_uint64_t(Info *info, uint64_t value) {
-  write_uint8_t(info, value);
-  write_uint8_t(info, value >> 8);
-  write_uint8_t(info, value >> 16);
-  write_uint8_t(info, value >> 24);
-  write_uint8_t(info, value >> 32);
-  write_uint8_t(info, value >> 40);
-  write_uint8_t(info, value >> 48);
-  write_uint8_t(info, value >> 56);
+  uint8_t bytes[8];
+  bytes[0] = (uint8_t)value;
+  bytes[1] = (uint8_t)(value >> 8);
+  bytes[2] = (uint8_t)(value >> 16);
+  bytes[3] = (uint8_t)(value >> 24);
+  bytes[4] = (uint8_t)(value >> 32);
+  bytes[5] = (uint8_t)(value >> 40);
+  bytes[6] = (uint8_t)(value >> 48);
+  bytes[7] = (uint8_t)(value >> 56);
+  WRITE_RAW(bytes, sizeof(bytes));
 }
 
 static void
@@ -632,28 +645,34 @@ read_uint8_t(Info *info) {
 
 static uint16_t
 read_uint16_t(Info *info) {
-  return  (uint16_t)read_uint8_t(info) |
-         ((uint16_t)read_uint8_t(info) << 8);
+  uint8_t bytes[2];
+  READ_RAW(bytes, sizeof(bytes));
+  return  (uint16_t)bytes[0] |
+         ((uint16_t)bytes[1] << 8);
 }
 
 static uint32_t
 read_uint32_t(Info *info) {
-  return  (uint32_t)read_uint8_t(info) |
-         ((uint32_t)read_uint8_t(info) << 8) |
-         ((uint32_t)read_uint8_t(info) << 16) |
-         ((uint32_t)read_uint8_t(info) << 24);
+  uint8_t bytes[4];
+  READ_RAW(bytes, sizeof(bytes));
+  return  (uint32_t)bytes[0] |
+         ((uint32_t)bytes[1] << 8) |
+         ((uint32_t)bytes[2] << 16) |
+         ((uint32_t)bytes[3] << 24);
 }
 
 static uint64_t
 read_uint64_t(Info *info) {
-  return  (uint64_t)read_uint8_t(info) |
-         ((uint64_t)read_uint8_t(info) << 8) |
-         ((uint64_t)read_uint8_t(info) << 16) |
-         ((uint64_t)read_uint8_t(info) << 24) |
-         ((uint64_t)read_uint8_t(info) << 32) |
-         ((uint64_t)read_uint8_t(info) << 40) |
-         ((uint64_t)read_uint8_t(info) << 48) |
-         ((uint64_t)read_uint8_t(info) << 56);
+  uint8_t bytes[8];
+  READ_RAW(bytes, sizeof(bytes));
+  return  (uint64_t)bytes[0] |
+         ((uint64_t)bytes[1] << 8) |
+         ((uint64_t)bytes[2] << 16) |
+         ((uint64_t)bytes[3] << 24) |
+         ((uint64_t)bytes[4] << 32) |
+         ((uint64_t)bytes[5] << 40) |
+         ((uint64_t)bytes[6] << 48) |
+         ((uint64_t)bytes[7] << 56);
 }
 
 static int16_t
@@ -928,45 +947,132 @@ u_metatable(Info *info) {                                          /* ... tbl */
 
 /** ======================================================================== */
 
+/* WC-PERSIST: the order of 'next', '#' and the moment a table grows follow from the place of every key, the free places
+ * and the keys set to nil, so a table is written node by node; inserting its pairs again would give another one. */
+static void
+persist_slot(Info *info, const TValue *slot) {                     /* ... tbl */
+  eris_checkstack(info->L, 1);
+  eris_setobj(info->L, info->L->top, slot);
+  api_incr_top(info->L);                                       /* ... tbl val */
+  persist(info);
+  lua_pop(info->L, 1);                                             /* ... tbl */
+}
+
+/* WC-PERSIST: which closure of a function is made use of again (see pushclosure in lvm.c) is part of the state. They
+ * follow the root object, when all functions are complete: a closure may lead to one that is still being read. */
+static const char *const kProtos = "wc.protos";
+
+static void
+rememberproto(Info *info, Proto *p) {
+  eris_checkstack(info->L, 3);
+  lua_getfield(info->L, LUA_REGISTRYINDEX, kProtos);
+  lua_pushlightuserdata(info->L, p);
+  lua_rawseti(info->L, -2, luaL_len(info->L, -2) + 1);
+  lua_pop(info->L, 1);
+}
+
+static void
+beginprotos(lua_State *L) {
+  lua_newtable(L);
+  lua_setfield(L, LUA_REGISTRYINDEX, kProtos);
+}
+
+/* The next of them, or NULL after the last; the closures may add more. */
+static Proto*
+nextproto(lua_State *L, int i) {
+  Proto *p;
+  eris_checkstack(L, 2);
+  lua_getfield(L, LUA_REGISTRYINDEX, kProtos);
+  lua_rawgeti(L, -1, i);
+  p = (Proto*)lua_touserdata(L, -1);
+  lua_pop(L, 2);
+  if (p == NULL) {
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, kProtos);
+  }
+  return p;
+}
+
 static void
 p_literaltable(Info *info) {                                       /* ... tbl */
+  const Table *t = hvalue(info->L->top - 1);
+  const int size = allocsizenode(t);
+  unsigned int a;
+  int i;
   eris_checkstack(info->L, 3);
 
-  /* Persist all key / value pairs. */
-  lua_pushnil(info->L);                                        /* ... tbl nil */
-  while (lua_next(info->L, -2)) {                              /* ... tbl k v */
-    lua_pushvalue(info->L, -2);                              /* ... tbl k v k */
-
-    if (info->generatePath) {
-      if (lua_type(info->L, -1) == LUA_TSTRING) {
-        const char *key = lua_tostring(info->L, -1);
-        pushpath(info, ".%s", key);
-      }
-      else {
-        const char *key = luaL_tolstring(info->L, -1, NULL);
-        pushpath(info, "[%s]", key);
-        lua_pop(info->L, 1);
-      }
-    }
-
-    persist(info);                                           /* ... tbl k v k */
-    lua_pop(info->L, 1);                                       /* ... tbl k v */
-    persist(info);                                             /* ... tbl k v */
-    lua_pop(info->L, 1);                                         /* ... tbl k */
-
+  WRITE_VALUE(t->sizearray, uint32_t);
+  WRITE_VALUE(size == 0 ? 0xFF : t->lsizenode, uint8_t);
+  WRITE_VALUE(size == 0 ? 0 : (int)(t->lastfree - t->node), int);
+  for (a = 0; a < t->sizearray; ++a) {
+    pushpath(info, "[%d]", (int)a + 1);
+    persist_slot(info, &t->array[a]);
     poppath(info);
-  }                                                                /* ... tbl */
-
-  /* Terminate list. */
-  lua_pushnil(info->L);                                        /* ... tbl nil */
-  persist(info);                                               /* ... tbl nil */
-  lua_pop(info->L, 1);                                             /* ... tbl */
-
+  }
+  for (i = 0; i < size; ++i) {
+    const Node *n = gnode(t, i);
+    pushpath(info, "@node%d", i);
+    persist_slot(info, gkey(n));
+    if (!ttisnil(gkey(n))) {
+      persist_slot(info, gval(n));
+      WRITE_VALUE(gnext(n), int);
+    }
+    poppath(info);
+  }
   p_metatable(info);
 }
 
 static void
-u_literaltable(Info *info) {                                           /* ... */
+u_tablelayout(Info *info) {                                            /* ... */
+  Table *t;
+  unsigned int a, asize;
+  int i, size, lastfree;
+  uint8_t lsize;
+  eris_checkstack(info->L, 4);
+
+  lua_newtable(info->L);                                           /* ... tbl */
+  registerobject(info);
+  t = hvalue(info->L->top - 1);
+  asize = READ_VALUE(uint32_t);
+  lsize = READ_VALUE(uint8_t);
+  lastfree = READ_VALUE(int);
+  size = lsize == 0xFF ? 0 : (lsize < 30 ? 1 << lsize : -1);
+  /* Every place takes at least the type of what is in it: a damaged size must not ask for more than the save holds. */
+  if (size < 0 || lastfree < 0 || lastfree > size ||
+      asize > info->u.upi.zio.n / sizeof(int) || (size_t)size > info->u.upi.zio.n / sizeof(int)) {
+    eris_error(info, ERIS_ERR_TABLE_LAYOUT);
+  }
+  luaH_setlayout(info->L, t, asize, lsize == 0xFF ? -1 : lsize, lastfree);
+  for (a = 0; a < asize; ++a) {
+    pushpath(info, "[%d]", (int)a + 1);
+    unpersist(info);                                           /* ... tbl val */
+    setobj2t(info->L, &t->array[a], info->L->top - 1);
+    luaC_barrierback(info->L, t, info->L->top - 1);
+    lua_pop(info->L, 1);                                           /* ... tbl */
+    poppath(info);
+  }
+  for (i = 0; i < size; ++i) {
+    pushpath(info, "@node%d", i);
+    unpersist(info);                                       /* ... tbl key/nil */
+    if (!lua_isnil(info->L, -1)) {
+      int next;
+      unpersist(info);                                     /* ... tbl key val */
+      next = READ_VALUE(int);
+      if (i + next < 0 || i + next >= size) {
+        eris_error(info, ERIS_ERR_TABLE_LAYOUT);
+      }
+      luaH_setnode(info->L, t, i, info->L->top - 2, info->L->top - 1, next);
+      lua_pop(info->L, 1);                                     /* ... tbl key */
+    }
+    lua_pop(info->L, 1);                                           /* ... tbl */
+    poppath(info);
+  }
+  u_metatable(info);                                               /* ... tbl */
+}
+
+/* The pairs of a table as saves had them before the layout was written. */
+static void
+u_tablepairs(Info *info) {                                             /* ... */
   eris_checkstack(info->L, 3);
 
   lua_newtable(info->L);                                           /* ... tbl */
@@ -1008,6 +1114,15 @@ u_literaltable(Info *info) {                                           /* ... */
   }
 
   u_metatable(info);                                               /* ... tbl */
+}
+
+static void
+u_literaltable(Info *info) {                                           /* ... */
+  if (info->u.upi.layout) {
+    u_tablelayout(info);
+    return;
+  }
+  u_tablepairs(info);
 }
 
 /** ======================================================================== */
@@ -1186,6 +1301,7 @@ p_proto(Info *info) {                                            /* ... proto */
   int i;
   const Proto *p = (Proto*)lua_touserdata(info->L, -1);
   eris_checkstack(info->L, 3);
+  rememberproto(info, (Proto*)p);
 
   /* Write general information. */
   WRITE_VALUE(p->linedefined, int);
@@ -1276,6 +1392,9 @@ u_proto(Info *info) {                                            /* ... proto */
   int i, n;
   Proto *p = (Proto*)lua_touserdata(info->L, -1);
   eris_assert(p);
+  if (info->u.upi.layout) {
+    rememberproto(info, p);
+  }
 
   eris_checkstack(info->L, 2);
 
@@ -1558,7 +1677,7 @@ u_closure(Info *info) {                                                /* ... */
     LClosure *cl;
     Proto *p;
 
-    eris_checkstack(info->L, 4);
+    eris_checkstack(info->L, 6);
 
     /* Create closure and anchor it on the stack (avoid collection via GC). */
     cl = eris_newLclosure(info->L, nups);
@@ -1669,7 +1788,7 @@ u_closure(Info *info) {                                                /* ... */
     poppath(info);
 
     /* save it in cache for reuse, see lvm.c:416 */
-    if (!isblack(p))
+    if (!info->u.upi.layout && !isblack(p))
       p->cache = cl;
   }
 
@@ -2073,6 +2192,7 @@ u_thread(Info *info) {                                                 /* ... */
         nup = lua_tointeger(info->L, -1);
         lua_pop(info->L, 1);                                /* ... thread tbl */
         /* Open the upvalue by pointing to the stack and register in GC. */
+        luaC_upvdeccount(info->L, cl->upvals[nup - 1]);
         cl->upvals[nup - 1] = nuv;
         cl->upvals[nup - 1]->refcount++;
       }
@@ -2104,6 +2224,21 @@ u_thread(Info *info) {                                                 /* ... */
 ** ============================================================================
 */
 
+/* WC-PERSIST: the objects a table finds by their number (see ltable.c); the ones this very save asked for do not count. */
+static bool
+hasnumber(int type) {
+  return type == LUA_TTABLE || type == LUA_TFUNCTION || type == LUA_TUSERDATA || type == LUA_TTHREAD;
+}
+
+static uint32_t
+objectnumber(Info *info) {                                         /* ... obj */
+  const TValue *o = info->L->top - 1;
+  if (!iscollectable(o) || gcvalue(o)->wcid > G(info->L)->wcsaved) {
+    return 0;
+  }
+  return gcvalue(o)->wcid;
+}
+
 static void
 persist_typed(Info *info, int type) {                 /* perms reftbl ... obj */
   eris_ifassert(const int top = lua_gettop(info->L));
@@ -2113,6 +2248,9 @@ persist_typed(Info *info, int type) {                 /* perms reftbl ... obj */
   ++info->level;
 
   WRITE_VALUE(type, int);
+  if (hasnumber(type)) {
+    WRITE_VALUE(objectnumber(info), uint32_t);
+  }
   switch(type) {
     case LUA_TBOOLEAN:
       p_boolean(info);
@@ -2191,6 +2329,12 @@ persist_keyed(Info *info, int type) {          /* perms reftbl ... obj refkey */
      * the same kind we had when persisting. */
     WRITE_VALUE(ERIS_PERMANENT, int);
     WRITE_VALUE(type, uint8_t);
+    if (hasnumber(type)) {
+      eris_checkstack(info->L, 1);
+      lua_pushvalue(info->L, -2);         /* perms reftbl ... obj permkey obj */
+      WRITE_VALUE(objectnumber(info), uint32_t);
+      lua_pop(info->L, 1);                    /* perms reftbl ... obj permkey */
+    }
     persist(info);                            /* perms reftbl ... obj permkey */
     lua_pop(info->L, 1);                              /* perms reftbl ... obj */
   }
@@ -2234,6 +2378,7 @@ persist(Info *info) {                                 /* perms reftbl ... obj */
 static void
 u_permanent(Info *info) {                                 /* perms reftbl ... */
   const int type = READ_VALUE(uint8_t);
+  const uint32_t number = (info->u.upi.layout && hasnumber(type)) ? READ_VALUE(uint32_t) : 0;
   /* Reserve reference to avoid the key going first. */
   const int reference = ++(info->refcount);
   eris_checkstack(info->L, 1);
@@ -2259,6 +2404,10 @@ u_permanent(Info *info) {                                 /* perms reftbl ... */
     const char *have = kTypenames[lua_type(info->L, -1)];
     eris_error(info, ERIS_ERR_SPER_UPERM, want, have);
   }                                                   /* perms reftbl ... obj */
+  /* One this state has numbered itself is a key of its own tables already. */
+  if (iscollectable(info->L->top - 1) && gcvalue(info->L->top - 1)->wcid == 0) {
+    gcvalue(info->L->top - 1)->wcid = number;
+  }
   /* Create the entry in the reftable. */
   lua_pushvalue(info->L, -1);                     /* perms reftbl ... obj obj */
   lua_rawseti(info->L, REFTIDX, reference);           /* perms reftbl ... obj */
@@ -2284,6 +2433,7 @@ unpersist(Info *info) {                                   /* perms reftbl ... */
     }
     else {
       const int type = typeOrReference;
+      const uint32_t number = (info->u.upi.layout && hasnumber(type)) ? READ_VALUE(uint32_t) : 0;
       switch (type) {
         case LUA_TNIL:
           lua_pushnil(info->L);
@@ -2324,6 +2474,9 @@ unpersist(Info *info) {                                   /* perms reftbl ... */
         default:
           eris_error(info, ERIS_ERR_TYPEU, type);
       }                                              /* perms reftbl ... obj? */
+      if (number != 0) {
+        gcvalue(info->L->top - 1)->wcid = number;
+      }
     }
   }
 
@@ -2407,7 +2560,7 @@ reader(lua_State *L, void *ud, size_t *sz) {
 
 static void
 p_header(Info *info) {
-  WRITE_RAW(kHeader, HEADER_LENGTH);
+  WRITE_RAW(kLayoutHeader, HEADER_LENGTH);
   WRITE_VALUE(sizeof(lua_Number), uint8_t);
   WRITE_VALUE(kHeaderNumber, lua_Number);
   WRITE_VALUE(sizeof(lua_Integer), uint8_t);
@@ -2420,7 +2573,8 @@ u_header(Info *info) {
   char header[HEADER_LENGTH];
   uint8_t number_size;
   READ_RAW(header, HEADER_LENGTH);
-  if (strncmp(kHeader, header, HEADER_LENGTH)) {
+  info->u.upi.layout = strncmp(kLayoutHeader, header, HEADER_LENGTH) == 0;
+  if (!info->u.upi.layout && strncmp(kHeader, header, HEADER_LENGTH)) {
     luaL_error(info->L, "invalid data");
   }
   number_size = READ_VALUE(uint8_t);
@@ -2449,6 +2603,8 @@ u_header(Info *info) {
 static void
 unchecked_persist(lua_State *L, lua_Writer writer, void *ud) {
   Info info;                                            /* perms buff rootobj */
+  Proto *p;
+  int i;
   info.L = L;
   info.level = 0;
   info.refcount = 0;
@@ -2501,7 +2657,20 @@ unchecked_persist(lua_State *L, lua_Writer writer, void *ud) {
   lua_pop(L, 1);                           /* perms reftbl buff path? rootobj */
 
   p_header(&info);
+  write_uint32_t(&info, G(L)->wcsaved);
+  beginprotos(L);
   persist(&info);                          /* perms reftbl buff path? rootobj */
+  for (i = 1; (p = nextproto(L, i)) != NULL; ++i) {
+    if (p->cache == NULL) {
+      lua_pushnil(L);
+    }
+    else {
+      eris_setclLvalue(L, L->top, p->cache);
+      api_incr_top(L);
+    }
+    persist(&info);
+    lua_pop(L, 1);
+  }
 
   if (info.generatePath) {                  /* perms reftbl buff path rootobj */
     lua_remove(L, PATHIDX);                      /* perms reftbl buff rootobj */
@@ -2512,6 +2681,7 @@ unchecked_persist(lua_State *L, lua_Writer writer, void *ud) {
 static void
 unchecked_unpersist(lua_State *L, lua_Reader reader, void *ud) {/* perms str? */
   Info info;
+  uint32_t numbers = 0;
   info.L = L;
   info.level = 0;
   info.refcount = 0;
@@ -2555,7 +2725,33 @@ unchecked_unpersist(lua_State *L, lua_Reader reader, void *ud) {/* perms str? */
   lua_pop(L, 1);                              /* perms reftbl nil? path? str? */
 
   u_header(&info);
+  if (info.u.upi.layout) {
+    numbers = read_uint32_t(&info);
+    beginprotos(L);
+  }
   unpersist(&info);                   /* perms reftbl nil? path? str? rootobj */
+  if (info.u.upi.layout) {
+    /* Now that the objects have their numbers, the tables can find them. */
+    int i;
+    Proto *p;
+    for (i = 1; (p = nextproto(L, i)) != NULL; ++i) {
+      unpersist(&info);
+      if (lua_isfunction(L, -1)) {
+        p->cache = clLvalue(L->top - 1);
+        luaC_objbarrier(L, p, p->cache);
+      }
+      lua_pop(L, 1);
+    }
+    for (i = 1; i <= info.refcount; ++i) {
+      if (lua_rawgeti(L, REFTIDX, i) == LUA_TTABLE) {
+        luaH_checklayout(L, hvalue(L->top - 1));
+      }
+      lua_pop(L, 1);
+    }
+    if (G(L)->wcobjects < numbers) {
+      G(L)->wcobjects = numbers;
+    }
+  }
   if (info.generatePath) {              /* perms reftbl nil path str? rootobj */
     lua_remove(L, PATHIDX);                  /* perms reftbl nil str? rootobj */
     lua_remove(L, BUFFIDX);                      /* perms reftbl str? rootobj */

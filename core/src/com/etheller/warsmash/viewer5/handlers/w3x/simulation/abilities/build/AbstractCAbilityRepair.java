@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build;
 import java.util.EnumSet;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -10,11 +11,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityC
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.AutocastType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericSingleIconActiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CBuffUnsummoning;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -53,6 +57,78 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 		else {
 			receiver.targetCheckFailed(errorKey);
 		}
+	}
+
+	@Override
+	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
+			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
+		if (target.isDead()) {
+			refuse(orderId, receiver, CommandStringErrorKeys.TARGET_MUST_BE_LIVING);
+			return;
+		}
+		if (!target.canBeTargetedBy(game, unit, this.targetsAllowed, receiver)) {
+			// it has told the receiver why
+			return;
+		}
+		if (target.visit(AbilityTargetVisitor.ITEM) != null) {
+			// a map may allow items, but no item has a price for its repair
+			refuse(orderId, receiver, CommandStringErrorKeys.UNABLE_TO_TARGET_ITEMS);
+			return;
+		}
+		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
+		if ((targetUnit != null) && targetUnit.isConstructing()) {
+			if (canHelpToBuild(targetUnit)) {
+				// a building may be helped on even if it has all its life already
+				receiver.targetOk(target);
+			}
+			else {
+				refuse(orderId, receiver, CommandStringErrorKeys.THAT_BUILDING_IS_CURRENTLY_UNDER_CONSTRUCTION);
+			}
+			return;
+		}
+		final String refusal = getRepairRefusal(game.getPlayer(unit.getPlayerIndex()), target, targetUnit);
+		if (refusal == null) {
+			receiver.targetOk(target);
+		}
+		else {
+			refuse(orderId, receiver, refusal);
+		}
+	}
+
+	/** Why a finished target is not repaired, null if it is. */
+	private static String getRepairRefusal(final CPlayer player, final CWidget target, final CUnit targetUnit) {
+		if ((target.getMaxLife() - target.getLife()) < 1) {
+			return CommandStringErrorKeys.TARGET_IS_NOT_DAMAGED;
+		}
+		final int goldCost;
+		final int lumberCost;
+		if (targetUnit != null) {
+			if (targetUnit.getFirstAbilityOfType(CBuffUnsummoning.class) != null) {
+				return CommandStringErrorKeys.TARGET_IS_BEING_UNSUMMONED;
+			}
+			if (targetUnit.isIllusion()) {
+				return CommandStringErrorKeys.UNABLE_TO_TARGET_ILLUSIONS;
+			}
+			goldCost = targetUnit.getUnitType().getGoldRepairCost();
+			lumberCost = targetUnit.getUnitType().getLumberRepairCost();
+		}
+		else {
+			final CDestructableType type = target.visit(AbilityTargetVisitor.DESTRUCTABLE).getDestType();
+			goldCost = type.getGoldRepairCost();
+			lumberCost = type.getLumberRepairCost();
+		}
+		if ((goldCost > 0) && (player.getGold() < 1)) {
+			return CommandStringErrorKeys.NOT_ENOUGH_GOLD;
+		}
+		if ((lumberCost > 0) && (player.getLumber() < 1)) {
+			return CommandStringErrorKeys.NOT_ENOUGH_LUMBER;
+		}
+		return null;
+	}
+
+	/** Whether a building in construction is helped on instead of being refused. */
+	protected boolean canHelpToBuild(final CUnit target) {
+		return false;
 	}
 
 	@Override
@@ -109,6 +185,14 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 	public CBehavior begin(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder, final CWidget target) {
 		return this.behaviorRepair.reset(game, target, autoOrder);
+	}
+
+	/** The repair order of the worker that has just started the target building. */
+	public CBehavior beginOwnBuilding(final CSimulation game, final CUnit caster, final int playerIndex,
+			final CWidget target) {
+		final CBehavior first = begin(game, caster, playerIndex, getBaseOrderId(), false, target);
+		this.behaviorRepair.workAtOnce();
+		return first;
 	}
 
 	@Override

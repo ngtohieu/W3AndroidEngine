@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.fdf.frames;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
@@ -13,10 +14,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
 /**
  * Text drawn straight with a font, outside of a frame, with its color codes: "|cAARRGGBB" starts a color, "|r" goes
- * back to the base color and "|n" breaks the line. Lines longer than the wrap width break at their last space or
- * between full width characters, or inside a word that does not fit alone. The layout is kept until the text, the font or the sizes change.
+ * back to the base color, "|n" breaks the line and "||" is one bar. Lines longer than the wrap width break at their last space or
+ * between full width characters, or inside a word that does not fit alone, never inside a surrogate pair. The layout is
+ * kept until the text, the font or the sizes change.
  */
 public final class ColorCodedText {
+	private static final Pattern CODES = Pattern.compile("\\|(?:[cC][0-9a-fA-F]{8}|[rR]|(\\|))");
+
 	private final List<Piece> pieces = new ArrayList<>();
 	private String text;
 	private BitmapFont font;
@@ -70,6 +74,9 @@ public final class ColorCodedText {
 					i++;
 					continue;
 				}
+				else if (escaped == '|') {
+					i++;
+				}
 			}
 			else if ((c == '\r') || (c == '\n')) {
 				if ((c == '\r') && ((i + 1) < length) && (text.charAt(i + 1) == '\n')) {
@@ -92,11 +99,11 @@ public final class ColorCodedText {
 		final int length = lineText.length();
 		if (this.wrapWidth > 0) {
 			for (int end = start + 1; end <= length; end++) {
-				if (((end - start) < 2) || (lineText.charAt(end - 1) == ' ')) {
+				if ((end <= characterEnd(lineText, start)) || (lineText.charAt(end - 1) == ' ')) {
 					continue;
 				}
 				glyphLayout.setText(this.font, lineText, start, end, Color.WHITE, 0, Align.left, false, null);
-				if (glyphLayout.width <= this.wrapWidth) {
+				if (!LineBreaks.overflows(glyphLayout.width, this.wrapWidth)) {
 					continue;
 				}
 				final int space = lineText.lastIndexOf(" ", end - 1);
@@ -116,8 +123,15 @@ public final class ColorCodedText {
 					start = space + 1;
 				}
 				else {
-					addPieces(lineText, lineColors, start, end - 1, line, pen, glyphLayout);
-					start = end - 1;
+					final int wordEnd = lineText.indexOf(" ", end);
+					final int cut = start + LineBreaks.keepMarksCompany(
+							lineText.substring(start, wordEnd == -1 ? length : wordEnd),
+							cutBefore(lineText, end - 1) - start, this.wrapWidth, shown -> {
+								glyphLayout.setText(this.font, shown);
+								return glyphLayout.width;
+							});
+					addPieces(lineText, lineColors, start, cut, line, pen, glyphLayout);
+					start = cut;
 				}
 				pen.newLine();
 				line++;
@@ -128,6 +142,17 @@ public final class ColorCodedText {
 		lineText.setLength(0);
 		lineColors.clear();
 		return line + 1;
+	}
+
+	/** Where the character that starts here ends: a surrogate pair is one character. */
+	private static int characterEnd(final CharSequence text, final int start) {
+		return start + Character.charCount(Character.codePointAt(text, start));
+	}
+
+	/** The place to cut the text at so that a surrogate pair goes to the next line as a whole. */
+	private static int cutBefore(final CharSequence text, final int index) {
+		return Character.isLowSurrogate(text.charAt(index)) && Character.isHighSurrogate(text.charAt(index - 1))
+				? index - 1 : index;
 	}
 
 	/** Adds the runs of one color between start and end as pieces of this line. */
@@ -185,6 +210,19 @@ public final class ColorCodedText {
 		catch (final NumberFormatException exc) {
 			return null;
 		}
+	}
+
+	/** The length of the color code that starts here, as {@link #withoutCodes} takes them out, or 0. */
+	public static int codeLength(final String text, final int start) {
+		return LineBreaks.colorCodeLength(text, start);
+	}
+
+	/** The text as it is drawn: a color code takes no room and "||" is one bar. */
+	public static String withoutCodes(final String text) {
+		if (text.indexOf('|') < 0) {
+			return text;
+		}
+		return CODES.matcher(text).replaceAll("$1");
 	}
 
 	private static final class Piece {

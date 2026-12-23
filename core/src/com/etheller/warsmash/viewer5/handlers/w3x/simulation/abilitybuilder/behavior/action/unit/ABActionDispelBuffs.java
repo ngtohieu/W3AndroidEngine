@@ -37,7 +37,7 @@ public class ABActionDispelBuffs implements ABAction {
 				if (ability.getAbilityCategory() == CAbilityCategory.BUFF) {
 					CBuff buff = (CBuff) ability;
 					localStore.put(ABLocalStoreKeys.ENUMBUFF, buff);
-					if (filter != null && filter.callback(game, theCaster, localStore, castId)) {
+					if (filter == null || filter.callback(game, theCaster, localStore, castId)) {
 						toRemove.add(buff);
 					}
 				}

@@ -89,6 +89,12 @@ public class WarsmashClientSendingOrderListener implements CPlayerUnitOrderListe
 	}
 
 	@Override
+	public void setAlliedVictory(final boolean value) {
+		this.encoder.setAlliedVictory(value);
+		sendCommand();
+	}
+
+	@Override
 	public void transferResources(final int otherPlayerIndex, final int gold, final int lumber) {
 		this.encoder.transferResources(otherPlayerIndex, gold, lumber);
 		sendCommand();

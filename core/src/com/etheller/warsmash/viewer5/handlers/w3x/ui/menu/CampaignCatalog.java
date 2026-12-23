@@ -17,13 +17,17 @@ import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.regex.Pattern;
 
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.launcher.MapNames;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.parsers.w3x.w3f.War3CampaignW3f;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
 
 /**
  * The campaigns of the game data as the campaign screen lists them, read from the skin's campaign file or, when the
@@ -64,8 +68,6 @@ public final class CampaignCatalog {
 		private boolean[] visibleFromStart;
 		/** A custom campaign's own progress, which its missions are opened and won in. */
 		private CCampaignProgress.Snapshot customProgress;
-		/** A custom campaign's picture in its list, a path in its files; null for none. */
-		private String customPicture;
 		/** Whether a custom campaign is played on the difficulty chosen; else it has the one it was made for. */
 		private boolean variableDifficulty = true;
 		/** Whether the campaign names a background model of its own instead of the look of a game campaign. */
@@ -87,10 +89,6 @@ public final class CampaignCatalog {
 		/** The custom campaign's file; null for a campaign of the game's list. */
 		public File getCustomFile() {
 			return this.customFile;
-		}
-
-		public String getCustomPicture() {
-			return this.customPicture;
 		}
 
 		/** Whether the campaign's scene is its own background model; no recording of a game campaign then fits. */
@@ -152,6 +150,8 @@ public final class CampaignCatalog {
 	private final CampaignMenuData[] datas;
 	private final List<Entry> entries;
 	private DataSource dataSource;
+	/** The models of the screens asked for, null for one that has none. */
+	private final Map<Integer, String> screenModels = new HashMap<>();
 	private DataTable reforgedStrings;
 	private boolean forsakenKingdom;
 
@@ -256,15 +256,17 @@ public final class CampaignCatalog {
 	 * @param section          the game's campaign that lends its look and result banner
 	 * @param visibleFromStart the buttons shown without a script showing them
 	 * @param progress         the campaign's own progress
-	 * @param picture          its picture in its files, or null
 	 */
 	public static Entry customEntry(final CampaignMenuData data, final String section, final File file,
-			final boolean[] visibleFromStart, final CCampaignProgress.Snapshot progress, final String picture) {
+			final boolean[] visibleFromStart, final CCampaignProgress.Snapshot progress) {
 		final Entry entry = new Entry(data, CUSTOM_CAMPAIGN, section);
 		entry.customFile = file;
 		entry.visibleFromStart = visibleFromStart.clone();
-		entry.customProgress = progress;
-		entry.customPicture = picture;
+		final List<String> maps = new ArrayList<>();
+		for (final CampaignMission mission : data.getMissions()) {
+			maps.add(mission.getMapFilename());
+		}
+		entry.customProgress = progress.ofMaps(maps);
 		return entry;
 	}
 
@@ -280,6 +282,53 @@ public final class CampaignCatalog {
 		case 3:
 			return "NightElf";
 		default:
+			return null;
+		}
+	}
+
+	/** The number of the main menu's screen in the editor's campaign screen list. */
+	private static final int MAIN_MENU_BACKGROUND = 5;
+	/** The file with the editor's campaign screen list. */
+	private static final String SCREENS_FILE = "UI\\WorldEditData.txt";
+
+	/**
+	 * What stands behind a campaign that names a screen of the menus or of the Rebirth campaigns: the model the
+	 * editor's list gives it or, without one that can be shown, the main menu's own; null for a screen of a campaign of
+	 * the game, whose look it has.
+	 */
+	private String screenBackground(final int index) {
+		if (((index < 5) || (index > 7)) && (index != 12) && (index != 13)) {
+			return null;
+		}
+		if (!this.screenModels.containsKey(index)) {
+			this.screenModels.put(index, screenModel(index));
+		}
+		final String model = this.screenModels.get(index);
+		return (model == null) && (index == MAIN_MENU_BACKGROUND) ? "GlueSpriteLayerBackground" : model;
+	}
+
+	/** The model of a screen of the editor's list, or null when it has none with a camera to show it by. */
+	private String screenModel(final int index) {
+		if (!this.dataSource.has(SCREENS_FILE)) {
+			return null;
+		}
+		try {
+			final DataTable table = new DataTable(StringBundle.EMPTY);
+			table.readTXT(this.dataSource.getResourceAsStream(SCREENS_FILE), true);
+			final Element screens = table.get("CampaignScreens");
+			// expansion, name, number, model
+			final List<String> screen = screens == null ? Collections.emptyList()
+					: screens.getFieldAsList(String.format(Locale.ROOT, "%02d", index));
+			if ((screen.size() < 4) || screen.get(3).isEmpty()) {
+				return null;
+			}
+			final String base = AssetPathFallback.withoutModelExtension(screen.get(3));
+			final String file = this.dataSource.has(base + ".mdx") ? base + ".mdx" : base + ".mdl";
+			return this.dataSource.has(file) && !new MdlxModel(this.dataSource.read(file)).getCameras().isEmpty() ? file
+					: null;
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.error("The campaign screen " + index + " does not read", e);
 			return null;
 		}
 	}
@@ -363,13 +412,13 @@ public final class CampaignCatalog {
 		final String author = campaign.text(info.getAuthor());
 		final String model = info.getBackgroundModel();
 		final boolean ownModel = (model != null) && !model.trim().isEmpty();
+		final String background = ownModel ? model.trim()
+				: screenBackground(info.getBackgroundIndex());
 		final CampaignMenuData data = new CampaignMenuData(author.isEmpty() ? campaign.text(info.getDifficulty()) : author,
-				campaign.getName(), look != null ? look.data : null, ownModel ? model.trim() : null, missions);
-		final String picture = info.getPreviewImage();
-		final Entry entry = customEntry(data, look != null ? look.section : "", campaign.getFile(), visible, progress,
-				(picture != null) && !picture.isEmpty() && campaign.getContents().has(picture) ? picture : null);
+				MapNames.readable(campaign.getName(), campaign.getFile().getName()), look != null ? look.data : null, background, missions);
+		final Entry entry = customEntry(data, look != null ? look.section : "", campaign.getFile(), visible, progress);
 		entry.variableDifficulty = info.isVariableDifficulty();
-		entry.ownBackground = ownModel;
+		entry.ownBackground = background != null;
 		entry.chapterLooks = chapterLooks(campaign, entry);
 		return entry;
 	}

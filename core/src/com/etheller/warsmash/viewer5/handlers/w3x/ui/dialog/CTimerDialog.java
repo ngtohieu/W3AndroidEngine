@@ -1,5 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog;
 
+import java.util.Locale;
+import java.util.function.Consumer;
+
 import com.badlogic.gdx.graphics.Color;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -9,6 +12,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
+/**
+ * A script's timer window. What the script gives it (title, colors, whether it is shown, the time it counts) is kept here
+ * at once, on the simulation thread when there is one; the frames that show it are changed through the runner the setters
+ * take, which hands the change to the render thread.
+ */
 public class CTimerDialog extends AllocatedHandle {
 	private GameUI rootFrame;
 	private final CTimer timer;
@@ -27,6 +35,9 @@ public class CTimerDialog extends AllocatedHandle {
 	/** The whole seconds the value frame shows, so that the text is made only when they change. */
 	@SavedTransient
 	private int shownSeconds = Integer.MIN_VALUE;
+	/** The script destroyed the window; the interface lets go of it when the frame is played. */
+	@SavedTransient
+	private boolean destroyed;
 
 	public CTimerDialog(final GameUI rootFrame, final CTimer timer, final UIFrame timerDialogFrame,
 			final StringFrame valueFrame, final StringFrame titleFrame) {
@@ -46,15 +57,15 @@ public class CTimerDialog extends AllocatedHandle {
 		this.titleFrame = titleFrame;
 		this.shownSeconds = Integer.MIN_VALUE;
 		if (this.title != null) {
-			setTitle(this.title);
+			setTitle(this.title, Runnable::run);
 		}
 		if (this.titleColor != null) {
-			setTitleColor(this.titleColor);
+			setTitleColor(this.titleColor, Runnable::run);
 		}
 		if (this.timeColor != null) {
-			setTimeColor(this.timeColor);
+			setTimeColor(this.timeColor, Runnable::run);
 		}
-		setVisible(this.visible);
+		setVisible(this.visible, Runnable::run);
 	}
 
 	public UIFrame getFrame() {
@@ -65,23 +76,28 @@ public class CTimerDialog extends AllocatedHandle {
 		return this.timer;
 	}
 
-	public void setTitleColor(final int rgba) {
+	public void setTitleColor(final int rgba, final Consumer<Runnable> frames) {
 		this.titleColor = rgba;
-		if (this.titleFrame != null) {
-			this.titleFrame.setColor(new Color(rgba));
-		}
+		frames.accept(() -> {
+			if (this.titleFrame != null) {
+				this.titleFrame.setColor(new Color(rgba));
+			}
+		});
 	}
 
-	public void setTimeColor(final int rgba) {
+	public void setTimeColor(final int rgba, final Consumer<Runnable> frames) {
 		this.timeColor = rgba;
-		if (this.valueFrame != null) {
-			this.valueFrame.setColor(new Color(rgba));
-		}
+		frames.accept(() -> {
+			if (this.valueFrame != null) {
+				this.valueFrame.setColor(new Color(rgba));
+			}
+		});
 	}
 
-	public void setTitle(final String title) {
+	public void setTitle(final String title, final Consumer<Runnable> frames) {
 		this.title = title;
-		this.rootFrame.setText(this.titleFrame, withoutTrailingSpaces(title));
+		final String shown = withoutTrailingSpaces(title);
+		frames.accept(() -> this.rootFrame.setText(this.titleFrame, shown));
 	}
 
 	/**
@@ -122,11 +138,25 @@ public class CTimerDialog extends AllocatedHandle {
 		rootFrame.setText(this.valueFrame, value);
 	}
 
-	public void setVisible(final boolean visible) {
+	public void setVisible(final boolean visible, final Consumer<Runnable> frames) {
 		this.visible = visible;
-		this.timerDialogFrame.setVisible(visible);
+		frames.accept(() -> this.timerDialogFrame.setVisible(visible));
 	}
 
+	/** Whether the script shows the window; the same on every computer, whatever this one's interface does with it. */
+	public boolean isDisplayed() {
+		return this.visible;
+	}
+
+	public void markDestroyed() {
+		this.destroyed = true;
+	}
+
+	public boolean isDestroyed() {
+		return this.destroyed;
+	}
+
+	/** Render thread: whether its frame is shown now. */
 	public boolean isVisible() {
 		return this.timerDialogFrame.isVisible();
 	}
@@ -162,7 +192,8 @@ public class CTimerDialog extends AllocatedHandle {
 				return;
 			}
 			this.shownSeconds = secondsRemaining;
-			rootFrame.setText(this.valueFrame, String.format("%02d:%02d:%02d", secondsRemaining / 3600,
+			rootFrame.setText(this.valueFrame, String.format(Locale.ROOT, "%02d:%02d:%02d",
+					secondsRemaining / 3600,
 					(secondsRemaining / 60) % 60, secondsRemaining % 60));
 		}
 	}

@@ -25,7 +25,38 @@ public final class LineBreaks {
 	private static final String NO_LINE_END = "([{\u00A3\u00A5\u2018\u201C\u3008\u300A\u300C\u300E\u3010\u3014\u3016\u3018"
 			+ "\u301A\u301D\uFE59\uFE5B\uFE5D\uFF04\uFF08\uFF3B\uFF5B\uFF5F\uFF62\uFFE1\uFFE5";
 
+	/** The part of a line's width that is only the rounding of adding up its glyphs in another order. */
+	private static final float ROUNDING = 1e-5f;
+
 	private LineBreaks() {
+	}
+
+	/**
+	 * Whether text of this width is too wide for the line. Text exactly as wide as the line fits, also where the two
+	 * widths were added up from the glyphs in a different order.
+	 */
+	public static boolean overflows(final float textWidth, final float lineWidth) {
+		return textWidth > (lineWidth + (lineWidth * ROUNDING));
+	}
+
+	/** The length of the color code that starts here, "|cAARRGGBB" or "|r", or 0. */
+	public static int colorCodeLength(final CharSequence text, final int start) {
+		if ((text.charAt(start) != '|') || ((start + 1) >= text.length())) {
+			return 0;
+		}
+		final char code = text.charAt(start + 1);
+		if ((code == 'r') || (code == 'R')) {
+			return 2;
+		}
+		if (((code != 'c') && (code != 'C')) || ((start + 10) > text.length())) {
+			return 0;
+		}
+		for (int i = start + 2; i < (start + 10); i++) {
+			if ("0123456789abcdefABCDEF".indexOf(text.charAt(i)) < 0) {
+				return 0;
+			}
+		}
+		return 10;
 	}
 
 	/**
@@ -71,6 +102,11 @@ public final class LineBreaks {
 		return !noLineStart(next) && !noLineEnd(previous);
 	}
 
+	/** Where the character that starts here ends: a surrogate pair is one character. */
+	static int characterEnd(final CharSequence text, final int start) {
+		return start + Character.charCount(Character.codePointAt(text, start));
+	}
+
 	/** Whether the text holds a character a line may break next to without a space. */
 	public static boolean hasBreakable(final CharSequence text) {
 		for (int i = 0; i < text.length(); i++) {
@@ -83,7 +119,7 @@ public final class LineBreaks {
 
 	/**
 	 * Cuts a word into the pieces a line may break between, keeping its color codes: "|cAARRGGBB" goes with the
-	 * character after it and "|r" with the one before. A word a line cannot break stays whole.
+	 * character after it and "|r" with the one before; "||" is one character. A word a line cannot break stays whole.
 	 */
 	public static List<String> pieces(final String word) {
 		final List<String> pieces = new ArrayList<>();
@@ -93,24 +129,25 @@ public final class LineBreaks {
 		final int length = word.length();
 		for (int i = 0; i < length; i++) {
 			final char c = word.charAt(i);
-			if ((c == '|') && ((i + 1) < length)) {
-				final char code = word.charAt(i + 1);
-				if (((code == 'r') || (code == 'R')) && (end == i)) {
-					i++;
-					end = i + 1;
-					continue;
+			final int codeLength = colorCodeLength(word, i);
+			if (codeLength > 0) {
+				if ((codeLength == 2) && (end == i)) {
+					end = i + codeLength;
 				}
-				if (((code == 'c') || (code == 'C')) && ((i + 10) <= length)) {
-					i += 9;
-					continue;
-				}
+				i += codeLength - 1;
+				continue;
+			}
+			int characterEnd = i + 1;
+			if ((c == '|') && (characterEnd < length) && (word.charAt(characterEnd) == '|')) {
+				characterEnd++;
 			}
 			if ((previous != 0) && canBreakBetween(previous, c)) {
 				pieces.add(word.substring(start, end));
 				start = end;
 			}
 			previous = c;
-			end = i + 1;
+			end = characterEnd;
+			i = characterEnd - 1;
 		}
 		pieces.add(word.substring(start));
 		return pieces;
@@ -147,24 +184,54 @@ public final class LineBreaks {
 			}
 			final String piece = paragraph.substring(start, i);
 			start = i;
-			if ((line.length() > 0) && (measure.width(trimEnd(line + piece)) > width)) {
+			if ((line.length() > 0) && overflows(measure.width(trimEnd(line + piece)), width)) {
 				lines.add(trimEnd(line.toString()));
 				line.setLength(0);
 			}
 			line.append(piece);
-			while ((line.length() > 1) && (measure.width(trimEnd(line.toString())) > width)) {
-				int fit = 1;
-				while ((fit < line.length()) && (measure.width(line.substring(0, fit + 1)) <= width)) {
-					fit++;
-				}
-				if (fit >= trimEnd(line.toString()).length()) {
+			String shown = trimEnd(line.toString());
+			while ((shown.length() > 1) && overflows(measure.width(shown), width)) {
+				final int cut = cutPlace(shown, width, measure);
+				if (cut == shown.length()) {
 					break;
 				}
-				lines.add(line.substring(0, fit));
-				line.delete(0, fit);
+				lines.add(shown.substring(0, cut));
+				line.delete(0, cut);
+				shown = shown.substring(cut);
 			}
 		}
 		lines.add(trimEnd(line.toString()));
+	}
+
+	/** Where to cut a word that is wider than a line alone: after the last character that fits, at least after one. */
+	public static int cutPlace(final String word, final float width, final Measure measure) {
+		int end = characterEnd(word, 0);
+		while (end < word.length()) {
+			final int next = characterEnd(word, end);
+			if (overflows(measure.width(word.substring(0, next)), width)) {
+				return keepMarksCompany(word, end, width, measure);
+			}
+			end = next;
+		}
+		return end;
+	}
+
+	/**
+	 * A cut that leaves nothing but closing marks of the word moves back, so that the character before them goes to the
+	 * next line with them, unless no character would stay or they do not fit there together.
+	 */
+	public static int keepMarksCompany(final String word, final int cut, final float width, final Measure measure) {
+		for (int i = cut; i < word.length(); i++) {
+			if (!noLineStart(word.charAt(i))) {
+				return cut;
+			}
+		}
+		int place = cut;
+		do {
+			place -= Character.charCount(Character.codePointBefore(word, place));
+		}
+		while ((place > 0) && noLineStart(word.charAt(place)));
+		return (place == 0) || overflows(measure.width(word.substring(place)), width) ? cut : place;
 	}
 
 	private static String trimEnd(final String text) {

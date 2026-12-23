@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template.AbstractCAbilityAbilityBuilderAuraTemplate;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -40,6 +41,13 @@ public class ABGenericAuraBuff extends ABBuff {
 		if (theFx != null) {
 			this.fx.remove(unit.getHandleId());
 			unit.removeNonStackingFx(game, theFx);
+		}
+	}
+
+	/** Takes the unit out of the aura this buff is of. */
+	public void leaveAura(final CSimulation game, final CUnit unit) {
+		if (this.sourceAbil instanceof AbstractCAbilityAbilityBuilderAuraTemplate) {
+			((AbstractCAbilityAbilityBuilderAuraTemplate) this.sourceAbil).letGo(game, unit);
 		}
 	}
 

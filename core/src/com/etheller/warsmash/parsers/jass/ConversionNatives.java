@@ -353,11 +353,11 @@ final class ConversionNatives {
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Sin", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			return RealJassValue.of(StrictMath.sin(value));
+			return RealJassValue.of(JassMath.sin(value));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Cos", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			return RealJassValue.of(StrictMath.cos(value));
+			return RealJassValue.of(JassMath.cos(value));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Tan", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
@@ -398,7 +398,7 @@ final class ConversionNatives {
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("SquareRoot", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			final double result = StrictMath.sqrt(value);
+			final double result = JassMath.squareRoot(value);
 			return RealJassValue.of(result);
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Pow", (arguments, globalScope, triggerScope) -> {

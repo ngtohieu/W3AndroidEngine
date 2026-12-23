@@ -27,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitgroup.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitlisteners.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitlisteners.internalActions.*;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitlisteners.internalActions.ABActionPreDamageListenerKeepItemDamage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitlisteners.internalCallbacks.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitlisteners.internalConditions.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unitqueue.*;
@@ -82,6 +83,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.projectile.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.timer.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.unit.*;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.unit.ABConditionIsCreepAboveLevel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.unit.behavior.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.condition.unittype.*;
 import com.google.gson.Gson;
@@ -282,6 +284,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABCallbackGetAbilityProjectileSpeed.class, "getAbilityProjectileSpeed")
 
 				.registerSubtype(ABCallbackGetBuffDurationElapsed.class, "getBuffDurationElapsed")
+				.registerSubtype(ABCallbackGetBuffDurationRemaining.class, "getBuffDurationRemaining")
 
 				.registerSubtype(ABCallbackOneGameTick.class, "oneGameTick")
 				
@@ -310,6 +313,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABCallbackGetLocationY.class, "getLocationY")
 				.registerSubtype(ABCallbackGetUnitFacing.class, "getUnitFacing")
 				.registerSubtype(ABCallbackGetUnitAcquisitionRange.class, "getUnitAcquisitionRange")
+				.registerSubtype(ABCallbackGetUnitAutoCastSearchRange.class, "getUnitAutoCastSearchRange")
 				.registerSubtype(ABCallbackGetUnitCastPoint.class, "getUnitCastPoint")
 				.registerSubtype(ABCallbackGetUnitCurrentMana.class, "getUnitCurrentMana")
 				.registerSubtype(ABCallbackGetUnitInitialMana.class, "getUnitInitialMana")
@@ -851,6 +855,7 @@ public abstract class AbilityBuilderGsonBuilder {
 
 				.registerSubtype(ABConditionIsOnCooldown.class, "isOnCooldown")
 				.registerSubtype(ABConditionIsDisabled.class, "isDisabled")
+				.registerSubtype(ABConditionIsSwitchedOff.class, "isSwitchedOff")
 				.registerSubtype(ABConditionHasAbilityProjectileArt.class, "hasAbilityProjectileArt")
 				.registerSubtype(ABConditionIsAutoCastCurrentlyActive.class, "isAutoCastCurrentlyActive")
 				.registerSubtype(ABConditionWasAutoCastPreviouslyActive.class, "wasAutoCastPreviouslyActive")
@@ -867,6 +872,8 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABConditionIsUnitType.class, "isUnitType")
 				.registerSubtype(ABConditionDoesUnitHaveAbilityMatchingCondition.class, "doesUnitHaveAbilityMatchingCondition")
 				.registerSubtype(ABConditionDoesUnitHaveBuff.class, "doesUnitHaveBuff")
+				.registerSubtype(ABConditionDoesUnitHaveBuffOfOtherCaster.class, "doesUnitHaveBuffOfOtherCaster")
+				.registerSubtype(ABConditionIsBuffOnUnit.class, "isBuffOnUnit")
 				.registerSubtype(ABConditionDoesUnitHaveBuffMatchingCondition.class, "doesUnitHaveBuffMatchingCondition")
 				.registerSubtype(ABConditionIsUnitMaxHp.class, "isUnitMaxHp")
 				.registerSubtype(ABConditionCanUnitRestoreLife.class, "canUnitRestoreLife")
@@ -883,6 +890,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABConditionIsUnitFriend.class, "isUnitFriend")
 				.registerSubtype(ABConditionIsUnitAlive.class, "isUnitAlive")
 				.registerSubtype(ABConditionIsUnitDead.class, "isUnitDead")
+				.registerSubtype(ABConditionIsUnitReincarnating.class, "isUnitReincarnating")
 				.registerSubtype(ABConditionIsUnitHidden.class, "isUnitHidden")
 				.registerSubtype(ABConditionUnitHasResearch.class, "unitHasResearch")
 				.registerSubtype(ABConditionIsUnitTraining.class, "isUnitTraining")
@@ -892,6 +900,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABConditionIsUnitMagicImmune.class, "isUnitMagicImmune")
 				.registerSubtype(ABConditionIsUnitSleeping.class, "isUnitSleeping")
 				.registerSubtype(ABConditionIsUnitMorphImmune.class, "isUnitMorphImmune")
+				.registerSubtype(ABConditionIsCreepAboveLevel.class, "isCreepAboveLevel")
 				.registerSubtype(ABConditionIsUnitPolymorphed.class, "isUnitPolymorphed")
 				.registerSubtype(ABConditionIsUnitShareSpells.class, "isUnitShareSpells")
 				.registerSubtype(ABConditionIsUnitHeroDuration.class, "isUnitHeroDuration")
@@ -1002,6 +1011,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionRemoveAbility.class, "removeAbility")
 				.registerSubtype(ABActionStoreValueLocally.class, "storeValueLocally")
 				.registerSubtype(ABActionDeleteStoredKey.class, "deleteStoredKey")
+				.registerSubtype(ABActionDeleteStoredValue.class, "deleteStoredValue")
 				.registerSubtype(ABActionRemoveEffect.class, "removeEffect")
 				.registerSubtype(ABActionCreateAbilityFromId.class, "createAbilityFromId")
 				.registerSubtype(ABActionPrepUnownedAbilityForUse.class, "prepUnownedAbilityForUse")
@@ -1048,6 +1058,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionTransformUnitAppearance.class, "transformUnitAppearance")
 				.registerSubtype(ABActionSetExplodesOnDeath.class, "setExplodesOnDeath")
 				.registerSubtype(ABActionIssueStopOrder.class, "issueStopOrder")
+				.registerSubtype(ABActionEndCurrentOrder.class, "endCurrentOrder")
 				.registerSubtype(ABActionSendUnitBackToWork.class, "sendUnitBackToWork")
 				.registerSubtype(ABActionStartTrainingUnit.class, "startTrainingUnit")
 				.registerSubtype(ABActionStartSacrificingUnit.class, "startSacrificingUnit")
@@ -1181,6 +1192,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionDamageTakenModificationMultiplyDamageMultiplier.class,
 						"multiplyDamageTakenMultiplier")
 				.registerSubtype(ABActionPreDamageListenerAddDamageMultiplier.class, "addDamageDealtMultiplier")
+				.registerSubtype(ABActionPreDamageListenerKeepItemDamage.class, "keepItemDamageFromMultiplier")
 				.registerSubtype(ABActionPreDamageListenerAddBonusDamage.class, "addBonusDamageDealt")
 				.registerSubtype(ABActionPreDamageListenerLockDamageModifications.class, "lockDamageModifications")
 				.registerSubtype(ABActionPreDamageListenerSetMiss.class, "preDamageListenerSetMiss")

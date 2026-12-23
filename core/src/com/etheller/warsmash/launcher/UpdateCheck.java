@@ -247,6 +247,18 @@ public final class UpdateCheck {
 		return offers(installed != null ? installed : codeRank(installedCode), release, skipped, officialBuild);
 	}
 
+	/**
+	 * Whether an update may be installed now. Android ends the app for it, which would cut off a build or an import of
+	 * game data and leave the other players of a network game waiting.
+	 *
+	 * @param build the build of game data of this process, null when none was made
+	 * @param packageImport whether a data package is being imported
+	 * @param lanGame whether a network game or its lobby is open
+	 */
+	public static boolean mayInstall(final GameImport build, final boolean packageImport, final boolean lanGame) {
+		return ((build == null) || !build.busy()) && !packageImport && !lanGame;
+	}
+
 	private static int[] codeRank(final int code) {
 		return code > 0 ? new int[] { code / 10000, (code / 100) % 100, code % 100, 0 } : null;
 	}

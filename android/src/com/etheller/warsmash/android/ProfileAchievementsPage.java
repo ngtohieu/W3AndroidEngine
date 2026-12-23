@@ -19,11 +19,9 @@ import android.widget.TextView;
 import android.view.ViewGroup;
 
 import com.etheller.warsmash.launcher.FrameGeometry;
-import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.ProfileData;
-import com.etheller.warsmash.launcher.AccountXp;
 import com.etheller.warsmash.launcher.AchievementDefs;
-import com.etheller.warsmash.launcher.AchievementRules;
+import com.etheller.warsmash.launcher.AchievementText;
 import com.etheller.warsmash.launcher.CampaignKeys;
 import com.etheller.warsmash.launcher.CampaignMastery;
 import com.etheller.warsmash.launcher.CampaignResult;
@@ -164,8 +162,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 			}
 			final float nameX = d(124, 56);
 			final float countW = d(150, 70);
-			fitWidth(label(list, categoryName(c), d(40, 20), text, nameX, cy, inner - nameX - countW - d(12, 4), LEFT),
-					0.6f);
+			label(list, categoryName(c), d(40, 20), text, nameX, cy, inner - nameX - countW - d(12, 4), LEFT);
 			label(list, reached(entries) + " / " + entries.size(), d(36, 19), gold, inner - countW - d(12, 4), cy, countW,
 					RIGHT);
 			final View hit = new View(this.activity);
@@ -255,9 +252,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 		}
 		this.data.progress.markSeen(ids);
 		this.activity.profiles.setUnseen(this.data.name, this.data.progress.unseen.size());
-		final Runnable write = this.data.progress.writerTo(new java.io.File(this.activity.profiles.folder(this.data.name),
-				com.etheller.warsmash.launcher.ProfileProgress.FILE));
-		new Thread(write, "profile-seen").start();
+		LauncherDisk.WORK.run(this.activity.profiles.progressWriter(this.data.name, this.data.progress));
 	}
 
 	private List<ProfileLogic.MissionLine> missionsOf(final AchievementDefs.Def def) {
@@ -287,7 +282,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 		final float symbol = d(170, 78);
 		place(box, iconTile(achievementArt(def), symbol, !open, true), inset, inset, symbol, symbol);
 		final float headX = inset + symbol + d(34, 16);
-		fitWidth(label(box, nameOf(def), d(70, 34), gold, headX, inset + d(44, 20), w - headX - inset, LEFT), 0.5f);
+		label(box, nameOf(def), d(70, 34), gold, headX, inset + d(44, 20), w - headX - inset, LEFT, 0.5f);
 		final StringBuilder facts = new StringBuilder();
 		final boolean hard = def.difficulties.contains("hard") && !def.difficulties.contains("any");
 		facts.append(hard ? glueLabel("HARD") : getString(R.string.profile_ach_any_difficulty));
@@ -313,7 +308,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 		final float listH = buttonY - listY - d(24, 10);
 		final List<ProfileLogic.MissionLine> lines = missionsOf(def);
 		if (!lines.isEmpty()) {
-			final ScrollView scroll = new ScrollView(this.activity);
+			final ScrollView scroll = new LauncherScroll(this.activity);
 			scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 			// A list taller than the card keeps its scroll bar showing, so that the rest is known to be there.
 			scroll.setVerticalScrollBarEnabled(true);
@@ -334,12 +329,12 @@ final class ProfileAchievementsPage extends ProfileViews {
 				final float cy = ((i % rowsPerColumn) + 0.5f) * pitch;
 				place(body, line.reached ? resultMark("victory", mark) : ResultMark.empty(this.activity), x, cy - (mark / 2),
 						mark, mark);
-				fitWidth(label(body, glueLabel(line.mission.getMissionName(), line.mission.getMissionName()), columns == 3 ? d(32, 19) : d(38, 19), line.reached ? text : text2, x + mark + d(16, 8), cy,
-						colW - mark - bestW - d(24, 10), LEFT), 0.6f);
+				label(body, glueLabel(line.mission.getMissionName(), line.mission.getMissionName()), columns == 3 ? d(32, 19) : d(38, 19), line.reached ? text : text2, x + mark + d(16, 8), cy,
+						colW - mark - bestW - d(24, 10), LEFT);
 				final String[] difficulty = CampaignResult.difficulty(
 						line.best < 0 ? null : CampaignMastery.nameOf(line.best));
-				fitWidth(label(body, difficulty == null ? "–" : glueLabel(difficulty[1]), columns == 3 ? d(28, 17) : d(34, 17),
-						line.best == CampaignMastery.HARD ? gold : text2, x + colW - bestW, cy, bestW, RIGHT), 0.6f);
+				label(body, difficulty == null ? "–" : glueLabel(difficulty[1]), columns == 3 ? d(28, 17) : d(34, 17),
+						line.best == CampaignMastery.HARD ? gold : text2, x + colW - bestW, cy, bestW, RIGHT);
 			}
 			endAt(body, (rowsPerColumn * pitch) + d(10, 4));
 		}
@@ -389,88 +384,16 @@ final class ProfileAchievementsPage extends ProfileViews {
 		return bitmapOf(ProfileLogic.achievementFile(this.data, def, this.activity.art.reforged(), this.activity.art::has));
 	}
 
-	/** The name of an achievement: the game's name of its reward, else one made from its rule. */
 	String nameOf(final AchievementDefs.Def def) {
-		final String key = AchievementRules.textKey(def.id);
-		final String named = key == null ? null
-				: GlueText.inLauncherLanguage(this.activity.art.string(key + "_NAME", null));
-		if (named != null) {
-			return LauncherKit.glueText(named).toString();
-		}
-		if (def.requiredWins > 0) {
-			final String race = def.type.equals(AchievementDefs.TYPE_TOURNAMENT) ? getString(R.string.profile_ach_multiplayer)
-					: categoryName(categoryOf(this.data.achievements, def));
-			return getString(R.string.profile_ach_wins, race, def.requiredWins);
-		}
-		String name;
-		if (def.type.equals(AchievementDefs.TYPE_CAMPAIGN)) {
-			final List<String> chapters = this.data.achievements.chaptersOf(def.subtype);
-			name = chapters.size() == 1 ? chapterTitle(chapters.get(0))
-					: getString(def.subtype.equals("ROC") ? R.string.profile_reign : R.string.profile_frozen);
-		}
-		else {
-			name = chapterTitle(def.subtype);
-		}
-		return def.difficulties.contains("hard") && !def.difficulties.contains("any")
-				? name + " (" + glueLabel("HARD") + ")" : name;
+		return texts().name(def);
 	}
 
-	private String chapterTitle(final String chapter) {
-		final String key = this.data.achievements.chapterText(chapter);
-		return key.isEmpty() ? chapter : LauncherKit.glueText(glue(key, chapter)).toString();
-	}
-
-	/** What the launcher says an achievement asks when the game data does not, or null. */
-	private String ruleText(final AchievementDefs.Def def) {
-		final String name = AchievementRules.descriptionName(def);
-		if (name == null) {
-			return null;
-		}
-		switch (name) {
-		case "profile_ach_desc_campaign":
-			return getString(R.string.profile_ach_desc_campaign);
-		case "profile_ach_desc_campaign_hard":
-			return getString(R.string.profile_ach_desc_campaign_hard);
-		case "profile_ach_desc_chapter":
-			return getString(R.string.profile_ach_desc_chapter);
-		case "profile_ach_desc_chapter_hard":
-			return getString(R.string.profile_ach_desc_chapter_hard);
-		case "profile_ach_desc_lan_one":
-			return getString(R.string.profile_ach_desc_lan_one, def.requiredWins);
-		default:
-			return getString(R.string.profile_ach_desc_lan, def.requiredWins);
-		}
+	private AchievementText texts() {
+		return new AchievementText(this.data.achievements, key -> this.activity.art.string(key, null));
 	}
 
 	/** What a long press shows: the name, what it asks, how far it has come and how the wins are counted. */
 	String tipOf(final AchievementDefs.Def def) {
-		final StringBuilder tip = new StringBuilder(nameOf(def));
-		final String key = AchievementRules.textKey(def.id);
-		String description = key == null ? null
-				: GlueText.inLauncherLanguage(this.activity.art.string(key + "_DESC", null));
-		if (description != null) {
-			description = LauncherKit.glueText(description).toString().replace(" in Reforged Mode", "")
-					.replace("games in matchmaking", "melee games").replace("in Tournaments", "in multiplayer games");
-		}
-		else if (def.type.equals(AchievementDefs.TYPE_MELEE)) {
-			description = getString(R.string.profile_ach_win_games, def.requiredWins,
-					categoryName(categoryOf(this.data.achievements, def)));
-		}
-		else {
-			description = ruleText(def);
-		}
-		if (description != null) {
-			tip.append('\n').append(description);
-		}
-		final double[] counter = this.data.progress.achievementCounter(def.id);
-		if (counter[1] > 0) {
-			tip.append('\n').append(number(counter[0])).append(" / ").append(number(counter[1]));
-		}
-		if (def.type.equals(AchievementDefs.TYPE_MELEE)) {
-			tip.append('\n').append(getString(R.string.profile_tip_weights,
-					number(AccountXp.opponentWinWeight("ai:easy")), number(AccountXp.opponentWinWeight("ai:normal")),
-					number(AccountXp.opponentWinWeight("ai:insane")), number(AccountXp.opponentWinWeight("human"))));
-		}
-		return tip.toString();
+		return texts().tip(def, this.data.progress);
 	}
 }

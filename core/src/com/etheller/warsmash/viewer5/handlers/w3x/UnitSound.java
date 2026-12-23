@@ -3,12 +3,15 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
 
 import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.units.DataTable;
@@ -24,6 +27,7 @@ import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundFileDuration;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundLabelParams;
 
 public final class UnitSound {
 	private static final UnitSound SILENT = new UnitSound(null, 0, 0, 0, 0, 0, 0, false);
@@ -38,9 +42,17 @@ public final class UnitSound {
 	private final List<Float> durations = new ArrayList<>();
 	// A sound device has a few dozen voices, which this many plays of one file would not leave to the rest.
 	private static final int MAX_SIMULTANEOUS_PLAYS = 6;
+	private static final int MAX_LINE_REDRAWS = 10;
+	private static final int MAX_TRACKED_VOICES = 64;
 	private final List<PlayLimit> limits = new ArrayList<>();
+	// The decoded files, which other labels may name too, by file index.
+	private final Map<Integer, SharedSounds.File> files = new HashMap<>();
+	// What this label started and may still sound, for a stop that leaves other labels' plays of the same file alone.
+	private final List<Voice> voices = new ArrayList<>();
 	// The plays that wait for the sound of a file to be decoded, by file index.
 	private final Map<Integer, List<Runnable>> waitingPlays = new HashMap<>();
+	// When the sound of a file was made or its last play ends, by file index; a loop's end is not known.
+	private final Map<Integer, Long> usedUntilMillis = new HashMap<>();
 	// The file names as the label has them: a duration is read from the data without graphics packages, so scripts
 	// wait the same time with every graphics set.
 	private final List<String> labelPaths = new ArrayList<>();
@@ -59,6 +71,8 @@ public final class UnitSound {
 
 	private Sound lastPlayedSound;
 	private int lastPlayedIndex;
+	// The line a unit said last, noted when it is asked for: its file may still be decoding.
+	private int lastLine = -1;
 
 	public static UnitSound create(final DataSource dataSource, final DataTable unitAckSounds, final String soundName,
 			final String soundType) {
@@ -67,22 +81,15 @@ public final class UnitSound {
 			return SILENT;
 		}
 		final String fileNames = row.hasFieldValue("FileNames") ? row.getField("FileNames") : "";
-		String directoryBase = row.hasFieldValue("DirectoryBase") ? row.getField("DirectoryBase") : "";
-		if ((directoryBase.length() > 1) && !directoryBase.endsWith("\\")) {
-			directoryBase += "\\";
-		}
+		final String directoryBase = row.hasFieldValue("DirectoryBase") ? row.getField("DirectoryBase") : "";
 		final float volume = row.getFieldFloatValue("Volume") / 127f;
 		final float pitch = row.getFieldFloatValue("Pitch");
-		float pitchVariance = row.getFieldFloatValue("PitchVariance");
-		if (pitchVariance == 1.0f) {
-			pitchVariance = 0.0f;
-		}
 		final float minDistance = row.getFieldFloatValue("MinDistance");
 		final float maxDistance = row.getFieldFloatValue("MaxDistance");
 		// Reforged leaves the cutoff of unit responses blank, which means none beyond the maximum distance.
 		final float distanceCutoff = row.hasFieldValue("DistanceCutoff") ? row.getFieldFloatValue("DistanceCutoff")
 				: maxDistance;
-		final String[] flags = row.getField("Flags").split(",");
+		final String[] flags = row.getField("Flags").split("[,|]");
 		boolean looping = false;
 		boolean wants3D = false;
 		for (final String flag : flags) {
@@ -94,13 +101,15 @@ public final class UnitSound {
 				wants3D = true;
 			}
 		}
+		final float pitchVariance = SoundLabelParams.pitchVariance(row.getField("Flags"),
+				row.getFieldFloatValue("PitchVariance"));
 		final UnitSound sound = new UnitSound(dataSource, volume, pitch, pitchVariance, minDistance, maxDistance,
 				distanceCutoff, looping);
 		sound.channel = row.getFieldValue("Channel");
 		sound.wants3D = wants3D;
-		final String[] files = fileNames.split(",");
+		final String[] files = SoundLabelFiles.names(fileNames);
 		for (int i = 0; i < files.length; i++) {
-			files[i] = directoryBase + files[i];
+			files[i] = SoundLabelFiles.path(directoryBase, files[i]);
 		}
 		sound.unresolvedFiles = files;
 		return sound;
@@ -139,12 +148,8 @@ public final class UnitSound {
 		return this.sounds.size();
 	}
 
-	private static String resolveSoundPath(final DataSource dataSource, String filePath) {
-		final int lastDotIndex = filePath.lastIndexOf('.');
-		if (lastDotIndex != -1) {
-			filePath = filePath.substring(0, lastDotIndex);
-		}
-		return DataSourceFileHandle.resolveSoundPath(dataSource, filePath + ".wav");
+	private static String resolveSoundPath(final DataSource dataSource, final String filePath) {
+		return DataSourceFileHandle.resolveSoundPath(dataSource, AssetPathFallback.withExtension(filePath, ".wav"));
 	}
 
 	private FileHandle handle(final int index) {
@@ -156,12 +161,16 @@ public final class UnitSound {
 		return handle;
 	}
 
+	private SharedSounds.File file(final int index) {
+		return this.files.computeIfAbsent(index, key -> SharedSounds.file(handle(index)));
+	}
+
 	private Sound getSound(final int index) {
 		Sound sound = this.sounds.get(index);
 		if (sound == null) {
 			final long start = PerfStats.ENABLED ? System.nanoTime() : 0;
 			try {
-				sound = SessionResources.track(Extensions.audio.newSound(handle(index)));
+				sound = file(index).hold(handle(index));
 				if (PerfStats.ENABLED) {
 					PerfStats.loaded(this.soundPaths.get(index), System.nanoTime() - start);
 				}
@@ -170,9 +179,41 @@ public final class UnitSound {
 				Log.error(exc);
 				return null;
 			}
-			this.sounds.set(index, sound);
+			setSound(index, sound);
 		}
 		return sound;
+	}
+
+	private void setSound(final int index, final Sound sound) {
+		this.sounds.set(index, sound);
+		this.usedUntilMillis.put(index, TimeUtils.millis());
+	}
+
+	/**
+	 * Lets go of the sounds that were not played for this long, for a system short of memory. The next play of one
+	 * waits for its file to be read, as the first did.
+	 *
+	 * @return how many are gone, which those of files that another label still holds are not
+	 */
+	public int releaseUnplayedFor(final long idleMillis) {
+		final long before = TimeUtils.millis() - idleMillis;
+		int released = 0;
+		for (int i = 0; i < this.sounds.size(); i++) {
+			final Sound sound = this.sounds.get(i);
+			if ((sound == null) || (this.usedUntilMillis.get(i) > before)) {
+				continue;
+			}
+			this.sounds.set(i, null);
+			// so that it is read ahead again before its next play
+			this.handles.set(i, null);
+			if (this.lastPlayedSound == sound) {
+				this.lastPlayedSound = null;
+			}
+			if (this.files.remove(i).letGo()) {
+				released++;
+			}
+		}
+		return released;
 	}
 
 	/** Whether the sound of the file at the index is made, so that a play of it needs no waiting. */
@@ -221,7 +262,7 @@ public final class UnitSound {
 	public void prefetch(final int index) {
 		resolveFiles();
 		if ((this.sounds.get(index) == null) && (this.handles.get(index) == null)) {
-			Extensions.audio.prefetchSound(handle(index));
+			file(index).prefetch(handle(index));
 			// The first play reads the length too (a lookup and a file header), which would be in its frame.
 			getDuration(index);
 		}
@@ -230,12 +271,8 @@ public final class UnitSound {
 	/**
 	 * @return the file a script's sound path plays, which may have another extension than the path
 	 */
-	public static String resolveFilePath(final DataSource dataSource, String filePath) {
-		final int lastDotIndex = filePath.lastIndexOf('.');
-		if (lastDotIndex != -1) {
-			filePath = filePath.substring(0, lastDotIndex);
-		}
-		return DataSourceFileHandle.resolveSoundPath(dataSource, filePath + ".wav");
+	public static String resolveFilePath(final DataSource dataSource, final String filePath) {
+		return DataSourceFileHandle.resolveSoundPath(dataSource, AssetPathFallback.withExtension(filePath, ".wav"));
 	}
 
 	/**
@@ -246,18 +283,6 @@ public final class UnitSound {
 		return SoundFileDuration.read(data, resolveFilePath(data, filePath));
 	}
 
-	/** Starts the decoding of the file a later {@link #createSound} of the same path takes over. */
-	public static void prefetchSound(final DataSource dataSource, final String filePath) {
-		prefetchSound(dataSource, locate(dataSource, filePath, 0));
-	}
-
-	/** Starts the decoding of the file a later {@link #createSound} of the same file takes over. */
-	public static void prefetchSound(final DataSource dataSource, final ScriptFile file) {
-		if (file.handlePath != null) {
-			Extensions.audio.prefetchSound(DataSourceFileHandle.ofResolved(dataSource, file.handlePath));
-		}
-	}
-
 	/** @return the file a script's sound path plays, null when the data has no such file */
 	public static FileHandle soundFile(final DataSource dataSource, final String filePath) {
 		final String resolvedPath = resolveFilePath(dataSource, filePath);
@@ -266,79 +291,53 @@ public final class UnitSound {
 				: null;
 	}
 
-	public static Sound createSound(final DataSource dataSource, final String filePath) {
-		return createSound(dataSource, locate(dataSource, filePath, 0));
-	}
-
-	/**
-	 * Makes the sound of a file on a helper thread where the backend can, so that reading and decoding it do not hold
-	 * the game thread up.
-	 *
-	 * @param ready is given the sound in a later frame, null when it could not be made
-	 * @return false when nothing was started: the sound is to be made with {@link #createSound}
-	 */
-	public static boolean createSoundLater(final DataSource dataSource, final ScriptFile file,
-			final Consumer<Sound> ready) {
-		if (file.handlePath == null) {
-			return false;
-		}
-		try {
-			return Extensions.audio.newSoundLater(DataSourceFileHandle.ofResolved(dataSource, file.handlePath),
-					sound -> ready.accept(sound == null ? null : SessionResources.track(sound)));
-		}
-		catch (final RuntimeException exc) {
-			return false;
-		}
-	}
-
-	public static Sound createSound(final DataSource dataSource, final ScriptFile file) {
-		Sound newSound = null;
-		if (file.handlePath != null) {
-			final long start = PerfStats.ENABLED ? System.nanoTime() : 0;
-			try {
-				newSound = SessionResources.track(
-						Extensions.audio.newSound(DataSourceFileHandle.ofResolved(dataSource, file.handlePath)));
-				if (PerfStats.ENABLED) {
-					PerfStats.loaded(file.resolvedPath, System.nanoTime() - start);
-				}
-			}
-			catch (final Exception exc) {
-				Log.error(exc);
-			}
-		}
-		else {
-			Log.warn("Sound file not found: " + file.resolvedPath);
-		}
-		return newSound;
-	}
-
 	/**
 	 * What a script's sound path plays and how long it lasts. Each is a lookup in every data source, and the length
 	 * also a read of the file, so a map's loading finds them for the paths its script names rather than its first
 	 * step, which made all of a campaign's dialogue.
 	 */
 	public static ScriptFile scriptFile(final DataSource dataSource, final String filePath) {
-		return locate(dataSource, filePath, fileDuration(dataSource, filePath));
-	}
-
-	private static ScriptFile locate(final DataSource dataSource, final String filePath, final float duration) {
 		final String resolvedPath = resolveFilePath(dataSource, filePath);
-		final String handlePath = dataSource.has(resolvedPath)
-				? DataSourceFileHandle.resolveSoundPath(dataSource, resolvedPath)
+		final FileHandle handle = dataSource.has(resolvedPath)
+				? DataSourceFileHandle.ofResolved(dataSource,
+						DataSourceFileHandle.resolveSoundPath(dataSource, resolvedPath))
 				: null;
-		return new ScriptFile(resolvedPath, handlePath, duration);
+		return new ScriptFile(resolvedPath, handle, fileDuration(dataSource, filePath));
 	}
 
 	public static final class ScriptFile {
 		private final String resolvedPath;
-		// What a file handle of the resolved path reads, null when the data has no such file.
-		private final String handlePath;
+		// What the resolved path plays, null when the data has no such file.
+		private final FileHandle handle;
+		private final String soundKey;
 		private final float duration;
 
-		private ScriptFile(final String resolvedPath, final String handlePath, final float duration) {
+		private ScriptFile(final String resolvedPath, final FileHandle handle, final float duration) {
 			this.resolvedPath = resolvedPath;
-			this.handlePath = handlePath;
+			this.handle = handle;
+			this.soundKey = handle == null ? resolvedPath.toLowerCase(Locale.ROOT) : SharedSounds.keyOf(handle);
 			this.duration = duration;
+		}
+
+		String getResolvedPath() {
+			return this.resolvedPath;
+		}
+
+		/** The file, null when the data has none. */
+		FileHandle getHandle() {
+			return this.handle;
+		}
+
+		/** The same for all paths that play one file. */
+		String getSoundKey() {
+			return this.soundKey;
+		}
+
+		/** Starts reading the file ahead of the first sound a script makes of it. */
+		void prefetch() {
+			if (this.handle != null) {
+				SharedSounds.file(this.handle).prefetch(this.handle);
+			}
 		}
 
 		/** @return the length in seconds, as {@link UnitSound#fileDuration} gives it */
@@ -359,15 +358,46 @@ public final class UnitSound {
 		this.looping = looping;
 	}
 
+	/** The voice of a unit, which is silent while the local player does not see where it stands. */
 	public boolean playUnitResponse(final AudioContext audioContext, final RenderUnit unit) {
-		return playUnitResponse(audioContext, unit, (int) (Math.random() * fileCount()));
+		return playUnitResponse(audioContext, unit, randomLine());
+	}
+
+	/** @return a random line for a unit to say, another than the last one where chance gives one */
+	public int randomLine() {
+		return randomLine(fileCount(), this.lastLine, Math::random);
+	}
+
+	static int randomLine(final int count, final int last, final DoubleSupplier random) {
+		if (count <= 1) {
+			return 0;
+		}
+		int line = (int) (random.getAsDouble() * count);
+		for (int i = 0; (line == last) && (i < MAX_LINE_REDRAWS); i++) {
+			line = (int) (random.getAsDouble() * count);
+		}
+		return line;
 	}
 
 	public boolean playUnitResponse(final AudioContext audioContext, final RenderUnit unit, final int index) {
+		if ((audioContext != null) && (audioContext.visibility != null)
+				&& !audioContext.visibility.isHeardAt(unit.location[0], unit.location[1])) {
+			return false;
+		}
+		return playResponse(audioContext, unit, index);
+	}
+
+	/** What the interface says about an order to a unit, in place of the unit's answer; the fog has no part in it. */
+	public boolean playInterfaceResponse(final AudioContext audioContext, final RenderUnit unit) {
+		return playResponse(audioContext, unit, randomLine());
+	}
+
+	private boolean playResponse(final AudioContext audioContext, final RenderUnit unit, final int index) {
 		final long millisTime = TimeUtils.millis();
 		if (millisTime < unit.lastUnitResponseEndTimeMillis) {
 			return false;
 		}
+		this.lastLine = index;
 		if (play(audioContext, unit.location[0], unit.location[1], unit.location[2], index) != -1) {
 			final float duration = getDuration(this.lastPlayedIndex);
 			unit.lastUnitResponseEndTimeMillis = millisTime + (long) (1000 * duration);
@@ -442,12 +472,17 @@ public final class UnitSound {
 		if (loop) {
 			// The original plays nothing of a place the player does not see, and a loop follows the player's sight.
 			soundId = source.startLoop(this.volume, this.channel, pitchNow, true);
+			this.usedUntilMillis.put(index, Long.MAX_VALUE);
+			started(source.buffer, soundId, Long.MAX_VALUE);
 		}
 		else {
 			if (!limitFor(index).tryStart(TimeUtils.millis(), (long) (1000 * getDuration(index)), MAX_SIMULTANEOUS_PLAYS)) {
 				return -1;
 			}
 			soundId = source.start(0, this.volume * CSoundMixer.audible().channelScale(this.channel), pitchNow, false);
+			final long end = TimeUtils.millis() + (long) (1000 * getDuration(index));
+			this.usedUntilMillis.merge(index, end, Math::max);
+			started(source.buffer, soundId, end);
 		}
 		this.lastPlayedSound = source.buffer;
 		this.lastPlayedIndex = index;
@@ -484,24 +519,18 @@ public final class UnitSound {
 		if (play != null) {
 			plays.add(play);
 		}
-		final FileHandle handle = handle(index);
 		final boolean started;
 		try {
-			started = Extensions.audio.newSoundLater(handle, sound -> {
+			started = file(index).makeLater(handle(index), () -> {
 				this.waitingPlays.remove(index);
-				if (sound == null) {
-					// a play that made the sound meanwhile leaves the others nothing to wait for
-					if (this.sounds.get(index) == null) {
+				// a play that made the sound meanwhile leaves the others nothing to wait for
+				if (this.sounds.get(index) == null) {
+					final SharedSounds.File file = file(index);
+					if (!file.isMade()) {
 						Log.warn("Sound file not read: " + this.soundPaths.get(index));
 						return;
 					}
-				}
-				else if (this.sounds.get(index) == null) {
-					this.sounds.set(index, SessionResources.track(sound));
-				}
-				else {
-					// made by another way (a preload) while this one was read
-					sound.dispose();
+					setSound(index, file.hold(handle(index)));
 				}
 				for (final Runnable waitingPlay : plays) {
 					waitingPlay.run();
@@ -569,10 +598,54 @@ public final class UnitSound {
 	}
 
 	public void stop() {
-		for (final Sound sound : this.sounds) {
-			if (sound != null) {
+		final List<Sound> shared = new ArrayList<>();
+		for (int i = 0; i < this.sounds.size(); i++) {
+			final Sound sound = this.sounds.get(i);
+			if (sound == null) {
+				continue;
+			}
+			if (this.files.get(i).isHeldByOthers()) {
+				shared.add(sound);
+			}
+			else {
 				SoundLoops.stopAll(sound);
 			}
+		}
+		for (final Voice voice : this.voices) {
+			if (shared.contains(voice.sound)) {
+				SoundLoops.stop(voice.sound, voice.id);
+			}
+		}
+		this.voices.clear();
+	}
+
+	private void started(final Sound sound, final long id, final long endMillis) {
+		if (id == -1) {
+			return;
+		}
+		final long now = TimeUtils.millis();
+		this.voices.removeIf(voice -> (voice.endMillis < now) || !SoundLoops.isLive(voice.id));
+		if (this.voices.size() >= MAX_TRACKED_VOICES) {
+			// a loop heard from a place goes on until it is stopped, so it is never dropped
+			for (int i = 0; i < this.voices.size(); i++) {
+				if (!SoundLoops.isPlaced(this.voices.get(i).id)) {
+					this.voices.remove(i);
+					break;
+				}
+			}
+		}
+		this.voices.add(new Voice(sound, id, endMillis));
+	}
+
+	private static final class Voice {
+		private final Sound sound;
+		private final long id;
+		private final long endMillis;
+
+		private Voice(final Sound sound, final long id, final long endMillis) {
+			this.sound = sound;
+			this.id = id;
+			this.endMillis = endMillis;
 		}
 	}
 

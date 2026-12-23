@@ -6,6 +6,7 @@ import java.util.Iterator;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.IntMap;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.DrawnHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -89,6 +90,17 @@ public final class RenderEventPlayer {
 				WorldPeerData.ProjectileLaunch launch);
 
 		void spawnProjectileArt(CUnit source, War3ID spellAlias, WorldPeerData.ProjectileLaunch launch);
+
+		/**
+		 * @param duration     null for the duration the lightning's type gives
+		 * @param sourceHeight height above the source the bolt starts at
+		 * @param targetHeight height above the target it ends at
+		 */
+		SimulationRenderComponentLightning createLightning(String lightningId, CUnit source, CUnit target,
+				Float duration, float sourceHeight, float targetHeight);
+
+		SimulationRenderComponentLightning createAbilityLightning(War3ID lightningId, CUnit source, CUnit target,
+				int index, Float duration, float sourceHeight, float targetHeight);
 
 		void createInstantAttackEffect(CUnit source, WorldPeerData.InstantAttack attack, CWidget target);
 
@@ -236,17 +248,33 @@ public final class RenderEventPlayer {
 			break;
 		}
 		case RenderCallCodes.LIGHTNING_PLAIN:
+			if (hasLightningHeights(e)) {
+				playLightning(e);
+				break;
+			}
 			keep(e.a, this.target.createLightning(this.simulation, (String) e.o0, unit(e.c), unit(e.d)));
 			break;
 		case RenderCallCodes.LIGHTNING_PLAIN_DURATION:
+			if (hasLightningHeights(e)) {
+				playLightning(e);
+				break;
+			}
 			keep(e.a, this.target.createLightning(this.simulation, (String) e.o0, unit(e.c), unit(e.d),
 					duration(e)));
 			break;
 		case RenderCallCodes.LIGHTNING_ABILITY:
+			if (hasLightningHeights(e)) {
+				playAbilityLightning(e);
+				break;
+			}
 			keep(e.a, this.target.createAbilityLightning(this.simulation, id(e.b), unit(e.c), unit(e.d),
 					(int) e.f1));
 			break;
 		case RenderCallCodes.LIGHTNING_ABILITY_DURATION:
+			if (hasLightningHeights(e)) {
+				playAbilityLightning(e);
+				break;
+			}
 			keep(e.a, this.target.createAbilityLightning(this.simulation, id(e.b), unit(e.c), unit(e.d),
 					(int) e.f1, duration(e)));
 			break;
@@ -572,6 +600,20 @@ public final class RenderEventPlayer {
 		}
 	}
 
+	private boolean hasLightningHeights(final RenderEvent e) {
+		return e.heightsKnown && (this.target instanceof ValueTarget);
+	}
+
+	private void playLightning(final RenderEvent e) {
+		keep(e.a, ((ValueTarget) this.target).createLightning((String) e.o0, unit(e.c), unit(e.d), duration(e),
+				e.sourceHeight, e.targetHeight));
+	}
+
+	private void playAbilityLightning(final RenderEvent e) {
+		keep(e.a, ((ValueTarget) this.target).createAbilityLightning(id(e.b), unit(e.c), unit(e.d), (int) e.f1,
+				duration(e), e.sourceHeight, e.targetHeight));
+	}
+
 	private static Float duration(final RenderEvent e) {
 		return e.f2 == 1 ? null : Float.valueOf(e.f0);
 	}
@@ -586,6 +628,9 @@ public final class RenderEventPlayer {
 			break;
 		case ProxyTextTag.FIELD_POSITION:
 			tag.setPosition(e.f0, e.f1, e.f2);
+			break;
+		case ProxyTextTag.FIELD_POSITION_DRAWN_HEIGHT:
+			tag.setPosition(e.f0, e.f1, (DrawnHeight) e.o0);
 			break;
 		case ProxyTextTag.FIELD_COLOR:
 			tag.setColor((int) e.f0, (int) e.f1, (int) e.f2, e.f3);

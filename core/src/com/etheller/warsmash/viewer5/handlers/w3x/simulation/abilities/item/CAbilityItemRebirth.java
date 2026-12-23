@@ -57,6 +57,7 @@ public class CAbilityItemRebirth extends AbstractCAbilityItemInstantUse {
 			final CUnit reborn = game.createUnit(dropId, caster.getPlayerIndex(), caster.getX(), caster.getY(),
 					caster.getFacing());
 			if (reborn != null) {
+				reborn.countInTechtree(game);
 				reborn.add(game, new CBuffSpellArt(game.getHandleIdAllocator().createId(), this.buffId, true, true));
 				game.createTemporarySpellEffectOnUnit(reborn, getAlias(), CEffectType.TARGET);
 			}

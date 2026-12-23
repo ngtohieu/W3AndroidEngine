@@ -1,14 +1,44 @@
 package com.etheller.warsmash.desktop.launcher;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import com.badlogic.gdx.Preferences;
+import com.etheller.warsmash.launcher.DiskWork;
 import com.etheller.warsmash.launcher.LauncherStore;
 
-/** The launcher's stores on the desktop: libGDX preferences, as the engine keeps its own. */
+/**
+ * The launcher's stores on the desktop: libGDX preferences, as the engine keeps its own. The engine runs in this
+ * program and reads the same values, so what is committed needs no file either before it shows: the file is written
+ * beside the window, once for all the changes that wait for it.
+ */
 final class DesktopStore implements LauncherStore {
 	private final Preferences preferences;
+	private final DiskWork disk;
+	private final AtomicBoolean asked = new AtomicBoolean();
 
-	DesktopStore(final Preferences preferences) {
+	/** @param disk writes the file */
+	DesktopStore(final Preferences preferences, final DiskWork disk) {
 		this.preferences = preferences;
+		this.disk = disk;
+	}
+
+	/** A store whose changes are written before they return. */
+	DesktopStore(final Preferences preferences) {
+		this(preferences, null);
+	}
+
+	/** Has the changes made so far written. */
+	void write() {
+		if (this.disk == null) {
+			this.preferences.flush();
+		}
+		else if (this.asked.compareAndSet(false, true)) {
+			this.disk.run(() -> {
+				this.asked.set(false);
+				// What another program keeps from being written stays a change and goes along with the next write.
+				this.preferences.flush();
+			});
+		}
 	}
 
 	@Override
@@ -82,12 +112,12 @@ final class DesktopStore implements LauncherStore {
 
 			@Override
 			public void commit() {
-				DesktopStore.this.preferences.flush();
+				write();
 			}
 
 			@Override
 			public void apply() {
-				DesktopStore.this.preferences.flush();
+				write();
 			}
 		};
 	}

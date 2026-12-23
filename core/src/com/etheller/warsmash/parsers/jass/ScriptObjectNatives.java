@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.jass;
 
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.util.JassProgram;
@@ -99,7 +100,7 @@ final class ScriptObjectNatives {
 		add("CreateMultiboard", (arguments, globalScope, triggerScope) -> new HandleJassValue(multiboardType,
 				ids().assign(new CMultiboard())));
 		add("DestroyMultiboard", (arguments, globalScope, triggerScope) -> {
-			final CMultiboard board = object(arguments, 0);
+			final CMultiboard board = CommonNatives.live(arguments, 0);
 			if (board != null) {
 				board.setDisplayed(false);
 				if (this.simulation.isShownMultiboard(board)) {
@@ -149,7 +150,7 @@ final class ScriptObjectNatives {
 		add("MultiboardSetItemsWidth", boardSetter((board, arguments) -> board.setItemsWidth(real(arguments, 1))));
 		add("MultiboardSetItemsIcon", boardSetter((board, arguments) -> board.setItemsIcon(string(arguments, 1))));
 		add("MultiboardGetItem", (arguments, globalScope, triggerScope) -> {
-			final CMultiboard board = object(arguments, 0);
+			final CMultiboard board = CommonNatives.live(arguments, 0);
 			final int row = integer(arguments, 1);
 			final int column = integer(arguments, 2);
 			if (board == null) {
@@ -159,23 +160,21 @@ final class ScriptObjectNatives {
 			return new HandleJassValue(itemType, ids().assign(new CMultiboard.ItemHandle(board, row, column)));
 		});
 		add("MultiboardReleaseItem", (arguments, globalScope, triggerScope) -> {
-			final CMultiboard.ItemHandle item = object(arguments, 0);
+			final CMultiboard.ItemHandle item = CommonNatives.live(arguments, 0);
 			if (item != null) {
 				ids().release(item);
 			}
 			return null;
 		});
-		add("MultiboardSetItemStyle", itemSetter((item, arguments) -> {
-			item.showValue = bool(arguments, 1);
-			item.showIcon = bool(arguments, 2);
-		}));
+		add("MultiboardSetItemStyle", itemSetter((item, arguments) -> item.setStyle(bool(arguments, 1), bool(arguments, 2))));
 		add("MultiboardSetItemValue", itemSetter((item, arguments) -> {
-			item.value = mapString(arguments, 1);
+			final boolean changed = item.setValue(mapString(arguments, 1));
 			this.simulation.getRevivalWatch().textShown(item.value, CTimer.currentTime(this.simulation));
+			return changed;
 		}));
-		add("MultiboardSetItemValueColor", itemSetter((item, arguments) -> item.valueColor = color(arguments, 1)));
-		add("MultiboardSetItemWidth", itemSetter((item, arguments) -> item.width = real(arguments, 1)));
-		add("MultiboardSetItemIcon", itemSetter((item, arguments) -> item.icon = string(arguments, 1)));
+		add("MultiboardSetItemValueColor", itemSetter((item, arguments) -> item.setValueColor(color(arguments, 1))));
+		add("MultiboardSetItemWidth", itemSetter((item, arguments) -> item.setWidth(real(arguments, 1))));
+		add("MultiboardSetItemIcon", itemSetter((item, arguments) -> item.setIcon(string(arguments, 1))));
 		add("MultiboardSuppressDisplay", (arguments, globalScope, triggerScope) -> {
 			this.simulation.setMultiboardsSuppressed(bool(arguments, 0));
 			return null;
@@ -188,14 +187,14 @@ final class ScriptObjectNatives {
 
 	private static JassFunction boardGetter(final BoardGetter getter, final JassValue ifNull) {
 		return (arguments, globalScope, triggerScope) -> {
-			final CMultiboard board = object(arguments, 0);
+			final CMultiboard board = CommonNatives.live(arguments, 0);
 			return board == null ? ifNull : getter.get(board);
 		};
 	}
 
 	private static JassFunction boardSetter(final BiConsumer<CMultiboard, List<JassValue>> setter) {
 		return (arguments, globalScope, triggerScope) -> {
-			final CMultiboard board = object(arguments, 0);
+			final CMultiboard board = CommonNatives.live(arguments, 0);
 			if (board != null) {
 				setter.accept(board, arguments);
 			}
@@ -203,12 +202,12 @@ final class ScriptObjectNatives {
 		};
 	}
 
-	private static JassFunction itemSetter(final BiConsumer<CMultiboard.Item, List<JassValue>> setter) {
+	private static JassFunction itemSetter(final BiPredicate<CMultiboard.Item, List<JassValue>> setter) {
 		return (arguments, globalScope, triggerScope) -> {
-			final CMultiboard.ItemHandle handle = object(arguments, 0);
-			final CMultiboard.Item item = handle == null ? null : handle.getItem();
-			if (item != null) {
-				setter.accept(item, arguments);
+			final CMultiboard.ItemHandle handle = CommonNatives.live(arguments, 0);
+			final CMultiboard.Item item = (handle == null) || handle.getBoard().isHandleReleased() ? null
+					: handle.getItem();
+			if ((item != null) && setter.test(item, arguments)) {
 				handle.getBoard().itemChanged();
 			}
 			return null;
@@ -234,9 +233,10 @@ final class ScriptObjectNatives {
 			final int kind = integer(arguments, 10);
 			final CImage image = new CImage(file, real(arguments, 1), real(arguments, 2), real(arguments, 4),
 					real(arguments, 5), real(arguments, 6), real(arguments, 7), real(arguments, 8), kind);
-			if (CImage.isKnownType(kind) && this.viewer.dataSource.has(file)) {
+			if (CImage.isKnownType(kind) && this.viewer.dataSource.graphicsIndependent().has(file)) {
 				this.simulation.addImage(image);
-				this.render.post(RenderSide.WORLD, () -> this.viewer.updateImage(image));
+				final CImage look = image.copy();
+				this.render.post(RenderSide.WORLD, () -> this.viewer.updateImage(image, look));
 			}
 			return new HandleJassValue(imageType, image);
 		});
@@ -259,7 +259,8 @@ final class ScriptObjectNatives {
 			final CImage image = object(arguments, 0);
 			if ((image != null) && image.isValid() && !image.isDestroyed()) {
 				setter.accept(image, arguments);
-				this.render.post(RenderSide.WORLD, () -> this.viewer.updateImage(image));
+				final CImage look = image.copy();
+				this.render.post(RenderSide.WORLD, () -> this.viewer.updateImage(image, look));
 			}
 			return null;
 		};

@@ -3,7 +3,6 @@ package com.etheller.warsmash.android;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_SAVE;
 
 import java.text.DateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -25,6 +24,8 @@ import android.widget.TextView;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 
@@ -40,7 +41,7 @@ final class LoadPage extends LauncherViews {
 
 	String loadFailureText(final String failure) {
 		try {
-			return loadabilityText(SavedGame.Loadability.valueOf(failure));
+			return LauncherText.get(GameCatalog.SaveEntry.reason(SavedGame.Loadability.valueOf(failure)));
 		}
 		catch (final IllegalArgumentException e) {
 			return failure;
@@ -112,7 +113,8 @@ final class LoadPage extends LauncherViews {
 					(frame + rowW) - glass - (fieldH * 0.3f), top + ((fieldH - glass) / 2), glass, glass);
 			top += fieldH + (t ? 16 : 8);
 		}
-		final LinearLayout rows = scrollList(listPanel, frame, top, rowW, b.contentH + (t ? 0 : b.fullExtra()) - frame - top);
+		final RowList rows = longList(scrollList(listPanel, frame, top, rowW,
+				b.contentH + (t ? 0 : b.fullExtra()) - frame - top));
 		listSaves(rows, "");
 		if (filter != null) {
 			final EditText field = filter;
@@ -139,78 +141,69 @@ final class LoadPage extends LauncherViews {
 	}
 
 	/** The saves whose name has the filter's text, the one chosen marked. */
-	private void listSaves(final LinearLayout rows, final String filterText) {
+	private void listSaves(final RowList rows, final String filterText) {
 		final LauncherBoard b = this.activity.board;
 		final boolean t = b.tablet;
 		final float rowH = t ? 123 : 96;
-		rows.removeAllViews();
+		rows.clear();
 		final String filter = filterText.trim().toLowerCase(Locale.ROOT);
 		final GameCatalog.SaveEntry chosen = chosenSave();
-		final List<View> saveRows = new ArrayList<>();
-		final DateFormat format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
-		View chosenRow = null;
+		final DateFormat format = LauncherDates.brief();
+		int chosenRow = -1;
 		for (final GameCatalog.SaveEntry entry : this.saves) {
 			if (!entry.name.toLowerCase(Locale.ROOT).contains(filter)) {
 				continue;
 			}
-			final boolean loadable = entry.loadability == SavedGame.Loadability.LOADABLE;
-			final LinearLayout row = new LinearLayout(this.activity);
-			row.setGravity(Gravity.CENTER_VERTICAL);
-			row.setPadding(px(t ? 16 : 10), 0, px(t ? 24 : 8), 0);
-			final float icon = rowH * 0.7f;
-			final ImageView file = image(SkinArt.ICON_FILE, ImageView.ScaleType.FIT_CENTER);
-			file.setAlpha(loadable ? 1f : 0.4f);
-			row.addView(file, new LinearLayout.LayoutParams(px(icon), px(icon)));
-			final TextView name = text(entry.name, rowH * (t ? 0.42f : 0.3f),
-					loadable ? this.activity.art.text() : LauncherKit.DISABLED);
-			final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
-					ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-			nameParams.leftMargin = px(16);
-			row.addView(name, nameParams);
-			final TextView date = text(format.format(new Date(entry.saved)), rowH * (t ? 0.34f : 0.2f),
-					loadable ? this.activity.art.text2() : LauncherKit.DISABLED);
-			final LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(
-					ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-			dateParams.leftMargin = px(12);
-			row.addView(date, dateParams);
-			final float deleteSize = rowH * (t ? 0.5f : 0.56f);
-			final LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(px(deleteSize),
-					px(deleteSize));
-			deleteParams.leftMargin = px(t ? 20 : 10);
-			row.addView(rowDelete(deleteSize, glue("DELETE") + " " + entry.name,
-					v -> askDelete(entry)), deleteParams);
-			row.setContentDescription(entry.name);
-			onTap(row, false, v -> {
-				for (final View other : saveRows) {
-					markRow(other, other == v);
-				}
-				this.activity.preferences.edit().putString(KEY_SAVE, entry.name).apply();
-				showSaveInfo(entry);
-			});
-			markRow(row, entry == chosen);
+			final int place = rows.count();
 			if (entry == chosen) {
-				chosenRow = row;
+				chosenRow = place;
 			}
-			saveRows.add(row);
-			rows.addView(row, new LinearLayout.LayoutParams(MATCH, px(rowH)));
+			rows.add(px(rowH), () -> saveRow(entry, rowH, format, () -> rows.choose(place)));
 		}
-		if (chosenRow != null) {
-			reveal(chosenRow);
+		rows.rowsAdded();
+		if (chosenRow >= 0) {
+			rows.choose(chosenRow);
+			rows.reveal(chosenRow);
 			showSaveInfo(chosen);
 		}
 	}
 
-	private String loadabilityText(final SavedGame.Loadability loadability) {
-		switch (loadability) {
-		case DAMAGED:
-			return getString(R.string.game_save_damaged);
-		case OTHER_VERSION:
-			return getString(R.string.game_save_other_version);
-		case OTHER_SCRIPTS:
-			return getString(R.string.game_save_other_scripts);
-		default:
-			return "";
-		}
+	private View saveRow(final GameCatalog.SaveEntry entry, final float rowH, final DateFormat format,
+			final Runnable mark) {
+		final boolean t = this.activity.board.tablet;
+		final boolean loadable = entry.loadable();
+		final LinearLayout row = new LinearLayout(this.activity);
+		row.setGravity(Gravity.CENTER_VERTICAL);
+		row.setPadding(px(t ? 16 : 10), 0, px(t ? 24 : 8), 0);
+		final float icon = rowH * 0.7f;
+		final ImageView file = image(SkinArt.ICON_FILE, ImageView.ScaleType.FIT_CENTER);
+		file.setAlpha(loadable ? 1f : 0.4f);
+		row.addView(file, new LinearLayout.LayoutParams(px(icon), px(icon)));
+		final TextView name = text(entry.name, rowH * (t ? 0.42f : 0.3f),
+				loadable ? this.activity.art.text() : LauncherKit.DISABLED);
+		final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
+				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+		nameParams.leftMargin = px(16);
+		row.addView(name, nameParams);
+		final TextView date = text(format.format(new Date(entry.saved)), rowH * (t ? 0.34f : 0.2f),
+				loadable ? this.activity.art.text2() : LauncherKit.DISABLED);
+		final LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		dateParams.leftMargin = px(12);
+		row.addView(date, dateParams);
+		final float deleteSize = rowH * (t ? 0.5f : 0.56f);
+		final LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(px(deleteSize),
+				px(deleteSize));
+		deleteParams.leftMargin = px(t ? 20 : 10);
+		row.addView(rowDelete(deleteSize, glue("DELETE") + " " + entry.name,
+				v -> askDelete(entry)), deleteParams);
+		row.setContentDescription(entry.name);
+		onTap(row, false, v -> {
+			mark.run();
+			this.activity.preferences.edit().putString(KEY_SAVE, entry.name).apply();
+			showSaveInfo(entry);
+		});
+		return row;
 	}
 
 	/**
@@ -222,7 +215,7 @@ final class LoadPage extends LauncherViews {
 		final boolean t = b.tablet;
 		final FrameLayout info = this.saveInfo;
 		info.removeAllViews();
-		final boolean loadable = entry.loadability == SavedGame.Loadability.LOADABLE;
+		final boolean loadable = entry.loadable();
 		this.loadButton.setEnabled(loadable);
 		final float frame = b.pageInset;
 		final float w = b.contentW - (t ? 1340 : 716);
@@ -252,7 +245,7 @@ final class LoadPage extends LauncherViews {
 		final float size = t ? 30 : 19;
 		final float step = size * 1.6f;
 		if (!loadable) {
-			final TextView reason = lines(loadabilityText(entry.loadability), size, ERROR, 3);
+			final TextView reason = lines(LauncherText.get(entry.reason()), size, ERROR, 3);
 			reason.setGravity(t ? Gravity.CENTER_HORIZONTAL : Gravity.START);
 			place(info, reason, factsX, factsY, factsW, -1);
 			return;
@@ -262,7 +255,7 @@ final class LoadPage extends LauncherViews {
 				factsY + step, factsW, size);
 		if (t) {
 			fact(info, glue("COLON_SAVED"),
-					DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(entry.saved)),
+					LauncherDates.full().format(new Date(entry.saved)),
 					factsX, factsY + (2 * step), factsW, size);
 		}
 		if (entry.mapFile == null) {
@@ -298,6 +291,28 @@ final class LoadPage extends LauncherViews {
 				this.activity.art.missionPictures());
 	}
 
+	/** Draws the shown list again when its files changed since it was read. */
+	void refresh() {
+		final List<GameCatalog.SaveEntry> read = this.saves;
+		final int generation = this.activity.generation;
+		if (read == null) {
+			return;
+		}
+		this.activity.catalog.saves(found -> {
+			if ((generation == this.activity.generation) && !this.activity.launching && (found != null)
+					&& (read == this.saves) && !GameCatalog.sameSaves(read, found)) {
+				showLoad();
+			}
+		});
+	}
+
+	/** The list as it is on the disk now, unless another page was opened meanwhile. */
+	private void listAgain() {
+		if (this.activity.shown == LauncherActivity.PAGE_LOAD) {
+			showLoad();
+		}
+	}
+
 	private void askDelete(final GameCatalog.SaveEntry entry) {
 		if (entry == null) {
 			return;
@@ -307,18 +322,42 @@ final class LoadPage extends LauncherViews {
 				new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
 					glueLabel("YES", getString(R.string.game_yes)) },
 				new Runnable[] { null, () -> {
-					if (!entry.file.delete()) {
-						Log.w(LauncherActivity.TAG, "Unable to delete " + entry.file);
-					}
-					showLoad();
+					LauncherDisk.WORK.run(() -> {
+						if (!entry.file.delete()) {
+							Log.w(LauncherActivity.TAG, "Unable to delete " + entry.file);
+						}
+						return null;
+					}, nothing -> listAgain());
 				} });
+	}
+
+	/** The save chosen is not the file the list was read with: it is started as it is now, or told to be gone. */
+	void launchAnew(final String name) {
+		final int generation = this.activity.generation;
+		this.activity.catalog.saves(found -> {
+			if (generation != this.activity.generation) {
+				return;
+			}
+			final GameCatalog.SaveEntry entry = GameCatalog.saveNamed(found, name);
+			if ((entry != null) && entry.loadable()) {
+				load(entry);
+				return;
+			}
+			listAgain();
+			this.activity.dialogs.showMessage(getString(R.string.game_cannot_load),
+					entry == null ? name : LauncherText.get(entry.reason()));
+		});
 	}
 
 	private void startLoad() {
 		final GameCatalog.SaveEntry entry = this.saves == null ? null : chosenSave();
-		if ((entry == null) || (entry.loadability != SavedGame.Loadability.LOADABLE)) {
+		if ((entry == null) || !entry.loadable()) {
 			return;
 		}
+		load(entry);
+	}
+
+	private void load(final GameCatalog.SaveEntry entry) {
 		this.activity.launchGame(LaunchRequest.load(entry,
 				this.activity.campaigns == null ? null : this.activity.campaigns.catalog), LauncherActivity.PAGE_LOAD);
 	}

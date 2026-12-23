@@ -92,7 +92,13 @@ public class CPseudoProjectile extends CProjectile {
 		this.dy = d1y * travelDistance;
 
 		this.stepInterval = CTimer.wholeSteps(projectileStepInterval);
-		this.artSkip = projectileArtSkip;
+		// the art shows at every so many steps; a script that says 0 skips none
+		this.artSkip = projectileArtSkip == 0 ? 1 : projectileArtSkip;
+	}
+
+	@Override
+	protected boolean turnsEveryStep() {
+		return true;
 	}
 
 	@Override
@@ -202,6 +208,9 @@ public class CPseudoProjectile extends CProjectile {
 			this.done |= this.stepCount > this.steps;
 		}
 		this.done |= hits >= maxHits;
+		if (this.done) {
+			this.projectileListener.onEnd(game, this);
+		}
 
 		return this.done;
 	}

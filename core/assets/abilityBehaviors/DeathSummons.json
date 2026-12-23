@@ -497,7 +497,7 @@
 						"type": "getProjectileHitUnit"
 					},
 					"projectile": {
-						"type": "getReactionAbilityProjectile"
+						"type": "getThisProjectile"
 					},
 					"onHitActions": [{
 						"type": "checkAbilityEffectReaction",

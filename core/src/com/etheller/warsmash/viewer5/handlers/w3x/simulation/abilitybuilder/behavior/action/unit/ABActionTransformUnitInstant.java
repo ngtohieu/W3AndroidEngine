@@ -90,7 +90,7 @@ public class ABActionTransformUnitInstant implements ABAction {
 		if (!onlyToAlt && u1.getTypeId().equals(altId)) {
 			// Transforming back
 			targetType = baseType;
-			if (perm || targetType.equals(u1.getUnitType())) {
+			if (perm || baseId.equals(u1.getTypeId())) {
 				// No need to do anything
 				return;
 			}
@@ -99,6 +99,11 @@ public class ABActionTransformUnitInstant implements ABAction {
 			// Transforming to alt
 			addAlternateTagAfter = true;
 			targetType = game.getUnitData().getUnitType(altId);
+		}
+		if ((targetType == null) || (baseType == null)) {
+			// An id of the map that is no unit type fails the same as none.
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
+			return;
 		}
 
 		int goldCost = 0;
@@ -151,6 +156,12 @@ public class ABActionTransformUnitInstant implements ABAction {
 			theBuffId = buffId.callback(game, caster, localStore, castId);
 		}
 
+		if ((baseType == null) && addAlternateTagAfter && (dur > 0)) {
+			// Nothing to turn back into.
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
+			return;
+		}
+
 		if (!addAlternateTagAfter) {
 			// The timed buff that would have changed the unit back is left over when it is changed back early (e.g.
 			// Back to Work): it keeps its timer in the unit panel and could end a later transformation early.
@@ -161,7 +172,7 @@ public class ABActionTransformUnitInstant implements ABAction {
 		if (transTime > 0) {
 			TransformationHandler.playMorphAnimation(u1, addAlternateTagAfter);
 			new DelayInstantTransformationTimer(game, caster, localStore, u1, actions, addAlternateTagAfter, transTime,
-					baseType, targetType, isKeepRatios, abil, theBuffId, transTime, dur).start(game);
+					baseType, targetType, isKeepRatios, abil, theBuffId, transTime, dur, perm).start(game);
 		} else {
 			TransformationHandler.instantTransformation(game, localStore, u1, targetType, isKeepRatios, actions, abil,
 					addAlternateTagAfter, perm, true);
@@ -179,6 +190,9 @@ public class ABActionTransformUnitInstant implements ABAction {
 					&& java.util.Objects.equals(ability.getAlias(), alias)) {
 				if (ability instanceof ABTimedTransformationBuff) {
 					((ABTimedTransformationBuff) ability).releaseForm();
+				}
+				else {
+					((ABTimedInstantTransformationBuff) ability).releaseForm();
 				}
 				unit.remove(game, (ABBuff) ability);
 			}

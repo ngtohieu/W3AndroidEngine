@@ -1,8 +1,11 @@
 package com.etheller.warsmash.util;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
@@ -23,6 +26,7 @@ public final class SessionResources {
 	public static final class Scope {
 		private final Application app;
 		private final List<Disposable> resources = new ArrayList<>();
+		private final Map<Class<?>, Object> parts = new HashMap<>();
 
 		private Scope(final Application app) {
 			this.app = app;
@@ -35,6 +39,7 @@ public final class SessionResources {
 				resource.dispose();
 			}
 			this.resources.clear();
+			this.parts.clear();
 		}
 	}
 
@@ -56,6 +61,12 @@ public final class SessionResources {
 			OPEN.get(OPEN.size() - 1).resources.add(resource);
 		}
 		return resource;
+	}
+
+	/** The one object of its class that the open scope has, such as a table of what it shares; a new one without a scope. */
+	public static synchronized <T> T part(final Class<T> type, final Supplier<T> maker) {
+		return OPEN.isEmpty() ? maker.get()
+				: type.cast(OPEN.get(OPEN.size() - 1).parts.computeIfAbsent(type, key -> maker.get()));
 	}
 
 	/** Disposes a tracked resource before its scope ends, so that the scope neither keeps it nor disposes it again. */

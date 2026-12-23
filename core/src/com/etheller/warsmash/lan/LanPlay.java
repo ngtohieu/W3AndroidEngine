@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
+import com.etheller.warsmash.launcher.lan.LanText;
+
 import net.warsmash.lan.LanGameSetup;
 import net.warsmash.lan.protocol.LanData.LagEntry;
 import net.warsmash.lan.protocol.LanData.ParticipantInfo;
@@ -143,6 +145,8 @@ public final class LanPlay {
 	private boolean hostLossHandled;
 	/** The participant whose network thread makes the turns; the first of the start's order until a host change. */
 	private int currentHost;
+	private int previousHost = LanProtocol.NO_PARTICIPANT;
+	private long hostChangedAt;
 	private String hostLostReason = "";
 	private boolean restart;
 	private volatile boolean gaveUp;
@@ -295,9 +299,11 @@ public final class LanPlay {
 		this.starving = false;
 		this.lastFedAt = this.clock.getAsLong();
 		if (changed) {
+			this.previousHost = this.currentHost;
+			this.hostChangedAt = this.lastFedAt;
 			this.currentHost = newHost;
 			if (!this.catchingUp && newHost != this.me) {
-				this.messages.add(nameOf(newHost) + " is now the host.");
+				this.messages.add(LanText.newHostLine(nameOf(newHost)));
 			}
 		}
 	}
@@ -312,6 +318,7 @@ public final class LanPlay {
 	 * game has made the host's player leave, only playing the game again from the start undoes that.
 	 */
 	public synchronized void onReconnected() {
+		this.migrating = false;
 		if (!this.hostLossHandled) {
 			this.hostLost = false;
 			this.hostLostReason = "";
@@ -355,15 +362,15 @@ public final class LanPlay {
 		switch (state) {
 		case LanProtocol.PRESENCE_LEFT:
 			if (!toldByGame) {
-				this.messages.add(name + " has left the game.");
+				this.messages.add(LanText.leftLine(name));
 			}
 			break;
 		case LanProtocol.PRESENCE_ABSENT:
-			this.messages.add(name + (isLoading(participant) ? " is still loading the game." : " is absent."));
+			this.messages.add(isLoading(participant) ? LanText.loadingLine(name) : LanText.absentLine(name));
 			break;
 		case LanProtocol.PRESENCE_PLAYING:
 			if (before != null && before != LanProtocol.PRESENCE_PLAYING) {
-				this.messages.add(name + " is back in the game.");
+				this.messages.add(LanText.backLine(name));
 			}
 			break;
 		default:
@@ -460,7 +467,7 @@ public final class LanPlay {
 
 	public String nameOf(final int participant) {
 		final ParticipantInfo p = this.setup.participant(participant);
-		return p == null ? "Player" : p.name;
+		return p == null ? LanText.player() : p.name;
 	}
 
 	// ----------------------------------------------------------------- window
@@ -528,7 +535,7 @@ public final class LanPlay {
 					any = true;
 				}
 			}
-			claimIn = any ? seconds(this.timings.claimAfterMs - shortest) : 0;
+			claimIn = seconds(Math.max(any ? this.timings.claimAfterMs - shortest : 0, previousHostWait()));
 		}
 		return new Window(rows, false, false, continueIn, claimIn);
 	}
@@ -621,6 +628,12 @@ public final class LanPlay {
 
 	/** All human opponents are absent (and none is still playing), so the claim is open without a wait. */
 	private boolean claimableAbsent() {
-		return opponentsGone(Collections.<Row>emptyList());
+		return opponentsGone(Collections.<Row>emptyList()) && (previousHostWait() <= 0);
+	}
+
+	/** How long an absent opponent that was the host before still has to be waited for: nobody has until the change. */
+	private long previousHostWait() {
+		return isOpponent(this.previousHost) && (presenceOf(this.previousHost) == LanProtocol.PRESENCE_ABSENT)
+				? this.timings.claimAfterMs - (this.clock.getAsLong() - this.hostChangedAt) : 0;
 	}
 }

@@ -9,8 +9,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory
 
 /**
  * Creates illusions the way every illusion ability does (Mirror Image, Wand of Illusion and the like): a copy of
- * the original's type, hero level, attributes and learned skills (only passives stay), carrying copies of its items in the same slots so their stat
- * bonuses apply, with the same share of life and mana, living for the given duration.
+ * the original's type, hero level, attributes and learned skills (most of them switched off), carrying copies of its
+ * items in the same slots so their stat bonuses apply, with the original's life, mana and maximums of both, living for the
+ * given duration.
  */
 public final class CIllusions {
 	private CIllusions() {
@@ -23,6 +24,7 @@ public final class CIllusions {
 		if (image == null) {
 			return null;
 		}
+		image.leaveOutOfTechtree();
 		final CAbilityHero originalHero = original.getHeroData();
 		final CAbilityHero imageHero = image.getHeroData();
 		if ((originalHero != null) && (imageHero != null)) {
@@ -44,25 +46,17 @@ public final class CIllusions {
 					if (copy != null) {
 						copy.setCharges(item.getCharges());
 						imageInventory.giveItem(simulation, image, copy, slot, false);
+						if (!copy.isRemoved() && (copy.getContainedInventory() == null)) {
+							// A script of the pick up events took its place.
+							simulation.removeItem(copy);
+						}
 					}
 				}
 			}
 		}
-		image.setLife(simulation, image.getMaximumLife() * share(original.getLife(), original.getMaximumLife()));
-		if (imageHero != null) {
-			image.setMana(image.getMaximumMana() * share(original.getMana(), original.getMaximumMana()));
-		}
-		else {
-			// Measured on 1.29: only a hero's illusion has mana.
-			image.setMaximumMana(0);
-			image.setMana(0);
-		}
+		image.copyLifeAndMana(simulation, original);
 		image.add(simulation,
 				new CBuffTimedLife(simulation.getHandleIdAllocator().createId(), buffId, duration, false));
 		return image;
-	}
-
-	private static float share(final float value, final float maximum) {
-		return maximum > 0 ? value / maximum : 1;
 	}
 }

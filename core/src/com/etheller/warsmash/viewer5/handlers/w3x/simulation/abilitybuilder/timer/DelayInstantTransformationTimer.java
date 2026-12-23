@@ -29,7 +29,7 @@ public class DelayInstantTransformationTimer extends CTimer {
 	public DelayInstantTransformationTimer(CSimulation game, CUnit sourceUnit, Map<String, Object> localStore, CUnit unit,
 			OnTransformationActions actions, boolean addAlternateTagAfter, float delay, CUnitType baseType,
 			CUnitType targetType, final boolean keepRatios, AbilityBuilderAbility ability, War3ID buffId,
-			float transformationTime, float duration) {
+			float transformationTime, float duration, boolean permanent) {
 		super();
 		this.sourceUnit = sourceUnit;
 		this.localStore = localStore;
@@ -43,11 +43,17 @@ public class DelayInstantTransformationTimer extends CTimer {
 		this.theBuffId = buffId;
 		this.transTime = transformationTime;
 		this.dur = duration;
+		this.perm = permanent;
 		this.setRepeats(false);
 		this.setTimeoutTime(delay);
 	}
 
 	public void onFire(CSimulation game) {
+		this.unit.clearFormWayBack(this);
+		if (this.unit.isDead() || this.unit.isRemovedFromGame()) {
+			// A hero ended its form when it died.
+			return;
+		}
 		TransformationHandler.instantTransformation(game, localStore, unit, targetType, keepRatios, actions, abil,
 				addAlternateTagAfter, perm, false);
 		if (dur > 0) {

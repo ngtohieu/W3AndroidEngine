@@ -33,9 +33,14 @@ public class CAbilityItemDefenseBonus extends AbstractCAbilityPassiveNoOrders {
 	}
 
 	public void setDefenseBonus(final CSimulation game, final CUnit unit, final int defenseBonus) {
-		onRemove(game, unit);
+		final boolean gives = !unit.isSwitchedOff(this);
+		if (gives) {
+			onRemove(game, unit);
+		}
 		this.defenseBonus = defenseBonus;
-		onAdd(game, unit);
+		if (gives) {
+			onAdd(game, unit);
+		}
 	}
 
 }

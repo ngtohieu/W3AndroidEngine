@@ -28,6 +28,15 @@ public class KeyedSounds {
 		return null;
 	}
 
+	/** {@link UnitSound#releaseUnplayedFor} of every sound. */
+	public int releaseUnplayedFor(final long idleMillis) {
+		int released = 0;
+		for (final UnitSound sound : this.keyToSound.values()) {
+			released += sound.releaseUnplayedFor(idleMillis);
+		}
+		return released;
+	}
+
 	public UnitSound getSound(final String key) {
 		UnitSound sound = this.keyToSound.get(key);
 		if (sound == null) {

@@ -404,4 +404,43 @@ class ProfileProgressTest {
 		assertEquals(0, later.campaigns.get(CAMPAIGN).tier);
 		assertEquals(Long.valueOf(99), later.achievements.get("campaignAny"));
 	}
+
+	/** What the log cannot give back (the highest tiers, the achievements of games no longer in it) outlives damage. */
+	@Test
+	void aDamagedOrLaterProgressFileLosesNothing() throws java.io.IOException {
+		final File file = new File(this.temp, ProfileProgress.FILE);
+		final ProfileProgress before = new ProfileProgress();
+		before.achievements.put("campaignAny", 99L);
+		before.write(file);
+		final byte[] whole = Files.readAllBytes(file.toPath());
+		for (int at = 0; at < whole.length; at += 7) {
+			Files.write(file.toPath(), java.util.Arrays.copyOf(whole, at));
+			final ProfileProgress read = ProfileProgress.load(file, java.util.Collections.emptyList(),
+					new ProfileProgress.Inputs());
+			assertEquals(Long.valueOf(99), read.achievements.get("campaignAny"), "cut at " + at);
+			before.write(file);
+		}
+		final byte[] later = new String(whole, java.nio.charset.StandardCharsets.UTF_8)
+				.replaceFirst("(\"?format\"?: ?)\\d+", "$199").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		Files.write(file.toPath(), later);
+		before.write(file);
+		boolean kept = false;
+		for (final File other : this.temp.listFiles()) {
+			kept |= java.util.Arrays.equals(later, Files.readAllBytes(other.toPath()));
+		}
+		assertTrue(kept);
+	}
+
+	/** A game lost to a damaged file and another one played leave as many games as before. */
+	@Test
+	void theFileOfOtherGamesIsNotTakenForTheseWhenThereAreAsMany() {
+		final File file = new File(this.temp, ProfileProgress.FILE);
+		final List<ProfileGame> games = new ArrayList<>(Arrays.asList(mission(1, 1, "hard", 1), mission(2, 2, "hard", 1)));
+		assertEquals(2, ProfileProgress.load(file, games, inputs()).missions.size());
+		games.set(1, mission(3, 1, "easy", 1));
+		final ProfileProgress progress = ProfileProgress.load(file, games, inputs());
+		assertEquals(ProfileProgress.rebuild(games, inputs(), null).xp, progress.xp);
+		assertEquals(Collections.singleton(key(1)), progress.missions.keySet());
+		assertEquals(progress.toJson(), ProfileProgress.load(file, games, inputs()).toJson());
+	}
 }

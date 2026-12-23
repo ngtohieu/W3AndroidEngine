@@ -381,246 +381,6 @@
 										}
 									},
 									"thenActions": [{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "atkSpdAmt"
-											},
-											"valueToStore": {
-												"type": "inlineConditionFloat",
-												"condition": {
-													"type": "i!=0",
-													"value": {
-														"type": "getAbilityDataAsInteger",
-														"dataField": "B"
-													}
-												},
-												"pass": {
-													"type": "rawFloat",
-													"value": -1
-												},
-												"fail": {
-													"type": "rawFloat",
-													"value": 0
-												}
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "atkSpdStep"
-											},
-											"valueToStore": {
-												"type": "inlineConditionFloat",
-												"condition": {
-													"type": "i!=0",
-													"value": {
-														"type": "getAbilityDataAsInteger",
-														"dataField": "B"
-													}
-												},
-												"pass": {
-													"type": "f/",
-													"value1": {
-														"type": "rawFloat",
-														"value": 1
-													},
-													"value2": {
-														"type": "getAbilityDataAsFloat",
-														"dataField": "B"
-													}
-												},
-												"fail": {
-													"type": "rawFloat",
-													"value": 0
-												}
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "atkSpdDelay"
-											},
-											"valueToStore": {
-												"type": "inlineConditionFloat",
-												"condition": {
-													"type": "i!=0",
-													"value": {
-														"type": "getAbilityDataAsInteger",
-														"dataField": "B"
-													}
-												},
-												"pass": {
-													"type": "f*",
-													"value1": {
-														"type": "getStoredFloatByKey",
-														"key": {
-															"type": "rawString",
-															"value": "atkSpdStep"
-														}
-													},
-													"value2": {
-														"type": "getAbilityDuration",
-														"target": {
-															"type": "getAbilityTargetedUnit"
-														}
-													}
-												},
-												"fail": {
-													"type": "rawFloat",
-													"value": 999999
-												}
-											}
-										},{
-											"type": "createNonStackingStatBuff",
-											"buffType": {
-												"type": "getNonStackingStatBuffTypeFromString",
-												"id": {
-													"type": "rawString",
-													"value": "ATKSPD"
-												}
-											},
-											"stackingKey": {
-												"type": "rawString",
-												"value": "purge"
-											},
-											"value": {
-												"type": "getStoredFloatByKey",
-												"key": {
-													"type": "rawString",
-													"value": "atkSpdAmt"
-												}
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "atkSpdBuff"
-											},
-											"valueToStore": {
-												"type": "getLastCreatedNonStackingStatBuff"
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "moveAmt"
-											},
-											"valueToStore": {
-												"type": "inlineConditionFloat",
-												"condition": {
-													"type": "i!=0",
-													"value": {
-														"type": "getAbilityDataAsInteger",
-														"dataField": "A"
-													}
-												},
-												"pass": {
-													"type": "rawFloat",
-													"value": -1
-												},
-												"fail": {
-													"type": "rawFloat",
-													"value": 0
-												}
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "moveStep"
-											},
-											"valueToStore": {
-												"type": "inlineConditionFloat",
-												"condition": {
-													"type": "i!=0",
-													"value": {
-														"type": "getAbilityDataAsInteger",
-														"dataField": "A"
-													}
-												},
-												"pass": {
-													"type": "f/",
-													"value1": {
-														"type": "rawFloat",
-														"value": 1
-													},
-													"value2": {
-														"type": "getAbilityDataAsFloat",
-														"dataField": "A"
-													}
-												},
-												"fail": {
-													"type": "rawFloat",
-													"value": 0
-												}
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "moveDelay"
-											},
-											"valueToStore": {
-												"type": "inlineConditionFloat",
-												"condition": {
-													"type": "i!=0",
-													"value": {
-														"type": "getAbilityDataAsInteger",
-														"dataField": "A"
-													}
-												},
-												"pass": {
-													"type": "f*",
-													"value1": {
-														"type": "getStoredFloatByKey",
-														"key": {
-															"type": "rawString",
-															"value": "moveStep"
-														}
-													},
-													"value2": {
-														"type": "getAbilityDuration",
-														"target": {
-															"type": "getAbilityTargetedUnit"
-														}
-													}
-												},
-												"fail": {
-													"type": "rawFloat",
-													"value": 999999
-												}
-											}
-										},{
-											"type": "createNonStackingStatBuff",
-											"buffType": {
-												"type": "getNonStackingStatBuffTypeFromString",
-												"id": {
-													"type": "rawString",
-													"value": "MVSPDPCT"
-												}
-											},
-											"stackingKey": {
-												"type": "rawString",
-												"value": "purge"
-											},
-											"value": {
-												"type": "getStoredFloatByKey",
-												"key": {
-													"type": "rawString",
-													"value": "moveAmt"
-												}
-											}
-										},{
-											"type": "storeValueLocally",
-											"key": {
-												"type": "rawString",
-												"value": "moveBuff"
-											},
-											"valueToStore": {
-												"type": "getLastCreatedNonStackingStatBuff"
-											}
-										},{
 											"type": "createTimedTickingPausedBuff",
 											"buffId": {
 												"type": "getFirstBuffId"
@@ -649,18 +409,270 @@
 												"type": "rawBoolean",
 												"value": "false"
 											},
-											"statBuffs": [{
+											"onAddActions": [{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "atkSpdAmt"
+												},
+												"valueToStore": {
+													"type": "inlineConditionFloat",
+													"condition": {
+														"type": "i!=0",
+														"value": {
+															"type": "getAbilityDataAsInteger",
+															"dataField": "B"
+														}
+													},
+													"pass": {
+														"type": "rawFloat",
+														"value": -1
+													},
+													"fail": {
+														"type": "rawFloat",
+														"value": 0
+													}
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "atkSpdStep"
+												},
+												"valueToStore": {
+													"type": "inlineConditionFloat",
+													"condition": {
+														"type": "i!=0",
+														"value": {
+															"type": "getAbilityDataAsInteger",
+															"dataField": "B"
+														}
+													},
+													"pass": {
+														"type": "f/",
+														"value1": {
+															"type": "rawFloat",
+															"value": 1
+														},
+														"value2": {
+															"type": "getAbilityDataAsFloat",
+															"dataField": "B"
+														}
+													},
+													"fail": {
+														"type": "rawFloat",
+														"value": 0
+													}
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "atkSpdDelay"
+												},
+												"valueToStore": {
+													"type": "inlineConditionFloat",
+													"condition": {
+														"type": "i!=0",
+														"value": {
+															"type": "getAbilityDataAsInteger",
+															"dataField": "B"
+														}
+													},
+													"pass": {
+														"type": "f*",
+														"value1": {
+															"type": "getStoredFloatByKey",
+															"key": {
+																"type": "rawString",
+																"value": "atkSpdStep"
+															}
+														},
+														"value2": {
+															"type": "getAbilityDuration",
+															"target": {
+																"type": "getBuffedUnit"
+															}
+														}
+													},
+													"fail": {
+														"type": "rawFloat",
+														"value": 999999
+													}
+												}
+											},{
+												"type": "createNonStackingStatBuff",
+												"buffType": {
+													"type": "getNonStackingStatBuffTypeFromString",
+													"id": {
+														"type": "rawString",
+														"value": "ATKSPD"
+													}
+												},
+												"stackingKey": {
+													"type": "rawString",
+													"value": "purge"
+												},
+												"value": {
+													"type": "getStoredFloatByKey",
+													"key": {
+														"type": "rawString",
+														"value": "atkSpdAmt"
+													}
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "atkSpdBuff"
+												},
+												"valueToStore": {
+													"type": "getLastCreatedNonStackingStatBuff"
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "moveAmt"
+												},
+												"valueToStore": {
+													"type": "inlineConditionFloat",
+													"condition": {
+														"type": "i!=0",
+														"value": {
+															"type": "getAbilityDataAsInteger",
+															"dataField": "A"
+														}
+													},
+													"pass": {
+														"type": "rawFloat",
+														"value": -1
+													},
+													"fail": {
+														"type": "rawFloat",
+														"value": 0
+													}
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "moveStep"
+												},
+												"valueToStore": {
+													"type": "inlineConditionFloat",
+													"condition": {
+														"type": "i!=0",
+														"value": {
+															"type": "getAbilityDataAsInteger",
+															"dataField": "A"
+														}
+													},
+													"pass": {
+														"type": "f/",
+														"value1": {
+															"type": "rawFloat",
+															"value": 1
+														},
+														"value2": {
+															"type": "getAbilityDataAsFloat",
+															"dataField": "A"
+														}
+													},
+													"fail": {
+														"type": "rawFloat",
+														"value": 0
+													}
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "moveDelay"
+												},
+												"valueToStore": {
+													"type": "inlineConditionFloat",
+													"condition": {
+														"type": "i!=0",
+														"value": {
+															"type": "getAbilityDataAsInteger",
+															"dataField": "A"
+														}
+													},
+													"pass": {
+														"type": "f*",
+														"value1": {
+															"type": "getStoredFloatByKey",
+															"key": {
+																"type": "rawString",
+																"value": "moveStep"
+															}
+														},
+														"value2": {
+															"type": "getAbilityDuration",
+															"target": {
+																"type": "getBuffedUnit"
+															}
+														}
+													},
+													"fail": {
+														"type": "rawFloat",
+														"value": 999999
+													}
+												}
+											},{
+												"type": "createNonStackingStatBuff",
+												"buffType": {
+													"type": "getNonStackingStatBuffTypeFromString",
+													"id": {
+														"type": "rawString",
+														"value": "MVSPDPCT"
+													}
+												},
+												"stackingKey": {
+													"type": "rawString",
+													"value": "purge"
+												},
+												"value": {
+													"type": "getStoredFloatByKey",
+													"key": {
+														"type": "rawString",
+														"value": "moveAmt"
+													}
+												}
+											},{
+												"type": "storeValueLocally",
+												"key": {
+													"type": "rawString",
+													"value": "moveBuff"
+												},
+												"valueToStore": {
+													"type": "getLastCreatedNonStackingStatBuff"
+												}
+											},{
+												"type": "addNonStackingStatBuff",
+												"targetUnit": {
+													"type": "getBuffedUnit"
+												},
+												"buff": {
 													"type": "getStoredNonStackingStatBuffByKey",
 													"key": {
 														"type": "rawString",
 														"value": "atkSpdBuff"
 													}
-												},{
+												}
+											},{
+												"type": "addNonStackingStatBuff",
+												"targetUnit": {
+													"type": "getBuffedUnit"
+												},
+												"buff": {
 													"type": "getStoredNonStackingStatBuffByKey",
 													"key": {
 														"type": "rawString",
 														"value": "moveBuff"
 													}
+												}
 											}],
 											"onTickActions": [{
 													"type": "periodicExecute",
@@ -792,6 +804,79 @@
 														"type": "rawString",
 														"value": "atk"
 													}
+											}],
+											"onRemoveActions": [{
+												"type": "removeNonStackingStatBuff",
+												"targetUnit": {
+													"type": "getBuffedUnit"
+												},
+												"buff": {
+													"type": "getStoredNonStackingStatBuffByKey",
+													"key": {
+														"type": "rawString",
+														"value": "atkSpdBuff"
+													}
+												}
+											},{
+												"type": "removeNonStackingStatBuff",
+												"targetUnit": {
+													"type": "getBuffedUnit"
+												},
+												"buff": {
+													"type": "getStoredNonStackingStatBuffByKey",
+													"key": {
+														"type": "rawString",
+														"value": "moveBuff"
+													}
+												}
+											},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "atkSpdAmt"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "atkSpdStep"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "atkSpdDelay"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "atkSpdBuff"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "moveAmt"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "moveStep"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "moveDelay"
+													}
+												},{
+													"type": "deleteStoredValue",
+													"key": {
+														"type": "rawString",
+														"value": "moveBuff"
+													}
 											}]
 										},{
 											"type": "addBuff",
@@ -910,7 +995,7 @@
 			}]
 		}
 	},{
-		"ids": [{"id":"Aadm", "castId": "autodispel", "autoCastOnId": "autodispelon", "autoCastOffId": "autodispeloff", "autoCastType": "NEARESTVALID"}],
+		"ids": [{"id":"Aadm", "castId": "autodispel", "autoCastOnId": "autodispelon", "autoCastOffId": "autodispeloff", "autoCastType": "FARTHESTVALID"}],
 		"type": "NORMAL_UNITTARGET",
 		"overrideFields": {
 			"dispel": {

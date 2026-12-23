@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
@@ -64,6 +66,13 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 		return this;
 	}
 
+	/** For a unit gone from the game: only the place of the unit, item or tree it last acted on is kept. */
+	public final void forgetTarget() {
+		if (this.target instanceof CWidget) {
+			this.target = new AbilityPointTarget(this.target.getX(), this.target.getY());
+		}
+	}
+
 	/**
 	 * The behavior that walks this one to its target, or null when the unit cannot walk any more (its move ability was
 	 * taken away): the order then ends where the unit stands. A move ability put back in the meantime came with a new
@@ -78,6 +87,14 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 			this.moveBehavior = current.reset(this.target, this, this.disableCollision);
 		}
 		return this.moveBehavior;
+	}
+
+	/** Ends the walk that brought the unit into range when all was done in that one step, so that this ends as usual. */
+	protected final void endWalk(final CSimulation game) {
+		final CBehaviorMove walk = this.unit.getMoveBehavior();
+		if ((walk != null) && (this.unit.getCurrentBehavior() == walk) && (walk.getRangedBehavior() == this)) {
+			this.unit.beginBehavior(game, this);
+		}
 	}
 
 	protected abstract CBehavior update(CSimulation simulation, boolean withinFacingWindow);
@@ -177,6 +194,26 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	}
 
 	/**
+	 * A cast that begins in the step its walk ends takes the walk's place first: all of it may happen inside this step, and
+	 * only the behavior a unit is in is told how it ended.
+	 */
+	protected final void endWalkToTarget(final CSimulation simulation) {
+		final CBehavior current = this.unit.getCurrentBehavior();
+		if ((current instanceof CBehaviorMove) && (((CBehaviorMove) current).getRangedBehavior() == this)) {
+			this.unit.beginBehavior(simulation, this);
+		}
+	}
+
+	/** The cast under way is dropped, and begins anew after a walk to the target. */
+	protected final CBehavior walkAgain(final CSimulation simulation) {
+		final CBehavior walk = update(simulation);
+		if (walk != this) {
+			this.unit.beginBehavior(simulation, walk, true);
+		}
+		return this.unit.getCurrentBehavior();
+	}
+
+	/**
 	 * Measured on 1.29: a caster within 0.2 rad of its target casts at once without turning. Otherwise its heading
 	 * turns by its turn rate on each unit tick after the order and the cast starts on the first tick that finds the
 	 * heading within 0.2 rad. While it casts it no longer turns after the target.
@@ -204,7 +241,8 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 			this.castTurnDone.startRemaining(simulation, (nextUnitTick(simulation, now) + (turnTicks * UNIT_TICK)) - now);
 		}
 		turnTowards(goalAngle, delta, CBehaviorMove.getTurnStep(this.unit));
-		if ((this.castTurnDone != null) && !this.castTurnDone.check(simulation, this::castTurnDoneInStep)) {
+		if ((this.castTurnDone != null) && !(this.castTurnDone.isDue(simulation)
+				&& this.castTurnDone.check(simulation, this::castTurnDoneInStep))) {
 			return false;
 		}
 		this.turningToCast = false;
@@ -214,6 +252,7 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 
 	private void castTurnDoneInStep(final CSimulation simulation) {
 		if (!this.turningToCast || (this.unit.getCurrentBehavior() != this) || this.unit.isDead()
+				|| this.unit.isRemovedFromGame()
 				|| this.unit.isPaused() || !checkTargetStillValid(simulation) || !isWithinRange(simulation)) {
 			return;
 		}
@@ -326,6 +365,10 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 
 	protected boolean isWasInRange() {
 		return this.wasInRange;
+	}
+
+	protected boolean isDisableMove() {
+		return this.disableMove;
 	}
 
 	public void setDisableMove(final boolean disableMove) {

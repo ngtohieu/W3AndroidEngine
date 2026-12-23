@@ -26,7 +26,13 @@ public class CPlayerCommandRecorder implements CPlayerUnitOrderListener {
 	private void apply() {
 		final byte[] command = this.encoder.take();
 		this.game.getPlayerCommandLog().add(this.game.getGameTurnTick(), this.playerIndex, command);
-		CPlayerCommandCodec.decode(command, this.executor);
+		final boolean before = this.game.setAtWork(true);
+		try {
+			CPlayerCommandCodec.decode(command, this.executor);
+		}
+		finally {
+			this.game.setAtWork(before);
+		}
 	}
 
 	@Override
@@ -105,6 +111,12 @@ public class CPlayerCommandRecorder implements CPlayerUnitOrderListener {
 	@Override
 	public void setAlliance(final int otherPlayerIndex, final int allianceType, final boolean value) {
 		this.encoder.setAlliance(otherPlayerIndex, allianceType, value);
+		apply();
+	}
+
+	@Override
+	public void setAlliedVictory(final boolean value) {
+		this.encoder.setAlliedVictory(value);
 		apply();
 	}
 

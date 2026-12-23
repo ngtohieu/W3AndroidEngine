@@ -61,10 +61,9 @@ public class COrderTargetWidget implements COrder {
 	public CBehavior begin(final CSimulation game, final CUnit caster) {
 		final CAbility ability = game.getAbility(this.abilityHandleId);
 		if (ability == null) {
-			if (!caster.order(game, this.orderId, this.getTarget(game))) {
-				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(), "NOTEXTERN: No such ability");
-			}
-			return caster.pollNextOrderBehavior(game);
+			final CWidget presentTarget = this.getTarget(game);
+			return presentTarget == null ? caster.pollNextOrderBehavior(game)
+					: caster.beginWithPresentAbility(game, this, presentTarget, this.autoOrder);
 		}
 		final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
 		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, activation);
@@ -87,6 +86,9 @@ public class COrderTargetWidget implements COrder {
 				}
 				else {
 					caster.fireOrderEvents(game, this);
+				}
+				if (!caster.goesOnWithOrder(this, ability)) {
+					return caster.pollNextOrderBehavior(game);
 				}
 				caster.endChannelBeforeRecast(game, ability);
 				return ability.begin(game, caster, this.playerIndex, this.orderId, this.autoOrder, checkedTarget);

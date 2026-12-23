@@ -43,10 +43,9 @@ final class SimHeroArenaSource implements HeroArenaRoster.Source {
 	public void begin() {
 		this.altarCount = 0;
 		this.timerCount = 0;
-		// By index: a window made or destroyed by the interface meanwhile must not break the pass.
-		for (int i = 0; i < this.timerDialogs.size(); i++) {
-			final CTimerDialog dialog = this.timerDialogs.get(i);
-			if ((dialog != null) && (this.timerCount < this.shownTimerTitles.length) && dialog.isVisible() && (dialog.getTitle() != null)) {
+		// Not by index: the interface may destroy a window meanwhile, and only the iterator keeps the list as it was.
+		for (final CTimerDialog dialog : this.timerDialogs) {
+			if ((this.timerCount < this.shownTimerTitles.length) && dialog.isDisplayed() && (dialog.getTitle() != null)) {
 				final float seconds = dialog.getRemainingSeconds(this.simulation);
 				if (seconds >= 0) {
 					this.shownTimerTitles[this.timerCount] = dialog.getTitle();

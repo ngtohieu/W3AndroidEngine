@@ -53,6 +53,12 @@ public class CBuffDisease extends CBuffTimed {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		this.expireTick++;
+		this.nextDamageTick++;
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		final int tick = game.getGameTurnTick();
 		if (tick >= this.expireTick) {

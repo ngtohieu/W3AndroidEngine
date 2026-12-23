@@ -8,15 +8,17 @@ import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Disposable;
 import com.etheller.warsmash.util.Log;
-import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.handlers.w3x.SharedSounds;
 
 /**
  * A sound file of an event object. A model is built in one go, and decoding all of its sounds then held the game up,
  * so a file not decoded ahead is read and decoded on a helper thread where the backend can, when it is first played.
+ * The decoded file is shared with the sound labels that name it.
  */
 final class EventObjectSound implements Disposable {
 	private final FileHandle backgroundHandle;
 	private final FileHandle ownHandle;
+	private final SharedSounds.File file;
 	private Sound sound;
 	// The plays that wait for the sound, null while none is being made.
 	private List<Consumer<Sound>> waiting;
@@ -29,7 +31,8 @@ final class EventObjectSound implements Disposable {
 	EventObjectSound(final FileHandle backgroundHandle, final FileHandle ownHandle) {
 		this.backgroundHandle = backgroundHandle;
 		this.ownHandle = ownHandle;
-		this.sound = Extensions.audio.newSoundIfReady(backgroundHandle != null ? backgroundHandle : ownHandle);
+		this.file = SharedSounds.file(backgroundHandle);
+		this.sound = this.file.holdIfReady(backgroundHandle);
 	}
 
 	/**
@@ -49,22 +52,19 @@ final class EventObjectSound implements Disposable {
 		plays.add(play);
 		boolean started = false;
 		try {
-			started = Extensions.audio.newSoundLater(this.backgroundHandle, made -> {
+			started = this.file.makeLater(this.backgroundHandle, () -> {
 				this.waiting = null;
 				if (this.disposed) {
-					if (made != null) {
-						made.dispose();
-					}
 					return;
 				}
-				if (made == null) {
-					Log.warn("Sound file not read: " + this.backgroundHandle.path());
+				if (this.file.isMade()) {
+					this.sound = this.file.hold(this.ownHandle);
 				}
 				else {
-					this.sound = made;
+					Log.warn("Sound file not read: " + this.backgroundHandle.path());
 				}
 				for (final Consumer<Sound> waitingPlay : plays) {
-					waitingPlay.accept(made);
+					waitingPlay.accept(this.sound);
 				}
 			});
 		}
@@ -76,7 +76,7 @@ final class EventObjectSound implements Disposable {
 			return;
 		}
 		try {
-			this.sound = Extensions.audio.newSound(this.ownHandle);
+			this.sound = this.file.hold(this.ownHandle);
 		}
 		catch (final RuntimeException exc) {
 			Log.error(exc);
@@ -88,8 +88,8 @@ final class EventObjectSound implements Disposable {
 	public void dispose() {
 		this.disposed = true;
 		if (this.sound != null) {
-			this.sound.dispose();
 			this.sound = null;
+			this.file.letGo();
 		}
 	}
 }

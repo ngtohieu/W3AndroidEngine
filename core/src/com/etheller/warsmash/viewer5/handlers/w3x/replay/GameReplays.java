@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.replay;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,7 @@ import java.util.zip.CRC32;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
@@ -24,6 +26,7 @@ import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.CampaignMaps;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
@@ -31,6 +34,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayException;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayHeader;
+
+import net.warsmash.util.FileClaim;
 
 /**
  * Where replays are kept and which games are recorded. As measured on 1.29: every custom game and every game of a
@@ -41,7 +46,12 @@ public final class GameReplays {
 	public static final String FOLDER = "Replay";
 	public static final String EXTENSION = ".wsr";
 	public static final String LAST_REPLAY = "LastReplay";
-	/** The replay of the game going on, or of one that was cut off (a crash). */
+	/** More recordings than this are not under way at once; the names are held by something else. */
+	private static final int MOST_AT_ONCE = 100;
+	/**
+	 * The replay of the game going on, or of one that was cut off (a crash). Another program that records at the same
+	 * time has a number behind the name.
+	 */
 	public static final String TEMP_REPLAY = "TempReplay";
 	/**
 	 * -Dwarsmash.replay.record=&lt;file&gt;: every game that is not a loaded save is recorded straight into that file,
@@ -100,6 +110,18 @@ public final class GameReplays {
 	public static final int CHECKSUM_INTERVAL = 60;
 
 	private GameReplays() {
+	}
+
+	/** Whether the path is that of a file the game's rules come from, also in a folder of the data such as Melee_V1. */
+	public static boolean isRulesFile(final String path) {
+		for (final String file : DATA_FILES) {
+			final int start = path.length() - file.length();
+			if ((start >= 0) && path.regionMatches(true, start, file, 0, file.length())
+					&& ((start == 0) || (path.charAt(start - 1) == '\\'))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Where {@link #LOOK_PROPERTY} points the camera, or null. */
@@ -216,11 +238,43 @@ public final class GameReplays {
 		final String forced = forcedRecordFile();
 		final FileHandle target = forced != null ? Gdx.files.absolute(new File(forced).getAbsolutePath())
 				: lastReplay();
-		final FileHandle written = forced != null ? target : folder().child(TEMP_REPLAY + EXTENSION);
-		final ReplayRecording recording = new ReplayRecording(viewer.simulation, header, written, target,
+		final ReplayRecording recording = record(viewer.simulation, header, forced != null ? target : null, target,
 				checksum != null ? checksum : SimulationChecksum.sliced(header.getChecksumInterval()));
 		viewer.setReplaySession(recording);
 		return recording;
+	}
+
+	/** @param written the file to record into, null for a temporary one that no other program records into */
+	static ReplayRecording record(final CSimulation simulation, final CReplayHeader header, final FileHandle written,
+			final FileHandle target, final ChecksumSteps checksum) throws IOException {
+		if (written != null) {
+			return new ReplayRecording(simulation, header, written, target, checksum, null);
+		}
+		folder().mkdirs();
+		for (int number = 1; number <= MOST_AT_ONCE; number++) {
+			final FileHandle temporary = folder().child(temporaryName(number));
+			final FileClaim claim = FileClaim.take(temporary.file());
+			if (claim == null) {
+				continue;
+			}
+			try {
+				return new ReplayRecording(simulation, header, temporary, target, checksum, claim);
+			}
+			catch (final IOException | RuntimeException e) {
+				claim.close();
+				throw e;
+			}
+		}
+		throw new IOException("no name is free for a recording in " + folder());
+	}
+
+	private static String temporaryName(final int number) {
+		return TEMP_REPLAY + (number > 1 ? " " + number : "") + EXTENSION;
+	}
+
+	/** Whether a replay has the name of one that is being written, or that a cut off game left. */
+	public static boolean isTemporary(final String fileName) {
+		return fileName.matches(TEMP_REPLAY + "( [0-9]+)?\\" + EXTENSION);
 	}
 
 	public static CReplay load(final FileHandle file) throws IOException {
@@ -229,6 +283,9 @@ public final class GameReplays {
 		}
 		try (InputStream in = file.read()) {
 			return CReplay.read(in);
+		}
+		catch (final GdxRuntimeException e) {
+			throw new IOException("the replay cannot be read: " + e.getMessage(), e);
 		}
 	}
 
@@ -262,9 +319,15 @@ public final class GameReplays {
 
 	/** Why this engine cannot play the replay on the game data as the options set the graphics, or null. */
 	public static String unplayableReason(final CReplay replay, final DataSource base, final DataTable ini) {
+		final Unplayable unplayable = unplayable(replay, base, ini);
+		return unplayable == null ? null : unplayable.reason;
+	}
+
+	/** As {@link #unplayableReason(CReplay, DataSource, DataTable)}, with which problem it is. */
+	public static Unplayable unplayable(final CReplay replay, final DataSource base, final DataTable ini) {
 		final DataSource data = GraphicsSettings.gameData(base, ini,
 				playbackGraphics(base, ini, replay.getHeader().getMapPath(), replay.getHeader().isCampaignGame()));
-		return unplayableReason(replay.getHeader(), data, null);
+		return unplayable(replay.getHeader(), data, null);
 	}
 
 	/** Why this engine cannot play the replay, or null. */
@@ -272,41 +335,106 @@ public final class GameReplays {
 		return unplayableReason(replay.getHeader(), dataSource, null);
 	}
 
+	/** What keeps a replay from being played here. */
+	public enum Problem {
+		OTHER_SIMULATION, OTHER_VERSION, MAP_MISSING, MAP_UNREADABLE, MAP_CHANGED, DATA_UNREADABLE, OTHER_DATA
+	}
+
+	/** Why a replay cannot be played: which problem, and the engine's English words for it. */
+	public static final class Unplayable {
+		public final Problem problem;
+		public final String reason;
+
+		private Unplayable(final Problem problem, final String reason) {
+			this.problem = problem;
+			this.reason = reason;
+		}
+	}
+
+	/** See {@link #unplayable}: the reason alone. */
+	public static String unplayableReason(final CReplayHeader header, final DataSource dataSource,
+			final Integer dataChecksum) {
+		final Unplayable unplayable = unplayable(header, dataSource, dataChecksum);
+		return unplayable == null ? null : unplayable.reason;
+	}
+
 	/**
+	 * Why this engine cannot play the replay, or null.
+	 *
 	 * @param dataChecksum the game data's checksum when the caller already knows it (a list checks many replays
 	 *                     against the same data), else null
 	 */
-	public static String unplayableReason(final CReplayHeader header, final DataSource dataSource,
+	public static Unplayable unplayable(final CReplayHeader header, final DataSource dataSource,
 			final Integer dataChecksum) {
+		return unplayable(header, new Checksums() {
+			@Override
+			public boolean hasMap(final String mapFile) {
+				return GameReplays.hasMap(dataSource, mapFile);
+			}
+
+			@Override
+			public long[] map(final String mapFile) throws IOException {
+				return mapChecksum(dataSource, mapFile);
+			}
+
+			@Override
+			public int data() throws IOException {
+				return dataChecksum != null ? dataChecksum : dataChecksum(dataSource);
+			}
+		});
+	}
+
+	/** The checksums a replay is held against, from whoever has them already. */
+	public interface Checksums {
+		/** Whether the map is there at all, without reading it. */
+		boolean hasMap(String mapFile);
+
+		/** As {@link GameReplays#mapChecksum}. */
+		long[] map(String mapFile) throws IOException;
+
+		/** As {@link GameReplays#dataChecksum}. */
+		int data() throws IOException;
+	}
+
+	/** Why this engine cannot play the replay, or null. */
+	public static Unplayable unplayable(final CReplayHeader header, final Checksums checksums) {
 		final String unsupported = unsupportedReason(header);
 		if (unsupported != null) {
-			return unsupported;
+			return new Unplayable(Problem.OTHER_SIMULATION, unsupported);
+		}
+		if (!checksums.hasMap(header.getMapPath())) {
+			// Before the version: tried anyway, a replay of another version may play, one without its map cannot.
+			return new Unplayable(Problem.MAP_MISSING, "the map " + header.getMapPath() + " cannot be read: no such map");
 		}
 		if (!header.getEngineVersion().equals(engineVersion())) {
-			return "recorded with engine version " + header.getEngineVersion() + ", this is " + engineVersion();
+			return new Unplayable(Problem.OTHER_VERSION,
+					"recorded with engine version " + header.getEngineVersion() + ", this is " + engineVersion());
 		}
 		if (!isThisCommit(header)) {
-			return "recorded with build " + header.getBuildCommit() + ", this is " + BuildInfo.current().getBuildId();
+			return new Unplayable(Problem.OTHER_VERSION, "recorded with build " + header.getBuildCommit()
+					+ ", this is " + BuildInfo.current().getBuildId());
 		}
 		final long[] map;
 		try {
-			map = mapChecksum(dataSource, header.getMapPath());
+			map = checksums.map(header.getMapPath());
 		}
 		catch (final IOException | RuntimeException e) {
-			return "the map " + header.getMapPath() + " cannot be read: " + e.getMessage();
+			return new Unplayable(e instanceof FileNotFoundException ? Problem.MAP_MISSING : Problem.MAP_UNREADABLE,
+					"the map " + header.getMapPath() + " cannot be read: " + e.getMessage());
 		}
 		if (((int) map[0] != header.getMapChecksum()) || (map[1] != header.getMapSize())) {
-			return "the map " + header.getMapPath() + " is not the one the game was played on";
+			return new Unplayable(Problem.MAP_CHANGED,
+					"the map " + header.getMapPath() + " is not the one the game was played on");
 		}
 		final int data;
 		try {
-			data = dataChecksum != null ? dataChecksum : dataChecksum(dataSource);
+			data = checksums.data();
 		}
 		catch (final IOException | RuntimeException e) {
-			return "the game data cannot be read: " + e.getMessage();
+			return new Unplayable(Problem.DATA_UNREADABLE, "the game data cannot be read: " + e.getMessage());
 		}
 		if (data != header.getDataChecksum()) {
-			return "recorded on other game data";
+			return new Unplayable(Problem.OTHER_DATA, "recorded on other game data");
 		}
 		return null;
 	}
@@ -404,6 +532,22 @@ public final class GameReplays {
 		return (int) crc.getValue();
 	}
 
+	/** Tells when {@link #dataChecksum} has to be made again: the files it reads that are files of their own. */
+	public static String dataStamp(final DataSource gameData) {
+		final DataSource dataSource = gameData.graphicsIndependent();
+		final CRC32 crc = new CRC32();
+		int found = 0;
+		for (final String name : DATA_FILES) {
+			final File file = dataSource.fileOnDisk(name);
+			if ((file != null) && file.isFile()) {
+				found++;
+				crc.update((name + "|" + file.getPath() + "|" + file.length() + "|" + file.lastModified() + "\n")
+						.getBytes(StandardCharsets.UTF_8));
+			}
+		}
+		return found + "-" + crc.getValue();
+	}
+
 	/** The CRC-32 and the size of the map file. */
 	public static long[] mapChecksum(final DataSource dataSource, final String mapFile) throws IOException {
 		final CRC32 crc = new CRC32();
@@ -428,6 +572,11 @@ public final class GameReplays {
 		}
 	}
 
+	public static boolean hasMap(final DataSource dataSource, final String mapFile) {
+		return (!MapFiles.isAbsolute(mapFile) && War3Map.hasMap(dataSource, mapFile))
+				|| (MapFiles.find(mapFile) != null);
+	}
+
 	private interface MapBytes {
 		void read(byte[] buffer, int length);
 	}
@@ -440,7 +589,7 @@ public final class GameReplays {
 		final boolean unpackedInData = !absolute && !inData && War3Map.isUnpackedMap(dataSource, mapFile);
 		final File file = inData || unpackedInData ? null : MapFiles.find(mapFile);
 		if (!inData && !unpackedInData && (file == null)) {
-			throw new IOException("no such map");
+			throw new FileNotFoundException("no such map");
 		}
 		// A map kept as separate files is read as the bytes its files stand for.
 		final War3Map separateFiles = unpackedInData ? new War3Map(dataSource, mapFile)
@@ -448,7 +597,7 @@ public final class GameReplays {
 		try (InputStream in = separateFiles != null ? separateFiles.openContents()
 				: file != null ? new FileInputStream(file) : dataSource.getResourceAsStream(mapFile)) {
 			if (in == null) {
-				throw new IOException("no such map");
+				throw new FileNotFoundException("no such map");
 			}
 			final byte[] buffer = new byte[1 << 16];
 			int read;

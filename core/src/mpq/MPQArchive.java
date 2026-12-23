@@ -39,6 +39,11 @@ public class MPQArchive {
 	private static final int HEADER_READ = 256;
 	private static final int MAX_TABLE_ENTRIES = 1 << 22;
 	
+	// how much of a header has to be right, see readHeaderAt
+	private static final int WHOLE_TABLES = 0;
+	private static final int ANY_BLOCK_COUNT = 1;
+	private static final int ANY_TABLES = 2;
+	
 	private static boolean readFully(SeekableByteChannel in, long position, ByteBuffer buffer) throws IOException{
 		in.position(position);
 		while( buffer.hasRemaining() )
@@ -50,9 +55,10 @@ public class MPQArchive {
 	/**
 	 * Reads the archive header at an offset, or null when the bytes there are not one. Storm takes any 512 byte aligned
 	 * "MPQ" without asking more of it, and protectors place bogus ones ahead of the real one; so the table
-	 * positions and sizes of a candidate have to fit in the channel.
+	 * positions and sizes of a candidate have to fit in the channel. A block count that does not is only taken when no
+	 * other header is found: a protector raises it in the real one, too.
 	 */
-	private ArchiveHeader readHeaderAt(SeekableByteChannel in, long offset, long size, boolean strict) throws IOException{
+	private ArchiveHeader readHeaderAt(SeekableByteChannel in, long offset, long size, int check) throws IOException{
 		ByteBuffer id = ByteBuffer.allocate(FileHeader.STRUCT_SIZE);
 		FileHeader header = new FileHeader(id);
 		if( !readFully(in, offset, id) ) return null;
@@ -67,14 +73,15 @@ public class MPQArchive {
 				break;
 		if( buffer.position() < ArchiveHeader.STRUCT_SIZE_V1 ) return null;
 		
-		if( strict ){
+		if( check != ANY_TABLES ){
 			long hashPosition = (long) archiveheader.getHashTablePosition() & 0xFFFFFFFFL;
 			long blockPosition = (long) archiveheader.getBlockTablePosition() & 0xFFFFFFFFL;
 			int hashCount = archiveheader.getHashTableSize();
 			int blockCount = archiveheader.getBlockTableSize();
 			if( hashCount <= 0 || hashCount > MAX_TABLE_ENTRIES || (hashCount & hashCount - 1) != 0 ) return null;
-			if( blockCount < 0 || blockCount > MAX_TABLE_ENTRIES ) return null;
 			if( offset + hashPosition + (long) hashCount * HashTableEntry.STRUCT_SIZE > size ) return null;
+			if( check == ANY_BLOCK_COUNT ) return offset + blockPosition < size ? archiveheader : null;
+			if( blockCount < 0 || blockCount > MAX_TABLE_ENTRIES ) return null;
 			if( offset + blockPosition + (long) blockCount * BlockTableEntry.STRUCT_SIZE > size ) return null;
 		}
 		return archiveheader;
@@ -84,45 +91,54 @@ public class MPQArchive {
 	private ArchiveHeader locateArchive(SeekableByteChannel in) throws IOException, MPQException{
 		long size = in.size();
 		long start = in.position() & ~(512 - 1);
+		ArchiveHeader archiveheader = locateArchive(in, start, size, WHOLE_TABLES);
+		if( archiveheader == null ) archiveheader = locateArchive(in, start, size, ANY_BLOCK_COUNT);
+		// no candidate passed: use the first identifier as before, and let loading its tables report what is wrong
+		if( archiveheader == null ) archiveheader = locateArchive(in, start, size, ANY_TABLES);
+		if( archiveheader == null ) throw new MPQException("channel does not contain a MPQ archive");
+		return archiveheader;
+	}
+	
+	private ArchiveHeader locateArchive(SeekableByteChannel in, long start, long size, int check) throws IOException{
 		ByteBuffer id = ByteBuffer.allocate(FileHeader.STRUCT_SIZE);
 		FileHeader header = new FileHeader(id);
 		
 		// look for a header at every 512 bytes: the first that holds a plausible archive is the one
-		long firstIdentifier = -1;
 		for( long offset = start ; offset + FileHeader.STRUCT_SIZE <= size ; offset+= 512 ){
 			id.clear();
 			if( !readFully(in, offset, id) ) break;
 			int identifier = header.getIdentifierInt();
 			if( identifier == FileHeader.ARCHIVE_IDENTIFIER_INT ){
-				if( firstIdentifier < 0 ) firstIdentifier = offset;
-				ArchiveHeader archiveheader = readHeaderAt(in, offset, size, true);
+				ArchiveHeader archiveheader = readHeaderAt(in, offset, size, check);
 				if( archiveheader != null ){
 					archiveOffset = offset;
 					return archiveheader;
 				}
 			// a user data header names where the archive header is, but a decoy one names something else
-			}else if( identifier == FileHeader.USERDATA_IDENTIFIER_INT ){
+			}else if( check != ANY_TABLES && identifier == FileHeader.USERDATA_IDENTIFIER_INT ){
 				ByteBuffer pointer = ByteBuffer.allocate(UserDataHeader.STRUCT_SIZE).order(ByteOrder.LITTLE_ENDIAN);
 				if( !readFully(in, offset + FileHeader.STRUCT_SIZE, pointer) ) continue;
 				long target = offset + ((long) pointer.getInt(0) & 0xFFFFFFFFL);
 				if( target <= offset || target + FileHeader.STRUCT_SIZE > size ) continue;
-				ArchiveHeader archiveheader = readHeaderAt(in, target, size, true);
+				ArchiveHeader archiveheader = readHeaderAt(in, target, size, check);
 				if( archiveheader != null ){
 					archiveOffset = target;
 					return archiveheader;
 				}
 			}
 		}
-		
-		// no candidate passed: use the first identifier as before, and let loading its tables report what is wrong
-		if( firstIdentifier >= 0 ){
-			ArchiveHeader archiveheader = readHeaderAt(in, firstIdentifier, size, false);
-			if( archiveheader != null ){
-				archiveOffset = firstIdentifier;
-				return archiveheader;
-			}
-		}
-		throw new MPQException("channel does not contain a MPQ archive");
+		return null;
+	}
+	
+	// the bytes a table is stored in; a size that is none is junk of a protector in a field the game does not know
+	private static int storedSize(long named, int size){
+		return named > 0 && named < size ? (int) named : size;
+	}
+	
+	private static ByteBuffer unpackTable(ByteBuffer stored, int size) throws MPQException{
+		ByteBuffer table = new Compression().blockDecompress2(stored, -size);
+		if( table.remaining() != size ) throw new MPQException("table unpacks to " + table.remaining() + " bytes instead of " + size);
+		return table;
 	}
 	
 	// 
@@ -139,7 +155,7 @@ public class MPQArchive {
 		// version 3
 		int csize;
 		if( version >= 3 ){
-			csize = (int) archiveheader.getHashTableSizeCompressed();
+			csize = storedSize(archiveheader.getHashTableSizeCompressed(), rsize);
 		}else{
 			csize = rsize;
 		}
@@ -152,6 +168,8 @@ public class MPQArchive {
 		// hashtable size not power of 2
 		}else if( htsize <= 0 || htsize > MAX_TABLE_ENTRIES || (htsize & htsize - 1) != 0 )
 			throw new MPQException("hashtable size must be a power of two from 1 to " + MAX_TABLE_ENTRIES + " ( was " + htsize + " )");
+		else if( csize > in.size() || rsize / Compression.HIGHEST_RATIO > csize )
+			throw new MPQException("hashtable of " + htsize + " entries is larger than the file");
 		
 		// *** read MPQ archive hashtable
 		ByteBuffer buffer = ByteBuffer.allocate(rsize);
@@ -166,10 +184,7 @@ public class MPQArchive {
 		Cryption.decryptData(buffer, buffer, Cryption.KEY_HASH_TABLE);
 		
 		// *** decompress hashtable
-		if( csize < rsize ){
-			buffer = new Compression().blockDecompressAny(buffer, ByteBuffer.allocate(rsize));
-			if( buffer.limit() != buffer.capacity() ) Log.warn("hashtable decompressed size did not match expected size");
-		}
+		if( csize < rsize ) buffer = unpackTable(buffer, rsize);
 		
 		// *** deserialize hashtable
 		HashTable.Entry[] entries = new HashTable.Entry[htsize];
@@ -208,8 +223,8 @@ public class MPQArchive {
 		int csize;
 		int chsize;
 		if( version >= 3 ){
-			csize = (int) archiveheader.getBlockTableSizeCompressed();
-			chsize = (int) archiveheader.getHighBlockTableSizeCompressed();
+			csize = storedSize(archiveheader.getBlockTableSizeCompressed(), rsize);
+			chsize = storedSize(archiveheader.getHighBlockTableSizeCompressed(), rhsize);
 		}else{
 			csize = rsize;
 			chsize = rhsize;
@@ -226,11 +241,22 @@ public class MPQArchive {
 			btsize = 1 << 20;
 			rsize = btsize * BlockTableEntry.STRUCT_SIZE;
 			rhsize = rhsize == 0 ? 0 : btsize * 2;
-			if( version < 3 ){
+			csize = rsize;
+			chsize = rhsize;
+		}
+		
+		// a table the file has no room for: protectors claim more blocks than there are
+		if( csize == rsize ){
+			long room = Math.max(0, in.size() - (btoffset + archiveOffset)) / BlockTableEntry.STRUCT_SIZE;
+			if( btsize > room ){
+				btsize = (int) room;
+				rsize = btsize * BlockTableEntry.STRUCT_SIZE;
 				csize = rsize;
+				rhsize = rhsize == 0 ? 0 : btsize * 2;
 				chsize = rhsize;
 			}
-		}
+		}else if( rsize / Compression.HIGHEST_RATIO > csize )
+			throw new MPQException("blocktable of " + btsize + " entries is larger than its bytes unpack to");
 		
 		// *** read MPQ archive blocktable
 		ByteBuffer buffer = ByteBuffer.allocate(rsize);
@@ -245,10 +271,7 @@ public class MPQArchive {
 		Cryption.decryptData(buffer, buffer, Cryption.KEY_BLOCK_TABLE);
 		
 		// *** decompress blocktable
-		if( csize < rsize ){
-			buffer = new Compression().blockDecompressAny(buffer, ByteBuffer.allocate(rsize));
-			if( buffer.limit() != buffer.capacity() ) Log.warn("blocktable decompressed size did not match expected size");
-		}
+		if( csize < rsize ) buffer = unpackTable(buffer, rsize);
 		
 		// *** deserialize blocktable
 		BlockTable.Entry[] entries = new BlockTable.Entry[btsize];
@@ -276,10 +299,7 @@ public class MPQArchive {
 			buffer.rewind();
 			
 			// decompress high blocktable
-			if( chsize < rhsize ){
-				buffer = new Compression().blockDecompressAny(buffer, ByteBuffer.allocate(rhsize));
-				if( buffer.limit() != buffer.capacity() ) Log.warn("high blocktable decompressed size did not match expected size");
-			}
+			if( chsize < rhsize ) buffer = unpackTable(buffer, rhsize);
 			
 			// deserialize high blocktable
 			short[] highposarray = RawArrays.getShortArray(buffer);

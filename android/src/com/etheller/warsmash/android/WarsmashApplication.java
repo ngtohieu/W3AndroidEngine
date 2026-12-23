@@ -20,6 +20,7 @@ import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.BuildOrigin;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.launcher.MapDownloads;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot;
 
 /** Tells the engine which certificate this APK is signed with, so that it knows whether it is an official build. */
@@ -31,6 +32,7 @@ public class WarsmashApplication extends Application {
 	public void onCreate() {
 		super.onCreate();
 		PrefsRepair.run(this);
+		MapDownloads.discard(MapsPage.downloadFile(this));
 		AndroidSessionLog.start(this);
 		JassLog.setFolder(CrashLogs.scriptLogFolder(this));
 		BugShot.setEncoder(WarsmashApplication::jpeg);

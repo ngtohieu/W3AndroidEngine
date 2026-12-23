@@ -5,9 +5,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.ProgramLock;
 
 /**
  * "Import your game": the launcher makes the game data package from the player's own Warcraft III files. This is the
@@ -477,6 +481,12 @@ public final class GameImport {
 		log("failed " + failure + (this.failedFile.isEmpty() ? "" : " " + this.failedFile));
 	}
 
+	/** Ends the build because its files do not fit, with the space that is free now. */
+	public synchronized void failForSpace(final long freeBytes) {
+		this.freeBytes = freeBytes;
+		fail(Failure.NO_SPACE, "");
+	}
+
 	/** Back to the start, as after the player closed the flow. */
 	public synchronized void reset() {
 		this.phase = Phase.IDLE;
@@ -500,16 +510,38 @@ public final class GameImport {
 
 	// ---------------------------------------------------------------- the source and the originals
 
-	/** The folder of the game a chosen folder holds: itself or a folder below it with war3.mpq; null when none. */
+	private static final int SEARCH_DEPTH = 2;
+
+	/**
+	 * The folder of the game at or near a chosen one: itself, the nearest folder below it with war3.mpq, the first by
+	 * name of several, or one the chosen folder lies in (its "Maps"); null when none.
+	 */
 	public static File findOldGame(final File folder) {
-		return findOldGame(folder, 2);
+		if (folder == null) {
+			return null;
+		}
+		for (int depth = 0; depth <= SEARCH_DEPTH; depth++) {
+			final File found = findOldGame(folder, depth);
+			if (found != null) {
+				return found;
+			}
+		}
+		File above = folder.getAbsoluteFile().getParentFile();
+		for (int up = 0; (above != null) && (up < SEARCH_DEPTH); up++) {
+			if (findOldGame(above, 0) != null) {
+				return above;
+			}
+			above = above.getParentFile();
+		}
+		return null;
 	}
 
 	private static File findOldGame(final File folder, final int depth) {
-		final File[] children = folder == null ? null : folder.listFiles();
+		final File[] children = folder.listFiles();
 		if (children == null) {
 			return null;
 		}
+		Arrays.sort(children);
 		for (final File child : children) {
 			if (child.isFile() && "war3.mpq".equals(child.getName().toLowerCase(Locale.ROOT))) {
 				return folder;
@@ -541,7 +573,46 @@ public final class GameImport {
 
 	/** Notes beside the target which game the build reads, so a build the system killed can be continued. */
 	public static void rememberSource(final File target, final File source) throws IOException {
-		rememberSource(target, source.getAbsolutePath());
+		rememberSource(target, source.getAbsolutePath() + "\n" + sourceState(source));
+	}
+
+	/**
+	 * What tells the game a build reads from the same game changed since: its archives and programs, with their sizes
+	 * and times. A build is continued for the names and sizes of the files in it, which an update can leave the same.
+	 */
+	static String sourceState(final File source) {
+		final List<String> files = new ArrayList<>();
+		final File[] children = source == null ? null : source.listFiles();
+		if (children != null) {
+			for (final File child : children) {
+				final String name = child.getName().toLowerCase(Locale.ROOT);
+				if ((name.endsWith(".mpq") || name.endsWith(".exe") || name.endsWith(".dll")) && child.isFile()) {
+					files.add(name + ":" + child.length() + ":" + child.lastModified());
+				}
+			}
+		}
+		Collections.sort(files);
+		return String.join("|", files);
+	}
+
+	/** Whether a stopped build read this folder, and the game in it is another one now. */
+	static boolean sourceChanged(final File target, final File source) {
+		final String note = stoppedBuildNote(target);
+		final int line = note == null ? -1 : note.indexOf('\n');
+		return (line > 0) && note.substring(0, line).equals(source.getAbsolutePath())
+				&& isListed(source) && !note.substring(line + 1).equals(sourceState(source));
+	}
+
+	/** Whether what a stopped build wrote may be used for a build that reads this folder. */
+	static boolean continuesFrom(final File target, final File source) {
+		final String note = stoppedBuildNote(target);
+		final int line = note == null ? -1 : note.indexOf('\n');
+		return (line <= 0) || !isListed(source) || note.substring(line + 1).equals(sourceState(source));
+	}
+
+	/** A folder on a card that is not there yet has not changed. */
+	private static boolean isListed(final File source) {
+		return (source != null) && (source.listFiles() != null);
 	}
 
 	/**
@@ -551,13 +622,18 @@ public final class GameImport {
 	public static void rememberSource(final File target, final String reference) throws IOException {
 		final File note = sourceNote(target);
 		note.getParentFile().mkdirs();
-		Files.write(note.toPath(), reference.getBytes(StandardCharsets.UTF_8));
+		AtomicFileWrite.sweep(note, ".tmp");
+		AtomicFileWrite.write(note, reference.getBytes(StandardCharsets.UTF_8));
 	}
 
 	/** The game folder a stopped build into the target was reading, while its written files are still there; else null. */
 	public static File stoppedBuild(final File target) {
-		final String path = stoppedBuildNote(target);
-		return (path == null) || isReference(path) ? null : new File(path);
+		final String note = stoppedBuildNote(target);
+		if ((note == null) || isReference(note)) {
+			return null;
+		}
+		final int line = note.indexOf('\n');
+		return new File(line < 0 ? note : note.substring(0, line));
 	}
 
 	/** What a stopped build read through a reference instead of a folder path; null for a folder or no stopped build. */
@@ -572,7 +648,8 @@ public final class GameImport {
 
 	private static String stoppedBuildNote(final File target) {
 		final File note = sourceNote(target);
-		if (!note.isFile() || !staging(target).isDirectory()) {
+		// A build that another program is writing is not a stopped one.
+		if (!note.isFile() || !staging(target).isDirectory() || ProgramLock.isHeldElsewhere(target)) {
 			return null;
 		}
 		try {

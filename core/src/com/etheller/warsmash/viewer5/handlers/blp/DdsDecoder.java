@@ -194,6 +194,8 @@ public final class DdsDecoder {
 				first--;
 			}
 			layout.first = first;
+			MipLevels.checkStored(MipLevels.size(layout.width, first), MipLevels.size(layout.height, first),
+					Math.max(0, data.limit() - layout.offsets[first]), layout.offsets[first + 1] - layout.offsets[first]);
 			return layout;
 		}
 	}

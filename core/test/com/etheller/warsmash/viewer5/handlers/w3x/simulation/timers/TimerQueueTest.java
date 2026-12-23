@@ -169,6 +169,38 @@ class TimerQueueTest {
 		assertEquals(sorted, polled);
 	}
 
+	@Test
+	void firstTimersTakenBetweenAddsAndRemovalsAreThoseOfASortedList() {
+		final java.util.Random random = new java.util.Random(11);
+		final CTimerQueue queue = new CTimerQueue();
+		final List<CTimer> sorted = new ArrayList<>();
+		for (int i = 0; i < 20000; i++) {
+			final int action = random.nextInt(8);
+			if ((action < 3) && !sorted.isEmpty()) {
+				assertEquals(sorted.remove(0), queue.poll());
+			}
+			else if ((action == 3) && !sorted.isEmpty()) {
+				queue.remove(sorted.remove(random.nextInt(sorted.size())));
+			}
+			else if (action == 4) {
+				assertEquals(sorted.size(), queue.size());
+				assertEquals(sorted.isEmpty() ? null : sorted.get(0), queue.peek());
+			}
+			else {
+				final int tick = (i / 100) + random.nextInt(5);
+				final CTimer timer = keyed(this, i, tick, (tick * 0.05) - (random.nextInt(3) * 0.01),
+						random.nextInt(4));
+				queue.add(timer);
+				int at = sorted.size();
+				while ((at > 0) && after(sorted.get(at - 1), timer)) {
+					at--;
+				}
+				sorted.add(at, timer);
+			}
+		}
+		assertEquals(sorted, queue.inOrder());
+	}
+
 	private static boolean after(final CTimer a, final CTimer b) {
 		if (a.getEngineFireTick() != b.getEngineFireTick()) {
 			return a.getEngineFireTick() > b.getEngineFireTick();
@@ -257,6 +289,54 @@ class TimerQueueTest {
 		// Past 300 s the time is counted within the next span, where a float holds it more finely.
 		assertEquals(300.25, CTimer.timeAfter(300, 0.25f));
 		assertEquals(3 * Math.ulp(300f), CTimer.timeAfter(600, 1e-4f) - 600, 1e-12);
+	}
+
+	@Test
+	void theWholePartsOfALongWaitAddUpAsOneAfterAnother() {
+		final java.util.Random random = new java.util.Random(11);
+		for (int i = 0; i < 20000; i++) {
+			double start = random.nextInt(4) * random.nextDouble() * 5000;
+			if (random.nextBoolean()) {
+				start = CTimer.timeAfter(start, random.nextFloat() * 3);
+			}
+			else if (random.nextInt(10) == 0) {
+				start = Math.rint(start / 300) * 300 + (random.nextInt(3) * 1e-5);
+			}
+			double time = start;
+			for (int parts = 0; parts < 40; parts++) {
+				assertEquals(time, CTimer.timeAfterParts(start, parts), start + " and " + parts + " parts");
+				time = CTimer.timeAfter(time, 120f);
+			}
+		}
+		assertEquals(17895697 * 120.0, CTimer.timeAfterParts(0, 17895697));
+	}
+
+	/** A script starts one that never ends to read the time from. */
+	@Test
+	void aTimerOfManyYearsStartsAtOnce() {
+		org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> {
+			for (int i = 0; i < 1000; i++) {
+				final CTimer timer = new CTimer() {
+					@Override
+					protected boolean isExactTiming() {
+						return true;
+					}
+
+					@Override
+					protected boolean waitsInParts() {
+						return true;
+					}
+
+					@Override
+					public void onFire(final CSimulation simulation) {
+					}
+				};
+				timer.setTimeoutTime(1e9f);
+				timer.start(this.simulation);
+				assertEquals(1e9, timer.getQueueTime());
+				timer.pause(this.simulation);
+			}
+		});
 	}
 
 	@Test

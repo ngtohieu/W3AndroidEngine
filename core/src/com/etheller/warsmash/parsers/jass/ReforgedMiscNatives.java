@@ -23,6 +23,7 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.units.GameObject;
@@ -34,7 +35,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderCommands;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -44,7 +44,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CAbilityAuraBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template.AbstractCAbilityAbilityBuilderAuraTemplate;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
@@ -64,7 +63,6 @@ final class ReforgedMiscNatives {
 	private final JassProgram program;
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
-	private int minShadowPointLights;
 	private final RenderCommands commands;
 	private final SoundVoices voices;
 
@@ -103,18 +101,9 @@ final class ReforgedMiscNatives {
 				return null;
 			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
+			triggerScope.keep();
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;
-		});
-	}
-
-	/** A native whose result needs the render side: the render thread runs it, after the commands sent before it. */
-	private void addCall(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> {
-			if (!this.commands.isQueued()) {
-				return function.call(arguments, globalScope, triggerScope);
-			}
-			return this.commands.call(name, () -> function.call(arguments, globalScope, triggerScope));
 		});
 	}
 
@@ -185,6 +174,7 @@ final class ReforgedMiscNatives {
 						ability.setDisabled(!enable, CAbilityDisableType.DISABLED_EFFECT);
 					}
 				}
+				unit.restoreEnabledAbilities(this.simulation);
 			}
 			return null;
 		});
@@ -198,17 +188,31 @@ final class ReforgedMiscNatives {
 	}
 
 	private float remainingSeconds(final CUnit unit, final War3ID alias) {
+		final CAbility itemAbility = AbilityNatives.itemAbilityWithCooldown(unit, alias);
+		if (itemAbility != null) {
+			return unit.getCooldownRemainingTicks(this.simulation, itemAbility,
+					CAbilityInventory.cooldownKey(itemAbility.getItem(), itemAbility))
+					* WarsmashConstants.SIMULATION_STEP_TIME;
+		}
 		return unit.getCooldownRemainingTicks(this.simulation, runningKey(unit, alias))
 				* WarsmashConstants.SIMULATION_STEP_TIME;
 	}
 
 	private float lengthSeconds(final CUnit unit, final War3ID alias) {
+		final CAbility itemAbility = AbilityNatives.itemAbilityWithCooldown(unit, alias);
+		if (itemAbility != null) {
+			return unit.getCooldownLengthDisplayTicks(this.simulation, itemAbility,
+					CAbilityInventory.cooldownKey(itemAbility.getItem(), itemAbility))
+					* WarsmashConstants.SIMULATION_STEP_TIME;
+		}
 		return unit.getCooldownLengthDisplayTicks(this.simulation, runningKey(unit, alias))
 				* WarsmashConstants.SIMULATION_STEP_TIME;
 	}
 
 	private void setRemaining(final CUnit unit, final War3ID alias, final float seconds) {
-		unit.beginCooldown(this.simulation, runningKey(unit, alias), Math.max(0f, seconds));
+		if (!AbilityNatives.beginItemCooldown(this.simulation, unit, alias, Math.max(0f, seconds))) {
+			unit.beginCooldown(this.simulation, runningKey(unit, alias), Math.max(0f, seconds));
+		}
 	}
 
 	/** The cooldown natives read the running cooldown, and a change starts one of the new remaining time. */
@@ -282,20 +286,13 @@ final class ReforgedMiscNatives {
 			return null;
 		});
 		add("BlzGetItemSkin", (arguments, globalScope, triggerScope) -> {
-			final CItem item = object(arguments, 0);
+			final CItem item = CommonNatives.inGame(object(arguments, 0));
 			return IntegerJassValue.of(item == null ? 0 : item.getSkinId().getValue());
 		});
 		add("BlzSetItemSkin", (arguments, globalScope, triggerScope) -> {
 			final CItem item = object(arguments, 0);
 			if (item != null) {
-				final War3ID skin = new War3ID(integer(arguments, 1));
-				// The render side shows the skin's model with the skin's own color and size.
-				final CItemType skinType = this.simulation.getItemData().getItemType(skin);
-				if (skinType != null) {
-					item.setSkinId(skin);
-					item.setSkinLook(skinType);
-					this.commands.send(() -> this.viewer.setItemSkin(item, skin));
-				}
+				ItemNatives.setSkin(this.simulation, this.viewer, item, new War3ID(integer(arguments, 1)));
 			}
 			return null;
 		});
@@ -344,7 +341,7 @@ final class ReforgedMiscNatives {
 	private void registerItems() {
 		final JassFunction itemAbilityByIndex = (arguments, globalScope, triggerScope) -> {
 			final HandleJassType abilityType = globalScope.getHandleType("ability");
-			final CItem item = object(arguments, 0);
+			final CItem item = CommonNatives.inGame(object(arguments, 0));
 			final int index = integer(arguments, 1);
 			if (item == null) {
 				return abilityType.getNullValue();
@@ -356,7 +353,7 @@ final class ReforgedMiscNatives {
 		add("BlzGetItemAbilityByIndex", itemAbilityByIndex);
 		add("BlzGetItemAbility", (arguments, globalScope, triggerScope) -> {
 			final HandleJassType abilityType = globalScope.getHandleType("ability");
-			final CItem item = object(arguments, 0);
+			final CItem item = CommonNatives.inGame(object(arguments, 0));
 			if (item != null) {
 				final War3ID abilityId = new War3ID(integer(arguments, 1));
 				for (final CAbility ability : itemAbilities(item)) {
@@ -429,7 +426,8 @@ final class ReforgedMiscNatives {
 		if ((alias == null) || (alias.length() != 4)) {
 			return null;
 		}
-		return this.viewer.getAllObjectData().getAbilities().get(War3ID.fromString(alias));
+		final GameObject data = this.viewer.getAllObjectData().getAbilities().get(War3ID.fromString(alias));
+		return data == null ? null : data.getClassic();
 	}
 
 	private static String number(final float value) {
@@ -486,7 +484,8 @@ final class ReforgedMiscNatives {
 		});
 		// The language this machine reads its game data in. Every machine of a network game can differ, so a script
 		// must not let this reach the game state.
-		add("BlzGetLocale", (arguments, globalScope, triggerScope) -> new StringJassValue(GameLanguage.inGame()));
+		add("BlzGetLocale", (arguments, globalScope, triggerScope) -> new StringJassValue(
+				this.viewer.replayedLocalText(GameLanguage.inGame())));
 		add("BlzConvertColor", (arguments, globalScope, triggerScope) -> IntegerJassValue
 				.of(((integer(arguments, 0) & 0xFF) << 24) | ((integer(arguments, 1) & 0xFF) << 16)
 						| ((integer(arguments, 2) & 0xFF) << 8) | (integer(arguments, 3) & 0xFF)));
@@ -642,11 +641,11 @@ final class ReforgedMiscNatives {
 				"BlzSetHDWaterWaveStrength", "BlzSetHDWaterEnvMapStrength");
 		ignored("no camera blockers in the camera of this engine", "EnableCameraBlocker", "AddCameraBlocker");
 		add("BlzSetMinShadowCastingPointLightCount", (arguments, globalScope, triggerScope) -> {
-			this.minShadowPointLights = integer(arguments, 0);
+			this.viewer.scriptUiState.getSwitches().minShadowPointLights = integer(arguments, 0);
 			return null;
 		});
 		add("BlzGetMinShadowCastingPointLightCount", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of(this.minShadowPointLights));
+				.of(this.viewer.scriptUiState.getSwitches().minShadowPointLights));
 	}
 
 	/**
@@ -664,13 +663,13 @@ final class ReforgedMiscNatives {
 			state.setSkyBoxShown(bool(arguments, 0));
 			return null;
 		});
-		addCall("BlzChangeMinimapTerrainTex", (arguments, globalScope, triggerScope) -> {
+		add("BlzChangeMinimapTerrainTex", (arguments, globalScope, triggerScope) -> {
 			final String path = string(arguments, 0);
-			if (!textureExists(path)) {
-				return BooleanJassValue.FALSE;
+			if (textureExists(this.viewer.dataSource, path)) {
+				this.commands.send(() -> state.setMinimapTerrainTexture(path));
 			}
-			state.setMinimapTerrainTexture(path);
-			return BooleanJassValue.TRUE;
+			// a texture that only this player's graphics package has is shown, but no script hears of it
+			return BooleanJassValue.of(textureExists(this.viewer.dataSource.graphicsIndependent(), path));
 		});
 		addCommand("SetPortraitLight", (arguments, globalScope, triggerScope) -> {
 			this.viewer.setPortraitLight(string(arguments, 0));
@@ -681,7 +680,7 @@ final class ReforgedMiscNatives {
 			return null;
 		});
 		addCommand("SetMaxCheckpointSaves", (arguments, globalScope, triggerScope) -> {
-			CheckpointSaves.delete(state.getCheckpointSaves().setMax(integer(arguments, 0)));
+			state.getCheckpointSaves().setMax(integer(arguments, 0));
 			return null;
 		});
 		add("BlzShowUnitTeamGlow", (arguments, globalScope, triggerScope) -> {
@@ -704,10 +703,10 @@ final class ReforgedMiscNatives {
 				CommandButtonEffect.upgrade(integer(arguments, 0))));
 		add("CreateLearnCommandButtonEffect", (arguments, globalScope, triggerScope) -> newButtonEffect(globalScope,
 				CommandButtonEffect.learn(integer(arguments, 0))));
-		addCommand("DestroyCommandButtonEffect", (arguments, globalScope, triggerScope) -> {
+		add("DestroyCommandButtonEffect", (arguments, globalScope, triggerScope) -> {
 			final CommandButtonEffect effect = object(arguments, 0);
 			if (effect != null) {
-				state.removeCommandButtonEffect(effect);
+				this.commands.send(() -> state.removeCommandButtonEffect(effect));
 			}
 			return null;
 		});
@@ -734,14 +733,13 @@ final class ReforgedMiscNatives {
 		return order.length() == 4 ? War3ID.fromString(order).getValue() : 0;
 	}
 
-	private boolean textureExists(final String path) {
-		if ((path == null) || path.isEmpty() || (this.viewer.mapMpq == null)) {
+	private static boolean textureExists(final DataSource data, final String path) {
+		if ((path == null) || path.isEmpty()) {
 			return false;
 		}
 		final int dot = path.lastIndexOf('.');
 		final String base = dot < 0 ? path : path.substring(0, dot);
-		return this.viewer.mapMpq.has(path) || this.viewer.mapMpq.has(base + ".blp")
-				|| this.viewer.mapMpq.has(base + ".dds") || this.viewer.mapMpq.has(base + ".tga");
+		return data.has(path) || data.has(base + ".blp") || data.has(base + ".dds") || data.has(base + ".tga");
 	}
 
 	/** A video recorder and its test harness, neither of which exists here. */

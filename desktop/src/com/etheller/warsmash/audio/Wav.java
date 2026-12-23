@@ -53,18 +53,26 @@ public class Wav {
 	}
 
 	static WavInputStream open(final byte[] bytes, final FileHandle file) {
+		GdxRuntimeException unsupported;
 		try {
-			return bytes != null ? new WavInputStream(new ByteArrayInputStream(bytes), file) : new WavInputStream(file);
+			final WavInputStream input = bytes != null ? new WavInputStream(new ByteArrayInputStream(bytes), file)
+					: new WavInputStream(file);
+			if (input.hasLength()) {
+				return input;
+			}
+			StreamUtils.closeQuietly(input);
+			unsupported = new GdxRuntimeException("WAV file without the length of its data: " + file);
 		}
-		catch (final GdxRuntimeException unsupported) {
-			try {
-				final byte[] converted = toPcm16(bytes != null ? bytes : file.readBytes());
-				return new WavInputStream(new ByteArrayInputStream(converted), file);
-			}
-			catch (final IOException | RuntimeException e) {
-				// Not a file the converter knows either: the first error says why.
-				throw unsupported;
-			}
+		catch (final GdxRuntimeException e) {
+			unsupported = e;
+		}
+		try {
+			final byte[] converted = toPcm16(bytes != null ? bytes : file.readBytes());
+			return new WavInputStream(new ByteArrayInputStream(converted), file);
+		}
+		catch (final IOException | RuntimeException e) {
+			// Not a file the converter knows either: the first error says why.
+			throw unsupported;
 		}
 	}
 
@@ -125,6 +133,7 @@ public class Wav {
 
 	/** @author Nathan Sweet */
 	static public class WavInputStream extends FilterInputStream {
+		private static final int USUAL_LENGTH = 1 << 24;
 
 		public int channels, sampleRate, dataRemaining;
 
@@ -197,6 +206,19 @@ public class Wav {
 			catch (final Throwable ex) {
 				StreamUtils.closeQuietly(this);
 				throw new GdxRuntimeException("Error reading WAV file: " + loggableFile, ex);
+			}
+		}
+
+		/**
+		 * Whether the length of the data is one to go by: a program that could not go back to fill it in leaves 0 or
+		 * the largest number, which stand for all that follows.
+		 */
+		private boolean hasLength() {
+			try {
+				return (this.dataRemaining > 0) && (this.dataRemaining <= Math.max(USUAL_LENGTH, this.in.available()));
+			}
+			catch (final IOException e) {
+				return true;
 			}
 		}
 

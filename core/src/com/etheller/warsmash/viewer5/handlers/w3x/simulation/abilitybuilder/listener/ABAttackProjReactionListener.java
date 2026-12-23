@@ -32,19 +32,22 @@ public class ABAttackProjReactionListener implements CUnitAttackProjReactionList
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
-		localStore.put(ABLocalStoreKeys.REACTIONALLOWHIT+triggerId, true);
-		localStore.put(ABLocalStoreKeys.ATTACKINGUNIT+triggerId, source);
-		localStore.put(ABLocalStoreKeys.ATTACKTARGET+triggerId, target);
-		localStore.put(ABLocalStoreKeys.ATTACKPROJ+triggerId, projectile);
+		final int id = this.triggerId;
+		final Object allowHitBefore = localStore.put(ABLocalStoreKeys.REACTIONALLOWHIT + id, true);
+		final Object attackerBefore = localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, source);
+		final Object targetBefore = localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+		final Object projectileBefore = localStore.put(ABLocalStoreKeys.ATTACKPROJ + id, projectile);
 		if (actions != null) {
 			for (ABAction action : actions) {
-				action.runAction(simulation, target, localStore, triggerId);
+				action.runAction(simulation, target, localStore, id);
 			}
 		}
-		localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT+triggerId);
-		localStore.remove(ABLocalStoreKeys.ATTACKTARGET+triggerId);
-		localStore.remove(ABLocalStoreKeys.ATTACKPROJ+triggerId);
-		return (boolean) localStore.remove(ABLocalStoreKeys.REACTIONALLOWHIT+triggerId);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKINGUNIT + id, attackerBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKTARGET + id, targetBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKPROJ + id, projectileBefore);
+		final boolean allowHit = (boolean) localStore.get(ABLocalStoreKeys.REACTIONALLOWHIT + id);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.REACTIONALLOWHIT + id, allowHitBefore);
+		return allowHit;
 	}
 
 }

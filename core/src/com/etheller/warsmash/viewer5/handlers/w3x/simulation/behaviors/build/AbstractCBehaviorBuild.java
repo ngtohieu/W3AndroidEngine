@@ -3,9 +3,10 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitProduction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
@@ -16,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -25,9 +27,18 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
  * building is started: a Peasant steps aside and builds it, a Peon goes inside, an Acolyte summons it and leaves.
  */
 public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
+	private static final float START_DISTANCE = 100f;
+
 	private int highlightOrderId;
 	private War3ID orderId;
 	private boolean charged = false;
+	/** Who paid, who need not be the worker's owner any more; -1 in games saved before this was kept. */
+	@SavedDefault("-1")
+	private int foodPayer = -1;
+	/** The worker cannot come nearer to the middle of the site and starts the building from its edge. */
+	private boolean startsFromEdge;
+	/** The worker is still on this behavior for its last building, so that one's end is yet to come. */
+	private boolean lastBuildingEnds;
 	private final BuildOnBuildingIntersector buildOnBuildingIntersector;
 
 	public AbstractCBehaviorBuild(final CUnit unit) {
@@ -43,26 +54,57 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 		this.highlightOrderId = highlightOrderId;
 		this.orderId = new War3ID(orderId);
 		this.charged = true;
+		this.foodPayer = this.unit.getPlayerIndex();
+		this.startsFromEdge = false;
 		resetStructure();
-		return innerReset(game, target);
+		final CBehavior first = innerReset(game, target);
+		if (first != this) {
+			this.lastBuildingEnds = this.unit.getCurrentBehavior() == this;
+			if (!(first instanceof CBehaviorMove) || (((CBehaviorMove) first).getRangedBehavior() != this)) {
+				// The worker cannot walk there, so the order is over before it began.
+				refundUnbuilt(game);
+			}
+		}
+		return first;
 	}
 
 	/** Forgets the building of the previous order. */
 	protected abstract void resetStructure();
 
+	/**
+	 * Measured on 1.29: the building is started once the worker is within 100 of the middle of the site, whatever the
+	 * size of the building (five Peasants stood 94 to 99 from it). One built on a mine is started from the mine's side.
+	 */
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
+		if (this.startsFromEdge) {
+			return true;
+		}
 		final CUnitType unitType = simulation.getUnitData().getUnitType(this.orderId);
 		final ArgbImage buildingPathingPixelMap = unitType.getBuildingPathingPixelMap();
-		if (buildingPathingPixelMap == null) {
-			return this.unit.canReach(this.target.getX(), this.target.getY(), getRangeWithoutPathing(unitType));
+		if (unitType.isCanBeBuiltOnThem() && (buildingPathingPixelMap != null)
+				&& (buildingPathingPixelMap.getWidth() > 0)) {
+			return isTouchingSite(simulation, buildingPathingPixelMap);
 		}
-		if (unitType.isCanBeBuiltOnThem()) {
-			return this.unit.canReachToPathingTouching(simulation.getGameplayConstants().getBuildingAngle(),
-					buildingPathingPixelMap, this.target.getX(), this.target.getY());
-		}
-		return this.unit.canReachToPathing(0, simulation.getGameplayConstants().getBuildingAngle(),
+		return this.unit.distanceSquaredNoCollision(this.target) <= (START_DISTANCE * START_DISTANCE);
+	}
+
+	private boolean isTouchingSite(final CSimulation simulation, final ArgbImage buildingPathingPixelMap) {
+		return this.unit.canReachToPathingTouching(simulation.getGameplayConstants().getBuildingAngle(),
 				buildingPathingPixelMap, this.target.getX(), this.target.getY());
+	}
+
+	/**
+	 * The player's units on the site step aside only once the building starts, so a worker they keep from the middle
+	 * starts it from the edge; so does one at a site whose middle lies in the water or on a cliff.
+	 */
+	@Override
+	public boolean actsWhereHeldUp(final CSimulation simulation) {
+		final ArgbImage buildingPathingPixelMap = simulation.getUnitData().getUnitType(this.orderId)
+				.getBuildingPathingPixelMap();
+		this.startsFromEdge = this.charged && (buildingPathingPixelMap != null)
+				&& isTouchingSite(simulation, buildingPathingPixelMap);
+		return this.startsFromEdge;
 	}
 
 	/**
@@ -95,8 +137,17 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 				this.buildOnBuildingIntersector);
 	}
 
-	protected float getRangeWithoutPathing(final CUnitType unitType) {
-		return 0;
+	/** A worker that finds no way to its site says so; one whose site was taken meanwhile drops the order quietly. */
+	@Override
+	public void onWalkGivenUp(final CSimulation simulation) {
+		if (this.charged && !isTargetTaken(simulation)) {
+			showUnableToBuild(simulation);
+		}
+	}
+
+	private void showUnableToBuild(final CSimulation simulation) {
+		simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(),
+				CommandStringErrorKeys.UNABLE_TO_BUILD_THERE);
 	}
 
 	@Override
@@ -118,16 +169,15 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 				this.unit, this.buildOnBuildingIntersector);
 		final int playerIndex = this.unit.getPlayerIndex();
 		if (buildLocationObstructed) {
-			refund(simulation.getPlayer(playerIndex), unitTypeToCreate);
-			simulation.getCommandErrorListener().showInterfaceError(playerIndex,
-					CommandStringErrorKeys.UNABLE_TO_BUILD_THERE);
+			refund(simulation, unitTypeToCreate);
+			showUnableToBuild(simulation);
 			return null;
 		}
 		final CUnit constructedStructure = simulation.createUnit(this.orderId, playerIndex, this.target.getX(),
 				this.target.getY(), simulation.getGameplayConstants().getBuildingAngle(), true);
 		AbstractCAbilityBuild.moveControlledUnitsAside(simulation, constructedStructure, this.unit);
 		if (canBeBuiltOnThem) {
-			overlayMine(constructedStructure);
+			overlayMine(simulation, constructedStructure);
 		}
 		assignWorker(constructedStructure);
 		final CAbilityBuildInProgress abilityBuildInProgress = new CAbilityBuildInProgress(
@@ -143,12 +193,11 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 		simulation.unitConstructedEvent(this.unit, constructedStructure);
 		// Measured on 1.29: the start event sees the full life; the starting life is applied after it, over any
 		// life the event's triggers set.
-		constructedStructure.setLife(simulation,
-				constructedStructure.getMaximumLife() * WarsmashConstants.BUILDING_CONSTRUCT_START_LIFE);
+		CUnitProduction.setStartingLife(constructedStructure, simulation);
 		return constructedStructure;
 	}
 
-	private void overlayMine(final CUnit constructedStructure) {
+	private void overlayMine(final CSimulation simulation, final CUnit constructedStructure) {
 		final CUnit unitToBuildOn = this.buildOnBuildingIntersector.getUnitToBuildOn();
 		CAbilityGoldMinable abilityGoldMine = null;
 		if (unitToBuildOn != null) {
@@ -163,6 +212,7 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 			for (final CAbility ability : constructedStructure.getAbilities()) {
 				if (ability instanceof final CAbilityOverlayedMine blightedGoldMine) {
 					blightedGoldMine.setParentMine(unitToBuildOn, abilityGoldMine);
+					abilityGoldMine.letMinersOut(simulation);
 					unitToBuildOn.setHidden(true);
 					unitToBuildOn.setPaused(true);
 				}
@@ -177,14 +227,12 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 	protected abstract void onStructureStarted(CSimulation simulation, CUnit constructedStructure,
 			CUnitType unitTypeToCreate, CAbilityBuildInProgress abilityBuildInProgress);
 
-	/** Moves the worker from the site to its edge on the side the worker came from. */
-	protected void stepAside(final CSimulation simulation, final CUnitType unitTypeToCreate) {
-		final float deltaX = this.unit.getX() - this.target.getX();
-		final float deltaY = this.unit.getY() - this.target.getY();
-		final float delta = (float) Math.sqrt((deltaX * deltaX) + (deltaY * deltaY));
-		this.unit.setPointAndCheckUnstuck(
-				this.target.getX() + ((deltaX / delta) * unitTypeToCreate.getCollisionSize()),
-				this.target.getY() + ((deltaY / delta) * unitTypeToCreate.getCollisionSize()), simulation);
+	/**
+	 * Puts the worker down again where it stands. Measured on 1.29: it ends on the first free cell of the search from
+	 * its own place, which need not be on the side it came from.
+	 */
+	protected void stepAside(final CSimulation simulation) {
+		this.unit.setPointAndCheckUnstuck(this.unit.getX(), this.unit.getY(), simulation);
 		simulation.unitRepositioned(this.unit);
 	}
 
@@ -210,21 +258,25 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
-		if (interrupted) {
+		if (interrupted && !this.lastBuildingEnds) {
 			refundUnbuilt(game);
 		}
+		this.lastBuildingEnds = false;
 	}
 
-	private void refundUnbuilt(final CSimulation game) {
+	/** Pays the order back unless the building was begun or it was paid back before. */
+	public void refundUnbuilt(final CSimulation game) {
 		if (this.charged) {
 			this.charged = false;
-			refund(game.getPlayer(this.unit.getPlayerIndex()), game.getUnitData().getUnitType(this.orderId));
+			refund(game, game.getUnitData().getUnitType(this.orderId));
 		}
 	}
 
-	private void refund(final CPlayer player, final CUnitType unitTypeToCreate) {
-		player.setFoodUsed(player.getFoodUsed() - unitTypeToCreate.getFoodUsed());
-		player.refundFor(unitTypeToCreate);
+	/** Measured on 1.29: a worker given away on its way pays back who paid, not its new owner. */
+	private void refund(final CSimulation game, final CUnitType unitTypeToCreate) {
+		final CPlayer payer = game.getPlayer(this.foodPayer < 0 ? this.unit.getPlayerIndex() : this.foodPayer);
+		payer.setFoodUsed(payer.getFoodUsed() - unitTypeToCreate.getFoodUsed());
+		payer.refundFor(unitTypeToCreate);
 	}
 
 	@Override

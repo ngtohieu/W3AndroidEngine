@@ -137,6 +137,7 @@ public final class SampleMessages {
 		final LanMessages.Hello hr = new LanMessages.Hello();
 		hr.playerName = "Jaina";
 		hr.rejoin = new LanMessages.RejoinData();
+		hr.rejoin.digest = -7000000000L;
 		hr.rejoin.gameId = 99;
 		hr.rejoin.token = bytes(16, 3);
 		hr.rejoin.haveTurns = 12;
@@ -178,7 +179,7 @@ public final class SampleMessages {
 		list.add(new LanMessages.Kicked("You were kicked from the game"));
 		list.add(new LanMessages.Cmd(17, bytes(40, 8)));
 		list.add(new LanMessages.TurnDone(250));
-		list.add(new LanMessages.Checksum(40, 0xDEADBEEF));
+		list.add(new LanMessages.Checksum(40, 0xDEADBEEF, new int[] { 1, -2, 3 }));
 		list.add(new LanMessages.AppState(LanProtocol.APP_BACKGROUND));
 		list.add(new LanMessages.Vote(LanProtocol.VOTE_CLAIM_VICTORY));
 		list.add(new LanMessages.Turn(turn(7)));
@@ -186,8 +187,8 @@ public final class SampleMessages {
 				new LagEntry(3, LanProtocol.LAG_RECONNECTING, 40000))));
 		list.add(new LanMessages.LagEnd());
 		list.add(new LanMessages.Presence(2, LanProtocol.PRESENCE_REJOINING));
-		list.add(new LanMessages.Desync(60, Arrays.asList(new ChecksumGroup(1, new int[] { 1, 2 }),
-				new ChecksumGroup(2, new int[] { 3 }))));
+		list.add(new LanMessages.Desync(60, Arrays.asList(new ChecksumGroup(1, new int[] { 1, 2 }, new int[] { 7, 8 }),
+				new ChecksumGroup(2, new int[] { 3 }, new int[] { 7, 9 }))));
 		list.add(new LanMessages.HostChanged(2, 300));
 		list.add(new LanMessages.GameEnd(0));
 		list.add(new LanMessages.Resync(LanProtocol.RESYNC_DESYNC, 60));
@@ -200,7 +201,8 @@ public final class SampleMessages {
 		list.add(new LanMessages.MigrateWelcome(411));
 		list.add(new LanMessages.Redirect("192.168.1.42", 6113));
 		list.add(new LanMessages.TurnFillRequest(400, 410));
-		list.add(new LanMessages.TurnFill(Arrays.asList(turn(400), turn(401))));
+		list.add(new LanMessages.CmdLeftOut(77));
+		list.add(new LanMessages.TurnFill(Arrays.asList(turn(400), turn(401)), 0x123456789abcdefL));
 		return list;
 	}
 

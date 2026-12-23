@@ -73,6 +73,17 @@ class SoundFileDurationTest {
 		assertEquals((11 * 1017) / 22050f, read(wav(0x11, 1, 22050, 512, 4, extra, null, 5632)), EPSILON);
 	}
 
+	@Test
+	void aWavThatDoesNotTellItsLengthIsAsLongAsItsData() throws IOException {
+		final byte[] whole = wav(1, 1, 22050, 2, 16, new byte[0], null, 44100);
+		final int length = whole.length - 44100 - 4;
+		for (final int told : new int[] { 0, -1 }) {
+			final byte[] streamed = whole.clone();
+			ByteBuffer.wrap(streamed).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(length, told);
+			assertEquals(1.0f, read(streamed), EPSILON, "told " + told);
+		}
+	}
+
 	private static byte[] mp3Frame(final int b1, final int b2, final int b3, final int length, final String tag) {
 		final byte[] frame = new byte[length];
 		frame[0] = (byte) 0xFF;

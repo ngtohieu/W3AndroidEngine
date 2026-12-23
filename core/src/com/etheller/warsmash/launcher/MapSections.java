@@ -35,10 +35,15 @@ public final class MapSections {
 		return MapListCache.isOwnMap(path);
 	}
 
+	/** The name of the top folder: the player's own maps or those of the game data. */
+	static String topTitle(final boolean own) {
+		return LauncherText.get(own ? "map_folder_own" : "map_folder_data");
+	}
+
 	/** The title of the section a map belongs to. */
 	public static String title(final String path) {
 		final String folder = folder(path);
-		final StringBuilder title = new StringBuilder(isOwn(path) ? "Custom Maps" : "Maps");
+		final StringBuilder title = new StringBuilder(topTitle(isOwn(path)));
 		if (!folder.isEmpty()) {
 			for (final String part : folder.split("/")) {
 				title.append('\\').append(CampaignChoice.folderName(part));

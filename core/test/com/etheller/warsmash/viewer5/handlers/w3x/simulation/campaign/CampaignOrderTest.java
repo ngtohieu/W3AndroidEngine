@@ -67,6 +67,7 @@ class CampaignOrderTest {
 
 	@AfterEach
 	void restore() {
+		CSaveStorage.finishSmallWrites();
 		CCampaignProgress.forgetLoaded();
 		CCampaignProgress.setCampaignList(CCampaignProgress.CampaignList.COMBINED);
 		StorageRoot.set(null);
@@ -83,6 +84,7 @@ class CampaignOrderTest {
 	}
 
 	private File progressFile() {
+		CSaveStorage.finishSmallWrites();
 		return new File(this.temp, "root/Save/Player/Campaigns.w3v");
 	}
 

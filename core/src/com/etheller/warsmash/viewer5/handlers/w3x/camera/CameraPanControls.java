@@ -33,6 +33,16 @@ public final class CameraPanControls {
 		this.tappedRight = true;
 	}
 
+	void releaseAll() {
+		this.down = false;
+		this.up = false;
+		this.left = false;
+		this.right = false;
+		this.insertDown = false;
+		this.deleteDown = false;
+		endFrame();
+	}
+
 	boolean movesDown() {
 		return this.down || this.tappedDown;
 	}

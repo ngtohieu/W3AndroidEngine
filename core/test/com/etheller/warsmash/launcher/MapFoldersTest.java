@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.io.InputStream;
+import java.io.IOException;
+import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -54,7 +57,7 @@ class MapFoldersTest {
 		assertEquals(Arrays.asList("folder Maps 4 d", "folder Custom Maps 3 o"),
 				describe(MapFolders.view(top, MapFolders::all)));
 		final MapFolders.Folder data = top.find("d");
-		assertEquals(Arrays.asList("Download", "FrozenThrone"), Arrays.asList(data.subs.get(0).title, data.subs.get(1).title));
+		assertEquals(Arrays.asList("Download", "FrozenThrone"), Arrays.asList(data.subs.get(0).title(), data.subs.get(1).title()));
 		assertEquals(2, top.find("d/frozenthrone/ladder").maps.size());
 		assertEquals("o/custom/dota", top.find("o/custom/dota").id);
 	}
@@ -131,5 +134,25 @@ class MapFoldersTest {
 		final MapFolders.Folder top = MapFolders.build(new ArrayList<GameCatalog.MapEntry>(), null);
 		assertEquals(0, MapFolders.view(top, MapFolders::all).size());
 		assertSame(top, MapFolders.open(top, "o/custom", null));
+	}
+
+	/** A tree read before the language was changed names its top folders in the new one. */
+	@Test
+	void theTopFoldersAreNamedInTheLaunchersLanguage() throws IOException {
+		final MapFolders.Folder top = MapFolders.build(sample(), null);
+		try (InputStream in = new FileInputStream("../android/res/values-de/strings.xml")) {
+			LauncherText.use(new LauncherStrings(in));
+		}
+		try {
+			final List<String> titles = new ArrayList<>();
+			for (final MapFolders.Row row : MapFolders.view(top, MapFolders::all)) {
+				titles.add(row.title);
+			}
+			assertEquals(Arrays.asList("Karten", "Eigene Karten"), titles);
+			assertEquals("Eigene Karten\\Melee", MapSections.title("Maps\\Melee\\a.w3x"));
+		}
+		finally {
+			LauncherText.use((LauncherText.Source) null);
+		}
 	}
 }

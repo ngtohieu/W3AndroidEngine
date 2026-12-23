@@ -23,7 +23,7 @@ public final class AllyColorFilter {
 
 	private int state;
 	private final int[] worldColors = { 1, 2, 12, 0 };
-	private final float[][] minimapColors = { { 1, 1, 1 }, { 0, 1, 210 / 255f }, { 1, 0, 0 }, { 1, 0, 0 } };
+	private final float[][] minimapColors = { { 1, 1, 1 }, { 0, 1, 210 / 255f }, { 0, 0, 50 / 255f }, { 1, 0, 0 } };
 	private final List<Runnable> listeners = new ArrayList<>();
 
 	public AllyColorFilter(final DataTable miscData) {
@@ -38,7 +38,7 @@ public final class AllyColorFilter {
 		if (fog != null) {
 			readArgb(fog, "FogColorPlayer", YOU);
 			readArgb(fog, "FogColorAlly", ALLY);
-			readArgb(fog, "FogColorEnemy", CREEP);
+			readArgb(fog, "FogColorCreepAllied", CREEP);
 			readArgb(fog, "FogColorEnemy", ENEMY);
 		}
 	}

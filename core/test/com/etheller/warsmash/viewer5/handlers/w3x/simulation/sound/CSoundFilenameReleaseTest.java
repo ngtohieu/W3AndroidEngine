@@ -31,6 +31,10 @@ class CSoundFilenameReleaseTest {
 			public void releaseSound(final Sound given) {
 				CSoundFilenameReleaseTest.this.released.add(given);
 			}
+
+			@Override
+			public void loopLeft(final Sound left, final long id) {
+			}
 		});
 		return handle;
 	}
@@ -72,6 +76,10 @@ class CSoundFilenameReleaseTest {
 			public void releaseSound(final Sound given) {
 				CSoundFilenameReleaseTest.this.released.add(given);
 			}
+
+			@Override
+			public void loopLeft(final Sound left, final long id) {
+			}
 		});
 		handle.awaitSound();
 		handle.start(0);
@@ -97,6 +105,10 @@ class CSoundFilenameReleaseTest {
 			@Override
 			public void releaseSound(final Sound given) {
 				CSoundFilenameReleaseTest.this.released.add(given);
+			}
+
+			@Override
+			public void loopLeft(final Sound left, final long id) {
 			}
 		});
 		handle.awaitSound();

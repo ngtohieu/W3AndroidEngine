@@ -14,6 +14,7 @@ public final class CGameExit {
 	private boolean campaignSelectScreenForced;
 	private FileHandle savedGame;
 	private boolean savedGameLoadedByScript;
+	private boolean savedGameOfThisGame;
 	private FileHandle nextReplay;
 	private int nextReplayStartTick;
 	private boolean nextReplayForced;
@@ -62,6 +63,15 @@ public final class CGameExit {
 
 	public boolean isSavedGameLoadedByScript() {
 		return this.savedGameLoadedByScript;
+	}
+
+	/** Whether the save is an earlier point of the game that is left. */
+	public void setSavedGameOfThisGame(final boolean ofThisGame) {
+		this.savedGameOfThisGame = ofThisGame;
+	}
+
+	public boolean isSavedGameOfThisGame() {
+		return this.savedGameOfThisGame;
 	}
 
 	/** A replay's Restart: the same replay is played again from its start. */

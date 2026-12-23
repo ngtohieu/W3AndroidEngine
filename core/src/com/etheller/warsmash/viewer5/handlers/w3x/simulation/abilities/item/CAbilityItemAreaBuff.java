@@ -100,7 +100,7 @@ public class CAbilityItemAreaBuff extends AbstractCAbilityItemInstantUse {
 
 	private void applyBuff(final CSimulation game, final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
-			if ((ability instanceof CBuffItemStat) && ability.getAlias().equals(this.buffId)) {
+			if ((ability instanceof CBuffItemStat) && this.buffId.equals(ability.getAlias())) {
 				unit.remove(game, (CBuffItemStat) ability);
 				break;
 			}

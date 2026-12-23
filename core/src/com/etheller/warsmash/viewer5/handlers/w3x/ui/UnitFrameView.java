@@ -111,6 +111,13 @@ final class UnitFrameView {
 		return this.liveWidget.getSimulationWidget().isDead();
 	}
 
+	boolean isHidden() {
+		if (this.units != null) {
+			return (this.units.flags[this.row] & UnitFrameState.HIDDEN) != 0;
+		}
+		return this.liveUnit.getSimulationUnit().isHidden();
+	}
+
 	/** Hidden, or out of the local player's sight. */
 	boolean isHiddenFromLocal() {
 		if (this.units != null) {
@@ -171,12 +178,12 @@ final class UnitFrameView {
 		return this.liveUnit.getSimulationUnit().getPlayerIndex();
 	}
 
-	/** A structure being built for the first time (not one that is upgrading). */
-	boolean isRising() {
+	/** A structure being built or upgrading. */
+	boolean isConstructingOrUpgrading() {
 		if (this.units != null) {
-			return (this.units.flags[this.row] & UnitFrameState.RISING) != 0;
+			return (this.units.flags[this.row] & UnitFrameState.CONSTRUCTING) != 0;
 		}
-		return this.liveUnit.getSimulationUnit().isConstructing();
+		return this.liveUnit.getSimulationUnit().isConstructingOrUpgrading();
 	}
 
 	boolean isBuilding() {
@@ -192,6 +199,14 @@ final class UnitFrameView {
 			return (this.units.targetClass[this.row] & UnitFrameState.TARGET_ALLY) != 0;
 		}
 		return this.liveUnit.getSimulationUnit().isUnitAlly(localPlayer());
+	}
+
+	/** A mine that gives gold itself. */
+	boolean isGoldMine() {
+		if (this.units != null) {
+			return this.units.landmark[this.row] == RenderUnit.LANDMARK_GOLD_MINE;
+		}
+		return this.liveUnit.getSimulationUnit().getGoldMineData() != null;
 	}
 
 	/** The unit's type (static data, found by the frame's type id). */

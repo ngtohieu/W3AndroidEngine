@@ -65,6 +65,7 @@ public class RenderAttackInstant implements RenderEffect {
 		final boolean everythingDone = this.modelInstance.sequenceEnded || (this.modelInstance.scene == null);
 		if (everythingDone) {
 			war3MapViewer.worldScene.removeInstance(this.modelInstance);
+			this.modelInstance.retire();
 		}
 		return everythingDone;
 	}

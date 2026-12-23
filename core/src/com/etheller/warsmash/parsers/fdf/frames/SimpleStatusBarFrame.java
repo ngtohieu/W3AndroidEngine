@@ -1,5 +1,8 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -12,13 +15,29 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 	private final TextureFrame borderFrame;
 	private final float barInset;
 	private float lastValue = Float.NaN;
+	/** Where {@link #place} put the bar; reused, since the bars of the world move with every frame of a moving view. */
+	private Place place;
+	private float placedX;
+	private float placedY;
+	private float placedWidth;
+	private float placedHeight;
+	private float placedValue = Float.NaN;
 
 	public SimpleStatusBarFrame(final String name, final UIFrame parent, final boolean decorateFileNames,
 			final boolean borderBelow, final float barInset) {
 		super(name, parent);
 		this.decorateFileNames = decorateFileNames;
 		this.barInset = barInset;
-		this.barFrame = new TextureFrame(name + "Bar", this, decorateFileNames, new Vector4Definition(0, 1, 0, 1));
+		this.barFrame = new TextureFrame(name + "Bar", this, decorateFileNames, new Vector4Definition(0, 1, 0, 1)) {
+			@Override
+			protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont,
+					final GlyphLayout glyphLayout) {
+				// A frame of no width takes the width between its points, which is that of the full bar.
+				if (SimpleStatusBarFrame.this.lastValue != 0) {
+					super.internalRender(batch, baseFont, glyphLayout);
+				}
+			}
+		};
 		this.borderFrame = new TextureFrame(name + "Border", this, decorateFileNames,
 				new Vector4Definition(0, 1, 0, 1));
 		this.borderFrame.setSetAllPoints(true);
@@ -59,6 +78,51 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 		this.barFrame.setTexCoord(0, value, 0, 1);
 		this.barFrame.setWidth(((this.renderBounds.width - (this.barInset * 2)) * value));
 		this.lastValue = value;
+		notifyValues();
+	}
+
+	/**
+	 * Puts the middle of the bar at an offset from the bottom left corner of a frame that does not depend on this one.
+	 * Nothing is done when the bar is there already with that size and value.
+	 */
+	public void place(final UIFrame relative, final float offsetX, final float offsetY, final float width,
+			final float height, final float value, final GameUI gameUI, final Viewport viewport) {
+		final float x = relative.getFramePointX(FramePoint.BOTTOMLEFT) + offsetX;
+		final float y = relative.getFramePointY(FramePoint.BOTTOMLEFT) + offsetY;
+		if ((x == this.placedX) && (y == this.placedY) && (width == this.placedWidth) && (height == this.placedHeight)
+				&& (value == this.placedValue)) {
+			return;
+		}
+		this.placedX = x;
+		this.placedY = y;
+		this.placedWidth = width;
+		this.placedHeight = height;
+		this.placedValue = value;
+		setWidth(width);
+		setHeight(height);
+		if (this.place == null) {
+			this.place = new Place();
+			setFramePointAssignment(FramePoint.CENTER, this.place);
+		}
+		this.place.x = x;
+		this.place.y = y;
+		setValue(value);
+		positionBounds(gameUI, viewport);
+	}
+
+	private static final class Place implements FramePointAssignment {
+		private float x;
+		private float y;
+
+		@Override
+		public float getX(final GameUI gameUI, final Viewport uiViewport) {
+			return this.x;
+		}
+
+		@Override
+		public float getY(final GameUI gameUI, final Viewport uiViewport) {
+			return this.y;
+		}
 	}
 
 	public TextureFrame getBarFrame() {

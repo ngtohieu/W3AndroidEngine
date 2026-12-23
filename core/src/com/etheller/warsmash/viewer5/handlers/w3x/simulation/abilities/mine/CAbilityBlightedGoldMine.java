@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -41,6 +42,8 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 	private final Vector2[] minerLocs;
 	private int currentActiveMinerCount;
 	private int lastIncomeTick;
+	/** The part of a step the payments so far came too early by, waited for before the next one. */
+	private double owedSeconds;
 	private boolean mined;
 
 	private final List<SimulationRenderComponent> spellEffects = new ArrayList<>();
@@ -53,7 +56,7 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 		this.intervalDuration = intervalDuration;
 		this.maxNumberOfMiners = maxNumberOfMiners;
 		this.radiusOfMiningRing = radiusOfMiningRing;
-		final int ringSlots = Math.min(maxNumberOfMiners, MAX_RING_SLOTS);
+		final int ringSlots = Math.max(0, Math.min(maxNumberOfMiners, MAX_RING_SLOTS));
 		this.activeMiners = new CBehaviorAcolyteHarvest[ringSlots];
 		this.minerLocs = new Vector2[ringSlots];
 	}
@@ -103,6 +106,13 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		// The first payment comes a full interval after the pause.
+		this.lastIncomeTick = game.getGameTurnTick() + 1;
+		this.owedSeconds = 0;
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		final CAbilityGoldMinable emptyCheck = getParentGoldMineAbility();
 		if ((emptyCheck != null) && (emptyCheck.getGold() <= 0) && !unit.isDead()
@@ -112,6 +122,7 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 		}
 		if (this.currentActiveMinerCount <= 0) {
 			this.mined = false;
+			this.owedSeconds = 0;
 		}
 		else {
 			if (!this.mined) {
@@ -120,20 +131,26 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 			}
 			final float currentInterval = this.intervalDuration
 					* ((float) this.maxNumberOfMiners / this.currentActiveMinerCount);
-			final int nextIncomeTick = this.lastIncomeTick
-					+ CTimer.wholeSteps(currentInterval);
+			final double currentWait = this.owedSeconds + currentInterval;
+			final int waitSteps = CTimer.wholeSteps(currentWait);
+			final int nextIncomeTick = this.lastIncomeTick + waitSteps;
 			final int currentTurnTick = game.getGameTurnTick();
 			final CAbilityGoldMinable parentGoldMineAbility = getParentGoldMineAbility();
-			final int totalGoldAvailable = parentGoldMineAbility.getGold();
-			if ((currentTurnTick >= nextIncomeTick) && (parentGoldMineAbility != null) && (totalGoldAvailable > 0)) {
+			// one that a script made has no mine below it
+			final int totalGoldAvailable = getGold();
+			if ((currentTurnTick >= nextIncomeTick) && (totalGoldAvailable > 0)) {
 				this.lastIncomeTick = currentTurnTick;
+				// An interval of whole steps leaves only a rounding error, which must not add up.
+				this.owedSeconds = Math.max(0,
+						currentWait - (waitSteps * (double) WarsmashConstants.SIMULATION_STEP_TIME));
 				final CPlayer player = game.getPlayer(unit.getPlayerIndex());
 				int goldGained = Math.min(totalGoldAvailable, this.goldPerInterval);
 				if (player.getAiScript() != null) {
 					goldGained = player.getAiScript().getController().scaleHarvestedAmount(goldGained);
 				}
-				final int goldReceived = player.addHarvestedGold(game, goldGained);
+				// Taken first: a trigger on the payment may fill the mine or empty it.
 				parentGoldMineAbility.setGold(totalGoldAvailable - goldGained);
+				final int goldReceived = player.addHarvestedGold(game, goldGained);
 				game.unitGainResourceEvent(unit, player.getId(), ResourceType.GOLD, goldReceived);
 			}
 		}

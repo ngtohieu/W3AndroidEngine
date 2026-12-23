@@ -1,13 +1,14 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -50,16 +51,14 @@ class InPlaceAddedFieldsTest {
 		return instance;
 	}
 
-	private static final String[] ADDED_SINCE_FIRST_SAVES = { "overlayStale", "removedCells", "removedCount",
-			"instanceBlocks", "refreshStamp", "changeVersions", "changeCells", "changesLogged",
-			"changesDroppedVersion", "changesSuppressed", "scriptFlags" };
+	private static final String[] ADDED_SINCE_FIRST_SAVES = { "clearedAtRemoval", "instanceBlocks", "blockInstances",
+			"refreshStamp", "changeVersions", "changeCells", "changesLogged", "changesDroppedVersion", "scriptFlags" };
 
-	@SuppressWarnings("unchecked")
 	private static int indexedInstances(final PathingGrid grid, final Set<Object> instances) {
 		int found = 0;
-		for (final List<Object> inBlock : ((Map<Long, List<Object>>) TestObjects.get(grid, "instanceBlocks")).values()) {
-			for (final Object instance : inBlock) {
-				instances.add(instance);
+		for (final Object[] inBlock : (Object[][]) TestObjects.get(grid, "blockInstances")) {
+			for (int i = 0; (inBlock != null) && (i < inBlock.length) && (inBlock[i] != null); i++) {
+				instances.add(inBlock[i]);
 				found++;
 			}
 		}
@@ -73,18 +72,14 @@ class InPlaceAddedFieldsTest {
 		final InPlaceOldSave old = InPlaceOldSave.of(saved, "pathing").without(PathingGrid.class,
 				ADDED_SINCE_FIRST_SAVES);
 
-		// The loading game placed something of its own and took another away again, which is not yet laid down.
+		// The loading game placed something of its own and took another away again.
 		final PathingGrid target = grid();
 		placed(target, 1000, 1000);
 		placed(target, 1500, 1500).remove();
-		assertTrue((Boolean) TestObjects.get(target, "overlayStale"));
-		assertTrue(((Integer) TestObjects.get(target, "removedCount")) > 0);
 		final int versionBefore = target.getOverlayVersion();
 
 		assertSame(target, old.loadInto(target, "pathing"));
 
-		assertFalse((Boolean) TestObjects.get(target, "overlayStale"));
-		assertEquals(0, (Integer) TestObjects.get(target, "removedCount"));
 		final Set<Object> indexed = new HashSet<>();
 		final int entries = indexedInstances(target, indexed);
 		assertEquals(1, indexed.size(), "the instances the index reaches");
@@ -96,6 +91,25 @@ class InPlaceAddedFieldsTest {
 		assertEquals(-1, target.collectOverlayChanges(target.getOverlayVersion() - 1, new int[16]));
 		assertEquals(0, target.collectOverlayChanges(target.getOverlayVersion(), new int[16]));
 		assertNull(TestObjects.get(target, "scriptFlags"));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void aSaveWithTheInstancesInAMapOfBlocksFillsTheTableAndEmptiesTheMap() throws Exception {
+		final PathingGrid saved = grid();
+		final RemovablePathingMapInstance instance = placed(saved, 200, 200);
+		((Map<Long, List<Object>>) TestObjects.get(saved, "instanceBlocks")).put(0L,
+				new ArrayList<>(Arrays.asList(instance)));
+		final InPlaceOldSave old = InPlaceOldSave.of(saved, "pathing").without(PathingGrid.class, "blockInstances");
+		final PathingGrid target = grid();
+		placed(target, 1000, 1000);
+
+		old.loadInto(target, "pathing");
+
+		assertTrue(((Map<?, ?>) TestObjects.get(target, "instanceBlocks")).isEmpty());
+		final Set<Object> indexed = new HashSet<>();
+		assertTrue(indexedInstances(target, indexed) >= 1);
+		assertEquals(new HashSet<>((Set<?>) TestObjects.get(target, "dynamicPathingInstances")), indexed);
 	}
 
 	@Test
@@ -129,10 +143,44 @@ class InPlaceAddedFieldsTest {
 		assertTrue(overlay[cellDrop] != 0);
 
 		loadedDrop.remove();
-		// Reads the overlay, which lays down what is left.
-		target.getCellPathing(0, 0);
 		assertTrue(overlay[cellDrop] == 0, "the removed instance's cell is open again");
 		assertTrue(overlay[cellKeep] != 0, "the saved instance that stays still blocks");
+	}
+
+	/** Such a save was made between the removal of a building and the next question about the ground. */
+	@Test
+	void theCellsAnOldSaveHadStillToClearAreClearOnceItIsLoaded() throws Exception {
+		final PathingGrid saved = grid();
+		placed(saved, 200, 200);
+		final int cellKeep = saved.getCellY(200) * saved.getWidth() + saved.getCellX(200);
+		final int cellGone = saved.getCellY(800) * saved.getWidth() + saved.getCellX(800);
+		((byte[]) TestObjects.get(saved, "dynamicPathingOverlay"))[cellGone] = 2;
+		final PathingGrid target = grid();
+		InPlaceOldSave.of(saved, "pathing").without(PathingGrid.class, "clearedAtRemoval").loadInto(target, "pathing");
+
+		final byte[] overlay = (byte[]) TestObjects.get(target, "dynamicPathingOverlay");
+		assertEquals(0, overlay[cellGone]);
+		assertTrue(overlay[cellKeep] != 0, "a building that stands");
+		assertEquals(saved.getOverlayVersion(), target.getOverlayVersion());
+	}
+
+	@Test
+	void theTreesOfAnOldSaveKeepCuttingSight() throws Exception {
+		final RemovablePathingMapInstance tree = placed(grid(), 200, 200);
+		tree.setOccluderHeight(100);
+		final RemovablePathingMapInstance target = placed(grid(), 200, 200);
+		InPlaceOldSave.of(tree, "tree").without(RemovablePathingMapInstance.class, "occluderLevels").loadInto(target,
+				"tree");
+		assertEquals(2, TestObjects.get(target, "occluderLevels"));
+
+		// A current save has the height itself.
+		InPlaceOldSave.of(tree, "tree").loadInto(target, "tree");
+		assertEquals(1, TestObjects.get(target, "occluderLevels"));
+
+		final RemovablePathingMapInstance building = placed(grid(), 200, 200);
+		InPlaceOldSave.of(building, "tree").without(RemovablePathingMapInstance.class, "occluderLevels")
+				.loadInto(target, "tree");
+		assertEquals(0, TestObjects.get(target, "occluderLevels"));
 	}
 
 	@Test

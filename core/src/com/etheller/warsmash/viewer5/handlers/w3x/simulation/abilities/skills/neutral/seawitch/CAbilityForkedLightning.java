@@ -75,12 +75,16 @@ public class CAbilityForkedLightning extends CAbilityTargetSpellBase implements 
 		final double angle = caster.angleTo(primary);
 		final float dirX = (float) StrictMath.cos(angle);
 		final float dirY = (float) StrictMath.sin(angle);
-		final boolean alliesHit = primary.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()));
+		// Measured on 1.29: units of other allied players are hit only around a main target that is one of them; the
+		// caster's own units, itself included, are left to the target list.
+		final boolean alliesHit = primary.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()))
+				&& (primary.getPlayerIndex() != caster.getPlayerIndex());
 		final List<CUnit> candidates = new ArrayList<>();
 		final float searchRadius = this.distance + this.finalArea;
 		simulation.getWorldCollision().enumUnitsInRange(originX, originY, searchRadius, (enumUnit) -> {
 			if ((enumUnit != primary) && isInCone(enumUnit, originX, originY, dirX, dirY)
-					&& (alliesHit || !enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex())))
+					&& (alliesHit || (enumUnit.getPlayerIndex() == caster.getPlayerIndex())
+							|| !enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex())))
 					&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.NOT_HIDDEN_GHOST, getTargetsAllowed(),
 							new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 				candidates.add(enumUnit);

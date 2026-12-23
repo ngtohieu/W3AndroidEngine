@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * lines there is no tree; nothing is guessed.
  */
 final class ArenaRecipes {
-	private static final Pattern COLOR = Pattern.compile("\\|[cC][0-9a-fA-F]{8}|\\|[rR]");
+	private static final Pattern CODE = Pattern.compile("\\|(?:[cC][0-9a-fA-F]{8}|[rR]|([nN])|(\\|))");
 	private static final Pattern PART = Pattern
 			.compile("^(?:(\\d+)\\s*[xX]\\s+)?(.+?)\\s*-\\s*(\\d+)\\s*(?:\\((.+?)\\))?\\s*$");
 	private static final Pattern TRAILING_COST = Pattern.compile("\\s*-\\s*\\d+\\s*$");
@@ -46,7 +46,12 @@ final class ArenaRecipes {
 		if (text == null) {
 			return "";
 		}
-		return COLOR.matcher(text).replaceAll("").replace("|n", "\n").replace("|N", "\n");
+		final Matcher code = CODE.matcher(text);
+		final StringBuffer out = new StringBuffer(text.length());
+		while (code.find()) {
+			code.appendReplacement(out, code.group(1) != null ? "\n" : code.group(2) != null ? "|" : "");
+		}
+		return code.appendTail(out).toString();
 	}
 
 	/**

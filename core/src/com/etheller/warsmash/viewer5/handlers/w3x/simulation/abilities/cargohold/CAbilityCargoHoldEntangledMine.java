@@ -32,6 +32,17 @@ public class CAbilityCargoHoldEntangledMine extends CAbilityCargoHold {
 		return removedUnit;
 	}
 
+	@Override
+	public void removeUnit(final CUnit passenger) {
+		final CUnit mine = passenger.getLoadedIn();
+		if (!contains(passenger)) {
+			return;
+		}
+		final SecondaryTag tagBefore = SecondaryTag.fromCount(getCargoCount());
+		super.removeUnit(passenger);
+		updateTags(mine, tagBefore, SecondaryTag.fromCount(getCargoCount()));
+	}
+
 	public void updateTags(final CUnit cargoHoldUnit, final SecondaryTag tagBefore, final SecondaryTag tagAfter) {
 		boolean tagsChanged = false;
 		if (tagBefore != null) {

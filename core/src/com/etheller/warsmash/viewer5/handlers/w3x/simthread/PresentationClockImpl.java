@@ -358,6 +358,24 @@ public final class PresentationClockImpl implements PresentationClock {
 		this.ring.release(Math.min(retainFromSequence(), playedUpTo));
 	}
 
+	/**
+	 * The game skips ahead without being drawn: the clock stands at this frame, and starts again from the newest one
+	 * when the picture is shown, as at the start of a game.
+	 */
+	public void holdAt(final long sequence) {
+		final SimFrame frame = this.ring.get(sequence);
+		if (frame == null) {
+			return;
+		}
+		this.presentation = frame.gameTimeMillis;
+		this.beforeSequence = sequence;
+		this.afterSequence = -1;
+		this.interpolation = 0f;
+		this.started = false;
+		this.lead = 0;
+		this.extrapolated = 0;
+	}
+
 	@Override
 	public void setModelWait(final boolean waiting) {
 		this.modelWait = waiting;

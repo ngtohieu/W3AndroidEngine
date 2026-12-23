@@ -209,6 +209,34 @@ class GameImportTest {
 	}
 
 	@Test
+	void anUpdateIsNotInstalledOverABuildAnImportOrANetworkGame() throws Exception {
+		final FakeBackend backend = new FakeBackend();
+		final GameImport flow = new GameImport(true);
+		final GameImportRunner runner = new GameImportRunner(flow, backend, new File(this.temp, "data"), () -> 6 * GB,
+				into -> {
+				});
+		assertTrue(UpdateCheck.mayInstall(null, false, false));
+		assertFalse(UpdateCheck.mayInstall(null, true, false));
+		assertFalse(UpdateCheck.mayInstall(null, false, true));
+		assertTrue(UpdateCheck.mayInstall(flow, false, false));
+		runner.plan(new File(this.temp, "game"));
+		waitFor(flow, GameImport.Phase.PLANNED);
+		flow.start();
+		runner.build();
+		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertFalse(UpdateCheck.mayInstall(flow, false, false));
+		runner.device(45, false, 80);
+		assertEquals(GameImport.Phase.PAUSED, flow.phase());
+		assertFalse(UpdateCheck.mayInstall(flow, false, false));
+		backend.started = new CountDownLatch(1);
+		runner.device(35, false, 80);
+		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		backend.release.countDown();
+		waitFor(flow, GameImport.Phase.DONE);
+		assertTrue(UpdateCheck.mayInstall(flow, false, false));
+	}
+
+	@Test
 	void theRunnerPlansBuildsPausesAndCommits() throws Exception {
 		final FakeBackend backend = new FakeBackend();
 		final GameImport flow = new GameImport(true);
@@ -328,6 +356,91 @@ class GameImportTest {
 		assertEquals(new File(this.temp, "game").getAbsoluteFile(), GameImport.stoppedBuild(target));
 	}
 
+	/** A game folder with one archive, last changed at a given time. */
+	private File game(final long changed) throws IOException {
+		final File archive = new File(this.temp, "game/war3.mpq");
+		touch(archive, 10);
+		assertTrue(archive.setLastModified(changed));
+		return archive.getParentFile();
+	}
+
+	@Test
+	void aBuildIsNotContinuedWithTheFilesOfAGameThatChangedSince() throws Exception {
+		final File target = new File(this.temp, "data");
+		final File staging = GameImport.staging(target);
+		final File game = game(1_000_000_000_000L);
+		touch(new File(staging, ".w3-build-plan"), 1);
+		GameImport.rememberSource(target, game);
+		final GameImport flow = new GameImport(false);
+		final GameImportRunner runner = new GameImportRunner(flow, new FakeBackend(), target, () -> 6 * GB, null);
+		runner.plan(game);
+		waitFor(flow, GameImport.Phase.PLANNED);
+		assertTrue(staging.exists());
+		flow.cancel();
+		flow.reset();
+		// The same names and sizes: only the time tells.
+		game(1_000_000_100_000L);
+		for (int i = 0; (i < 100) && (flow.phase() != GameImport.Phase.PLANNED); i++) {
+			runner.plan(game);
+			Thread.sleep(10);
+		}
+		assertEquals(GameImport.Phase.PLANNED, flow.phase());
+		assertFalse(staging.exists());
+	}
+
+	@Test
+	void aGameThatChangesDuringTheBuildDoesNotBecomeTheData() throws Exception {
+		final FakeBackend backend = new FakeBackend();
+		final GameImport flow = new GameImport(false);
+		final File target = new File(this.temp, "data");
+		final File game = game(1_000_000_000_000L);
+		GameImport.staging(target).mkdirs();
+		final GameImportRunner runner = new GameImportRunner(flow, backend, target, () -> 6 * GB, null);
+		runner.plan(game);
+		waitFor(flow, GameImport.Phase.PLANNED);
+		flow.start();
+		runner.build();
+		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		game(1_000_000_100_000L);
+		backend.release.countDown();
+		waitFor(flow, GameImport.Phase.FAILED);
+		assertEquals(GameImport.Failure.SOURCE_CHANGED, flow.failure());
+		assertEquals(0, backend.commits.get());
+		assertFalse(GameImport.staging(target).exists());
+	}
+
+	@Test
+	void theSpaceIsLookedAtAgainWhenTheBuildStarts() throws Exception {
+		final FakeBackend backend = new FakeBackend();
+		final GameImport flow = new GameImport(false);
+		flow.planning(new File(this.temp, "game"));
+		// There was room when the plan was made.
+		flow.planned(mpqPlan(1L << 60), 1L << 61, 6 * GB, 2);
+		flow.start();
+		new GameImportRunner(flow, backend, new File(this.temp, "data"), () -> 6 * GB, null).build();
+		waitFor(flow, GameImport.Phase.FAILED);
+		assertEquals(GameImport.Failure.NO_SPACE, flow.failure());
+		assertTrue(flow.freeBytes() < (1L << 60));
+		assertEquals(0, backend.writes.get());
+		assertEquals(0, this.temp.list().length);
+	}
+
+	@Test
+	void aTargetThatAnotherImportWritesIsNotBuiltInto() throws Exception {
+		final FakeBackend backend = new FakeBackend();
+		final GameImport flow = new GameImport(false);
+		final File target = new File(this.temp, "data");
+		flow.planning(new File(this.temp, "game"));
+		flow.planned(mpqPlan(1), GB, 6 * GB, 2);
+		flow.start();
+		try (com.etheller.warsmash.util.ProgramLock lock = com.etheller.warsmash.util.ProgramLock.tryTake(target)) {
+			new GameImportRunner(flow, backend, target, () -> 6 * GB, null).build();
+			waitFor(flow, GameImport.Phase.FAILED);
+		}
+		assertEquals(GameImport.Failure.IO, flow.failure());
+		assertEquals(0, backend.writes.get());
+	}
+
 	@Test
 	void thePlanShowsTheEditionWhenTheVersionIsNotKnown() {
 		assertTrue(mpqPlan(1L).versionKnown());
@@ -397,7 +510,7 @@ class GameImportTest {
 		DataPackage.commitStaged(staging, target);
 		assertFalse(staging.exists());
 		assertEquals(java.util.Arrays.asList("ui/WorldEditGameStrings.txt", "units/UnitData.slk"), filesBelow(target));
-		assertFalse(new File(this.temp, "data.old").exists());
+		assertFalse(new File(this.temp, "data.import-replaced").exists());
 	}
 
 	@Test
@@ -417,7 +530,7 @@ class GameImportTest {
 	@Test
 	void anImportThatStoppedBetweenTheRenamesGivesTheOldPackageBackBeforeTheNextOne() throws IOException {
 		final File target = new File(this.temp, "data");
-		final File old = new File(this.temp, "data.old");
+		final File old = new File(this.temp, "data.import-replaced");
 		touch(new File(old, "units/UnitData.slk"), 7);
 		touch(new File(old, LayeredDataSource.DE_PACKAGE + "/units/a.mdx"), 4);
 		final File staging = GameImport.staging(target);
@@ -439,7 +552,7 @@ class GameImportTest {
 	@Test
 	void anOldFolderLeftBesideAFinishedSwapIsNotMergedIntoTheNewPackage() throws IOException {
 		final File target = new File(this.temp, "data");
-		final File old = new File(this.temp, "data.old");
+		final File old = new File(this.temp, "data.import-replaced");
 		touch(new File(target, "units/UnitData.slk"), 1);
 		touch(new File(old, LayeredDataSource.DE_PACKAGE + "/units/a.mdx"), 4);
 		final File staging = GameImport.staging(target);

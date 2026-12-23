@@ -111,6 +111,12 @@ public final class SimulationChecksum {
 	private Writer detail;
 
 	SimulationChecksum() {
+		this(new byte[PENDING]);
+	}
+
+	/** With the array the lines are gathered in before they are hashed. */
+	private SimulationChecksum(final byte[] pending) {
+		this.pending = pending;
 	}
 
 	/**
@@ -140,6 +146,11 @@ public final class SimulationChecksum {
 			detailTicks = parseTicks(detailValue);
 			enabled = notEmpty(file);
 		}
+	}
+
+	/** The parts of the state that have a sum of their own, in the order of {@link ChecksumSteps#parts}. */
+	public static String[] partNames() {
+		return CATEGORIES.clone();
 	}
 
 	/**
@@ -429,12 +440,15 @@ public final class SimulationChecksum {
 	static final class Sliced implements ChecksumSteps {
 		private final int interval;
 		private final int slices;
+		/** The same for every checksum, as only one is made at a time. */
+		private final byte[] pending = new byte[PENDING];
 		private SimulationChecksum checksum;
 		private int startTick = -1;
 		private int next;
 		private int lastTick = -1;
 		private boolean lastFinished;
 		private int value;
+		private int[] parts = new int[0];
 		private int finishedStart;
 
 		Sliced(final int interval) {
@@ -451,7 +465,7 @@ public final class SimulationChecksum {
 			this.lastTick = tick;
 			this.lastFinished = false;
 			if ((tick % this.interval) == 0) {
-				this.checksum = new SimulationChecksum();
+				this.checksum = new SimulationChecksum(this.pending);
 				this.startTick = tick;
 				this.next = 0;
 			}
@@ -471,6 +485,7 @@ public final class SimulationChecksum {
 			}
 			if (++this.next == this.slices) {
 				this.value = this.checksum.total;
+				this.parts = this.checksum.crcs;
 				this.finishedStart = this.startTick;
 				this.checksum = null;
 				this.lastFinished = true;
@@ -486,6 +501,11 @@ public final class SimulationChecksum {
 		@Override
 		public int value() {
 			return this.value;
+		}
+
+		@Override
+		public int[] parts() {
+			return this.parts;
 		}
 
 		@Override
@@ -648,7 +668,7 @@ public final class SimulationChecksum {
 				at += 2;
 				break;
 			case FP_VALUE_ID:
-				this.line.append(new War3ID(values[at + 1]).toString()).append(' ');
+				appendId(this.line, values[at + 1]).append(' ');
 				at += 2;
 				break;
 			case FP_VALUE_NO_ID:
@@ -676,7 +696,7 @@ public final class SimulationChecksum {
 		}
 		else {
 			i("order", order.getOrderId()).i("orderAbility", order.getAbilityHandleId());
-			target("target", order.getTarget(simulation));
+			target(order.getTarget(simulation));
 		}
 		i("queue", unit.getOrderQueue().size());
 		final CAbilityHero hero = unit.getHeroData();
@@ -708,6 +728,18 @@ public final class SimulationChecksum {
 			final int cooldown = unit.getCooldownRemainingTicks(simulation, ability.getAlias());
 			if (cooldown != 0) {
 				name("a", handleId, ".cooldown").value(cooldown);
+			}
+			if (unit.hasOwnCooldown(ability)) {
+				// Only items a script gave a cooldown of their own add a line.
+				name("a", handleId, ".ownCooldown").value(unit.getCooldownRemainingTicks(simulation, ability, null));
+			}
+			final CItem abilityItem = ability.getItem();
+			final War3ID itemKey = abilityItem == null ? null : CAbilityInventory.cooldownKey(abilityItem, ability);
+			if ((itemKey != null) && !itemKey.equals(ability.getAlias())) {
+				final int itemCooldown = unit.getCooldownRemainingTicks(simulation, itemKey);
+				if (itemCooldown != 0) {
+					name("a", handleId, ".itemCooldown").value(itemCooldown);
+				}
 			}
 			name("a", handleId, ".disabled").value(ability.isDisabled());
 			if ((ability instanceof AbstractCAbility) && !((AbstractCAbility) ability).getScriptFields().isEmpty()) {
@@ -766,7 +798,11 @@ public final class SimulationChecksum {
 			final CUnit holder = item.getContainedUnit();
 			begin(3, "item", item.getHandleId()).id("type", item.getTypeId()).f("x", item.getX()).f("y", item.getY())
 					.f("life", item.getLife()).i("charges", item.getCharges()).b("hidden", item.isHidden())
-					.i("holder", holder == null ? 0 : holder.getHandleId()).end();
+					.i("holder", holder == null ? 0 : holder.getHandleId());
+			if (item.isSpent()) {
+				b("spent", true);
+			}
+			end();
 		}
 	}
 
@@ -785,8 +821,8 @@ public final class SimulationChecksum {
 		synchronized (game) {
 			lines = game.destructables;
 			if ((lines == null) || !Arrays.equals(lines.order, destructables)) {
-				// One destructable more or less moves every block after it.
-				lines = new DestructableLines(destructables);
+				// One destructable more or less moves every block after it, and none before it.
+				lines = new DestructableLines(destructables, lines);
 				game.destructables = lines;
 			}
 		}
@@ -831,11 +867,25 @@ public final class SimulationChecksum {
 		private final int[] values;
 		private final Blocks blocks;
 
-		DestructableLines(final CDestructable[] order) {
+		/** @param before the lines with other destructables, or null */
+		DestructableLines(final CDestructable[] order, final DestructableLines before) {
 			this.order = order;
 			this.types = new War3ID[order.length];
 			this.values = new int[order.length * 4];
 			this.blocks = new Blocks((order.length + BLOCK) / BLOCK);
+			if (before != null) {
+				synchronized (before) {
+					final int most = Math.min(order.length, before.order.length);
+					int same = 0;
+					while ((same < most) && (order[same] == before.order[same])) {
+						same++;
+					}
+					final int blocks = same / BLOCK;
+					this.blocks.copy(before.blocks, blocks);
+					System.arraycopy(before.types, 0, this.types, 0, blocks * BLOCK);
+					System.arraycopy(before.values, 0, this.values, 0, blocks * BLOCK * 4);
+				}
+			}
 		}
 
 		boolean matches(final int index, final CDestructable destructable) {
@@ -863,6 +913,7 @@ public final class SimulationChecksum {
 		private static final int MIN_UNITS = 32;
 		private static final int SKIPPED_CHECKSUMS = 3;
 		private static final int SHIFTS = 4096;
+		private static final int STRINGS = 4096;
 
 		final Map<Object, Row> rows = new HashMap<>();
 		int generation;
@@ -872,6 +923,9 @@ public final class SimulationChecksum {
 		private boolean warm;
 		private final Map<String, Integer> ids = new HashMap<>();
 		private final List<String> strings = new ArrayList<>();
+		/** Kept strings before all are let go: what a script writes into its abilities may be new each time. */
+		private int stringsAllowed = STRINGS;
+		private boolean stringsLetGo;
 		private final int[] shifts = new int[SHIFTS];
 		private final boolean[] shiftKnown = new boolean[SHIFTS];
 
@@ -939,6 +993,13 @@ public final class SimulationChecksum {
 				this.skip--;
 				return false;
 			}
+			if (this.strings.size() > this.stringsAllowed) {
+				// The rows name strings by their numbers.
+				this.rows.clear();
+				this.ids.clear();
+				this.strings.clear();
+				this.stringsLetGo = true;
+			}
 			this.generation++;
 			this.hits = 0;
 			this.misses = 0;
@@ -947,6 +1008,10 @@ public final class SimulationChecksum {
 		}
 
 		void finish(final int count) {
+			if (this.stringsLetGo) {
+				this.stringsLetGo = false;
+				this.stringsAllowed = Math.max(STRINGS, this.strings.size() * 2);
+			}
 			if (this.warm && (count >= MIN_UNITS) && ((this.misses * 3) > (count * 2))) {
 				this.skip = SKIPPED_CHECKSUMS;
 				this.rows.clear();
@@ -970,6 +1035,14 @@ public final class SimulationChecksum {
 			this.crcs = new int[count];
 			this.lengths = new long[count];
 			this.operators = new int[count];
+		}
+
+		/** Takes the first blocks of others that hold the same lines. */
+		void copy(final Blocks from, final int count) {
+			System.arraycopy(from.valid, 0, this.valid, 0, count);
+			System.arraycopy(from.crcs, 0, this.crcs, 0, count);
+			System.arraycopy(from.lengths, 0, this.lengths, 0, count);
+			System.arraycopy(from.operators, 0, this.operators, 0, count);
 		}
 
 		void add(final SimulationChecksum checksum, final int block) {
@@ -1312,15 +1385,15 @@ public final class SimulationChecksum {
 		return SimulationTypeCodes.of(javaValue, "object");
 	}
 
-	private void target(final String name, final AbilityTarget target) {
+	private void target(final AbilityTarget target) {
 		if (target == null) {
-			s(name, "-");
+			s("target", "-");
 		}
 		else if (target instanceof CHandle) {
-			i(name, ((CHandle) target).getHandleId());
+			i("target", ((CHandle) target).getHandleId());
 		}
 		else {
-			f(name + ".x", target.getX()).f(name + ".y", target.getY());
+			f("target.x", target.getX()).f("target.y", target.getY());
 		}
 	}
 
@@ -1488,7 +1561,8 @@ public final class SimulationChecksum {
 		}
 	}
 
-	private final byte[] pending = new byte[65536];
+	private static final int PENDING = 65536;
+	private final byte[] pending;
 	private int pendingLength;
 	private int pendingCategory = -1;
 
@@ -1698,6 +1772,17 @@ public final class SimulationChecksum {
 		}
 		for (; shift >= 0; shift -= 4) {
 			sb.append(HEX_DIGITS.charAt((value >>> shift) & 0xF));
+		}
+		return sb;
+	}
+
+	/** As {@link War3ID#toString()}. */
+	static StringBuilder appendId(final StringBuilder sb, final int id) {
+		final char third = (char) ((id >> 8) & 0xFF);
+		final char last = (char) (id & 0xFF);
+		sb.append((char) ((id >> 24) & 0xFF)).append((char) ((id >> 16) & 0xFF)).append(third);
+		if (((last != 0) && (last != ' ')) || (third == 0)) {
+			sb.append(last);
 		}
 		return sb;
 	}

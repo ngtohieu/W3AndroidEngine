@@ -24,15 +24,22 @@ public class ABCallbackGetAbilityDataAsRandomIDFromList extends ABIDCallback {
 
 		final String data = levelData.get(level - 1).getData().get(this.dataField.getIndex());
 		if ((data == null) || "-".equals(data) || data.trim().isEmpty() || "_".equals(data)) {
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
 			return War3ID.NONE;
 		}
 		String[] ids = data.split(",");
 		int i = game.getSeededRandom().nextInt(ids.length);
 		String tar = ids[i];
 		if ((tar == null) || "-".equals(tar) || tar.trim().isEmpty() || "_".equals(tar)) {
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
 			return War3ID.NONE;
 		}
-		return War3ID.fromString(tar);
+		final War3ID id = War3ID.fromFieldValue(tar.trim());
+		if (game.getUnitData().getUnitType(id) == null) {
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
+			return War3ID.NONE;
+		}
+		return id;
 	}
 
 	@Override

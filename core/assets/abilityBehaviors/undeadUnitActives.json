@@ -95,7 +95,7 @@
 				}
 			}]
 		},
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 				"type": "createNonStackingStatBuff",
 				"buffType": {
 					"type": "getNonStackingStatBuffTypeFromString",
@@ -149,10 +149,21 @@
 		"onChannelTick": [{
 				"type": "if",
 				"condition": {
-					"type": "isUnitMaxHp",
-					"unit": {
-						"type": "getCastingUnit"
-					}
+					"type": "or",
+					"conditions": [{
+						"type": "isUnitMaxHp",
+						"unit": {
+							"type": "getCastingUnit"
+						}
+					},{
+						"type": "not",
+						"condition": {
+							"type": "isUnitDead",
+							"unit": {
+								"type": "getAbilityTargetedUnit"
+							}
+						}
+					}]
 				},
 				"thenActions": [{
 					"type": "finishChanneling"
@@ -179,10 +190,39 @@
 					"type": "getLastCreatedNonStackingStatBuff"
 				}
 			},{
-				"type": "removeUnit",
-				"unit": {
+				"type": "removeBuff",
+				"target": {
 					"type": "getAbilityTargetedUnit"
+				},
+				"buff": {
+					"type": "getLastCreatedBuff"
 				}
+			},{
+				"type": "if",
+				"condition": {
+					"type": "and",
+					"conditions": [{
+						"type": "isUnitDead",
+						"unit": {
+							"type": "getAbilityTargetedUnit"
+						}
+					},{
+						"type": "not",
+						"condition": {
+							"type": "isUnitHidden",
+							"unit": {
+								"type": "getAbilityTargetedUnit"
+							}
+						}
+					}]
+				},
+				"thenActions": [{
+					"type": "removeUnit",
+					"unit": {
+						"type": "getAbilityTargetedUnit"
+					}
+				}],
+				"elseActions": []
 			},{
 				"type": "cleanUpCastInstance"
 		}]
@@ -241,7 +281,7 @@
 				}
 			}
 		},
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 			"type": "addRallyAbility",
 			"unit": {
 				"type": "getCastingUnit"
@@ -393,6 +433,10 @@
 					"type": "rawString",
 					"value": "cnt"
 				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
 				"valueToStore": {
 					"type": "rawInteger",
 					"value": 0
@@ -429,6 +473,10 @@
 							"key": {
 								"type": "rawString",
 								"value": "cnt"
+							},
+							"instanceValue": {
+								"type": "rawBoolean",
+								"value": "false"
 							}
 						},
 						"value2": {
@@ -446,6 +494,10 @@
 										"key": {
 											"type": "rawString",
 											"value": "cnt"
+										},
+										"instanceValue": {
+											"type": "rawBoolean",
+											"value": "false"
 										}
 									}
 								},{
@@ -455,6 +507,10 @@
 										"key": {
 											"type": "rawString",
 											"value": "cnt"
+										},
+										"instanceValue": {
+											"type": "rawBoolean",
+											"value": "false"
 										}
 									},
 									"value2": {
@@ -517,6 +573,10 @@
 								"type": "rawString",
 								"value": "cnt"
 							},
+							"instanceValue": {
+								"type": "rawBoolean",
+								"value": "false"
+							},
 							"valueToStore": {
 								"type": "i+",
 								"value1": {
@@ -524,6 +584,10 @@
 									"key": {
 										"type": "rawString",
 										"value": "cnt"
+									},
+									"instanceValue": {
+										"type": "rawBoolean",
+										"value": "false"
 									}
 								},
 								"value2": {
@@ -566,6 +630,35 @@
 		"ids": [{"id":"Arpb", "castId": "replenish", "autoCastOnId": "replenishon", "autoCastOffId": "replenishoff", "autoCastType": "NOTARGET"}],
 		"type": "INHERIT",
 		"parentId": "Arpl",
+		"extraCastConditions": [{
+			"type": "f>=",
+			"value1": {
+				"type": "getUnitCurrentHp",
+				"unit": {
+					"type": "getCastingUnit"
+				}
+			},
+			"value2": {
+				"type": "getAbilityDataAsFloat",
+				"dataField": "C"
+			}
+		},{
+			"type": "setCantUseReasonOnFailure",
+			"condition": {
+				"type": "f>=",
+				"value1": {
+					"type": "getUnitCurrentMana",
+					"unit": {
+						"type": "getCastingUnit"
+					}
+				},
+				"value2": {
+					"type": "getAbilityDataAsFloat",
+					"dataField": "D"
+				}
+			},
+			"reason": "NOT_ENOUGH_MANA"
+		}],
 		"displayFields": {
 			"effectAtCastStart": {
 				"type": "rawBoolean",
@@ -648,7 +741,7 @@
 				}
 			}
 		}],
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 				"type": "createAttackPreDamageListener",
 				"actions": [{
 					"type": "if",

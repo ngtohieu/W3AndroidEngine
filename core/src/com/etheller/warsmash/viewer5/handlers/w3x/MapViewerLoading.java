@@ -52,21 +52,12 @@ final class MapViewerLoading {
 		viewer.unitsAndItemsLoaded = true;
 
 		viewer.unitAckSoundsTable = new DataTable(worldEditStrings);
-		try (InputStream terrainSlkStream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\UnitAckSounds.slk")) {
-			viewer.unitAckSoundsTable.readSLK(terrainSlkStream);
-		}
+		viewer.unitAckSoundsTable.readSLK(viewer.dataSource, "UI\\SoundInfo\\UnitAckSounds.slk");
 		DialogueLabels.resolve(viewer.dataSource, viewer.unitAckSoundsTable, worldEditStrings);
 		viewer.unitCombatSoundsTable = new DataTable(worldEditStrings);
-		try (InputStream terrainSlkStream = viewer.dataSource
-				.getResourceAsStream("UI\\SoundInfo\\UnitCombatSounds.slk")) {
-			viewer.unitCombatSoundsTable.readSLK(terrainSlkStream);
-		}
+		viewer.unitCombatSoundsTable.readSLK(viewer.dataSource, "UI\\SoundInfo\\UnitCombatSounds.slk");
 		viewer.animSoundsTable = new DataTable(worldEditStrings);
-		try (InputStream stream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\AnimSounds.slk")) {
-			if (stream != null) {
-				viewer.animSoundsTable.readSLK(stream);
-			}
-		}
+		viewer.animSoundsTable.readSLK(viewer.dataSource, "UI\\SoundInfo\\AnimSounds.slk");
 		viewer.miscData = readMiscData(viewer.dataSource, worldEditStrings);
 		viewer.simulationMiscData = viewer.dataSource.graphicsIndependent() == viewer.dataSource ? viewer.miscData
 				: readMiscData(viewer.dataSource.graphicsIndependent(), worldEditStrings);
@@ -108,22 +99,18 @@ final class MapViewerLoading {
 		viewer.selectionCircleColorNeutral = War3MapViewer.parseColor(selectionCircleData, "ColorNeutral");
 		viewer.selectionCircleColorEnemy = War3MapViewer.parseColor(selectionCircleData, "ColorEnemy");
 
-		viewer.uiSoundsTable = new DataTable(worldEditStrings);
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\UISounds.slk")) {
-			viewer.uiSoundsTable.readSLK(miscDataTxtStream);
-		}
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\AmbienceSounds.slk")) {
-			viewer.uiSoundsTable.readSLK(miscDataTxtStream);
-		}
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\AbilitySounds.slk")) {
-			viewer.uiSoundsTable.readSLK(miscDataTxtStream);
-		}
+		viewer.uiSoundsTable = readInterfaceSounds(viewer.dataSource, worldEditStrings);
+	}
+
+	static DataTable readInterfaceSounds(final DataSource data, final WorldEditStrings worldEditStrings)
+			throws IOException {
+		final DataTable sounds = new DataTable(worldEditStrings);
+		sounds.readSLK(data, "UI\\SoundInfo\\UISounds.slk");
+		sounds.readSLK(data, "UI\\SoundInfo\\AmbienceSounds.slk");
+		sounds.readSLK(data, "UI\\SoundInfo\\AbilitySounds.slk");
 		// CreateMIDISound labels (day and night ambience) live here; 3.0 ships them as audio files.
-		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("UI\\SoundInfo\\AmbientMusic.slk")) {
-			if (miscDataTxtStream != null) {
-				viewer.uiSoundsTable.readSLK(miscDataTxtStream);
-			}
-		}
+		sounds.readSLK(data, "UI\\SoundInfo\\AmbientMusic.slk");
+		return sounds;
 	}
 
 	/**
@@ -172,9 +159,7 @@ final class MapViewerLoading {
 
 	static void loadLightningData(final War3MapViewer viewer, final WorldEditStrings worldEditStrings) throws IOException {
 		viewer.lightningDataTable = new DataTable(worldEditStrings);
-		try (InputStream slkStream = viewer.dataSource.getResourceAsStream("Splats\\LightningData.slk")) {
-			viewer.lightningDataTable.readSLK(slkStream);
-		}
+		viewer.lightningDataTable.readSLK(viewer.dataSource, "Splats\\LightningData.slk");
 		viewer.lightningTypeToModel = new HashMap<>();
 		final LightningEffectModelHandler lightningEffectModelHandler = new LightningEffectModelHandler();
 		lightningEffectModelHandler.load(viewer);
@@ -203,13 +188,7 @@ final class MapViewerLoading {
 
 	static void loadWeatherData(final War3MapViewer viewer, final WorldEditStrings worldEditStrings) throws IOException {
 		final DataTable weatherTable = new DataTable(worldEditStrings);
-		try (InputStream slkStream = viewer.dataSource.getResourceAsStream("TerrainArt\\Weather.slk")) {
-			if (slkStream == null) {
-				viewer.weatherTypes = new HashMap<>();
-				return;
-			}
-			weatherTable.readSLK(slkStream);
-		}
+		weatherTable.readSLK(viewer.dataSource, "TerrainArt\\Weather.slk");
 		viewer.weatherTypes = new HashMap<>();
 		for (final String key : weatherTable.keySet()) {
 			if (key.length() != 4) {

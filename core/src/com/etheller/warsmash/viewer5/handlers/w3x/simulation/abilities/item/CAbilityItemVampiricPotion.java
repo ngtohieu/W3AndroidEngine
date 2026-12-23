@@ -64,7 +64,7 @@ public class CAbilityItemVampiricPotion extends AbstractCAbilityItemInstantUse {
 
 	private void applyPotion(final CSimulation game, final CUnit caster) {
 		for (final CAbility ability : caster.getAbilities()) {
-			if ((ability instanceof CBuffItemStat) && ability.getAlias().equals(this.buffId)) {
+			if ((ability instanceof CBuffItemStat) && this.buffId.equals(ability.getAlias())) {
 				caster.remove(game, (CBuffItemStat) ability);
 				break;
 			}

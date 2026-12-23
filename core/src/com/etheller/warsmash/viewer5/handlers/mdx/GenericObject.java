@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.util.RenderMathUtils;
+import com.etheller.warsmash.viewer5.handlers.EmitterObject;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxGenericObject;
 
@@ -10,7 +11,7 @@ public class GenericObject extends AnimatedObject implements GenericIndexed {
 	public final int index;
 	public final String name;
 	public final int objectId;
-	public final int parentId;
+	public int parentId;
 	public final float[] pivot;
 	private Vector3 pivotVector;
 	public final int dontInheritTranslation;
@@ -125,6 +126,16 @@ public class GenericObject extends AnimatedObject implements GenericIndexed {
 		return -1;
 	}
 
+	/** Whether what {@link #getVisibility} gives can change while the sequence plays. */
+	boolean isVisibilityVariant(final int sequence) {
+		return false;
+	}
+
+	/** Whether something hangs on the node of an instance that is updated with it: an emitter, or an attached model. */
+	boolean hasNodeObject() {
+		return this instanceof EmitterObject;
+	}
+
 	public int getTranslation(final float[] out, final int sequence, final int frame, final int counter) {
 		return this.getVectorValue(out, AnimationMap.KGTR.getWar3id(), sequence, frame, counter,
 				RenderMathUtils.FLOAT_VEC3_ZERO);
@@ -146,6 +157,12 @@ public class GenericObject extends AnimatedObject implements GenericIndexed {
 
 	public boolean isRotationVariant(final int sequence) {
 		return this.isVariant(AnimationMap.KGRT.getWar3id(), sequence);
+	}
+
+	/** Whether it has rotation keys, but none for the sequence. */
+	boolean isRotationWithoutKeys(final int sequence) {
+		final Sd<?> timeline = findTimeline(AnimationMap.KGRT.getWar3id());
+		return (timeline != null) && !timeline.hasKeys(sequence);
 	}
 
 	public boolean isScaleVariant(final int sequence) {

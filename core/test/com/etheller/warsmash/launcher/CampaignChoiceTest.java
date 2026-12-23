@@ -2,6 +2,7 @@ package com.etheller.warsmash.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMenuData;
 
 /** The Forsaken Kingdom section of the campaign list comes only with data that has its campaigns. */
 class CampaignChoiceTest {
@@ -158,5 +160,49 @@ class CampaignChoiceTest {
 		final CampaignCatalog classic = CampaignCatalog.load(new FolderDataSource(reign.toPath()),
 				"UI\\CampaignStrings.txt");
 		assertEquals(CampaignChoice.SECTION_REIGN, CampaignChoice.section(classic.getEntries().get(0)));
+	}
+
+	@Test
+	void aMapThatCannotBePlayedIsNotChosenForThePlayer() {
+		final GameCatalog.MapEntry broken = new GameCatalog.MapEntry("Maps\\A.w3x", 0, "A", false,
+				MapIssue.NO_TERRAIN);
+		final GameCatalog.MapEntry good = new GameCatalog.MapEntry("Maps\\B.w3x", 2, "B", true);
+		final java.util.List<GameCatalog.MapEntry> maps = java.util.Arrays.asList(broken, good);
+		assertEquals(good.path, CampaignChoice.chosenMap(null, maps));
+		assertEquals(broken.path, CampaignChoice.chosenMap(broken.path, maps), "the player's own choice stays");
+		org.junit.jupiter.api.Assertions.assertNull(
+				CampaignChoice.chosenMap(null, java.util.Collections.singletonList(broken)));
+	}
+
+	@Test
+	void aSizeTheMapDoesNotSayIsNotShown() {
+		final GameCatalog.MapDetails details = new GameCatalog.MapDetails("Maps\\A.w3x");
+		details.tileset = "Ashenvale";
+		details.size = GameCatalog.sizeText(0, 0);
+		assertEquals("Ashenvale", details.facts(""));
+		details.size = GameCatalog.sizeText(84, 96);
+		assertEquals("1v1 \u00b7 84 x 96 \u00b7 Ashenvale", details.facts("1v1"));
+	}
+
+	@Test
+	void aResultOfACampaignThatIsGoneIsToldFromTheOthers() {
+		final CampaignCatalog.Entry tale = CampaignCatalog.customEntry(new CampaignMenuData("", "Tale", null,
+				new java.util.ArrayList<>()), "", new File("Tale.w3n"), new boolean[0], CCampaignProgress.emptySnapshot());
+		final GameCatalog.Campaigns campaigns = new GameCatalog.Campaigns(null, CCampaignProgress.emptySnapshot(), null,
+				null, java.util.Arrays.asList(tale), null, java.util.Collections.emptyMap());
+		final GameResult result = new GameResult();
+		result.source = LaunchRequest.SOURCE_CAMPAIGN;
+		result.result = "victory";
+		result.straightOn = true;
+		assertNull(CampaignChoice.goneCampaign(campaigns, null));
+		assertNull(CampaignChoice.goneCampaign(campaigns, result));
+		result.customCampaign = "/before/tale.w3n";
+		assertNull(CampaignChoice.goneCampaign(campaigns, result));
+		result.customCampaign = "/before/Other.w3n";
+		assertEquals("Other.w3n", CampaignChoice.goneCampaign(campaigns, result));
+		result.straightOn = false;
+		result.score = new GameResult.Score();
+		result.result = "defeat";
+		assertEquals("Other.w3n", CampaignChoice.goneCampaign(campaigns, result));
 	}
 }

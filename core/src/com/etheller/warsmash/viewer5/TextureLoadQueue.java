@@ -1,11 +1,14 @@
 package com.etheller.warsmash.viewer5;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -22,20 +25,30 @@ public final class TextureLoadQueue implements AutoCloseable {
 	private final ExecutorService executor;
 	private final int threads;
 	private final long readyLimit;
+	private final BooleanSupplier heapTight;
 	private final Object lock = new Object();
 	private final Deque<Entry> entries = new ArrayDeque<>();
 	private int running;
 	private long readyBytes;
 	private boolean closed;
+	/** The texture whose finish has more to do. */
+	private Entry finishing;
 
 	/**
 	 * @param executor   runs the preparations, with this many threads
 	 * @param readyLimit the bytes of finished preparations after which no further one starts
 	 */
 	public TextureLoadQueue(final ExecutorService executor, final int threads, final long readyLimit) {
+		this(executor, threads, readyLimit, TextureLoadQueue::isHeapTight);
+	}
+
+	/** @param heapTight whether memory is short, asked each time preparations may start */
+	TextureLoadQueue(final ExecutorService executor, final int threads, final long readyLimit,
+			final BooleanSupplier heapTight) {
 		this.executor = executor;
 		this.threads = threads;
 		this.readyLimit = readyLimit;
+		this.heapTight = heapTight;
 	}
 
 	/**
@@ -44,13 +57,31 @@ public final class TextureLoadQueue implements AutoCloseable {
 	 * @param finish  runs on the game thread after prepare, from {@link #loadNext()}
 	 */
 	public void add(final LongSupplier prepare, final Runnable finish) {
+		addInSteps(prepare, () -> {
+			finish.run();
+			return true;
+		});
+	}
+
+	/** @param finish does a part of its work each time it is run, and returns whether that was the last */
+	public void addInSteps(final LongSupplier prepare, final BooleanSupplier finish) {
+		addInSteps(prepare, finish, () -> {
+		});
+	}
+
+	/**
+	 * @param discard frees what is held for the texture, instead of its finish when the queue is closed before that has
+	 *                begun; it runs once, on the thread that closes or on the helper
+	 */
+	public void addInSteps(final LongSupplier prepare, final BooleanSupplier finish, final Runnable discard) {
 		synchronized (this.lock) {
-			if (this.closed) {
+			if (!this.closed) {
+				this.entries.add(new Entry(prepare, finish, discard));
+				startReady();
 				return;
 			}
-			this.entries.add(new Entry(prepare, finish));
-			startReady();
 		}
+		discard.run();
 	}
 
 	/**
@@ -59,26 +90,36 @@ public final class TextureLoadQueue implements AutoCloseable {
 	 */
 	@Override
 	public void close() {
+		final List<Entry> dropped = new ArrayList<>();
 		synchronized (this.lock) {
 			this.closed = true;
+			for (final Entry entry : this.entries) {
+				if (entry.done || !entry.begun) {
+					dropped.add(entry);
+				}
+			}
 			this.entries.clear();
+			this.finishing = null;
 			this.readyBytes = 0;
+		}
+		for (final Entry entry : dropped) {
+			entry.discard.run();
 		}
 	}
 
 	public boolean isEmpty() {
 		synchronized (this.lock) {
-			return this.entries.isEmpty();
+			return (this.finishing == null) && this.entries.isEmpty();
 		}
 	}
 
 	public int size() {
 		synchronized (this.lock) {
-			return this.entries.size();
+			return this.entries.size() + (this.finishing == null ? 0 : 1);
 		}
 	}
 
-	/** Finishes the first queued texture whose preparation is done; when none is done it waits a moment for the first. */
+	/** Finishes the first queued texture whose preparation is done, or a part of it; when none is done it waits a moment for the first. */
 	public void loadNext() {
 		if (finishReady()) {
 			return;
@@ -101,30 +142,35 @@ public final class TextureLoadQueue implements AutoCloseable {
 		}
 	}
 
-	/** Finishes the first queued texture whose preparation is done, without waiting; false when none is done yet. */
+	/**
+	 * Finishes the first queued texture whose preparation is done, or a part of it, without waiting; one that is begun
+	 * is gone on with before the next. False when none is done yet.
+	 */
 	public boolean finishReady() {
-		Entry done = null;
+		Entry done;
 		synchronized (this.lock) {
 			startReady();
-			for (final Iterator<Entry> iterator = this.entries.iterator(); iterator.hasNext();) {
+			done = this.finishing;
+			for (final Iterator<Entry> iterator = this.entries.iterator(); (done == null) && iterator.hasNext();) {
 				final Entry entry = iterator.next();
 				if (entry.done) {
 					iterator.remove();
 					done = entry;
-					break;
 				}
 			}
 		}
 		if (done == null) {
 			return false;
 		}
+		boolean over = true;
 		try {
-			done.finish.run();
+			over = done.finish.getAsBoolean();
 		}
 		finally {
 			// the result holds its memory until the upload is over
 			synchronized (this.lock) {
-				if (!this.closed) {
+				this.finishing = over || this.closed ? null : done;
+				if (over && !this.closed) {
 					this.readyBytes -= done.bytes;
 					startReady();
 				}
@@ -138,7 +184,7 @@ public final class TextureLoadQueue implements AutoCloseable {
 		if (this.closed) {
 			return;
 		}
-		final boolean tight = isHeapTight();
+		final boolean tight = this.heapTight.getAsBoolean();
 		for (final Entry entry : this.entries) {
 			if (entry.future != null) {
 				continue;
@@ -169,10 +215,12 @@ public final class TextureLoadQueue implements AutoCloseable {
 				if (this.closed) {
 					return;
 				}
+				entry.begun = true;
 			}
 			bytes = entry.prepare.getAsLong();
 		}
 		finally {
+			boolean late = false;
 			synchronized (this.lock) {
 				entry.bytes = bytes;
 				entry.done = true;
@@ -181,20 +229,27 @@ public final class TextureLoadQueue implements AutoCloseable {
 					this.readyBytes += bytes;
 					startReady();
 				}
+				late = this.closed && entry.begun;
+			}
+			if (late) {
+				entry.discard.run();
 			}
 		}
 	}
 
 	private static final class Entry {
 		private final LongSupplier prepare;
-		private final Runnable finish;
+		private final BooleanSupplier finish;
+		private final Runnable discard;
 		private Future<?> future;
+		private boolean begun;
 		private boolean done;
 		private long bytes;
 
-		private Entry(final LongSupplier prepare, final Runnable finish) {
+		private Entry(final LongSupplier prepare, final BooleanSupplier finish, final Runnable discard) {
 			this.prepare = prepare;
 			this.finish = finish;
+			this.discard = discard;
 		}
 	}
 }

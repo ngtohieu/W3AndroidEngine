@@ -40,6 +40,14 @@ public class CBuffEatTree extends CBuffTimed {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		if (this.nextHealTick != 0) {
+			this.nextHealTick++;
+		}
+		super.onTickHeldByPause(game, unit);
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit caster) {
 		if (!this.isDisabled()) {
 			final int gameTurnTick = game.getGameTurnTick();

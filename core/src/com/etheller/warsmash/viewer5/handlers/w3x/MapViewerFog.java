@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
@@ -57,6 +58,7 @@ final class MapViewerFog {
 			this.version++;
 		}
 		source.get(this.states);
+		Terrain.drawOverMapEdge(this.states, fogOfWar.getWidth());
 		MapViewerVision.fillFogTables(this.viewer, this.stateByCell, this.shadeByCell);
 		boolean moved = (fogOfWar != this.lastFogOfWar) || !Arrays.equals(this.states, this.lastStates)
 				|| !Arrays.equals(this.shadeByCell, this.lastShadeByCell)

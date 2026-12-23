@@ -4,7 +4,7 @@ package com.etheller.warsmash.parsers.jass;
  * Whether a script's camera shake is running: it goes on moving the camera until both of its sources are set to a
  * magnitude of zero, so that is the only end it has.
  */
-final class CameraNoiseState {
+public final class CameraNoiseState {
 	private boolean sourceActive;
 	private boolean targetActive;
 

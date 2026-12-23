@@ -51,6 +51,10 @@ public final class RenderEvent {
 	public float f1;
 	public float f2;
 	public float f3;
+	/** A lightning between two units: whether {@link #sourceHeight} and {@link #targetHeight} are filled in. */
+	public boolean heightsKnown;
+	public float sourceHeight;
+	public float targetHeight;
 	/**
 	 * Immutable or otherwise thread-safe payload only (a string, a model path). A simulation object only as an
 	 * identity the render side reads nothing of: the object a removal or an item's event is about, since its handle may
@@ -70,6 +74,9 @@ public final class RenderEvent {
 		f1 = 0;
 		f2 = 0;
 		f3 = 0;
+		heightsKnown = false;
+		sourceHeight = 0;
+		targetHeight = 0;
 		o0 = null;
 	}
 }

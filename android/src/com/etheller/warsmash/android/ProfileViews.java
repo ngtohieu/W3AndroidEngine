@@ -1,6 +1,7 @@
 package com.etheller.warsmash.android;
 
-import java.util.Locale;
+
+import java.util.List;
 
 import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
@@ -26,6 +27,7 @@ import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.CampaignMastery;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.PlayerIcons;
 import com.etheller.warsmash.launcher.ProfileLogic;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -50,10 +52,19 @@ abstract class ProfileViews extends LauncherViews {
 		return this.activity.board.tablet ? tablet : phone;
 	}
 
-	/** A text in a box centred on {@code centreY}, so that rows line up whatever the font's height. */
+	/**
+	 * A text in a box centred on {@code centreY}, so that rows line up whatever the font's height. A longer word of a
+	 * language shrinks to the box.
+	 */
 	final TextView label(final FrameLayout parent, final CharSequence value, final float size, final int color,
 			final float x, final float centreY, final float w, final int gravity) {
-		final TextView view = text(value, size, color);
+		return label(parent, value, size, color, x, centreY, w, gravity, 0.6f);
+	}
+
+	/** @param smallest the part of its size a longer text may shrink to before it is cut */
+	final TextView label(final FrameLayout parent, final CharSequence value, final float size, final int color,
+			final float x, final float centreY, final float w, final int gravity, final float smallest) {
+		final TextView view = fitWidth(text(value, size, color), smallest);
 		view.setGravity(gravity | Gravity.CENTER_VERTICAL);
 		final float h = size * 1.5f;
 		place(parent, view, x, centreY - (h / 2), w, h);
@@ -68,7 +79,7 @@ abstract class ProfileViews extends LauncherViews {
 	/** The same with the first {@code top} design pixels of the panel left to what stands above the body. */
 	final FrameLayout scrolled(final FrameLayout panel, final float panelW, final float panelH, final float top) {
 		final float inset = this.activity.board.pageInset;
-		final ScrollView scroll = new ScrollView(this.activity);
+		final ScrollView scroll = new LauncherScroll(this.activity);
 		scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 		final FrameLayout body = new FrameLayout(this.activity);
 		scroll.addView(body, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -311,17 +322,12 @@ abstract class ProfileViews extends LauncherViews {
 		return glueLabel(tier <= 0 ? "UNRANKED" : TIER_KEYS[Math.min(tier, TIER_KEYS.length) - 1]).toString();
 	}
 
-	/** A count of weighted wins: whole when it is whole, else with its two decimals (0.25, 1.75). */
 	static String number(final double value) {
-		if (Math.abs(value - Math.rint(value)) < 1e-9) {
-			return Long.toString(Math.round(value));
-		}
-		final String text = String.format(Locale.ROOT, "%.2f", value);
-		return text.endsWith("0") ? text.substring(0, text.length() - 1) : text;
+		return LauncherNumbers.wins(value);
 	}
 
 	static String rating(final double rating) {
-		return String.format(Locale.ROOT, "%.2f", rating);
+		return LauncherNumbers.decimals(rating, 2);
 	}
 
 	/** How far a rating is from the tier it is in to the next one; 1 at the highest tier. */
@@ -431,6 +437,16 @@ abstract class ProfileViews extends LauncherViews {
 	final Bitmap iconArt(final PlayerIcons.Icon icon) {
 		final String file = ProfileLogic.iconFile(icon, this.activity.art.reforged(), this.activity.art::has);
 		return file == null ? null : this.activity.art.bitmap(file);
+	}
+
+	/** The icons of a race in an edition this skin has a picture of. */
+	final List<PlayerIcons.Icon> shownIcons(final boolean expansion, final int race) {
+		return ProfileLogic.shownIcons(expansion, race, this.activity.art.reforged(), this.activity.art::has);
+	}
+
+	/** The icon an edition's page opens on, or null. */
+	final PlayerIcons.Icon firstIcon(final boolean expansion) {
+		return ProfileLogic.firstIcon(expansion, this.activity.art.reforged(), this.activity.art::has);
 	}
 
 	/** The picture of a command button (the categories of the achievements) in this skin, or null. */

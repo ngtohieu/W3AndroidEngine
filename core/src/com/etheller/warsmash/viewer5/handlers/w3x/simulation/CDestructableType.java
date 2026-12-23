@@ -15,6 +15,7 @@ public class CDestructableType {
 	private final String armorType;
 	private final int buildTime;
 	private final float occlusionHeight;
+	private boolean fatLineOfSight;
 	private final ArgbImage pathingPixelMap;
 	private final ArgbImage pathingDeathPixelMap;
 
@@ -74,6 +75,15 @@ public class CDestructableType {
 
 	public int getRepairTime() {
 		return repairTime;
+	}
+
+	/** Whether it blocks sight on every cell it stands on, not only on the one its centre is in. */
+	public boolean isFatLineOfSight() {
+		return this.fatLineOfSight;
+	}
+
+	public void setFatLineOfSight(final boolean fatLineOfSight) {
+		this.fatLineOfSight = fatLineOfSight;
 	}
 
 	public float getOcclusionHeight() {

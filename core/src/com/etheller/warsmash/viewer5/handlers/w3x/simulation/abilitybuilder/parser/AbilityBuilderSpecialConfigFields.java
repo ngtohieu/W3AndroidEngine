@@ -110,36 +110,72 @@ public class AbilityBuilderSpecialConfigFields {
 		return pointTargeted;
 	}
 
+	public void setPointTargeted(List<ABCondition> pointTargeted) {
+		this.pointTargeted = pointTargeted;
+	}
+
 	public List<ABCondition> getTargetedSpell() {
 		return targetedSpell;
+	}
+
+	public void setTargetedSpell(List<ABCondition> targetedSpell) {
+		this.targetedSpell = targetedSpell;
 	}
 
 	public List<ABAction> getAutoAquireTarget() {
 		return autoAquireTarget;
 	}
 
+	public void setAutoAquireTarget(List<ABAction> autoAquireTarget) {
+		this.autoAquireTarget = autoAquireTarget;
+	}
+
 	public ABIDCallback getPairAbilityId() {
 		return pairAbilityId;
+	}
+
+	public void setPairAbilityId(ABIDCallback pairAbilityId) {
+		this.pairAbilityId = pairAbilityId;
 	}
 
 	public ABIDCallback getPairUnitId() {
 		return pairUnitId;
 	}
 
+	public void setPairUnitId(ABIDCallback pairUnitId) {
+		this.pairUnitId = pairUnitId;
+	}
+
 	public CommandStringErrorKeysEnum getPairUnitTypeError() {
 		return pairUnitTypeError;
+	}
+
+	public void setPairUnitTypeError(CommandStringErrorKeysEnum pairUnitTypeError) {
+		this.pairUnitTypeError = pairUnitTypeError;
 	}
 
 	public CommandStringErrorKeysEnum getCantTargetError() {
 		return cantTargetError;
 	}
 
+	public void setCantTargetError(CommandStringErrorKeysEnum cantTargetError) {
+		this.cantTargetError = cantTargetError;
+	}
+
 	public CommandStringErrorKeysEnum getCantPairError() {
 		return cantPairError;
 	}
 
+	public void setCantPairError(CommandStringErrorKeysEnum cantPairError) {
+		this.cantPairError = cantPairError;
+	}
+
 	public CommandStringErrorKeysEnum getCantPairOffError() {
 		return cantPairOffError;
+	}
+
+	public void setCantPairOffError(CommandStringErrorKeysEnum cantPairOffError) {
+		this.cantPairOffError = cantPairOffError;
 	}
 
 	public ABFloatCallback getPairSearchRadius() {

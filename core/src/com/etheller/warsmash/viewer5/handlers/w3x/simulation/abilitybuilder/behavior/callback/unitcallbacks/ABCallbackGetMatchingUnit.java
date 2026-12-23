@@ -6,13 +6,19 @@ import com.etheller.warsmash.parsers.jass.JassTextGenerator;
 import com.etheller.warsmash.parsers.jass.JassTextGeneratorType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABInstanceKey;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
 public class ABCallbackGetMatchingUnit extends ABUnitCallback {
+	@SavedTransient
+	private transient ABInstanceKey key;
 
 	@Override
 	public CUnit callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		return (CUnit) localStore.get(ABLocalStoreKeys.MATCHINGUNIT + castId);
+		final ABInstanceKey key = ABInstanceKey.of(this.key, ABLocalStoreKeys.MATCHINGUNIT, castId);
+		this.key = key;
+		return (CUnit) localStore.get(key.toString());
 	}
 
 	@Override

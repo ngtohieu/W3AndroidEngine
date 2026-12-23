@@ -133,7 +133,8 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 				}
 			}
 		}
-		throw new UnsupportedOperationException();
+		// The order was checked against a button that a script took away in the event of the order.
+		return caster.pollNextOrderBehavior(game);
 	}
 
 	@Override
@@ -148,7 +149,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 				}
 			}
 		}
-		throw new UnsupportedOperationException();
+		return caster.pollNextOrderBehavior(game);
 	}
 
 	@Override
@@ -163,7 +164,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 				}
 			}
 		}
-		throw new UnsupportedOperationException();
+		return caster.pollNextOrderBehavior(game);
 	}
 
 	@Override

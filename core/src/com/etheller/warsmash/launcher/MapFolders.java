@@ -36,16 +36,22 @@ public final class MapFolders {
 	public static final class Folder {
 		/** Stable and path-like: "" for the top, "d/frozenthrone", "o/custom/dota". Lower case, so one folder per name. */
 		public final String id;
-		public final String title;
+		/** The folder's own name; null for the two top folders, whose names are the launcher's words. */
+		private final String name;
 		public final Folder parent;
 		public final List<Folder> subs = new ArrayList<>();
 		public final List<GameCatalog.MapEntry> maps = new ArrayList<>();
 		public final List<MapListCache.Skipped> skipped = new ArrayList<>();
 
-		Folder(final String id, final String title, final Folder parent) {
+		Folder(final String id, final String name, final Folder parent) {
 			this.id = id;
-			this.title = title;
+			this.name = name;
 			this.parent = parent;
+		}
+
+		/** What the folder is called on the page, in the language the launcher speaks now. */
+		public String title() {
+			return this.name == null ? MapSections.topTitle(this.id.equals(OWN)) : this.name;
 		}
 
 		/** How many levels this folder lies below the top. */
@@ -114,7 +120,7 @@ public final class MapFolders {
 		public final GameCatalog.MapEntry map;
 		public final MapListCache.Skipped left;
 
-		private Row(final Kind kind, final String title, final String target, final int indent, final int count,
+		Row(final Kind kind, final String title, final String target, final int indent, final int count,
 				final GameCatalog.MapEntry map, final MapListCache.Skipped left) {
 			this.kind = kind;
 			this.title = title;
@@ -153,8 +159,8 @@ public final class MapFolders {
 			folder.subs.sort(Comparator.comparingInt((final Folder sub) -> sub.id.startsWith(OWN) ? 1 : 0));
 		}
 		else {
-			folder.subs.sort(Comparator.comparing((final Folder sub) -> sub.title.toLowerCase(Locale.ROOT))
-					.thenComparing(sub -> sub.title));
+			folder.subs.sort(Comparator.comparing((final Folder sub) -> sub.name.toLowerCase(Locale.ROOT))
+					.thenComparing(sub -> sub.name));
 		}
 		for (final Folder sub : folder.subs) {
 			sort(sub);
@@ -163,7 +169,7 @@ public final class MapFolders {
 
 	/** The folder a path lies in; the folders on the way are made as they are needed. */
 	private static Folder folderOf(final Folder top, final String path) {
-		Folder folder = sub(top, MapSections.isOwn(path) ? OWN : DATA, MapSections.isOwn(path) ? "Custom Maps" : "Maps");
+		Folder folder = sub(top, MapSections.isOwn(path) ? OWN : DATA, null);
 		final String below = CampaignChoice.mapFolder(path);
 		if (!below.isEmpty()) {
 			int depth = 0;
@@ -227,14 +233,14 @@ public final class MapFolders {
 			way.add(0, folder);
 		}
 		for (int i = 0; i < way.size(); i++) {
-			rows.add(new Row(Kind.PATH, way.get(i).title, way.get(i).id, i, -1, null, null));
+			rows.add(new Row(Kind.PATH, way.get(i).title(), way.get(i).id, i, -1, null, null));
 		}
 		if (open.parent != null) {
 			rows.add(new Row(Kind.UP, null, open.parent.id, way.size(), -1, null, null));
 		}
 		for (final Folder sub : open.subs) {
 			if (sub.shows(filter)) {
-				rows.add(new Row(Kind.FOLDER, sub.title, sub.id, way.size(), sub.count(filter), null, null));
+				rows.add(new Row(Kind.FOLDER, sub.title(), sub.id, way.size(), sub.count(filter), null, null));
 			}
 		}
 		for (final GameCatalog.MapEntry map : open.maps) {

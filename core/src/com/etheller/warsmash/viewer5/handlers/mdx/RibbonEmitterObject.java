@@ -5,6 +5,7 @@ import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxRibbonEmitter;
 
 public class RibbonEmitterObject extends GenericObject implements EmitterObject {
+	/** Null when the file names no material with a layer: there is nothing to draw the ribbons with. */
 	public Layer layer;
 	public float heightAbove;
 	public float heightBelow;
@@ -27,7 +28,13 @@ public class RibbonEmitterObject extends GenericObject implements EmitterObject 
 	public RibbonEmitterObject(final MdxModel model, final MdlxRibbonEmitter emitter, final int index) {
 		super(model, emitter, index);
 
-		this.layer = model.getMaterials().get(emitter.getMaterialId()).layers.get(0);
+		final Material material = model.getMaterialOf(emitter.getMaterialId());
+		if ((material == null) || material.layers.isEmpty()) {
+			this.ok = false;
+		}
+		else {
+			this.layer = material.layers.get(0);
+		}
 		this.heightAbove = emitter.getHeightAbove();
 		this.heightBelow = emitter.getHeightBelow();
 		this.alpha = emitter.getAlpha();
@@ -36,8 +43,9 @@ public class RibbonEmitterObject extends GenericObject implements EmitterObject 
 		this.textureSlot = emitter.getTextureSlot();
 		this.emissionRate = emitter.getEmissionRate();
 		this.gravity = emitter.getGravity();
-		this.columns = emitter.getColumns();
-		this.rows = emitter.getRows();
+		// a file that gives none has its texture in one piece
+		this.columns = Math.max(1, emitter.getColumns());
+		this.rows = Math.max(1, emitter.getRows());
 	}
 
 	public int getHeightBelow(final float[] out, final int sequence, final int frame, final int counter) {

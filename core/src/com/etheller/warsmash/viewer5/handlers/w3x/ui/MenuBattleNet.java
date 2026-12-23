@@ -98,7 +98,7 @@ final class MenuBattleNet implements BattleNetUIActionListener {
 
 	void createBattleNetUI() {
 		this.battleNetUI = new BattleNetUI(this.menu.rootFrame, this.menu.uiViewport, this.menu.uiScene,
-				this.menu.dataSource, this);
+				this.menu.dataSource, this.menu.warsmashIni, this);
 	}
 
 	@Override
@@ -316,7 +316,7 @@ final class MenuBattleNet implements BattleNetUIActionListener {
 		case LEAVING_BATTLE_NET_FROM_LOGGED_IN:
 			this.menu.menuScreen.unAlternateModelBackToNormal();
 			this.menu.glueSpriteLayerCenter.setVisible(false);
-			this.menu.playMusic(this.menu.rootFrame.trySkinField("GlueMusic"), true, 0);
+			this.menu.playMusic(this.menu.rootFrame.musicField("GlueMusic"), true, 0);
 			// no break
 		case LEAVING_BATTLE_NET:
 			this.menu.setGlueLayersSequence("Birth");
@@ -327,7 +327,7 @@ final class MenuBattleNet implements BattleNetUIActionListener {
 			this.menu.glueSpriteLayerCenter.setVisible(true);
 			this.menu.glueSpriteLayerCenter.setSequence("Birth");
 			this.menu.menuState = MenuState.BATTLE_NET_WELCOME;
-			this.menu.playMusic(this.menu.rootFrame.trySkinField("ChatMusic"), true, 0);
+			this.menu.playMusic(this.menu.rootFrame.musicField("ChatMusic"), true, 0);
 			return true;
 		case BATTLE_NET_WELCOME:
 			this.menu.setGlueLayersSequence("BattleNetWelcome Stand");

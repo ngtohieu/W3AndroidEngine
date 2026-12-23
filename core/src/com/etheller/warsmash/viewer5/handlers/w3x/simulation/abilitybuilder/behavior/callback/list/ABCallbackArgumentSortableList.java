@@ -21,8 +21,8 @@ public class ABCallbackArgumentSortableList<T extends Comparable<? super T>> ext
 			final int castId) {
 		final String keyS = name.callback(game, caster, localStore, castId);
 		ABCallback cbck = (ABCallback) localStore.get(ABLocalStoreKeys.combineArgumentKey(keyS));
-		if (cbck != null && cbck instanceof ABListCallback) {
-			return ((ABListCallback<T>) cbck).callback(game, caster, localStore, castId);
+		if (cbck != null && cbck instanceof ABSortableListCallback) {
+			return ((ABSortableListCallback<T>) cbck).callback(game, caster, localStore, castId);
 		} else {
 			Log.error("Trying to run ArgumentLocationCallback, but key is missing or callback was the wrong type: " + keyS);
 		}

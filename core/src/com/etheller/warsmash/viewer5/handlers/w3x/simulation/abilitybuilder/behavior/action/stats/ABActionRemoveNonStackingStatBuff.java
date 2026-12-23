@@ -4,11 +4,13 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beh
 import java.util.Map;
 
 import com.etheller.warsmash.parsers.jass.JassTextGenerator;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.statbuffcallbacks.ABNonStackingStatBuffCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABSingleAction;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
 
 public class ABActionRemoveNonStackingStatBuff implements ABSingleAction {
 
@@ -20,7 +22,13 @@ public class ABActionRemoveNonStackingStatBuff implements ABSingleAction {
 			final int castId) {
 		final CUnit target = this.targetUnit.callback(game, caster, localStore, castId);
 
-		target.removeNonStackingStatBuff(game, this.buff.callback(game, caster, localStore, castId));
+		final NonStackingStatBuff statBuff = this.buff.callback(game, caster, localStore, castId);
+		if (CIllusionRules.getsStat(game, target, statBuff.getBuffType())) {
+			target.removeNonStackingStatBuff(game, statBuff);
+		}
+		else {
+			CIllusionRules.removeIfGiven(game, target, statBuff);
+		}
 	}
 
 	@Override

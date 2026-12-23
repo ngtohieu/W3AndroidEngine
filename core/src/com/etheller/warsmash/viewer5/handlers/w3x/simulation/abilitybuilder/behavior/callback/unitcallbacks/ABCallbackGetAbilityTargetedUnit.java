@@ -13,7 +13,7 @@ public class ABCallbackGetAbilityTargetedUnit extends ABUnitCallback {
 	@Override
 	public CUnit callback(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
-		return (CUnit) localStore.get(ABLocalStoreKeys.ABILITYTARGETEDUNIT + castId);
+		return (CUnit) localStore.get(ABLocalStoreKeys.abilityTargetedUnit(castId));
 	}
 
 	@Override

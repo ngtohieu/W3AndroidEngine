@@ -8,4 +8,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 
 public interface CUnitAttackDamageTakenModificationListener {
 	public CUnitAttackDamageTakenModificationListenerDamageModResult onDamage(final CSimulation simulation, CUnit attacker, CUnit target, final CDamageFlags flags, CAttackType attackType, CDamageType damageType, CUnitAttackDamageTakenModificationListenerDamageModResult previousDamage);
+
+	/** One of {@link CDamageTakenPhase}. */
+	default int getPhase() {
+		return CDamageTakenPhase.FIRST;
+	}
 }

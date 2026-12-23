@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -10,8 +11,10 @@ import java.util.function.Consumer;
 import com.etheller.interpreter.ast.scope.HandleIdSource;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CHandle;
+import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CImage;
@@ -45,17 +48,34 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	private static final int IMAGES = 3;
 	private static final int UBERSPLATS = 4;
 
+	private static final Comparator<WaitingHandle> LONGEST_WAIT_FIRST = Comparator.comparingLong(wait -> wait.order);
+
 	private int next = LEGACY_FIRST_ID;
 	private int nextHandleId = FIRST_HANDLE_ID;
 	private int[] freeHandleIds = new int[64];
 	private int freeHandleIdCount;
 	/** Freed this step, in order: ids, or destroyed handles whose id is freed unless a local variable kept it. */
 	private final List<Object> releasedHandles = new ArrayList<>();
-	/** Destroyed handles whose ids wait for the last script reference to them to go. */
+	/** Of a save: the destroyed handles that wait, before {@link #waitingHandles}. */
 	private final List<CAllocatedHandle> referencedHandles = new ArrayList<>();
+	/**
+	 * Destroyed handles whose ids wait for the last script reference to them to go, in no order. A script may leave a
+	 * million of them, so a step looks only at those whose references changed.
+	 */
+	private final List<WaitingHandle> waitingHandles = new ArrayList<>();
+	private final List<WaitingHandle> changedWaits = new ArrayList<>();
+	private long nextWait;
 	private int nextLightningId = 1;
 	private int[] freeTextTagIds = allTextTagIds();
 	private int freeTextTagIdCount = TEXT_TAG_COUNT;
+	/**
+	 * Text tags past the hundred that 1.29 has: numbers of their own too, as a script that makes one for one player only
+	 * must not take an id of the table there, which no other machine takes.
+	 */
+	@SavedDefault("100")
+	private int nextExtraTextTagId = TEXT_TAG_COUNT;
+	private int[] freeExtraTextTagIds = new int[8];
+	private int freeExtraTextTagIdCount;
 	/**
 	 * Handles of types without an id field of their own (and ones from saves made before they had one): numbered the
 	 * first time a script asks, in that order.
@@ -153,6 +173,22 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 		this.releaseListener = listener;
 	}
 
+	/** The id a script was given of the handle, in a field of its own or not; 0 for one that has none yet. */
+	public int knownHandleIdOf(final Object handle) {
+		if (handle instanceof CHandle) {
+			final int handleId = ((CHandle) handle).getHandleId();
+			if (handleId != UNNUMBERED) {
+				return handleId;
+			}
+		}
+		for (final UntrackedHandle untracked : this.untrackedHandles) {
+			if (untracked.handle == handle) {
+				return untracked.handleId;
+			}
+		}
+		return 0;
+	}
+
 	/**
 	 * A script let go of a destroyed handle that no other id will name: the table of handles scripts got ids of, and the
 	 * numbering of handles that have no id field, let go of it too.
@@ -180,16 +216,23 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 		if (!this.goneUnitsLetGo) {
 			endSave();
 		}
-		for (int i = 0; i < this.referencedHandles.size(); i++) {
-			final CAllocatedHandle handle = this.referencedHandles.get(i);
-			if (handle.isHandleIdKept()) {
-				letGoneUnitGo(handle);
-				this.referencedHandles.remove(i--);
+		if (!this.referencedHandles.isEmpty()) {
+			for (final CAllocatedHandle handle : this.referencedHandles) {
+				giveBackOrWait(handle);
 			}
-			else if (handle.getReferenceCount() <= 0) {
-				this.referencedHandles.remove(i--);
-				giveBack(handle);
+			this.referencedHandles.clear();
+		}
+		if (!this.changedWaits.isEmpty()) {
+			// The one that waits longest gives its id back first.
+			this.changedWaits.sort(LONGEST_WAIT_FIRST);
+			for (final WaitingHandle wait : this.changedWaits) {
+				wait.changed = false;
+				if (wait.handle.isHandleIdKept() || (wait.handle.getReferenceCount() <= 0)) {
+					endWait(wait);
+					giveBackOrWait(wait.handle);
+				}
 			}
+			this.changedWaits.clear();
 		}
 		if (this.releasedHandles.isEmpty()) {
 			return;
@@ -199,20 +242,46 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 				pushFreeId((Integer) released);
 			}
 			else if (released instanceof CAllocatedHandle) {
-				final CAllocatedHandle handle = (CAllocatedHandle) released;
-				if (handle.isHandleIdKept()) {
-					letGoneUnitGo(handle);
-					continue;
-				}
-				if (handle.getReferenceCount() > 0) {
-					this.referencedHandles.add(handle);
-				}
-				else {
-					giveBack(handle);
-				}
+				giveBackOrWait((CAllocatedHandle) released);
 			}
 		}
 		this.releasedHandles.clear();
+	}
+
+	/** The destroyed handles whose ids were not given back yet: something points at them, or the step has not ended. */
+	public void forEachUnreturnedHandle(final Consumer<Object> action) {
+		this.referencedHandles.forEach(action);
+		for (final Object released : this.releasedHandles) {
+			if (released instanceof CAllocatedHandle) {
+				action.accept(released);
+			}
+		}
+		for (final WaitingHandle wait : this.waitingHandles) {
+			action.accept(wait.handle);
+		}
+	}
+
+	private void giveBackOrWait(final CAllocatedHandle handle) {
+		if (handle.isHandleIdKept()) {
+			letGoneUnitGo(handle);
+		}
+		else if (handle.getReferenceCount() > 0) {
+			final WaitingHandle wait = new WaitingHandle(this, handle, this.nextWait++, this.waitingHandles.size());
+			this.waitingHandles.add(wait);
+			handle.setHandleWait(wait);
+		}
+		else {
+			giveBack(handle);
+		}
+	}
+
+	private void endWait(final WaitingHandle wait) {
+		final WaitingHandle last = this.waitingHandles.remove(this.waitingHandles.size() - 1);
+		if (last != wait) {
+			last.index = wait.index;
+			this.waitingHandles.set(wait.index, last);
+		}
+		wait.handle.setHandleWait(null);
 	}
 
 	private void letGoneUnitGo(final CAllocatedHandle handle) {
@@ -229,9 +298,11 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 			}
 			return handle;
 		});
+		scriptHandles().beginSave();
 	}
 
 	public void endSave() {
+		scriptHandles().endSave();
 		scriptHandles().replaceDense(handle -> {
 			if (handle instanceof GoneUnit) {
 				((GoneUnit) handle).endSave();
@@ -269,8 +340,8 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	/** Text tags have 100 ids of their own, given from 99 down (measured on 1.29). */
 	public int createTextTagId() {
 		if (this.freeTextTagIdCount == 0) {
-			// 1.29 makes no more than 100; past that they still need ids no other handle has.
-			return createHandleId();
+			return this.freeExtraTextTagIdCount == 0 ? this.nextExtraTextTagId++
+					: this.freeExtraTextTagIds[--this.freeExtraTextTagIdCount];
 		}
 		return this.freeTextTagIds[--this.freeTextTagIdCount];
 	}
@@ -285,7 +356,15 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 			}
 			this.freeTextTagIds[this.freeTextTagIdCount++] = textTagId;
 		}
-		else if (textTagId >= TEXT_TAG_COUNT) {
+		else if ((textTagId >= TEXT_TAG_COUNT) && (textTagId < FIRST_HANDLE_ID)) {
+			scriptHandles().remove(TEXT_TAGS, textTagId);
+			if (this.freeExtraTextTagIdCount == this.freeExtraTextTagIds.length) {
+				this.freeExtraTextTagIds = Arrays.copyOf(this.freeExtraTextTagIds, this.freeExtraTextTagIdCount * 2);
+			}
+			this.freeExtraTextTagIds[this.freeExtraTextTagIdCount++] = textTagId;
+		}
+		else if (textTagId >= FIRST_HANDLE_ID) {
+			// of a save from before they had numbers of their own
 			scriptHandles().remove(TEXT_TAGS, textTagId);
 			freeHandleId(textTagId);
 		}
@@ -331,10 +410,22 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	@Override
 	public int handleIdOf(final Object handle) {
 		final int handleId = numberOf(handle);
+		if (isGoneWithoutId(handle)) {
+			return handleId;
+		}
 		if (!GoneUnit.isFor(handle) || (scriptHandle(poolOf(handle), handleId) != handle)) {
 			scriptHandles().put(poolOf(handle), handleId, GoneUnit.isFor(handle) ? new GoneUnit((CUnit) handle) : handle);
 		}
 		return handleId;
+	}
+
+	/**
+	 * Whether the unit left the game and its id was given back. A script that slept can still ask it for the number, which
+	 * names no handle until the next holder of the id has it; the table would else keep the unit for good.
+	 */
+	private static boolean isGoneWithoutId(final Object handle) {
+		return (handle instanceof CUnit) && ((CUnit) handle).isRemovedFromGame()
+				&& (((CUnit) handle).getReferenceCount() < 0);
 	}
 
 	/**
@@ -437,6 +528,30 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 		return this.freeHandleIdCount + this.releasedHandles.size();
 	}
 
+	private static final class WaitingHandle implements HandleWait {
+		private final HandleIdAllocator allocator;
+		private final CAllocatedHandle handle;
+		private final long order;
+		private int index;
+		private boolean changed;
+
+		private WaitingHandle(final HandleIdAllocator allocator, final CAllocatedHandle handle, final long order,
+				final int index) {
+			this.allocator = allocator;
+			this.handle = handle;
+			this.order = order;
+			this.index = index;
+		}
+
+		@Override
+		public void referencesChanged() {
+			if (!this.changed) {
+				this.changed = true;
+				this.allocator.changedWaits.add(this);
+			}
+		}
+	}
+
 	private static final class UntrackedHandle {
 		private final Object handle;
 		private final int handleId;
@@ -456,6 +571,9 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 		}
 		if (fieldNames.contains("freeHandleIds")) {
 			this.freeHandleIds = new int[64];
+		}
+		if (fieldNames.contains("freeExtraTextTagIds")) {
+			this.freeExtraTextTagIds = new int[8];
 		}
 		if (fieldNames.contains("nextLightningId")) {
 			this.nextLightningId = 1;

@@ -1,7 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.util.function.BooleanSupplier;
 import java.util.List;
-import java.util.Locale;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -20,6 +20,7 @@ import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
 import com.etheller.warsmash.input.touch.ArenaSetting;
@@ -31,6 +32,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.TooltipText;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -217,10 +219,11 @@ final class HeroArenaHud implements Disposable {
 
 	private final MeleeUI ui;
 	private final ArenaHudLayout layout = new ArenaHudLayout();
-	private final float[] screen = new float[5];
+	private final float[] screen = new float[HudScreen.SIZE];
 	private final float[] usualDesign = new float[4];
 	private final float[] placedDesign = new float[4];
 	private final float[] placedPixels = new float[4];
+	private final float[] groupColumn = new float[4];
 	private final Slot attackSlot = new Slot();
 	/** The small Deny button beside Attack, shown with the hero's Attack button. */
 	private final Slot denySlot = new Slot();
@@ -579,17 +582,51 @@ final class HeroArenaHud implements Disposable {
 	 */
 	void layout() {
 		load();
+		if (isLaidOutAnew()) {
+			place();
+		}
+		this.window.layout(this.layout);
+	}
+
+	/** Whether anything the places of the console come from is another than when it was laid out last. */
+	private boolean isLaidOutAnew() {
 		final ExtendViewport viewport = this.ui.uiViewport;
+		final TouchHudLayout moved = TouchHudLayout.effective();
 		final Boolean forced = ArenaHudLayout.barsFrameOverride();
-		this.layout.raceBars = forced != null ? forced : this.raceNine[ArenaFrameRace.HUMAN] != null;
-		this.layout.frameBottomShare = this.raceNine[ArenaFrameRace.HUMAN] != null ? 0.85f : 1f;
+		final boolean framed = this.raceNine[ArenaFrameRace.HUMAN] != null;
+		return comesFrom(0, viewport.getScreenWidth()) | comesFrom(1, viewport.getScreenHeight())
+				| comesFrom(2, viewport.getWorldWidth()) | comesFrom(3, viewport.getWorldHeight())
+				| comesFrom(4, viewport.getMinWorldWidth()) | comesFrom(5, viewport.getMinWorldHeight())
+				| comesFrom(6, Gdx.graphics.getPpiY()) | comesFrom(7, Gdx.graphics.getDensity())
+				| comesFrom(8, this.ui.war3MapViewer.isPackageInterface() ? 1 : 0) | comesFrom(9, framed ? 1 : 0)
+				| comesFrom(10, (forced != null ? forced : framed) ? 1 : 0) | comesFrom(11, moved.skillGap())
+				| comesFrom(12, moved.offsetX(Element.ABILITIES)) | comesFrom(13, moved.offsetY(Element.ABILITIES))
+				| comesFrom(14, moved.scale(Element.ABILITIES)) | comesFrom(15, HudScreen.sideShare(viewport));
+	}
+
+	private boolean comesFrom(final int number, final float value) {
+		if (this.laidOutFrom[number] == value) {
+			return false;
+		}
+		this.laidOutFrom[number] = value;
+		return true;
+	}
+
+	private void place() {
+		final ExtendViewport viewport = this.ui.uiViewport;
+		this.layout.setFrames(this.laidOutFrom[9] != 0);
 		this.layout.layout(viewport.getScreenWidth(), viewport.getScreenHeight(), Gdx.graphics.getPpiY(),
-				Gdx.graphics.getDensity(), TouchHudLayout.effective().skillGap());
+				Gdx.graphics.getDensity(), TouchHudLayout.effective().skillGap(),
+				HudScreen.sideShare(viewport) * viewport.getScreenWidth());
 		blockUsualDesign(this.usualDesign);
-		TouchHudLayout.effective().place(Element.ABILITIES, this.usualDesign, this.screen[0], this.screen[1],
+		TouchHudLayout.effective().place(Element.ABILITIES, this.usualDesign, this.screen[7], this.screen[8],
 				this.screen[3], this.screen[4], this.placedDesign);
 		toPixels(this.placedDesign, this.placedPixels);
-		this.layout.placeBlock(this.placedPixels);
+		// The group buttons are wider on the stretched design than on the others.
+		TouchHudGeometry.groupsFromBottom(this.screen[8], this.screen[3] + TouchHudGeometry.GROUP_GAP, this.screen[4],
+				TouchHudGeometry.groupColumnTop(this.screen[2]), this.groupColumn);
+		this.layout.placeBlock(this.placedPixels,
+				((this.groupColumn[0] - this.screen[0]) * this.layout.width) / (this.screen[1] - this.screen[0]));
 		if (this.fontDp != this.layout.dp) {
 			this.fontDp = this.layout.dp;
 			disposeFonts();
@@ -598,19 +635,12 @@ final class HeroArenaHud implements Disposable {
 			this.barFont = this.ui.rootFrame.generateFontPixels(Math.round(dp(this.layout.tablet ? 14 : 12) * perPixel));
 			this.tipFont = this.ui.rootFrame.generateFontPixels(Math.round(dp(this.layout.tablet ? 15 : 13) * perPixel));
 		}
-		this.window.layout(this.layout);
 	}
 
 	/** The block's usual rectangle in the interface's design units, as the layout and its editor keep it. */
 	void blockUsualDesign(final float[] out) {
 		HudScreen.bounds(this.ui.uiViewport, this.ui.war3MapViewer.isPackageInterface(), this.screen);
-		final float[] usual = this.layout.blockUsual;
-		final float perX = (this.screen[1] - this.screen[0]) / Math.max(1, this.layout.width);
-		final float perY = this.screen[2] / Math.max(1, this.layout.height);
-		out[0] = this.screen[0] + (usual[0] * perX);
-		out[1] = usual[1] * perY;
-		out[2] = usual[2] * perX;
-		out[3] = usual[3] * perY;
+		HeroArenaPlaces.block(this.layout, this.screen, out);
 	}
 
 	/** The block's usual rectangle for the layout editor, which may open before the console was drawn once. */
@@ -648,9 +678,9 @@ final class HeroArenaHud implements Disposable {
 
 	private void toPixels(final float[] design, final float[] out) {
 		final float perX = Math.max(1, this.layout.width) / Math.max(1e-6f, this.screen[1] - this.screen[0]);
-		final float perY = Math.max(1, this.layout.height) / Math.max(1e-6f, this.screen[2]);
+		final float perY = Math.max(1, this.layout.height) / Math.max(1e-6f, this.screen[6] - this.screen[5]);
 		out[0] = (design[0] - this.screen[0]) * perX;
-		out[1] = design[1] * perY;
+		out[1] = (design[1] - this.screen[5]) * perY;
 		out[2] = design[2] * perX;
 		out[3] = design[3] * perY;
 	}
@@ -667,10 +697,10 @@ final class HeroArenaHud implements Disposable {
 	void minimapFrameDesign(final float[] out) {
 		layout();
 		final float[] m = this.layout.minimap;
-		final float perY = this.screen[2] / Math.max(1, this.layout.height);
+		final float perY = (this.screen[6] - this.screen[5]) / Math.max(1, this.layout.height);
 		final float perX = (this.screen[1] - this.screen[0]) / Math.max(1, this.layout.width);
 		out[0] = this.screen[0] + ((m[0] + m[2] + dp(8)) * perX);
-		out[1] = (m[1] + m[3] + dp(8)) * perY;
+		out[1] = this.screen[5] + ((m[1] + m[3] + dp(8)) * perY);
 	}
 
 	float dp(final float value) {
@@ -836,7 +866,7 @@ final class HeroArenaHud implements Disposable {
 				slot.uberTip = onIcon.getUberTip();
 			}
 			if (learnIcon != null) {
-				slot.learnTip = String.format(Locale.ROOT, learnIcon.getToolTip(), slot.level + 1);
+				slot.learnTip = TooltipText.learnTip(learnIcon.getToolTip(), slot.level + 1);
 				slot.learnUberTip = learnIcon.getUberTip();
 			}
 			slot.levelText = slot.level > 0 ? slot.level + "/" + slot.maxLevel : null;
@@ -942,7 +972,7 @@ final class HeroArenaHud implements Disposable {
 			final double step = 2 * Math.asin(Math.min(1, (radius * 1.15f) / ring));
 			for (double angle = base; (angle <= (end + 1e-6)) && (placed < this.fanCount); angle += step) {
 				final float[] circle = this.fanCircles[placed++];
-				circle[0] = Math.max(radius, Math.min(this.layout.width - radius,
+				circle[0] = Math.max(this.layout.side + radius, Math.min(this.layout.width - this.layout.side - radius,
 						attack[0] + (float) (Math.cos(angle) * ring)));
 				circle[1] = Math.max(radius, Math.min(this.layout.height - radius,
 						attack[1] + (float) (Math.sin(angle) * ring)));
@@ -2481,7 +2511,7 @@ final class HeroArenaHud implements Disposable {
 		final float limit = this.layout.height - Math.max(dp(this.layout.tablet ? 44 : 40), 0.06f * this.layout.height);
 		final float available = Math.max(dp(40), limit - bottom);
 		final float baseWidth = dp(this.layout.tablet ? 360 : 300);
-		final float maxWidth = Math.max(baseWidth, Math.min(baseWidth * 1.5f, this.layout.width - dp(16)));
+		final float maxWidth = Math.max(baseWidth, Math.min(baseWidth * 1.5f, this.layout.width - (2 * this.layout.side) - dp(16)));
 		final float savedScale = this.tipFont.getData().scaleX;
 		final float key = available + baseWidth + (savedScale * 7919f) + (this.layout.width * 3f);
 		if ((this.tipFitKey != key) || !body.equals(this.tipFitBody) || !title.equals(this.tipFitTitle)) {
@@ -2509,7 +2539,8 @@ final class HeroArenaHud implements Disposable {
 		this.tipFont.getData().setScale(savedScale * scale);
 		final float perPixel = Math.max(1e-6f, worldH(1));
 		final float titleHeight = this.tipFont.getLineHeight() / perPixel;
-		this.tipRect[0] = Math.min(this.layout.width - width - dp(8), Math.max(dp(8), (this.layout.width - width) / 2));
+		this.tipRect[0] = Math.min(this.layout.width - this.layout.side - width - dp(8),
+				Math.max(this.layout.side + dp(8), (this.layout.width - width) / 2));
 		this.tipRect[1] = bottom;
 		this.tipRect[2] = width;
 		this.tipRect[3] = height;
@@ -2711,6 +2742,8 @@ final class HeroArenaHud implements Disposable {
 	}
 
 	private int hitIndex = -1;
+	/** What the places were made from: the screen, the interface's size, the player's own layout, see {@link #layout}. */
+	private final float[] laidOutFrom = new float[16];
 
 	/**
 	 * The button whose learn plus lies under the point, -1 for none.
@@ -2760,6 +2793,30 @@ final class HeroArenaHud implements Disposable {
 	 */
 	boolean pointer(final PointerEvent.Action action, final int pointer, final float screenX, final float screenY,
 			final long time) {
+		// A finger elsewhere on the screen and one that only moves are most of what comes here; a move holds the
+		// simulation itself where it begins something.
+		if ((action == PointerEvent.Action.MOVE) || !takes(action, pointer, localX(screenX), localY(screenY))) {
+			return pointed(action, pointer, screenX, screenY, time);
+		}
+		return held(() -> pointed(action, pointer, screenX, screenY, time));
+	}
+
+	private boolean takes(final PointerEvent.Action action, final int pointer, final float x, final float y) {
+		if (action != PointerEvent.Action.DOWN) {
+			return pointer == this.pointerId;
+		}
+		return (this.pointerId == -1) && (this.window.isOpen() || (partAt(x, y) != Part.NONE));
+	}
+
+	private boolean held(final BooleanSupplier action) {
+		final boolean[] result = new boolean[1];
+		this.ui.war3MapViewer.whileSimulationHeld(PerfStats.Micro.HOLD_TOUCH, PerfStats.Count.HOLDS_TOUCH,
+				() -> result[0] = action.getAsBoolean());
+		return result[0];
+	}
+
+	private boolean pointed(final PointerEvent.Action action, final int pointer, final float screenX, final float screenY,
+			final long time) {
 		final float x = localX(screenX);
 		final float y = localY(screenY);
 		switch (action) {
@@ -2780,10 +2837,20 @@ final class HeroArenaHud implements Disposable {
 				return false;
 			}
 			this.pointerId = pointer;
+			if (isPressLost(part)) {
+				// The console keeps the finger, so that the press does not reach the world behind it either.
+				this.wheel.cancel();
+				this.pressed = Part.NONE;
+				this.pressedIndex = -1;
+				this.attackPress = false;
+				this.carrying = false;
+				this.tipShown = false;
+				return true;
+			}
 			this.pressed = part;
 			this.pressedIndex = this.hitIndex;
 			// The long-press timer runs on the frame clock; the event time of a finger has the platform's own base.
-			this.downMillis = TimeUtils.millis();
+			this.downMillis = TimeUtils.millis() - TouchInputRouter.inputAgeMillis();
 			this.downX = x;
 			this.downY = y;
 			this.carrying = false;
@@ -2829,7 +2896,7 @@ final class HeroArenaHud implements Disposable {
 					chainMove(x, y, screenX, screenY);
 					return true;
 				}
-				this.aim = this.ui.arenaMinionAimAt(Math.round(screenX), Math.round(screenY - aimLift()));
+				showMinionAim(Math.round(screenX), Math.round(screenY - aimLift()));
 				return true;
 			}
 			if (this.attackPress) {
@@ -2837,16 +2904,19 @@ final class HeroArenaHud implements Disposable {
 				if (this.attackButton.aiming()) {
 					this.aimX = x;
 					this.aimY = y;
-					this.aim = this.ui.arenaHudAimAt(Math.round(screenX), Math.round(screenY - aimLift()));
+					showAttackAim(Math.round(screenX), Math.round(screenY - aimLift()));
 				}
 				return true;
 			}
-			if ((this.pressed == Part.ITEM) && !this.carrying && (Math.hypot(x - this.downX, y - this.downY) > dp(SLOP_DP))) {
+			if ((this.pressed == Part.ITEM) && !isPressLost(Part.ITEM) && !this.carrying
+					&& (Math.hypot(x - this.downX, y - this.downY) > dp(SLOP_DP))) {
 				final CommandCardIcon icon = inventoryIcon(this.pressedIndex, this.ui.inventoryWidth);
 				if ((icon != null) && icon.isVisible() && icon.isAutoCastCapable() && (this.ui.draggingItem == null)) {
 					// A drag lifts the item, as a right click on the classic slot does.
-					icon.onClick(com.badlogic.gdx.Input.Buttons.RIGHT);
-					this.carrying = this.ui.draggingItem != null;
+					this.carrying = held(() -> {
+						icon.onClick(com.badlogic.gdx.Input.Buttons.RIGHT);
+						return this.ui.draggingItem != null;
+					});
 				}
 			}
 			return true;
@@ -2928,7 +2998,10 @@ final class HeroArenaHud implements Disposable {
 				return true;
 			}
 			if (action == PointerEvent.Action.CANCEL) {
-				this.carrying = false;
+				if (this.carrying) {
+					this.carrying = false;
+					this.ui.commands.cancelCarriedItem();
+				}
 				return true;
 			}
 			if (this.carrying) {
@@ -2953,11 +3026,30 @@ final class HeroArenaHud implements Disposable {
 				return true;
 			}
 			final boolean stillOn = (partAt(x, y) == part) && (this.hitIndex == index);
-			if (stillOn) {
+			if (stillOn && !isPressLost(part)) {
 				tap(part, index);
 			}
 			return true;
 		}
+		default:
+			return false;
+		}
+	}
+
+	/**
+	 * Whether a press on this part is lost: after a change of selection the console shows the old unit's items and
+	 * commands for a moment, and their buttons would act on the new one.
+	 */
+	private boolean isPressLost(final Part part) {
+		switch (part) {
+		case ITEM:
+		case GRID:
+		case ABILITY:
+		case ATTRIBUTE:
+		case FAN:
+			return this.ui.isPanelSetHeld();
+		case ATTACK:
+			return (this.ui.activeCommand == null) && (inMenu() || bigIsCommand()) && this.ui.isPanelSetHeld();
 		default:
 			return false;
 		}
@@ -2985,6 +3077,8 @@ final class HeroArenaHud implements Disposable {
 			this.pendingSelect = -1;
 			this.ui.arenaHudSelectGroup(typeGroupUnits(this.minionTypes[index]));
 		}
+		updateChainTarget(now);
+		updateAim();
 		if (this.cast.isAiming()) {
 			if (this.cast.isWaiting()) {
 				this.cast.update();
@@ -3281,7 +3375,8 @@ final class HeroArenaHud implements Disposable {
 		}
 		final float margin = dp(4);
 		final Viewport viewport = this.ui.uiViewport;
-		this.wheel.screen(margin, margin, viewport.getScreenWidth() - margin, viewport.getScreenHeight() - margin);
+		this.wheel.screen(this.layout.side + margin, margin, viewport.getScreenWidth() - this.layout.side - margin,
+				viewport.getScreenHeight() - margin);
 		this.wheel.down(circle[0], circle[1], dp(this.layout.tablet ? WHEEL_TABLET_DP : WHEEL_DP), dp(SLOP_DP), x, y);
 	}
 
@@ -3308,7 +3403,16 @@ final class HeroArenaHud implements Disposable {
 		if (!this.wheel.isDragging()) {
 			return this.pressed == Part.ITEM;
 		}
+		return held(() -> beginWheel(x, y));
+	}
+
+	private boolean beginWheel(final float x, final float y) {
 		this.tipShown = false;
+		if (isPressLost(this.pressed)) {
+			this.wheel.cancel();
+			this.pressed = Part.NONE;
+			return true;
+		}
 		final int order;
 		if (this.pressed == Part.ITEM) {
 			final CommandCardIcon icon = inventoryIcon(this.pressedIndex, this.ui.inventoryWidth);
@@ -3498,6 +3602,8 @@ final class HeroArenaHud implements Disposable {
 	 */
 	private void startChain() {
 		this.chainOn = false;
+		this.chainTargets = false;
+		this.chainMoved = false;
 		this.chainUnitFound = false;
 		this.chainTaken = 0;
 		this.chainOver = ArenaChainGesture.Over.SOURCE;
@@ -3603,36 +3709,107 @@ final class HeroArenaHud implements Disposable {
 	private void chainMove(final float x, final float y, final float screenX, final float screenY) {
 		final ArenaChainGesture.Over over = chainOverAt(x, y, this.pressed, this.pressedIndex);
 		this.chainOver = over;
+		final ArenaChainGesture.Stage before = this.chain.stage();
 		this.chain.move(over, this.chainOverSkill, TimeUtils.millis());
-		this.chainUnitFound = false;
-		this.chainTaken = 0;
-		this.aim = null;
+		final boolean targets = (over == ArenaChainGesture.Over.WORLD)
+				&& (this.chain.stage() == ArenaChainGesture.Stage.TARGET);
+		if (!targets || (before != ArenaChainGesture.Stage.TARGET) || !this.chainTargets) {
+			this.chainUnitFound = false;
+			this.chainTaken = 0;
+			this.aim = null;
+			this.chainGate.reset();
+		}
+		this.chainTargets = targets;
+		this.chainMoved = false;
 		if (over != ArenaChainGesture.Over.WORLD) {
 			return;
 		}
-		if (this.chain.stage() != ArenaChainGesture.Stage.TARGET) {
+		if (!targets) {
 			// No skill chosen yet: the drag aims the plain order, as it does without the chain.
-			this.aim = this.ui.arenaMinionAimAt(Math.round(screenX), Math.round(screenY - aimLift()));
+			showMinionAim(Math.round(screenX), Math.round(screenY - aimLift()));
 			return;
 		}
+		this.chainPx = Math.round(screenX);
+		this.chainPy = Math.round(screenY - aimLift());
+		this.chainMoved = true;
+	}
+
+	private void showMinionAim(final int x, final int y) {
+		this.aimPx = x;
+		this.aimPy = y;
+		this.aim = this.ui.arenaMinionAimShown(x, y, this.aim);
+	}
+
+	private void showAttackAim(final int x, final int y) {
+		this.aimPx = x;
+		this.aimPy = y;
+		this.aim = this.ui.arenaHudAimShown(x, y, this.aim);
+	}
+
+	/** Every frame: a finger that rests on what no frame told of yet gets its mark with the frame that does. */
+	private void updateAim() {
+		final boolean attackAim = this.attackPress && this.attackButton.aiming();
+		if (!this.minionAim && !attackAim) {
+			if (this.aimed) {
+				this.aimed = false;
+				this.ui.arenaAimEnded();
+			}
+			return;
+		}
+		this.aimed = true;
+		if (!this.ui.isArenaAimAwaited()) {
+			return;
+		}
+		if (this.minionAim) {
+			if (!this.chainOn || (!this.chainTargets && (this.chainOver == ArenaChainGesture.Over.WORLD))) {
+				showMinionAim(this.aimPx, this.aimPy);
+			}
+		}
+		else {
+			showAttackAim(this.aimPx, this.aimPy);
+		}
+	}
+
+	/** A finger aimed the Attack button or a minion button at the world since the frames were last told of its end. */
+	private boolean aimed;
+	private int aimPx;
+	private int aimPy;
+	private int chainPx;
+	private int chainPy;
+	/** The finger was over the world with a skill chosen at its last move. */
+	private boolean chainTargets;
+	/** The finger moved over the world since the target of the chosen skill was last looked for. */
+	private boolean chainMoved;
+	private final StepGate chainGate = new StepGate();
+
+	/** Every frame: what the chosen skill of the minions would hit where the finger is. */
+	private void updateChainTarget(final long now) {
+		if (!this.chainMoved || !this.minionAim || !this.chainOn) {
+			return;
+		}
+		final int tick = this.ui.war3MapViewer.getPresentedTick();
+		if (this.chainGate.isDue(tick, now) && this.ui.war3MapViewer.tryWhileSimulationHeld(this::findChainTarget)) {
+			this.chainGate.passed(tick, now);
+			this.chainMoved = false;
+		}
+	}
+
+	/** With the simulation held. */
+	private void findChainTarget() {
 		final War3ID skill = this.aimSkill;
 		final War3ID type = this.aimType;
 		final War3ID chosen = chainSkillId(this.chain.chosen());
-		final int px = Math.round(screenX);
-		final int py = Math.round(screenY - aimLift());
-		this.ui.war3MapViewer.whileSimulationHeld(() -> {
-			final ArenaMinions.Group group = aimedGroup(skill, type);
-			final CWidget unit = this.ui.arenaChainPick(px, py, this.chainGround,
-					this.ui.arenaMinions().chainFilter(group, chosen));
-			this.chainTaken = this.ui.arenaMinions().chainCast(group, chosen, unit, this.chainGround[0],
-					this.chainGround[1], false, this.chainKind);
-			this.chainUnitFound = (unit != null) && (this.chainKind[0] == ArenaMinions.CHAIN_UNIT_TARGET);
-			if (this.chainUnitFound) {
-				this.chainUnitX = unit.getX();
-				this.chainUnitY = unit.getY();
-				this.chainUnitAllied = (unit instanceof CUnit) && this.ui.arenaAllied((CUnit) unit);
-			}
-		});
+		final ArenaMinions.Group group = aimedGroup(skill, type);
+		final CWidget unit = this.ui.arenaChainPick(this.chainPx, this.chainPy, this.chainGround,
+				this.ui.arenaMinions().chainFilter(group, chosen));
+		this.chainTaken = this.ui.arenaMinions().chainCast(group, chosen, unit, this.chainGround[0],
+				this.chainGround[1], false, this.chainKind);
+		this.chainUnitFound = (unit != null) && (this.chainKind[0] == ArenaMinions.CHAIN_UNIT_TARGET);
+		if (this.chainUnitFound) {
+			this.chainUnitX = unit.getX();
+			this.chainUnitY = unit.getY();
+			this.chainUnitAllied = (unit instanceof CUnit) && this.ui.arenaAllied((CUnit) unit);
+		}
 		if (this.chainTaken <= 0) {
 			this.aim = null;
 		}

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
@@ -12,6 +13,7 @@ import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.BackdropFrame;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
@@ -33,6 +35,9 @@ public class MeleeAllianceDialog {
 	private static final float FIRST_ROW_LEFT = 0.024f;
 	private static final float FIRST_ROW_TOP = -0.0745f;
 	private static final float ROW_HEIGHT = 0.024f;
+	/** Steps after which an accepted change that still does not show was refused: longer than a command is on its way. */
+	private static final int SENT_TICKS = 60;
+	private static final float NAME_GAP = 0.004f;
 	private static final long AVAILABLE_RECHECK_NANOS = 250_000_000L;
 
 	private final GameUI rootFrame;
@@ -43,7 +48,13 @@ public class MeleeAllianceDialog {
 	private final SimpleFrame container;
 	private final UIFrame dialog;
 	private final List<Row> rows = new ArrayList<>();
+	private final List<Row> listed = new ArrayList<>();
+	private final ScrollBarFrame scrollBar;
+	private final UIFrame[] underRows;
+	private int firstRow;
 	private final CheckBoxFrame alliedVictory;
+	private boolean victoryShown;
+	private int victorySentTick = -1;
 	/**
 	 * Campaign missions are scripted, so their alliances are not the player's to change: the button stays grey and
 	 * F11 does nothing. 1.29 does this in every single player game; Custom Game keeps the dialog (owner's choice).
@@ -94,10 +105,14 @@ public class MeleeAllianceDialog {
 		cancelButton.setOnClick(() -> setVisible(false));
 		// Melee victory (Blizzard.j MeleeCheckForVictors) reads this as the player's allied victory state.
 		this.alliedVictory = (CheckBoxFrame) rootFrame.getFrameByName("AlliedVictoryCheckBox", 0);
-		// Every other player's row fits in the dialog, and the bar has no place set in the FDF.
-		final UIFrame scrollBar = rootFrame.getFrameByName("AllianceDialogScrollBar", 0);
-		if (scrollBar != null) {
-			scrollBar.setVisible(false);
+		this.underRows = new UIFrame[] { this.alliedVictory, acceptButton, cancelButton };
+		this.scrollBar = (ScrollBarFrame) rootFrame.getFrameByName("AllianceDialogScrollBar", 0);
+		if (this.scrollBar != null) {
+			this.scrollBar.setVisible(false);
+			this.scrollBar.setStepSize(1);
+			// As in a list box, the value counts the rows hidden below the shown ones.
+			this.scrollBar.setChangeListener((gameUI, viewport,
+					value) -> showFrom(this.scrollBar.getMaxValue() - value));
 		}
 		this.container.setVisible(false);
 	}
@@ -162,27 +177,112 @@ public class MeleeAllianceDialog {
 	}
 
 
+	/** Fills and lays out the rows behind the loading screen, which the first opening did in one frame. */
+	void prepare() {
+		setVisible(true);
+		setVisible(false);
+	}
+
 	public void setVisible(final boolean visible) {
 		if (visible) {
+			// The names are cut to the room beside them, which is known once the frames have their places.
+			this.container.positionBounds(this.rootFrame, this.uiViewport);
 			this.simulationHold.accept(this::showRows);
 		}
 		this.container.setVisible(visible);
 		this.container.positionBounds(this.rootFrame, this.uiViewport);
+		if (visible) {
+			placeRows();
+		}
+	}
+
+	/** The rows that fit between the title and the topmost thing under them; the FDF gives no number of rows. */
+	private int rowsThatFit() {
+		final Rectangle window = ((AbstractRenderableFrame) this.dialog).getRenderBounds();
+		final float top = window.y + window.height + GameUI.convertY(this.uiViewport, FIRST_ROW_TOP);
+		float bottom = window.y;
+		for (final UIFrame frame : this.underRows) {
+			final Rectangle at = ((AbstractRenderableFrame) frame).getRenderBounds();
+			if ((at.y + at.height) < top) {
+				bottom = Math.max(bottom, at.y + at.height);
+			}
+		}
+		return Math.max(1, (int) (((top - bottom) / GameUI.convertY(this.uiViewport, ROW_HEIGHT)) + 0.01f));
+	}
+
+	private void placeRows() {
+		final int shown = rowsThatFit();
+		final int hidden = Math.max(0, this.listed.size() - shown);
+		showFrom(0);
+		if (this.scrollBar != null) {
+			this.scrollBar.setVisible(hidden > 0);
+			if (hidden > 0) {
+				placeScrollBar(shown);
+				this.scrollBar.setRange(hidden, hidden);
+			}
+		}
+		this.container.positionBounds(this.rootFrame, this.uiViewport);
+	}
+
+	/** Beside the shown rows, in the middle of what is free there: the FDF gives the bar no place. */
+	private void placeScrollBar(final int shown) {
+		final Rectangle window = ((AbstractRenderableFrame) this.dialog).getRenderBounds();
+		final Rectangle last = this.listed.get(0).lumberField.getRenderBounds();
+		final float free = (window.x + window.width) - (last.x + last.width);
+		this.scrollBar.setHeight(GameUI.convertY(this.uiViewport, shown * ROW_HEIGHT));
+		this.scrollBar.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, this.dialog, FramePoint.TOPRIGHT,
+				-Math.max(0, (free - this.scrollBar.getAssignedWidth()) / 2),
+				GameUI.convertY(this.uiViewport, FIRST_ROW_TOP)));
+	}
+
+	private void showFrom(final int first) {
+		this.firstRow = first;
+		final int shown = rowsThatFit();
+		for (int i = 0; i < this.listed.size(); i++) {
+			final Row row = this.listed.get(i);
+			final int line = i - first;
+			row.slot.setVisible((line >= 0) && (line < shown));
+			if (row.slot.isVisible()) {
+				row.moveTo(line);
+				row.slot.positionBounds(this.rootFrame, this.uiViewport);
+			}
+		}
+	}
+
+	/** Moves the list by rows, positive for later ones; false when the point is not on the window or all rows show. */
+	public boolean scroll(final float uiX, final float uiY, final int rowCount) {
+		final int hidden = this.listed.size() - rowsThatFit();
+		if (!contains(uiX, uiY) || (hidden <= 0)) {
+			return false;
+		}
+		final int first = Math.max(0, Math.min(hidden, this.firstRow + rowCount));
+		if (this.scrollBar != null) {
+			this.scrollBar.setValue(this.rootFrame, this.uiViewport, hidden - first);
+		}
+		else {
+			showFrom(first);
+		}
+		return true;
 	}
 
 	private void showRows() {
 		{
-			int rowIndex = 0;
+			this.listed.clear();
 			for (final Row row : this.rows) {
-				final boolean inGame = row.isInGame();
-				row.slot.setVisible(inGame);
-				if (inGame) {
-					row.moveTo(rowIndex++);
+				if (row.isInGame()) {
+					this.listed.add(row);
 					row.refresh();
 				}
+				else {
+					row.slot.setVisible(false);
+				}
 			}
-			this.alliedVictory.setChecked(
-					this.localPlayer.getPlayerState(this.simulation, CPlayerState.ALLIED_VICTORY) != 0);
+			final boolean victory = this.localPlayer.getPlayerState(this.simulation, CPlayerState.ALLIED_VICTORY) != 0;
+			if ((victory == this.victoryShown) || !isOnItsWay(this.victorySentTick)) {
+				this.victorySentTick = -1;
+				this.victoryShown = victory;
+			}
+			this.alliedVictory.setChecked(this.victoryShown);
 			this.alliedVictory.setEnabled(!this.simulation.isAllianceChangesLocked());
 		}
 	}
@@ -205,7 +305,7 @@ public class MeleeAllianceDialog {
 		final int step = largeStep ? this.simulation.getGameplayConstants().getTradingIncLarge()
 				: this.simulation.getGameplayConstants().getTradingIncSmall();
 		for (final Row row : this.rows) {
-			if (!row.isInGame() || !row.canTrade()) {
+			if (!row.slot.isVisible() || !row.isInGame() || !row.canTrade()) {
 				continue;
 			}
 			if (row.goldField.getRenderBounds().contains(uiX, uiY)) {
@@ -251,14 +351,23 @@ public class MeleeAllianceDialog {
 		this.simulationHold.accept(this::applyHeld);
 	}
 
+	/** Whether a choice sent in this step, -1 for none, may not have reached the simulation yet. */
+	private boolean isOnItsWay(final int sentTick) {
+		return (sentTick != -1) && ((this.simulation.getGameTurnTick() - sentTick) <= SENT_TICKS);
+	}
+
 	private void applyHeld() {
 		for (final Row row : this.rows) {
 			if (row.isInGame()) {
 				row.apply();
 			}
 		}
-		this.localPlayer.setPlayerState(this.simulation, CPlayerState.ALLIED_VICTORY,
-				this.alliedVictory.isChecked() ? 1 : 0);
+		final boolean victory = this.alliedVictory.isChecked();
+		if (victory != this.victoryShown) {
+			this.commandListener.setAlliedVictory(victory);
+			this.victoryShown = victory;
+			this.victorySentTick = this.simulation.getGameTurnTick();
+		}
 	}
 
 	private final class Row {
@@ -275,6 +384,8 @@ public class MeleeAllianceDialog {
 		private boolean allyShown;
 		private boolean visionShown;
 		private boolean unitsShown;
+		/** The step in which what is shown was sent, or -1: until it arrives the simulation still has the old state. */
+		private int sentTick = -1;
 		private int gold;
 		private int lumber;
 
@@ -289,7 +400,6 @@ public class MeleeAllianceDialog {
 			((BackdropFrame) rootFrame.getFrameByName("ColorBackdrop", context))
 					.setBackground(rootFrame.loadTeamColorTexture(other.getColor()));
 			this.nameLabel = (StringFrame) rootFrame.getFrameByName("PlayerNameLabel", context);
-			rootFrame.setText(this.nameLabel, other.getName());
 			this.ally = (CheckBoxFrame) rootFrame.getFrameByName("AllyCheckBox", context);
 			this.vision = (CheckBoxFrame) rootFrame.getFrameByName("VisionCheckBox", context);
 			this.units = (CheckBoxFrame) rootFrame.getFrameByName("UnitsCheckBox", context);
@@ -299,6 +409,13 @@ public class MeleeAllianceDialog {
 			this.goldText = (StringFrame) rootFrame.getFrameByName("GoldText", context);
 			this.lumberText = (StringFrame) rootFrame.getFrameByName("LumberText", context);
 			updateTradeTexts();
+		}
+
+		/** The name ends before the box beside it. */
+		private void showName() {
+			FrameTextFit.line(MeleeAllianceDialog.this.rootFrame, this.nameLabel, this.other.getName(),
+					this.ally.getFramePointX(FramePoint.LEFT) - this.nameLabel.getFramePointX(FramePoint.LEFT)
+							- GameUI.convertX(MeleeAllianceDialog.this.uiViewport, NAME_GAP));
 		}
 
 		private void moveTo(final int rowIndex) {
@@ -326,15 +443,22 @@ public class MeleeAllianceDialog {
 
 		private void refresh() {
 			// A script renames players, and a loaded game's names are read after the dialog is built.
-			MeleeAllianceDialog.this.rootFrame.setText(this.nameLabel, this.other.getName());
+			showName();
 			this.gold = 0;
 			this.lumber = 0;
 			updateTradeTexts();
 			final CPlayer local = MeleeAllianceDialog.this.localPlayer;
 			final int otherIndex = this.other.getId();
-			this.allyShown = local.hasAlliance(otherIndex, CAllianceType.PASSIVE);
-			this.visionShown = local.hasAlliance(otherIndex, CAllianceType.SHARED_VISION);
-			this.unitsShown = local.hasAlliance(otherIndex, CAllianceType.SHARED_CONTROL);
+			final boolean ally = local.hasAlliance(otherIndex, CAllianceType.PASSIVE);
+			final boolean vision = local.hasAlliance(otherIndex, CAllianceType.SHARED_VISION);
+			final boolean units = local.hasAlliance(otherIndex, CAllianceType.SHARED_CONTROL);
+			if (!isOnItsWay(this.sentTick) || ((ally == this.allyShown) && (vision == this.visionShown)
+					&& (units == this.unitsShown))) {
+				this.sentTick = -1;
+				this.allyShown = ally;
+				this.visionShown = vision;
+				this.unitsShown = units;
+			}
 			this.ally.setChecked(this.allyShown);
 			this.vision.setChecked(this.visionShown);
 			this.units.setChecked(this.unitsShown);
@@ -376,6 +500,12 @@ public class MeleeAllianceDialog {
 				if (MeleeAllianceDialog.this.simulation.isSharedAdvancedControl()) {
 					commands.setAlliance(otherIndex, CAllianceType.SHARED_ADVANCED_CONTROL.ordinal(), shareUnits);
 				}
+			}
+			if ((allied != this.allyShown) || (shareVision != this.visionShown) || (shareUnits != this.unitsShown)) {
+				this.allyShown = allied;
+				this.visionShown = shareVision;
+				this.unitsShown = shareUnits;
+				this.sentTick = MeleeAllianceDialog.this.simulation.getGameTurnTick();
 			}
 			if ((this.gold > 0) || (this.lumber > 0)) {
 				commands.transferResources(otherIndex, this.gold, this.lumber);

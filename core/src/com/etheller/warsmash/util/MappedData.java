@@ -35,7 +35,10 @@ public class MappedData implements Iterable<Map.Entry<String, MappedDataRow>> {
 		if (buffer.startsWith("ID;")) {
 			final SlkFile file = new SlkFile(buffer);
 			final List<List<Object>> rows = file.rows;
-			final List<Object> header = rows.get(0);
+			final List<Object> header = rows.isEmpty() ? null : rows.get(0);
+			if (header == null) {
+				throw new IllegalArgumentException("The SLK table is damaged: it has no row of column names");
+			}
 			int keyColumn = 0;
 			for (int i = 1; i < header.size(); i++) {
 				final Object headerColumnName = header.get(i);
@@ -47,7 +50,7 @@ public class MappedData implements Iterable<Map.Entry<String, MappedDataRow>> {
 			for (int i = 1, l = rows.size(); i < l; i++) {
 				final List<Object> row = rows.get(i);
 				if (row != null) {
-					Object rowKey = row.get(keyColumn);
+					Object rowKey = keyColumn < row.size() ? row.get(keyColumn) : null;
 					// Reforged sound rows without an event code hold "_" there; their own name stays reachable.
 					if ("_".equals(rowKey) && (keyColumn != 0)) {
 						rowKey = row.get(0);

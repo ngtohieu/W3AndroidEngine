@@ -12,6 +12,10 @@ public class BranchInstruction implements JassInstruction {
 		}
 	}
 
+	public int getNewInstructionPointer() {
+		return this.newInstructionPointer;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
 		thread.instructionPtr = this.newInstructionPointer;

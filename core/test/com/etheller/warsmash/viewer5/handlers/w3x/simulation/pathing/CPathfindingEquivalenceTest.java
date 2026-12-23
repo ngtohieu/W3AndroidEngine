@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 
@@ -127,6 +128,7 @@ class CPathfindingEquivalenceTest {
 			final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, width * CELL, height * CELL),
 					64f);
 			final CSimulation simulation = TestObjects.allocate(CSimulation.class);
+			TestObjects.set(simulation, "wayGates", new CWayGates());
 			final CPathfindingProcessor.SharedGraph graph = new CPathfindingProcessor.SharedGraph();
 			final MainPathfindingProcessor.SharedGraph referenceGraph = new MainPathfindingProcessor.SharedGraph();
 			final CPathfindingProcessor[] processors = { new CPathfindingProcessor(grid, collision, graph),
@@ -245,7 +247,8 @@ class CPathfindingEquivalenceTest {
 					}
 				}
 				if (random.nextInt(4) == 0) {
-					graph.dropStaleNodes();
+					graph.beginSave();
+					graph.endSave();
 				}
 			}
 		}

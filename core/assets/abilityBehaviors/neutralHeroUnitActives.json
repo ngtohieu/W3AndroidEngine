@@ -14,6 +14,7 @@
 		},
 		"onAddAbility": [{
 				"type": "createFinalDamageTakenModificationListener",
+				"phase": 5,
 				"actions": [{
 						"type": "storeValueLocally",
 						"key": {
@@ -56,15 +57,6 @@
 							}
 						},
 						"thenActions": [{
-								"type": "setMp",
-								"target": {
-									"type": "getListenerUnit"
-								},
-								"amount": {
-									"type": "rawFloat",
-									"value": 0
-								}
-							},{
 								"type": "subtractTotalDamageDealt",
 								"amount": {
 									"type": "getStoredFloatByKey",
@@ -72,6 +64,15 @@
 										"type": "rawString",
 										"value": "maxAbsorb"
 									}
+								}
+							},{
+								"type": "setMp",
+								"target": {
+									"type": "getListenerUnit"
+								},
+								"amount": {
+									"type": "rawFloat",
+									"value": 0
 								}
 							},{
 								"type": "deactivateToggledAbility"
@@ -232,7 +233,7 @@
 					}
 			}]
 		},
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 				"type": "createAttackPreDamageListener",
 				"actions": [{
 					"type": "if",
@@ -638,6 +639,13 @@
 						"type": "getLastCreatedBuff"
 					}
 			}]
+		}],
+		"onLevelChange": [{
+			"type": "runReuseAction",
+			"name": {
+				"type": "rawString",
+				"value": "setupBuffs"
+			}
 		}]
 	}]
 }

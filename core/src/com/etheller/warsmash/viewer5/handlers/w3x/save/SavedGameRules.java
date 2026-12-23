@@ -11,7 +11,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PendingWeather;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentWeather;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUbersplat;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.SpellEffectModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.ScriptMinimapIcon;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import java.lang.reflect.Field;
@@ -35,11 +38,14 @@ import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.InstructionCodeJassValue;
 import com.etheller.interpreter.ast.value.JassType;
+import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.jass.ai.AIController;
 import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptUiState;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
@@ -47,6 +53,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.effects.ABGroupEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.effects.ABTerrainEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
@@ -75,9 +83,13 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	// Most objects of a save are of classes that no name rule and no replacement looks at; the tests below run once per class.
 	private static final Map<Class<?>, Boolean> NAMEABLE_CLASSES = new ConcurrentHashMap<>();
 	private static final Map<Class<?>, Boolean> REPLACEABLE_CLASSES = new ConcurrentHashMap<>();
+	// The constants of a class are the same for every save; asking for them takes reflection over all its fields.
+	private static final Map<Class<?>, Constant[]> CONSTANTS = new ConcurrentHashMap<>();
 
 	private final Map<SpellEffectModel, SavedEffectModel> effectModels = new IdentityHashMap<>();
 	private final Map<TextTag, SavedTextTag> textTags = new IdentityHashMap<>();
+	/** The saved form of what the render side has not made: one for all that hold it. */
+	private final Map<Object, Object> pendingForms = new IdentityHashMap<>();
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
 	private final List<GlobalScope> scopes;
@@ -89,6 +101,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	private final List<SavedScriptPositions.Program> programs;
 	private final SavedScriptPositions.Recorder positions;
 	private Map<Object, Integer> literalCodes;
+	private int goneFrames;
 
 	SavedGameRules(final War3MapViewer viewer, final List<GlobalScope> scopes,
 			final List<JassAIEnvironment> aiEnvironments) {
@@ -260,6 +273,18 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		name(destructable, "dest:" + savedHandleId);
 	}
 
+	/**
+	 * For a save: the ones still in the game. A removed one, which a script may still hold, has no peer to come back to
+	 * and its id may be another's by now, so it is saved like any other object.
+	 */
+	void nameDestructables(final List<CDestructable> destructables) {
+		for (final CDestructable destructable : destructables) {
+			if (!destructable.isRemovedFromGame()) {
+				nameDestructable(destructable, destructable.getHandleId());
+			}
+		}
+	}
+
 	private void name(final Object object, final String name) {
 		if ((object != null) && !this.externalNames.containsKey(object)) {
 			this.externalNames.put(object, name);
@@ -279,6 +304,9 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		}
 		if ((object instanceof JassInstruction) || (object instanceof CodeJassValue)) {
 			return scriptName(object);
+		}
+		if (object instanceof UIFrame) {
+			return frameName((UIFrame) object);
 		}
 		if (object instanceof UnitSound) {
 			final String key = this.viewer.getUiSounds().keyOf((UnitSound) object);
@@ -307,6 +335,24 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		return null;
 	}
 
+	/** A frame a script holds, by its number; one destroyed since comes back as a frame that is nowhere. */
+	private String frameName(final UIFrame frame) {
+		final ScriptUiState.FrameSaver frames = this.viewer.scriptUiState.getFrameSaver();
+		if (frames == null) {
+			return null;
+		}
+		final int id = frames.idOf(frame);
+		if (id > 0) {
+			return "frame:" + id;
+		}
+		if (frames.isGone(frame)) {
+			final String name = "goneframe:" + this.goneFrames++ + ":" + frame.getName();
+			this.externalNames.put(frame, name);
+			return name;
+		}
+		return null;
+	}
+
 	static boolean isNameable(final Class<?> type) {
 		Boolean nameable = NAMEABLE_CLASSES.get(type);
 		if (nameable == null) {
@@ -314,10 +360,15 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 					|| UnitSound.class.isAssignableFrom(type) || Sound.class.isAssignableFrom(type)
 					|| GameObject.class.isAssignableFrom(type) || CUnitType.class.isAssignableFrom(type)
 					|| CItemType.class.isAssignableFrom(type) || CDestructableType.class.isAssignableFrom(type)
-					|| CUpgradeType.class.isAssignableFrom(type);
+					|| CUpgradeType.class.isAssignableFrom(type) || UIFrame.class.isAssignableFrom(type);
 			NAMEABLE_CLASSES.put(type, nameable);
 		}
 		return nameable;
+	}
+
+	/** Effects that are part of the simulation: a timer of its own, and the hold on a deformation of the ground. */
+	private static boolean isSimulationEffect(final Class<?> type) {
+		return (type == ABGroupEffect.class) || (type == ABTerrainEffect.class);
 	}
 
 	static boolean isReplaceable(final Class<?> type) {
@@ -332,7 +383,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 					|| SavedUbersplat.class.isAssignableFrom(type)
 					|| PendingEffect.class.isAssignableFrom(type) || PendingLightning.class.isAssignableFrom(type)
 						|| PendingWeather.class.isAssignableFrom(type)
-						|| SimulationRenderComponent.class.isAssignableFrom(type)
+						|| (SimulationRenderComponent.class.isAssignableFrom(type) && !isSimulationEffect(type))
 						|| TextTag.class.isAssignableFrom(type);
 			REPLACEABLE_CLASSES.put(type, replaceable);
 		}
@@ -360,7 +411,9 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	}
 
 	static boolean isDroppedClass(final Class<?> type) {
-		if (CTimerDialog.class.isAssignableFrom(type)) {
+		if (CTimerDialog.class.isAssignableFrom(type) || (type == ScriptMinimapIcon.class)
+				|| (type == ScriptEffectPlace.class)
+				|| (type == CommandButtonEffect.class) || (type == CommandButtonEffect.Kind.class)) {
 			return false;
 		}
 		final String name = type.getName();
@@ -373,6 +426,16 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			}
 		}
 		return false;
+	}
+
+	@Override
+	public boolean mayReplace(final Class<?> type) {
+		return isReplaceable(type);
+	}
+
+	@Override
+	public boolean mayDrop(final Class<?> type) {
+		return isDroppedClass(type);
 	}
 
 	@Override
@@ -408,22 +471,27 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			// the effect a script made with the simulation on its own thread is saved as the effect itself
 			final PendingEffect pending = (PendingEffect) object;
 			final RenderSpellEffect made = pending.made();
-			if (!pending.isAttached() && (pending.creation() != null)) {
-				// not made yet: the creating command is still waiting for its frame
-				return SavedEffect.of(pending);
+			if ((made != null) && (made.getModelName() != null)) {
+				return SavedEffect.of(made);
 			}
-			final SavedEffect saved = (made == null) || (made.getModelName() == null) ? new SavedEffect()
-					: SavedEffect.of(made);
-			saved.setHandleId(pending.getHandleId());
-			return saved;
+			return this.pendingForms.computeIfAbsent(pending, given -> {
+				if (!pending.isAttached() && (pending.creation() != null)) {
+					// not made yet: the creating command is still waiting for its frame
+					return SavedEffect.of(pending);
+				}
+				final SavedEffect saved = SavedEffect.undrawn(pending);
+				saved.takePlaceOf(pending);
+				return saved;
+			});
 		}
 		if (object instanceof PendingWeather) {
-			final SimulationRenderComponentWeather made = ((PendingWeather) object).made();
+			final PendingWeather pending = (PendingWeather) object;
+			final SimulationRenderComponentWeather made = pending.made();
 			if (made instanceof RenderWeatherEffect) {
 				return SavedWeather.of((RenderWeatherEffect) made);
 			}
 			// not made yet: the creating command is still waiting for its frame
-			return SavedWeather.of((PendingWeather) object);
+			return this.pendingForms.computeIfAbsent(pending, given -> SavedWeather.of(pending));
 		}
 		if (object instanceof PendingLightning) {
 			final PendingLightning pending = (PendingLightning) object;
@@ -433,12 +501,13 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 				return saved;
 			}
 			// not made yet: the creating command is still waiting for its frame
-			return SavedLightning.of(pending);
+			return this.pendingForms.computeIfAbsent(pending, given -> SavedLightning.of(pending));
 		}
 		if (object instanceof TextTag) {
 			// the stand-in that records changes for the render side (and the drawn tag itself, without a simulation
 			// thread) holds render state; the save keeps the tag's own values, and loading makes the drawn tag again
 			if (object instanceof SavedTextTag) {
+				((SavedTextTag) object).settleHeight();
 				return object;
 			}
 			return this.textTags.computeIfAbsent((TextTag) object, SavedTextTag::new);
@@ -486,27 +555,54 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			for (final Class<?> interfaceType : type.getInterfaces()) {
 				scanStaticFinals(interfaceType);
 			}
-			if (type.getName().startsWith("java.")) {
-				return;
+			for (final Constant constant : constantsOf(type)) {
+				name(constant.value, constant.name);
 			}
-			for (final Field field : type.getDeclaredFields()) {
-				final int modifiers = field.getModifiers();
-				if (Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers) && !field.getType().isPrimitive()
-						&& !field.getType().isEnum() && (field.getType() != String.class)) {
-					try {
-						field.setAccessible(true);
-						final Object value = field.get(null);
-						if ((value != null) && !(value instanceof String) && !(value instanceof Number)
-								&& !(value instanceof Enum)) {
-							name(value, "static:" + type.getName() + "#" + field.getName());
-						}
+		}
+	}
+
+	private static final class Constant {
+		private final Object value;
+		private final String name;
+
+		Constant(final Object value, final String name) {
+			this.value = value;
+			this.name = name;
+		}
+	}
+
+	private static Constant[] constantsOf(final Class<?> type) {
+		Constant[] constants = CONSTANTS.get(type);
+		if (constants == null) {
+			constants = readConstants(type);
+			CONSTANTS.put(type, constants);
+		}
+		return constants;
+	}
+
+	private static Constant[] readConstants(final Class<?> type) {
+		final List<Constant> constants = new ArrayList<>();
+		if (type.getName().startsWith("java.")) {
+			return new Constant[0];
+		}
+		for (final Field field : type.getDeclaredFields()) {
+			final int modifiers = field.getModifiers();
+			if (Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers) && !field.getType().isPrimitive()
+					&& !field.getType().isEnum() && (field.getType() != String.class)) {
+				try {
+					field.setAccessible(true);
+					final Object value = field.get(null);
+					if ((value != null) && !(value instanceof String) && !(value instanceof Number)
+							&& !(value instanceof Enum)) {
+						constants.add(new Constant(value, "static:" + type.getName() + "#" + field.getName()));
 					}
-					catch (final IllegalAccessException | RuntimeException | LinkageError exc) {
-						continue;
-					}
+				}
+				catch (final IllegalAccessException | RuntimeException | LinkageError exc) {
+					continue;
 				}
 			}
 		}
+		return constants.toArray(new Constant[0]);
 	}
 
 	@Override
@@ -520,6 +616,21 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			if (script != null) {
 				return script;
 			}
+		}
+		if (name.startsWith("frame:") || name.startsWith("goneframe:")) {
+			final ScriptUiState.FrameSaver frames = this.viewer.scriptUiState.getFrameSaver();
+			UIFrame frame = null;
+			if ((frames != null) && name.startsWith("frame:")) {
+				frame = frames.frameOf(Integer.parseInt(name.substring(6)));
+			}
+			if (frame == null) {
+				frame = new SimpleFrame(name.startsWith("frame:") ? "" : name.substring(name.indexOf(':', 10) + 1), null);
+				if (frames != null) {
+					frames.addGone(frame);
+				}
+			}
+			this.externalObjects.put(name, frame);
+			return frame;
 		}
 		if (name.startsWith("static:")) {
 			final int hash = name.indexOf('#');

@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -9,15 +8,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WorldEditStrings;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
 /**
  * The map's terrain as the game rules see it, read from the map file and the terrain data tables: cliff levels,
@@ -28,6 +26,9 @@ public final class CTerrainData {
 	/** Cliff level reported outside the map, above any real one. */
 	public static final int OUTSIDE_LAYER_HEIGHT = 999;
 
+	/** The cliff level whose ground is at height 0. */
+	private static final int GROUND_LEVEL = 2;
+
 	private final char tileset;
 	private final int columns;
 	private final int rows;
@@ -36,12 +37,18 @@ public final class CTerrainData {
 	/** Indexed [column][row], as the drawn terrain's. */
 	private final CTerrainCorner[][] corners;
 	private final CCliffLayout.CliffTypes cliffTypes;
+	/** The cells the cliff layout walks, found again when it is needed after the map was loaded. */
+	@SavedTransient
+	private transient CCliffLayout.Cells cliffLayoutCells;
 	private final float waterHeightOffset;
 	private final float[] waterHeights;
 	/** Ground height of each corner with its cliff level, ramp and deformation, in terrain units (128 world units). */
 	private final float[] groundCornerHeights;
 	/** Script terrain deformations per corner, in terrain units. */
 	private float[] deformation;
+	/** Brings the deformation up to now before a height is read; null while no script deforms the ground. */
+	@SavedTransient
+	private transient Runnable deformationDue;
 	private int visionVersion;
 	/** The tile type of each ground texture the corners index, as raw codes. */
 	private final List<Integer> groundTileIds = new ArrayList<>();
@@ -79,8 +86,8 @@ public final class CTerrainData {
 		for (final War3ID groundTile : w3eFile.getGroundTiles()) {
 			this.groundTileIds.add(groundTile.getValue());
 		}
-		CCliffLayout.markCliffs(this.corners, this.columns, this.rows);
-		layOutCliffs(new Rectangle(0, 0, this.columns - 1, this.rows - 1));
+		CCliffLayout.markCliffs(new CCliffLayout.CornerObjects(this.corners), this.columns, this.rows);
+		layOutCliffs();
 		this.groundCornerHeights = new float[this.columns * this.rows];
 		for (int row = 0; row < this.rows; row++) {
 			for (int column = 0; column < this.columns; column++) {
@@ -93,19 +100,11 @@ public final class CTerrainData {
 	}
 
 	/**
-	 * Reads the cliff types (CliffTypes.slk) and the water level (Water.slk) the map's terrain uses. Cliff types the
+	 * Takes the cliff types (CliffTypes.slk) and the water level (Water.slk) the map's terrain uses. Cliff types the
 	 * data lacks take the map's first known one, so the later ones keep their place.
 	 */
-	public static CTerrainData load(final War3MapW3e w3eFile, final char tileset, final DataSource dataSource,
-			final WorldEditStrings worldEditStrings) throws IOException {
-		final DataTable cliffTable = new DataTable(worldEditStrings);
-		try (InputStream stream = dataSource.getResourceAsStream("TerrainArt\\CliffTypes.slk")) {
-			cliffTable.readSLK(stream);
-		}
-		final DataTable waterTable = new DataTable(worldEditStrings);
-		try (InputStream stream = dataSource.getResourceAsStream("TerrainArt\\Water.slk")) {
-			waterTable.readSLK(stream);
-		}
+	public static CTerrainData load(final War3MapW3e w3eFile, final char tileset, final TerrainTables tables) {
+		final DataTable cliffTable = tables.cliffTypes;
 		Element fallbackCliffInfo = null;
 		for (final War3ID cliffTile : w3eFile.getCliffTiles()) {
 			if (fallbackCliffInfo == null) {
@@ -123,20 +122,16 @@ public final class CTerrainData {
 			}
 			rampModelDirs.add(cliffInfo.getField("rampModelDir"));
 		}
-		final DataTable terrainTable = new DataTable(worldEditStrings);
-		try (InputStream stream = dataSource.getResourceAsStream("TerrainArt\\Terrain.slk")) {
-			terrainTable.readSLK(stream);
-		}
 		final Set<String> tileTypes = new HashSet<>();
-		for (final String id : terrainTable.keySet()) {
+		for (final String id : tables.tiles.keySet()) {
 			tileTypes.add(id.toLowerCase(Locale.ROOT));
 		}
-		final Element waterInfo = waterTable.get(w3eFile.getTileset() + "Sha");
+		final Element waterInfo = tables.water.get(w3eFile.getTileset() + "Sha");
 		final float waterHeightOffset = waterInfo != null ? waterInfo.getFieldFloatValue("height") : 0;
-		final CTerrainData terrainData = new CTerrainData(w3eFile, tileset, new SlkCliffTypes(rampModelDirs, dataSource),
+		final CTerrainData terrainData = new CTerrainData(w3eFile, tileset, new SlkCliffTypes(rampModelDirs, tables.getDataSource()),
 				waterHeightOffset);
 		terrainData.knownTileTypes = tileTypes;
-		terrainData.setBlightGroundTile(findBlightGroundTile(terrainTable, w3eFile.getTileset()));
+		terrainData.setBlightGroundTile(findBlightGroundTile(tables.tiles, w3eFile.getTileset()));
 		return terrainData;
 	}
 
@@ -223,10 +218,14 @@ public final class CTerrainData {
 		return this.visionVersion;
 	}
 
-	private void layOutCliffs(final Rectangle area) {
+	private void layOutCliffs() {
 		this.visionVersion++;
+		final CCliffLayout.Corners corners = new CCliffLayout.CornerObjects(this.corners);
+		if (this.cliffLayoutCells == null) {
+			this.cliffLayoutCells = CCliffLayout.findCells(corners, this.columns, this.rows);
+		}
 		try {
-			CCliffLayout.update(this.corners, this.columns, this.rows, area, this.cliffTypes,
+			CCliffLayout.update(corners, this.columns, this.rows, this.cliffLayoutCells, this.cliffTypes,
 					CCliffLayout.Listener.NONE);
 		}
 		catch (final IOException e) {
@@ -235,10 +234,11 @@ public final class CTerrainData {
 	}
 
 	private void updateGroundHeights(final int x, final int y, final int width, final int height) {
+		final CCliffLayout.Corners cornerObjects = new CCliffLayout.CornerObjects(this.corners);
 		for (int j = y; j < (y + height); j++) {
 			for (int i = x; i < (x + width); i++) {
 				final float deformed = this.deformation == null ? 0 : this.deformation[(j * this.columns) + i];
-				final float rampHeight = CCliffLayout.rampHeight(this.corners, this.columns, this.rows, i, j);
+				final float rampHeight = CCliffLayout.rampHeight(cornerObjects, this.columns, this.rows, i, j);
 				this.groundCornerHeights[(j * this.columns) + i] = this.corners[i][j].computeFinalGroundHeight()
 						+ rampHeight + deformed;
 			}
@@ -311,6 +311,13 @@ public final class CTerrainData {
 		return (int) Math.floor(getTerrainSpaceY(y) + 0.5f);
 	}
 
+	/** Whether units cannot climb the cell: it spans cliff levels and no ramp is on it. */
+	boolean isCliffWall(final int column, final int row) {
+		final CTerrainCorner corner = this.corners[column][row];
+		return corner.cliff && !corner.romp
+				&& !CCliffLayout.isCornerRampEntrance(new CCliffLayout.CornerObjects(this.corners), this.columns, this.rows, column, row);
+	}
+
 	/** The corner at the bottom left of the cell holding the point, or null outside the map. */
 	private CTerrainCorner cornerAt(final float x, final float y) {
 		final int cellX = cellX(x);
@@ -364,6 +371,44 @@ public final class CTerrainData {
 		return corner == null ? OUTSIDE_LAYER_HEIGHT : corner.getLayerHeight();
 	}
 
+	/** The highest cliff level at the corners of a cell. */
+	public int getHighestLevel(final int column, final int row) {
+		int level = 0;
+		for (int y = row; y <= Math.min(row + 1, this.rows - 1); y++) {
+			for (int x = column; x <= Math.min(column + 1, this.columns - 1); x++) {
+				level = Math.max(level, this.corners[x][y].getLayerHeight());
+			}
+		}
+		return level;
+	}
+
+	/**
+	 * The cliff level a unit looks from: that of the corner nearest to its pathing cell, and for one that floats the
+	 * water surface where that is higher, to the nearest level.
+	 */
+	public int getViewerLevel(final float x, final float y, final boolean floating) {
+		final int column = (((int) Math.floor(getTerrainSpaceX(x) * 4)) + 2) >> 2;
+		final int row = (((int) Math.floor(getTerrainSpaceY(y) * 4)) + 2) >> 2;
+		final int level = this.corners[Math.max(0, Math.min(column, this.columns - 1))][Math.max(0,
+				Math.min(row, this.rows - 1))].getLayerHeight();
+		if (floating && isWater(x, y)) {
+			final float spaceX = getTerrainSpaceX(x);
+			final float spaceY = getTerrainSpaceY(y);
+			final float surface = getWaterHeight(spaceX, spaceY, (int) spaceX, (int) spaceY);
+			return Math.max(level, (int) Math.floor((surface / 128f) + 0.5f) + GROUND_LEVEL);
+		}
+		return level;
+	}
+
+	/**
+	 * The cliff level of the terrain corner nearest to the point, which placing a unit goes by: on a ramp it changes
+	 * half way between the corners.
+	 */
+	public int getNearestLayerHeight(final float x, final float y) {
+		final CTerrainCorner corner = nearestCorner(x, y);
+		return corner == null ? OUTSIDE_LAYER_HEIGHT : corner.getLayerHeight();
+	}
+
 	public boolean isWater(final float x, final float y) {
 		final CTerrainCorner corner = cornerAt(x, y);
 		return (corner != null) && (corner.getWater() != 0);
@@ -377,14 +422,32 @@ public final class CTerrainData {
 
 	/**
 	 * Takes a cell out of the cliff layout, as terrain doodads (bridges, their own ramps) do where their pathing
-	 * texture lies; {@link #flushHiddenCells()} lays the cliffs out again.
+	 * texture lies; {@link #flushHiddenCells()} after each of them and {@link #endCliffLayout()} after the last lay the
+	 * cliffs out again.
 	 */
 	public void hideCell(final int column, final int row) {
 		this.corners[column][row].hideCliff = true;
+		if (this.cliffLayoutCells != null) {
+			this.cliffLayoutCells.hidden(column, row, this.corners[column][row].isRamp());
+		}
 	}
 
 	public void flushHiddenCells() {
-		layOutCliffs(new Rectangle(0, 0, this.columns - 1, this.rows - 1));
+		layOutCliffs();
+	}
+
+	/** Lays out the cliffs whose hidden cells waited for the last one; what only laying them out again needs can go. */
+	public void endCliffLayout() {
+		if (this.cliffLayoutCells != null) {
+			try {
+				CCliffLayout.updateWaiting(new CCliffLayout.CornerObjects(this.corners), this.columns, this.rows,
+						this.cliffLayoutCells, this.cliffTypes, CCliffLayout.Listener.NONE);
+			}
+			catch (final IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		}
+		this.cliffLayoutCells = null;
 	}
 
 	/**
@@ -397,6 +460,7 @@ public final class CTerrainData {
 
 	/** The ground height of the drawn mesh, which splits each tile into two triangles (not the bilinear script height). */
 	public float getMeshGroundZ(final float x, final float y) {
+		deform();
 		final float userCellSpaceX = (x - this.centerOffsetX) / 128.0f;
 		final float userCellSpaceY = (y - this.centerOffsetY) / 128.0f;
 		final int cellX = (int) userCellSpaceX;
@@ -426,6 +490,7 @@ public final class CTerrainData {
 	}
 
 	private float locationZ(final float x, final float y, final boolean overWater) {
+		deform();
 		final float userCellSpaceX = (x - this.centerOffsetX) / 128.0f;
 		final float userCellSpaceY = (y - this.centerOffsetY) / 128.0f;
 		final int cellX = (int) userCellSpaceX;
@@ -466,18 +531,37 @@ public final class CTerrainData {
 		return (height + this.waterHeightOffset) * 128.0f;
 	}
 
+	private void deform() {
+		if (this.deformationDue != null) {
+			this.deformationDue.run();
+		}
+	}
+
+	/**
+	 * Has the deformation worked out when a height is read. Every read goes through it, so that a read only one computer
+	 * makes shows the others nothing: what they read next is brought up to the same moment.
+	 */
+	void setDeformationDue(final Runnable deformationDue) {
+		this.deformationDue = deformationDue;
+	}
+
 	/** Sets the script deformation offsets (world units) of the corners in a rectangle. */
 	public void setDeformation(final int column, final int row, final int width, final int height,
 			final float[] offsets) {
 		if (this.deformation == null) {
 			this.deformation = new float[this.columns * this.rows];
 		}
+		// Two deformations far apart give a rectangle that is mostly ground neither of them moves.
 		for (int j = 0; j < height; j++) {
 			for (int i = 0; i < width; i++) {
-				this.deformation[((row + j) * this.columns) + column + i] = offsets[(j * width) + i] / 128f;
+				final int index = ((row + j) * this.columns) + column + i;
+				final float offset = offsets[(j * width) + i] / 128f;
+				if (this.deformation[index] != offset) {
+					this.deformation[index] = offset;
+					updateGroundHeights(column + i, row + j, 1, 1);
+				}
 			}
 		}
-		updateGroundHeights(column, row, width, height);
 	}
 
 	/** Raises the corner at the bottom left of the cell holding the point by the given world units, for good. */

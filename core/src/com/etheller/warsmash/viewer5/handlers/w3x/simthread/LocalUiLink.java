@@ -271,6 +271,13 @@ public final class LocalUiLink {
 		sendCamera(command);
 	}
 
+	/** A loaded game's camera may still be moving: reads go to the render thread until a frame shows it at rest. */
+	public void cameraRestored(final boolean shaking) {
+		this.cleanAfter = this.published + 1;
+		this.settlesAfter = Math.max(1, this.cameraCommandsSent);
+		this.movingUntilTick = shaking ? Integer.MAX_VALUE : Integer.MIN_VALUE;
+	}
+
 	private void emit(final int code, final Runnable action) {
 		final Command command = new Command(action);
 		this.waiting.add(command);

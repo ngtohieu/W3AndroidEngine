@@ -1,6 +1,10 @@
 package com.etheller.warsmash.fdfparser;
 
+import java.io.UncheckedIOException;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import org.antlr.v4.runtime.tree.TerminalNode;
 
@@ -23,10 +27,39 @@ import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 	private final FrameTemplateEnvironment templates;
 	private final FDFParserBuilder fdfParserBuilder;
+	/** The file being read and the ones that include it. */
+	private final Set<String> open = new HashSet<>();
 
 	public FrameDefinitionVisitor(final FrameTemplateEnvironment templates, final FDFParserBuilder fdfParserBuilder) {
 		this.templates = templates;
 		this.fdfParserBuilder = fdfParserBuilder;
+	}
+
+	/**
+	 * Reads one file into the templates. The parser leaves holes in the tree where a cut or damaged file does not
+	 * follow the grammar, and the visitors run into them: such a file is given up at that point and named, with the
+	 * definitions before it kept, and the files beside it and the one including it are still read.
+	 *
+	 * @return whether the file was read to its end
+	 */
+	public boolean readFile(final String path) {
+		final String key = path.toLowerCase(Locale.ROOT).replace('/', '\\');
+		if (!this.open.add(key)) {
+			System.err.println("FDF: " + path + " includes itself; it is read once");
+			return false;
+		}
+		try {
+			visit(this.fdfParserBuilder.buildProgram(path));
+			return true;
+		}
+		catch (final NullPointerException | IndexOutOfBoundsException | IllegalArgumentException
+				| UncheckedIOException e) {
+			System.err.println("FDF: " + path + " is damaged or cut short and is not read any further (" + e + ")");
+			return false;
+		}
+		finally {
+			this.open.remove(key);
+		}
 	}
 
 	@Override
@@ -45,7 +78,7 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 	@Override
 	public FrameDefinition visitIncludeStatement(final IncludeStatementContext ctx) {
 		final String includeFilePath = unquote(ctx.STRING_LITERAL().getText());
-		visit(this.fdfParserBuilder.buildProgram(includeFilePath));
+		readFile(includeFilePath);
 		return null;
 	}
 

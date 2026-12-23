@@ -10,12 +10,18 @@ import com.etheller.warsmash.input.touch.CapturedMouse;
  * Takes the mouse's pointer from the system once a mouse has been seen, so that it moves the game's own cursor
  * instead: the system's pointer pushed against the top or the side of the screen asks for the status and navigation
  * bars, which hides the game under them and stops the camera from scrolling there. Fingers and pens are not affected.
+ * In a window beside others the pointer stays the system's: a captured one could never leave for the window next to it,
+ * the window's own title bar or the taskbar.
  */
 final class AndroidMouseCapture {
 	private final View view;
+	private final Runnable pressed;
 	private boolean wanted;
+	private boolean sharedScreen;
 
-	AndroidMouseCapture(final View view) {
+	/** @param pressed told of every press of a captured mouse, which the window does not see as a touch */
+	AndroidMouseCapture(final View view, final Runnable pressed) {
+		this.pressed = pressed;
 		this.view = view;
 		view.setOnCapturedPointerListener(this::onCapturedPointer);
 	}
@@ -32,9 +38,20 @@ final class AndroidMouseCapture {
 
 	/** Called when the window gains focus again; the system drops the capture whenever focus is lost. */
 	void request() {
-		if (this.wanted && !this.view.hasPointerCapture() && this.view.hasWindowFocus()) {
+		if (this.wanted && !this.sharedScreen && !this.view.hasPointerCapture() && this.view.hasWindowFocus()) {
 			this.view.requestFocus();
 			this.view.requestPointerCapture();
+		}
+	}
+
+	/** Whether the game is in a part of the screen (split screen, a free window) and not on all of it. */
+	void setSharedScreen(final boolean shared) {
+		this.sharedScreen = shared;
+		if (shared) {
+			this.view.releasePointerCapture();
+		}
+		else {
+			request();
 		}
 	}
 
@@ -43,8 +60,18 @@ final class AndroidMouseCapture {
 	}
 
 	private boolean onCapturedPointer(final View captured, final MotionEvent event) {
+		if (event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) {
+			// A touchpad beside the mouse moves no pointer while the game has it: it goes back to the system, and to the
+			// game with the mouse's next move.
+			this.wanted = false;
+			this.view.releasePointerCapture();
+			return true;
+		}
 		if ((event.getSource() & InputDevice.SOURCE_MOUSE_RELATIVE) != InputDevice.SOURCE_MOUSE_RELATIVE) {
 			return false;
+		}
+		if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+			this.pressed.run();
 		}
 		CapturedMouse.post(event.getX(), event.getY(), event.getButtonState() & 7,
 				event.getAxisValue(MotionEvent.AXIS_HSCROLL), event.getAxisValue(MotionEvent.AXIS_VSCROLL));

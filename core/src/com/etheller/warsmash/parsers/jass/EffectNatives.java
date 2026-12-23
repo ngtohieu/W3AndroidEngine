@@ -57,11 +57,22 @@ final class EffectNatives extends CommonNatives {
 				return newHandle(effectType, made);
 			}
 			// the original gives a handle also for a model it cannot show, as it does when the effect is made later
-			return newHandle(effectType, new PendingEffect());
+			final PendingEffect hidden = new PendingEffect(creation);
+			hidden.place(this.simulation);
+			hidden.attach(null);
+			return newHandle(effectType, hidden);
 		}
 		final PendingEffect pending = new PendingEffect(creation);
+		// the ground it is made on is kept now: found at the first read, it would differ on a computer that reads alone
+		pending.place(this.simulation);
 		final HandleJassValue handle = newHandle(effectType, pending);
-		this.commands.send(() -> pending.attach(create.get()));
+		if (war3MapViewer.isStepUnseen()) {
+			// nobody saw one that is gone by the time its step is played
+			this.commands.send(() -> pending.attach(pending.isEnded() ? null : create.get()));
+		}
+		else {
+			this.commands.send(() -> pending.attach(create.get()));
+		}
 		return handle;
 	}
 
@@ -136,9 +147,11 @@ final class EffectNatives extends CommonNatives {
 					if (positionLoc == null) {
 						return effectType.getNullValue();
 					}
-					return effectHandle(effectType,
-							new PendingEffect.Creation(modelName, null, null, positionLoc.x, positionLoc.y, 0),
-							() -> held(war3MapViewer.addSpecialEffect(modelName, positionLoc.x, positionLoc.y, 0 /* facing */)));
+					// MoveLocation changes the location in place, maybe before the effect is drawn
+					final float x = positionLoc.x;
+					final float y = positionLoc.y;
+					return effectHandle(effectType, new PendingEffect.Creation(modelName, null, null, x, y, 0),
+							() -> held(war3MapViewer.addSpecialEffect(modelName, x, y, 0 /* facing */)));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AddSpecialEffect",
 				(arguments, globalScope, triggerScope) -> {
@@ -341,7 +354,13 @@ final class EffectNatives extends CommonNatives {
 						if (fx instanceof PendingEffect) {
 							((PendingEffect) fx).markEnded();
 						}
-						commands.send(() -> fx.setKillWhenDone(true));
+						if (war3MapViewer.isStepUnseen()) {
+							// its death would play only when the picture is shown again, with those of all the others
+							commands.send(fx::removeWithoutDeath);
+						}
+						else {
+							commands.send(() -> fx.setKillWhenDone(true));
+						}
 						release(fx);
 					}
 					return null;
@@ -354,6 +373,7 @@ final class EffectNatives extends CommonNatives {
 							((PendingEffect) fx).markEnded();
 						}
 						commands.send(fx::removeWithoutDeath);
+						release(fx);
 					}
 					return null;
 				});
@@ -379,7 +399,7 @@ final class EffectNatives extends CommonNatives {
 			return lightning == null ? "" : lightning;
 		}
 		// Measured: an index below the list reads like the first entry, one past it the last.
-		final EffectAttachmentUI attachment = war3MapViewer.getEffectAttachmentUI(alias, artType,
+		final EffectAttachmentUI attachment = war3MapViewer.getSharedEffectAttachmentUI(alias, artType,
 				Math.max(0, index));
 		return attachment == null ? "" : attachment.getModelPath();
 	}

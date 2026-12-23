@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +14,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import com.etheller.warsmash.datasources.FolderSignature;
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -301,10 +301,9 @@ final class FolderCheckCache {
 				text.append(record);
 			}
 		}
-		final File temp = new File(file.getParentFile(), file.getName() + ".tmp");
 		try {
-			Files.write(temp.toPath(), text.toString().getBytes(StandardCharsets.UTF_8));
-			Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			AtomicFileWrite.sweep(file, ".tmp");
+			AtomicFileWrite.write(file, text.toString().getBytes(StandardCharsets.UTF_8));
 		}
 		catch (final IOException e) {
 			Log.warn("The folder check cache cannot be written: " + e);

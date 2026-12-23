@@ -5,11 +5,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
-import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -90,6 +92,7 @@ public final class CGameCache {
 		/** The saved file's bytes, or null without one. */
 		byte[] read();
 
+		/** Whether the bytes were taken; the profile's file is written beside the game, which does not wait for it. */
 		boolean write(byte[] bytes);
 	}
 
@@ -135,25 +138,56 @@ public final class CGameCache {
 	private static final class ProfileDisk implements Disk {
 		private static final ProfileDisk INSTANCE = new ProfileDisk();
 
+		private final BackgroundStore store = new BackgroundStore(STORE_FILE,
+				in -> BackgroundStore.bytesOf(in, content -> readAll(content, new HashMap<>())), CGameCache::merge);
+		/** What this game saved last, which a reload brings back whatever became of the file. */
+		private byte[] saved;
+
 		@Override
 		public byte[] read() {
-			final FileHandle file = CSaveStorage.profileFile(STORE_FILE);
-			if (!file.exists()) {
-				return null;
-			}
-			try {
-				return file.readBytes();
-			}
-			catch (final RuntimeException e) {
-				Log.error(e);
-				return null;
-			}
+			return this.saved != null ? this.saved : this.store.read();
 		}
 
 		@Override
 		public boolean write(final byte[] bytes) {
-			return CSaveStorage.writeAtomically(CSaveStorage.profileFile(STORE_FILE), out -> out.write(bytes));
+			this.saved = bytes;
+			this.store.write(bytes);
+			return true;
 		}
+
+		private void nextGame() {
+			this.saved = null;
+			this.store.writeLeftOver();
+		}
+	}
+
+	/** Each value is its own: two games that store different ones in one cache keep both. */
+	private static byte[] merge(final byte[] known, final byte[] own, final byte[] current) throws IOException {
+		final Map<String, Data> before = parse(known);
+		final Map<String, Data> after = parse(own);
+		final Map<String, Data> result = parse(current);
+		final Data none = new Data();
+		final Set<String> names = new HashSet<>(before.keySet());
+		names.addAll(after.keySet());
+		for (final String name : names) {
+			final Data to = after.getOrDefault(name, none);
+			final Data into = result.computeIfAbsent(name, key -> new Data());
+			into.merge(before.getOrDefault(name, none), to);
+			if (!after.containsKey(name) && into.isEmpty()) {
+				result.remove(name);
+			}
+		}
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		writeFiles(new DataOutputStream(bytes), result, false);
+		return bytes.toByteArray();
+	}
+
+	private static Map<String, Data> parse(final byte[] bytes) throws IOException {
+		final Map<String, Data> files = new HashMap<>();
+		if (bytes != null) {
+			readAll(new DataInputStream(new ByteArrayInputStream(bytes)), files);
+		}
+		return files;
 	}
 
 	private static void loadFromDiskOnce() {
@@ -170,8 +204,14 @@ public final class CGameCache {
 		forgetLoaded();
 	}
 
+	/** What could not be written into the folder of a profile that is renamed or deleted goes nowhere. */
+	static void leaveFolder(final String folder) {
+		ProfileDisk.INSTANCE.store.forget(folder);
+	}
+
 	/** Another player profile has its own caches. */
 	static void forgetLoaded() {
+		ProfileDisk.INSTANCE.nextGame();
 		FILES.clear();
 		loadedFromDisk = false;
 	}
@@ -181,9 +221,14 @@ public final class CGameCache {
 	}
 
 	private static void writeAll(final DataOutputStream out, final boolean toDisk) throws IOException {
+		writeFiles(out, FILES, toDisk);
+	}
+
+	private static void writeFiles(final DataOutputStream out, final Map<String, Data> files, final boolean toDisk)
+			throws IOException {
 		out.writeInt(STORE_VERSION);
-		out.writeInt(FILES.size());
-		for (final Map.Entry<String, Data> file : FILES.entrySet()) {
+		out.writeInt(files.size());
+		for (final Map.Entry<String, Data> file : files.entrySet()) {
 			out.writeUTF(file.getKey());
 			file.getValue().write(out, toDisk);
 		}
@@ -367,6 +412,20 @@ public final class CGameCache {
 			readValues(in, this.strings, stream -> stream.readUTF());
 			readValues(in, this.units, CStoredUnit::read);
 		}
+
+		private boolean isEmpty() {
+			return this.integers.isEmpty() && this.reals.isEmpty() && this.booleans.isEmpty() && this.strings.isEmpty()
+					&& this.units.isEmpty();
+		}
+
+		/** Takes over what differs between the two. */
+		private void merge(final Data before, final Data after) throws IOException {
+			mergeValues(before.integers, after.integers, this.integers, DataOutputStream::writeInt);
+			mergeValues(before.reals, after.reals, this.reals, DataOutputStream::writeFloat);
+			mergeValues(before.booleans, after.booleans, this.booleans, DataOutputStream::writeBoolean);
+			mergeValues(before.strings, after.strings, this.strings, DataOutputStream::writeUTF);
+			mergeValues(before.units, after.units, this.units, (stream, unit) -> unit.write(stream));
+		}
 	}
 
 	private interface ValueWriter<T> {
@@ -389,6 +448,36 @@ public final class CGameCache {
 				writer.write(out, entry.getValue());
 			}
 		}
+	}
+
+	private static <T> void mergeValues(final Map<String, Map<String, T>> before,
+			final Map<String, Map<String, T>> after, final Map<String, Map<String, T>> into, final ValueWriter<T> writer)
+			throws IOException {
+		for (final Map.Entry<String, Map<String, T>> mission : after.entrySet()) {
+			for (final Map.Entry<String, T> entry : mission.getValue().entrySet()) {
+				final T earlier = get(before, mission.getKey(), entry.getKey());
+				if ((earlier == null) || !Arrays.equals(bytesOf(earlier, writer), bytesOf(entry.getValue(), writer))) {
+					put(into, mission.getKey(), entry.getKey(), entry.getValue());
+				}
+			}
+		}
+		for (final Map.Entry<String, Map<String, T>> mission : before.entrySet()) {
+			for (final String key : mission.getValue().keySet()) {
+				if (get(after, mission.getKey(), key) == null) {
+					remove(into, mission.getKey(), key);
+				}
+			}
+			final Map<String, T> left = into.get(mission.getKey());
+			if ((left != null) && left.isEmpty() && !after.containsKey(mission.getKey())) {
+				into.remove(mission.getKey());
+			}
+		}
+	}
+
+	private static <T> byte[] bytesOf(final T value, final ValueWriter<T> writer) throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		writer.write(new DataOutputStream(bytes), value);
+		return bytes.toByteArray();
 	}
 
 	private static <T> Map<String, Map<String, T>> withoutSpaces(final Map<String, Map<String, T>> values) {

@@ -6,39 +6,39 @@
 		"ids": [{"id":"Arbr"}],
 		"type": "HIDDEN",
 		"onAddAbility": [{
-			"type": "if",
-			"condition": {
-				"type": "unitHasResearch",
-				"researchId": {
-					"type": "getWar3IDFromString",
-					"id": "Rorb"
-				}
-			},
-			"thenActions": [{
-				"type": "createSpellEffectOnUnit",
-				"target": {
-					"type": "getCastingUnit"
+				"type": "if",
+				"condition": {
+					"type": "unitHasResearch",
+					"researchId": {
+						"type": "getWar3IDFromString",
+						"id": "Rorb"
+					}
 				},
-				"effectType": "TARGET"
-			}],
-			"elseActions": [{
-					"type": "createUnitStateListener",
-					"onUpgradesChanged": [{
+				"thenActions": [{
+					"type": "createSpellEffectOnUnit",
+					"target": {
+						"type": "getCastingUnit"
+					},
+					"effectType": "TARGET"
+				}]
+			},{
+				"type": "createUnitStateListener",
+				"onUpgradesChanged": [{
+					"type": "if",
+					"condition": {
+						"type": "unitHasResearch",
+						"researchId": {
+							"type": "getWar3IDFromString",
+							"id": "Rorb"
+						}
+					},
+					"thenActions": [{
 						"type": "if",
 						"condition": {
-							"type": "and",
-							"conditions": [{
-									"type": "isNull",
-									"value": {
-										"type": "getLastCreatedFX"
-									}
-								},{
-									"type": "unitHasResearch",
-									"researchId": {
-										"type": "getWar3IDFromString",
-										"id": "Rorb"
-									}
-							}]
+							"type": "isNull",
+							"value": {
+								"type": "getLastCreatedFX"
+							}
 						},
 						"thenActions": [{
 							"type": "createSpellEffectOnUnit",
@@ -47,16 +47,22 @@
 							},
 							"effectType": "TARGET"
 						}]
+					}],
+					"elseActions": [{
+						"type": "removeEffect",
+						"effect": {
+							"type": "getLastCreatedFX"
+						}
 					}]
-				},{
-					"type": "addUnitStateListener",
-					"unit": {
-						"type": "getCastingUnit"
-					},
-					"listener": {
-						"type": "getLastCreatedUnitStateListener"
-					}
-			}]
+				}]
+			},{
+				"type": "addUnitStateListener",
+				"unit": {
+					"type": "getCastingUnit"
+				},
+				"listener": {
+					"type": "getLastCreatedUnitStateListener"
+				}
 		}],
 		"onRemoveAbility": [{
 				"type": "if",

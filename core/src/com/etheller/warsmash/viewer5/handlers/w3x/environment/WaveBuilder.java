@@ -15,11 +15,13 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
 public class WaveBuilder {
+	/** Depth of the water, in terrain units, from which on a corner counts as under water for the waves. */
+	static final float WAVES_DEPTH = 25f / 128f;
 
 	private final int[] mapSize;
 	private final DataTable waterTable;
 	private final War3MapViewer viewer;
-	private final RenderCorner[][] corners;
+	private final RenderCorners corners;
 	private final float[] centerOffset;
 	private final float waterHeightOffset;
 	private float[] locations;
@@ -29,7 +31,7 @@ public class WaveBuilder {
 	private final War3MapW3i w3iFile;
 
 	public WaveBuilder(final int[] mapSize, final DataTable waterTable, final War3MapViewer viewer,
-			final RenderCorner[][] corners, final float[] centerOffset, final float waterHeightOffset,
+			final RenderCorners corners, final float[] centerOffset, final float waterHeightOffset,
 			final War3MapW3e w3eFile, final War3MapW3i w3iFile) {
 		this.mapSize = mapSize;
 		this.waterTable = waterTable;
@@ -45,7 +47,6 @@ public class WaveBuilder {
 	public void createWaves(final Terrain terrain) {
 		final int columns = this.mapSize[0];
 		final int rows = this.mapSize[1];
-		final float wavesDepth = 25f / 128f;
 		final Element waterRow = this.waterTable.get(this.tileset + "Sha");
 		if (waterRow == null) {
 			return;
@@ -65,28 +66,27 @@ public class WaveBuilder {
 
 		for (int y = 0; y < (rows - 1); ++y) {
 			for (int x = 0; x < (columns - 1); ++x) {
-				final RenderCorner a = this.corners[x][y];
-				final RenderCorner b = this.corners[x + 1][y];
-				final RenderCorner c = this.corners[x + 1][y + 1];
-				final RenderCorner d = this.corners[x][y + 1];
-				if ((a.getWater() != 0) || (b.getWater() != 0) || (c.getWater() != 0) || (d.getWater() != 0)) {
-					final boolean isCliff = (a.getLayerHeight() != b.getLayerHeight())
-							|| (a.getLayerHeight() != c.getLayerHeight()) || (a.getLayerHeight() != d.getLayerHeight());
+				if (this.corners.hasWater(x, y) || this.corners.hasWater(x + 1, y)
+						|| this.corners.hasWater(x + 1, y + 1) || this.corners.hasWater(x, y + 1)) {
+					final int layer = this.corners.getLayerHeight(x, y);
+					final boolean isCliff = (layer != this.corners.getLayerHeight(x + 1, y))
+							|| (layer != this.corners.getLayerHeight(x + 1, y + 1))
+							|| (layer != this.corners.getLayerHeight(x, y + 1));
 					if (isCliff && (wavesCliff == 0)) {
 						continue;
 					}
 					if (!isCliff && (wavesRolling == 0)) {
 						continue;
 					}
-					final int ad = (a.depth > wavesDepth) ? 1 : 0;
-					final int bd = (b.depth > wavesDepth) ? 1 : 0;
-					final int cd = (c.depth > wavesDepth) ? 1 : 0;
-					final int dd = (d.depth > wavesDepth) ? 1 : 0;
+					final int ad = this.corners.isDeep(x, y) ? 1 : 0;
+					final int bd = this.corners.isDeep(x + 1, y) ? 1 : 0;
+					final int cd = this.corners.isDeep(x + 1, y + 1) ? 1 : 0;
+					final int dd = this.corners.isDeep(x, y + 1) ? 1 : 0;
 					final int count = ad + bd + cd + dd;
 					this.locations[0] = (x * 128.0f) + this.centerOffset[0] + 64.0f;
 					this.locations[1] = (y * 128.0f) + this.centerOffset[1] + 64.0f;
-					this.locations[2] = ((((a.getWaterHeight() + b.getWaterHeight() + c.getWaterHeight()
-							+ d.getWaterHeight()) / 4f) + this.waterHeightOffset) * 128.0f) + 1.0f;
+					this.locations[2] = ((((this.corners.getWaterHeight(x, y) + this.corners.getWaterHeight(x + 1, y)
+							+ this.corners.getWaterHeight(x + 1, y + 1) + this.corners.getWaterHeight(x, y + 1)) / 4f) + this.waterHeightOffset) * 128.0f) + 1.0f;
 					if (count == 1) {
 						addModelInstance(terrain, insideCorner, rotation(ad, bd, cd/* , dd */) - ((3 * Math.PI) / 4));
 					}

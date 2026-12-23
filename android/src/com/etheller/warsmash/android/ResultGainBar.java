@@ -1,9 +1,7 @@
 package com.etheller.warsmash.android;
 
-import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import android.graphics.Color;
 import android.view.Gravity;
@@ -11,6 +9,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.ProgressDelta;
 
@@ -60,8 +59,8 @@ final class ResultGainBar extends ProfileViews {
 		place(page, bar, barX, y + (h * 0.5f) - (barH / 2), barW, barH);
 		views.add(bar);
 		final String counted = delta.neededAfter > 0
-				? getString(R.string.profile_xp_into, NumberFormat.getIntegerInstance(Locale.getDefault()).format(delta.intoAfter),
-						NumberFormat.getIntegerInstance(Locale.getDefault()).format(delta.neededAfter))
+				? getString(R.string.profile_xp_into, LauncherNumbers.whole(delta.intoAfter),
+						LauncherNumbers.whole(delta.neededAfter))
 				: getString(R.string.profile_xp_max);
 		final TextView into = labelAt(page, counted, textSize * 0.92f, Color.WHITE, barX, y + (h * 0.84f), barW, CENTRE);
 		views.add(into);

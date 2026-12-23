@@ -106,6 +106,7 @@ class LockstepTurnManagerTest {
 		boolean paused;
 		final Map<Integer, CPlayerCommandCodec.Encoder> players = new HashMap<Integer, CPlayerCommandCodec.Encoder>();
 		final Map<Integer, Integer> slotOfParticipant = new HashMap<Integer, Integer>();
+		final List<String> notes = new ArrayList<String>();
 		final List<String> events = new ArrayList<String>();
 
 		@Override
@@ -138,6 +139,11 @@ class LockstepTurnManagerTest {
 		}
 
 		@Override
+		public void note(final int slot, final String note) {
+			this.notes.add(this.tick + " " + slot + " " + note);
+		}
+
+		@Override
 		public int slotOf(final int participant) {
 			return this.slotOfParticipant.getOrDefault(participant, -1);
 		}
@@ -145,7 +151,9 @@ class LockstepTurnManagerTest {
 
 	private final FakeTurns turns = new FakeTurns();
 	private final FakeGame game = new FakeGame();
-	private final LockstepTurnManager manager = new LockstepTurnManager(this.turns, this.game, INTERVAL);
+	private long nanos = -7_000_000_000L;
+	private final LockstepTurnManager manager = new LockstepTurnManager(this.turns, this.game, INTERVAL,
+			() -> this.nanos);
 
 	private static TurnData turn(final int n, final int steps, final CmdEntry... commands) {
 		return new TurnData(n, steps, Arrays.asList(commands), new ArrayList<PresenceEntry>());
@@ -381,7 +389,7 @@ class LockstepTurnManagerTest {
 	}
 
 	@Test
-	void aRejoinerReportsCaughtUpOnlyAfterTheArchiveAndWithinTwoTurnsOfTheLiveOnes() {
+	void aRejoinerReportsCaughtUpOnlyAfterTheArchiveAndWithinFourTurnsOfTheLiveOnes() {
 		this.turns.catching = true;
 		this.turns.catchTotal = 5;
 		for (int i = 0; i < 9; i++) {
@@ -391,9 +399,9 @@ class LockstepTurnManagerTest {
 		this.turns.tickSource = () -> this.game.tick;
 		frame();
 		assertEquals(1, this.turns.caughtUpCalls);
-		// turn 6 is the first with at most two behind it (8 received); its steps are made first: 7 turns of 2 steps
-		assertEquals(14, this.turns.tickAtCaughtUp);
-		assertTrue(this.turns.processed.contains(6));
+		// turn 4 is the first with at most four behind it (8 received); its steps are made first: 5 turns of 2 steps
+		assertEquals(10, this.turns.tickAtCaughtUp);
+		assertTrue(this.turns.processed.contains(4));
 	}
 
 	@Test
@@ -477,15 +485,33 @@ class LockstepTurnManagerTest {
 	}
 
 	@Test
-	void extraStepsStartAboveSixAndStopAtTwo() {
+	void extraStepsStartAboveSixOneAtATimeAndStopAtTwo() {
 		for (int n = 0; n < 3; n++) {
 			this.turns.queue.add(turn(n, 2));
 		}
 		assertEquals(0, this.manager.extraSteps(), "six steps behind is ordinary jitter");
 		this.turns.queue.add(turn(3, 2));
+		for (int backlog = 8; backlog > 2; backlog--) {
+			assertEquals(backlog, this.manager.backlogSteps());
+			assertEquals(1, this.manager.extraSteps(), "still behind below the start");
+			assertTrue(this.manager.isBehind());
+			step();
+			waitMillis(90);
+			assertEquals(0, this.manager.extraSteps(), "the next one is not due yet");
+			waitMillis(10);
+		}
+		assertEquals(0, this.manager.extraSteps());
+		assertFalse(this.manager.isBehind());
+	}
+
+	@Test
+	void extraStepsAboveTenComeEachFrameUntilTwoAreLeft() {
+		for (int n = 0; n < 6; n++) {
+			this.turns.queue.add(turn(n, 2));
+		}
 		assertEquals(LockstepTurnManager.MAX_EXTRA_STEPS_PER_FRAME, this.manager.extraSteps());
 		assertTrue(this.manager.isBehind());
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 8; i++) {
 			step();
 		}
 		assertEquals(4, this.manager.backlogSteps());
@@ -495,6 +521,146 @@ class LockstepTurnManagerTest {
 		step();
 		assertEquals(0, this.manager.extraSteps());
 		assertFalse(this.manager.isBehind());
+	}
+
+	private void waitMillis(final long millis) {
+		this.nanos += millis * 1_000_000L;
+	}
+
+	/** Five steps wait: three turns of two, one step of which is played. */
+	private void fiveStepsBehind() {
+		for (int n = 0; n < 3; n++) {
+			this.turns.queue.add(turn(n, 2));
+		}
+		step();
+		assertEquals(5, this.manager.backlogSteps());
+	}
+
+	@Test
+	void aBacklogThatStaysIsEasedOffToTwoOneStepAtATime() {
+		fiveStepsBehind();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(590);
+		assertEquals(0, this.manager.extraSteps());
+		assertFalse(this.manager.isBehind());
+		waitMillis(10);
+		assertEquals(1, this.manager.extraSteps());
+		assertTrue(this.manager.isBehind());
+		step();
+		assertEquals(4, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps(), "the next one is not due yet");
+		waitMillis(240);
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(10);
+		assertEquals(1, this.manager.extraSteps());
+		step();
+		waitMillis(250);
+		assertEquals(1, this.manager.extraSteps());
+		step();
+		assertEquals(2, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps());
+		assertFalse(this.manager.isBehind());
+		waitMillis(60_000);
+		assertEquals(0, this.manager.extraSteps(), "two steps may wait for good");
+	}
+
+	@Test
+	void threeStepsAreTheLeastThatCountAsWaiting() {
+		this.turns.queue.add(turn(0, 2));
+		this.turns.queue.add(turn(1, 2));
+		step();
+		assertEquals(3, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(600);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void aBacklogThatChangesAboveTwoIsStillWaiting() {
+		fiveStepsBehind();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(300);
+		step();
+		step();
+		assertEquals(3, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps());
+		this.turns.queue.add(turn(3, 2));
+		waitMillis(300);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void aDipToTwoStartsTheTimeAnew() {
+		fiveStepsBehind();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(590);
+		for (int i = 0; i < 3; i++) {
+			step();
+		}
+		assertEquals(2, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps());
+		this.turns.queue.add(turn(3, 2));
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(590);
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(10);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void aDipCountsAlsoWhenTheNextTurnIsThereBeforeTheExtraStepsAreAskedFor() {
+		fiveStepsBehind();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(590);
+		for (int i = 0; i < 3; i++) {
+			step();
+		}
+		this.turns.queue.add(turn(3, 2));
+		waitMillis(10);
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(600);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void aPauseMakesNoExtraStepsAndStartsTheTimeAnew() {
+		fiveStepsBehind();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(590);
+		this.game.paused = true;
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(600);
+		assertEquals(0, this.manager.extraSteps());
+		this.game.paused = false;
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(590);
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(10);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void aPauseDuringWhichNoExtraStepsAreAskedForStartsTheTimeAnew() {
+		fiveStepsBehind();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(100);
+		this.game.paused = true;
+		this.manager.whilePaused();
+		this.game.paused = false;
+		waitMillis(590);
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(600);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void sevenStepsStartTheExtraStepsAtOnce() {
+		for (int n = 0; n < 4; n++) {
+			this.turns.queue.add(turn(n, 2));
+		}
+		step();
+		assertEquals(7, this.manager.backlogSteps());
+		assertEquals(1, this.manager.extraSteps());
 	}
 
 	@Test
@@ -515,6 +681,8 @@ class LockstepTurnManagerTest {
 			this.turns.queue.add(turn(n, 2));
 		}
 		assertEquals(0, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(60_000);
 		assertEquals(0, this.manager.extraSteps());
 	}
 
@@ -647,5 +815,32 @@ class LockstepTurnManagerTest {
 		assertEquals(otherTurns.checksums, pacedSums);
 		assertEquals(otherTurns.processed, pacedAcks);
 		assertTrue(paced.size() > 40);
+	}
+
+	@Test
+	void theHostHearsThatAGameItKnowsAsPausedRunsWhenItIsCaughtUp() {
+		this.turns.catching = true;
+		this.turns.catchTotal = 100;
+		this.turns.received = 200;
+		this.turns.queue.add(turn(0, 0));
+		this.manager.whilePaused();
+		assertTrue(this.turns.pauseReports.isEmpty());
+		this.turns.catching = false;
+		this.manager.whilePaused();
+		assertEquals(Arrays.asList(false), this.turns.pauseReports);
+	}
+
+	@Test
+	void theGameIsToldOnceThatItIsSharedAndWhoIsAwayFromIt() {
+		this.game.slotOfParticipant.put(5, 2);
+		final int[] states = { LanProtocol.PRESENCE_ABSENT, LanProtocol.PRESENCE_REJOINING,
+				LanProtocol.PRESENCE_PLAYING, LanProtocol.PRESENCE_LEFT };
+		for (int n = 0; n < states.length; n++) {
+			final List<PresenceEntry> presence = new ArrayList<PresenceEntry>();
+			presence.add(new PresenceEntry(5, states[n]));
+			this.turns.queue.add(new TurnData(n, 1, new ArrayList<CmdEntry>(), presence));
+		}
+		frame();
+		assertEquals(Arrays.asList("0 0 shared", "0 2 away", "1 2 away", "2 2 back"), this.game.notes);
 	}
 }

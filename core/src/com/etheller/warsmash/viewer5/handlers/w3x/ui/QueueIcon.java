@@ -20,6 +20,10 @@ public class QueueIcon extends AbstractClickableActionFrame implements Clickable
 	private float defaultHeight;
 	private final int queueIconIndexId;
 
+	/** What stands in this place of the queue, and what stood there when the icon was pressed. */
+	private int shown;
+	private int pressed;
+
 	private String toolTip;
 	private String uberTip;
 
@@ -33,6 +37,14 @@ public class QueueIcon extends AbstractClickableActionFrame implements Clickable
 	public void set(final TextureFrame iconFrame) {
 		this.iconFrame = iconFrame;
 		setVisible(true);
+	}
+
+	void setShown(final int shown) {
+		this.shown = shown;
+	}
+
+	boolean isPressedShown() {
+		return this.shown == this.pressed;
 	}
 
 	public void clear() {
@@ -77,6 +89,7 @@ public class QueueIcon extends AbstractClickableActionFrame implements Clickable
 
 	@Override
 	public void mouseDown(final GameUI gameUI, final Viewport uiViewport) {
+		this.pressed = this.shown;
 		this.iconFrame.setWidth(this.defaultWidth * 0.95f);
 		this.iconFrame.setHeight(this.defaultHeight * 0.95f);
 		positionBounds(gameUI, uiViewport);

@@ -45,7 +45,8 @@ public class CAbilityCyclone extends CAbilityTargetSpellBase {
 				}
 			}
 			targetUnit.add(simulation, new CBuffCyclone(simulation.getHandleIdAllocator().createId(), this.buffId,
-					getDurationForTarget(targetUnit), this.dispellable));
+					getDurationForTarget(targetUnit), this.dispellable,
+					simulation.getGameplayConstants().isCycloneStasis()));
 		}
 		return false;
 	}

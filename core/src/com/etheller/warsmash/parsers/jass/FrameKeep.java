@@ -28,8 +28,17 @@ final class FrameKeep {
 	final Map<UIFrame, Integer> textSizeLimits = new IdentityHashMap<>();
 	/** Minimum, maximum and step a script gave a slider or a status bar; the frames count in whole steps. */
 	final Map<UIFrame, float[]> ranges = new IdentityHashMap<>();
+	/** The value a script gave a slider or a status bar, and where that put the frame; no longer true once it moved. */
+	final Map<UIFrame, float[]> values = new IdentityHashMap<>();
+	/** Frames a script disabled that have no disabled state of their own. */
+	final Set<UIFrame> disabled = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 	final Set<UIFrame> layoutDirty = new LinkedHashSet<>();
 	final List<UIFrame> hiddenByScript = new ArrayList<>();
+	/** The tooltip the pointer brought up. */
+	UIFrame hoveredTooltip;
+	final FrameJournal journal = new FrameJournal();
+	/** Frames that were destroyed, for as long as a script holds them: such a variable is not a null one. */
+	private final Set<UIFrame> gone = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
 	int idOf(final UIFrame frame) {
 		synchronized (this.frames) {
@@ -53,6 +62,38 @@ final class FrameKeep {
 	UIFrame frameOf(final int frameId) {
 		synchronized (this.frames) {
 			return (frameId < 1) || (frameId > this.frames.size()) ? null : this.frames.get(frameId - 1);
+		}
+	}
+
+	int idCount() {
+		synchronized (this.frames) {
+			return this.frames.size();
+		}
+	}
+
+	/** Gives the frames of a loaded game the numbers they had; null for a number that is no frame's any more. */
+	void restoreIds(final UIFrame[] numbered) {
+		synchronized (this.frames) {
+			this.frames.clear();
+			this.frameIds.clear();
+			for (final UIFrame frame : numbered) {
+				this.frames.add(frame);
+				if (frame != null) {
+					this.frameIds.put(frame, this.frames.size());
+				}
+			}
+		}
+	}
+
+	void addGone(final UIFrame frame) {
+		synchronized (this.frames) {
+			this.gone.add(frame);
+		}
+	}
+
+	boolean isGone(final UIFrame frame) {
+		synchronized (this.frames) {
+			return this.gone.contains(frame);
 		}
 	}
 
@@ -81,6 +122,7 @@ final class FrameKeep {
 				if (id != null) {
 					this.frames.set(id - 1, null);
 					this.registrations.remove(id);
+					this.gone.add(frame);
 				}
 			}
 		}
@@ -90,8 +132,14 @@ final class FrameKeep {
 		for (final UIFrame frame : set) {
 			this.textSizeLimits.remove(frame);
 			this.ranges.remove(frame);
+			this.values.remove(frame);
+			this.disabled.remove(frame);
 			this.tooltips.remove(frame);
 		}
 		this.tooltips.values().removeAll(set);
+		if (set.contains(this.hoveredTooltip)) {
+			this.hoveredTooltip = null;
+		}
+		this.journal.forget(set);
 	}
 }

@@ -335,7 +335,34 @@ public final class ProfileLogic {
 			return SkinArt.buttonFile(button);
 		}
 		// The classic skin has no square picture of a few icons; the Reforged portrait stands in for them.
-		return (icon.portrait > 0) ? SkinArt.portraitFile(true, icon.portrait - 1, reforged) : null;
+		final String portrait = (icon.portrait > 0) ? SkinArt.portraitFile(true, icon.portrait - 1, reforged) : null;
+		return (portrait != null) && has.test(portrait) ? portrait : null;
+	}
+
+	/**
+	 * The icons of one race in an edition that the game data has a picture of, by tier: one without, as older data lack
+	 * some, is not offered.
+	 */
+	public static List<PlayerIcons.Icon> shownIcons(final boolean expansion, final int race, final boolean reforged,
+			final Predicate<String> has) {
+		final List<PlayerIcons.Icon> shown = new ArrayList<>();
+		for (final PlayerIcons.Icon icon : PlayerIcons.row(expansion, race)) {
+			if (iconFile(icon, reforged, has) != null) {
+				shown.add(icon);
+			}
+		}
+		return shown;
+	}
+
+	/** The icon an edition's page opens on when none of it is in use; null when the game data has a picture of none. */
+	public static PlayerIcons.Icon firstIcon(final boolean expansion, final boolean reforged, final Predicate<String> has) {
+		for (final int race : new int[] { 1, 2, 3, 4, 0, PlayerIcons.TOURNEY }) {
+			final List<PlayerIcons.Icon> shown = shownIcons(expansion, race, reforged, has);
+			if (!shown.isEmpty()) {
+				return shown.get(0);
+			}
+		}
+		return null;
 	}
 
 	/** The picture of a command button (the categories of the achievements) in a skin, or null. */
@@ -343,8 +370,20 @@ public final class ProfileLogic {
 		return has.test(SkinArt.buttonFile(button)) ? SkinArt.buttonFile(button) : null;
 	}
 
-	/** The picture of an achievement category. */
+	/**
+	 * The picture of an achievement category; the mark of its race (the Random one for the others), which every game data
+	 * has, where the data lacks the category's own.
+	 */
 	public static String categoryFile(final int category, final boolean reforged, final Predicate<String> has) {
+		final String own = ownCategoryFile(category, reforged, has);
+		if (own != null) {
+			return own;
+		}
+		final boolean race = (category > CAT_CHAPTERS) && (category < CAT_MULTIPLAYER);
+		return SkinArt.raceIcon(race ? RACE_SERIES[category - 2] : 0);
+	}
+
+	private static String ownCategoryFile(final int category, final boolean reforged, final Predicate<String> has) {
 		if (category == CAT_CAMPAIGN) {
 			return buttonFile("BTNSpellBookBLS", has);
 		}
@@ -369,17 +408,20 @@ public final class ProfileLogic {
 		}
 		else {
 			final PlayerIcons.Icon icon = PlayerIcons.byPortrait(portrait);
-			if (icon != null) {
-				return iconFile(icon, false, has);
+			final String picture = iconFile(icon, false, has);
+			if (picture != null) {
+				return picture;
 			}
 			final String button = PlayerIcons.classicButtonOf(def.id);
 			if ((button != null) && (buttonFile(button, has) != null)) {
 				return buttonFile(button, has);
 			}
-			if (portrait > 0) {
+			if ((portrait > 0) && has.test(SkinArt.portraitFile(true, portrait - 1, false))) {
 				return SkinArt.portraitFile(true, portrait - 1, false);
 			}
 		}
-		return categoryFile(categoryOf(data.achievements, def), reforged, has);
+		// The LAN series the page does not list are told of in a notice all the same.
+		final int category = categoryOf(data.achievements, def);
+		return categoryFile(category < 0 ? CAT_MULTIPLAYER : category, reforged, has);
 	}
 }

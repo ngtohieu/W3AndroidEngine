@@ -20,6 +20,8 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange.What;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
@@ -70,6 +72,7 @@ final class BlzNatives {
 		natives.registerItems();
 		natives.registerUnits();
 		natives.registerPlayerAndInput();
+		viewer.scriptUiState.setIconChangeRestore(natives::change);
 	}
 
 	private void add(final String name, final JassFunction function) {
@@ -134,7 +137,7 @@ final class BlzNatives {
 		add("BlzGetAbilityTooltip", (arguments, globalScope, triggerScope) -> {
 			final AbilityUI ui = abilityUI(integer(arguments, 0));
 			final IconUI icon = ui == null ? null : tooltipIcon(ui.getOnIconUIs(), integer(arguments, 1));
-			return text(icon == null ? MISSING_TIP : orMissing(icon.getToolTip()));
+			return text(icon == null ? MISSING_TIP : orMissing(icon.getSharedToolTip()));
 		});
 		add("BlzGetAbilityExtendedTooltip", (arguments, globalScope, triggerScope) -> {
 			final AbilityUI ui = abilityUI(integer(arguments, 0));
@@ -144,7 +147,7 @@ final class BlzNatives {
 		// The learn and the off texts exist once per ability, so any level reads them.
 		add("BlzGetAbilityResearchTooltip", (arguments, globalScope, triggerScope) -> {
 			final AbilityUI ui = abilityUI(integer(arguments, 0));
-			return text(ui == null ? MISSING_TIP : orMissing(ui.getLearnIconUI().getToolTip()));
+			return text(ui == null ? MISSING_TIP : orMissing(ui.getLearnIconUI().getSharedToolTip()));
 		});
 		add("BlzGetAbilityResearchExtendedTooltip", (arguments, globalScope, triggerScope) -> {
 			final AbilityUI ui = abilityUI(integer(arguments, 0));
@@ -153,7 +156,7 @@ final class BlzNatives {
 		add("BlzGetAbilityActivatedTooltip", (arguments, globalScope, triggerScope) -> {
 			final AbilityUI ui = abilityUI(integer(arguments, 0));
 			final IconUI icon = ui == null ? null : levelIcon(ui.getOffIconUIs(), 1);
-			return text(icon == null ? MISSING_TIP : orMissing(icon.getToolTip()));
+			return text(icon == null ? MISSING_TIP : orMissing(icon.getSharedToolTip()));
 		});
 		add("BlzGetAbilityActivatedExtendedTooltip", (arguments, globalScope, triggerScope) -> {
 			final AbilityUI ui = abilityUI(integer(arguments, 0));
@@ -161,72 +164,105 @@ final class BlzNatives {
 			return text(icon == null ? "" : icon.getUberTip());
 		});
 
-		add("BlzSetAbilityTooltip", (arguments, globalScope, triggerScope) -> {
-			final IconUI icon = leveledIcon(arguments);
+		addAbilityText("BlzSetAbilityTooltip", What.TOOLTIP);
+		addAbilityText("BlzSetAbilityExtendedTooltip", What.EXTENDED_TOOLTIP);
+		addAbilityText("BlzSetAbilityResearchTooltip", What.RESEARCH_TOOLTIP);
+		addAbilityText("BlzSetAbilityResearchExtendedTooltip", What.RESEARCH_EXTENDED_TOOLTIP);
+		addAbilityText("BlzSetAbilityActivatedTooltip", What.ACTIVATED_TOOLTIP);
+		addAbilityText("BlzSetAbilityActivatedExtendedTooltip", What.ACTIVATED_EXTENDED_TOOLTIP);
+	}
+
+	private void addAbilityText(final String name, final What what) {
+		add(name, (arguments, globalScope, triggerScope) -> {
 			final String tip = mapString(string(arguments, 1));
-			if ((icon != null) && (tip != null) && !tip.isEmpty()) {
-				icon.setToolTip(tip);
-			}
-			return null;
-		});
-		add("BlzSetAbilityExtendedTooltip", (arguments, globalScope, triggerScope) -> {
-			final IconUI icon = leveledIcon(arguments);
-			final String tip = mapString(string(arguments, 1));
-			if ((icon != null) && (tip != null) && !tip.isEmpty()) {
-				icon.setUberTip(tip);
-			}
-			return null;
-		});
-		add("BlzSetAbilityResearchTooltip", (arguments, globalScope, triggerScope) -> {
-			final AbilityUI ui = abilityUI(integer(arguments, 0));
-			final String tip = mapString(string(arguments, 1));
-			if ((ui != null) && (integer(arguments, 2) == 0) && (tip != null) && !tip.isEmpty()) {
-				ui.getLearnIconUI().setToolTip(tip);
-			}
-			return null;
-		});
-		add("BlzSetAbilityResearchExtendedTooltip", (arguments, globalScope, triggerScope) -> {
-			final AbilityUI ui = abilityUI(integer(arguments, 0));
-			final String tip = mapString(string(arguments, 1));
-			if ((ui != null) && (integer(arguments, 2) == 0) && (tip != null) && !tip.isEmpty()) {
-				ui.getLearnIconUI().setUberTip(tip);
-			}
-			return null;
-		});
-		// Measured: only an ability that already has an off text takes a new one (a toggle such as Immolation).
-		add("BlzSetAbilityActivatedTooltip", (arguments, globalScope, triggerScope) -> {
-			final AbilityUI ui = abilityUI(integer(arguments, 0));
-			final String tip = mapString(string(arguments, 1));
-			if ((ui != null) && (integer(arguments, 2) == 0) && (tip != null) && !tip.isEmpty()
-					&& !ui.getOffIconUIs().isEmpty() && !orMissing(ui.getOffIconUIs().get(0).getToolTip())
-							.equals(MISSING_TIP)) {
-				for (final IconUI icon : ui.getOffIconUIs()) {
-					icon.setToolTip(tip);
-				}
-			}
-			return null;
-		});
-		add("BlzSetAbilityActivatedExtendedTooltip", (arguments, globalScope, triggerScope) -> {
-			final AbilityUI ui = abilityUI(integer(arguments, 0));
-			final String tip = mapString(string(arguments, 1));
-			if ((ui != null) && (integer(arguments, 2) == 0) && (tip != null) && !tip.isEmpty()
-					&& !ui.getOffIconUIs().isEmpty() && !ui.getOffIconUIs().get(0).getUberTip().isEmpty()) {
-				for (final IconUI icon : ui.getOffIconUIs()) {
-					icon.setUberTip(tip);
-				}
+			if ((tip != null) && !tip.isEmpty()) {
+				change(ScriptIconChange.text(what, integer(arguments, 0), integer(arguments, 2), tip));
 			}
 			return null;
 		});
 	}
 
-	/** The icon of a level for the setters that take the ability and a level: only a level the ability has. */
-	private IconUI leveledIcon(final List<JassValue> arguments) {
-		final AbilityUI ui = abilityUI(integer(arguments, 0));
-		final int level = integer(arguments, 2);
-		if ((ui == null) || (level < 0) || (level >= ui.getLevelCount())) {
-			return null;
+	/** What a script changes here belongs to the interface, so a saved game keeps it apart from the simulation. */
+	private void change(final ScriptIconChange change) {
+		if (apply(change)) {
+			this.viewer.scriptUiState.addIconChange(change);
 		}
-		return ui.getOnIconUIs().get(level);
+	}
+
+	private boolean apply(final ScriptIconChange change) {
+		switch (change.what) {
+		case ICON:
+		case ACTIVATED_ICON:
+			return setIcons(abilityUI(change.id), change.text, change.what == What.ACTIVATED_ICON);
+		case PLACE_X:
+		case PLACE_Y:
+		case ACTIVATED_PLACE_X:
+		case ACTIVATED_PLACE_Y:
+			return setPlace(change.id, change.place,
+					(change.what == What.PLACE_Y) || (change.what == What.ACTIVATED_PLACE_Y),
+					(change.what == What.ACTIVATED_PLACE_X) || (change.what == What.ACTIVATED_PLACE_Y));
+		case ITEM_NAME:
+		case ITEM_DESCRIPTION:
+		case ITEM_TOOLTIP:
+		case ITEM_EXTENDED_TOOLTIP:
+		case ITEM_ICON:
+			return applyToItem(change);
+		default:
+			return applyAbilityText(change);
+		}
+	}
+
+	private boolean applyAbilityText(final ScriptIconChange change) {
+		final AbilityUI ui = abilityUI(change.id);
+		if ((ui == null) || (change.level < 0)) {
+			return false;
+		}
+		switch (change.what) {
+		case TOOLTIP:
+		case EXTENDED_TOOLTIP:
+			// only a level the ability has
+			if (change.level >= ui.getLevelCount()) {
+				return false;
+			}
+			if (change.what == What.TOOLTIP) {
+				ui.getOnIconUIs().get(change.level).setToolTip(change.text);
+			}
+			else {
+				ui.getOnIconUIs().get(change.level).setUberTip(change.text);
+			}
+			return true;
+		case RESEARCH_TOOLTIP:
+			if (change.level != 0) {
+				return false;
+			}
+			ui.getLearnIconUI().setToolTip(change.text);
+			return true;
+		case RESEARCH_EXTENDED_TOOLTIP:
+			if (change.level != 0) {
+				return false;
+			}
+			ui.getLearnIconUI().setUberTip(change.text);
+			return true;
+		// Measured: only an ability that already has an off text takes a new one (a toggle such as Immolation).
+		case ACTIVATED_TOOLTIP:
+			if ((change.level != 0) || ui.getOffIconUIs().isEmpty()
+					|| orMissing(ui.getOffIconUIs().get(0).getSharedToolTip()).equals(MISSING_TIP)) {
+				return false;
+			}
+			for (final IconUI icon : ui.getOffIconUIs()) {
+				icon.setToolTip(change.text);
+			}
+			return true;
+		default:
+			if ((change.level != 0) || ui.getOffIconUIs().isEmpty()
+					|| ui.getOffIconUIs().get(0).getUberTip().isEmpty()) {
+				return false;
+			}
+			for (final IconUI icon : ui.getOffIconUIs()) {
+				icon.setUberTip(change.text);
+			}
+			return true;
+		}
 	}
 
 	private void registerAbilityIconsAndPlaces() {
@@ -241,11 +277,11 @@ final class BlzNatives {
 			return text(icon == null ? MISSING_ICON : iconPath(icon));
 		});
 		add("BlzSetAbilityIcon", (arguments, globalScope, triggerScope) -> {
-			setIcons(abilityUI(integer(arguments, 0)), string(arguments, 1), false);
+			change(ScriptIconChange.text(What.ICON, integer(arguments, 0), 0, string(arguments, 1)));
 			return null;
 		});
 		add("BlzSetAbilityActivatedIcon", (arguments, globalScope, triggerScope) -> {
-			setIcons(abilityUI(integer(arguments, 0)), string(arguments, 1), true);
+			change(ScriptIconChange.text(What.ACTIVATED_ICON, integer(arguments, 0), 0, string(arguments, 1)));
 			return null;
 		});
 
@@ -258,36 +294,37 @@ final class BlzNatives {
 		add("BlzGetAbilityActivatedPosY", (arguments, globalScope, triggerScope) -> IntegerJassValue
 				.of(place(integer(arguments, 0), true, true)));
 		add("BlzSetAbilityPosX", (arguments, globalScope, triggerScope) -> {
-			setPlace(integer(arguments, 0), integer(arguments, 1), false, false);
+			change(ScriptIconChange.place(What.PLACE_X, integer(arguments, 0), integer(arguments, 1)));
 			return null;
 		});
 		add("BlzSetAbilityPosY", (arguments, globalScope, triggerScope) -> {
-			setPlace(integer(arguments, 0), integer(arguments, 1), true, false);
+			change(ScriptIconChange.place(What.PLACE_Y, integer(arguments, 0), integer(arguments, 1)));
 			return null;
 		});
 		add("BlzSetAbilityActivatedPosX", (arguments, globalScope, triggerScope) -> {
-			setPlace(integer(arguments, 0), integer(arguments, 1), false, true);
+			change(ScriptIconChange.place(What.ACTIVATED_PLACE_X, integer(arguments, 0), integer(arguments, 1)));
 			return null;
 		});
 		add("BlzSetAbilityActivatedPosY", (arguments, globalScope, triggerScope) -> {
-			setPlace(integer(arguments, 0), integer(arguments, 1), true, true);
+			change(ScriptIconChange.place(What.ACTIVATED_PLACE_Y, integer(arguments, 0), integer(arguments, 1)));
 			return null;
 		});
 	}
 
 	private static String iconPath(final IconUI icon) {
-		final String path = icon.getIconPath();
+		final String path = icon.getSharedIconPath();
 		return (path == null) || path.isEmpty() ? MISSING_ICON : path;
 	}
 
-	private void setIcons(final AbilityUI ui, final String path, final boolean activated) {
+	private boolean setIcons(final AbilityUI ui, final String path, final boolean activated) {
 		if ((ui == null) || (path == null) || path.isEmpty()) {
-			return;
+			return false;
 		}
 		final AbilityDataUI dataUI = this.viewer.getAbilityDataUI();
 		for (final IconUI icon : activated ? ui.getOffIconUIs() : ui.getOnIconUIs()) {
 			dataUI.setIconPath(icon, path);
 		}
+		return true;
 	}
 
 	private int place(final int rawcode, final boolean y, final boolean activated) {
@@ -303,15 +340,15 @@ final class BlzNatives {
 		return loose.getOrDefault(rawcode, 0);
 	}
 
-	private void setPlace(final int rawcode, final int value, final boolean y, final boolean activated) {
+	private boolean setPlace(final int rawcode, final int value, final boolean y, final boolean activated) {
 		if ((value < 0) || (value > (y ? MAX_BUTTON_Y : MAX_BUTTON_X))) {
-			return;
+			return false;
 		}
 		final AbilityUI ui = abilityUI(rawcode);
 		if (ui == null) {
 			(activated ? (y ? this.looseActivatedPlaceY : this.looseActivatedPlaceX)
 					: (y ? this.loosePlaceY : this.loosePlaceX)).put(rawcode, value);
-			return;
+			return true;
 		}
 		for (final IconUI icon : activated ? ui.getOffIconUIs() : ui.getOnIconUIs()) {
 			if (y) {
@@ -321,6 +358,7 @@ final class BlzNatives {
 				icon.setButtonPositionX(value);
 			}
 		}
+		return true;
 	}
 
 	private int levelCount(final int rawcode) {
@@ -438,7 +476,7 @@ final class BlzNatives {
 		});
 		add("BlzGetItemTooltip", (arguments, globalScope, triggerScope) -> {
 			final ItemUI ui = itemUI(object(arguments, 0));
-			return text(ui == null ? "" : ui.getIconUI().getToolTip());
+			return text(ui == null ? "" : ui.getIconUI().getSharedToolTip());
 		});
 		add("BlzGetItemExtendedTooltip", (arguments, globalScope, triggerScope) -> {
 			final ItemUI ui = itemUI(object(arguments, 0));
@@ -446,45 +484,58 @@ final class BlzNatives {
 		});
 		add("BlzGetItemIconPath", (arguments, globalScope, triggerScope) -> {
 			final ItemUI ui = itemUI(object(arguments, 0));
-			return text(ui == null ? "" : ui.getIconUI().getIconPath());
+			return text(ui == null ? "" : ui.getIconUI().getSharedIconPath());
 		});
-		add("BlzSetItemName", (arguments, globalScope, triggerScope) -> {
-			final ItemUI ui = itemUI(object(arguments, 0));
-			if (ui != null) {
-				ui.setName(nonNull(mapString(string(arguments, 1))));
-			}
-			return null;
-		});
-		add("BlzSetItemDescription", (arguments, globalScope, triggerScope) -> {
-			final ItemUI ui = itemUI(object(arguments, 0));
-			if (ui != null) {
-				ui.setDescription(nonNull(mapString(string(arguments, 1))));
-			}
-			return null;
-		});
-		add("BlzSetItemTooltip", (arguments, globalScope, triggerScope) -> {
-			final ItemUI ui = itemUI(object(arguments, 0));
-			if (ui != null) {
-				ui.getIconUI().setToolTip(nonNull(mapString(string(arguments, 1))));
-			}
-			return null;
-		});
-		add("BlzSetItemExtendedTooltip", (arguments, globalScope, triggerScope) -> {
-			final ItemUI ui = itemUI(object(arguments, 0));
-			if (ui != null) {
-				ui.getIconUI().setUberTip(nonNull(mapString(string(arguments, 1))));
-			}
-			return null;
-		});
+		addItemText("BlzSetItemName", What.ITEM_NAME);
+		addItemText("BlzSetItemDescription", What.ITEM_DESCRIPTION);
+		addItemText("BlzSetItemTooltip", What.ITEM_TOOLTIP);
+		addItemText("BlzSetItemExtendedTooltip", What.ITEM_EXTENDED_TOOLTIP);
 		add("BlzSetItemIconPath", (arguments, globalScope, triggerScope) -> {
-			final ItemUI ui = itemUI(object(arguments, 0));
+			final CItem item = object(arguments, 0);
 			final String path = string(arguments, 1);
-			if ((ui != null) && (path != null) && !path.isEmpty()) {
-				this.viewer.getAbilityDataUI().setIconPath(ui.getIconUI(), path);
-				ui.setItemIconPathForDragging(path);
+			if ((item != null) && (path != null) && !path.isEmpty()) {
+				change(ScriptIconChange.text(What.ITEM_ICON, item.getTypeId().getValue(), 0, path));
 			}
 			return null;
 		});
+	}
+
+	private void addItemText(final String name, final What what) {
+		add(name, (arguments, globalScope, triggerScope) -> {
+			final CItem item = object(arguments, 0);
+			if (item != null) {
+				change(ScriptIconChange.text(what, item.getTypeId().getValue(), 0,
+						nonNull(mapString(string(arguments, 1)))));
+			}
+			return null;
+		});
+	}
+
+	private boolean applyToItem(final ScriptIconChange change) {
+		final AbilityDataUI dataUI = this.viewer.getAbilityDataUI();
+		final ItemUI ui = dataUI == null ? null : dataUI.getItemUI(new War3ID(change.id));
+		if (ui == null) {
+			return false;
+		}
+		switch (change.what) {
+		case ITEM_NAME:
+			ui.setName(change.text);
+			break;
+		case ITEM_DESCRIPTION:
+			ui.setDescription(change.text);
+			break;
+		case ITEM_TOOLTIP:
+			ui.getIconUI().setToolTip(change.text);
+			break;
+		case ITEM_EXTENDED_TOOLTIP:
+			ui.getIconUI().setUberTip(change.text);
+			break;
+		default:
+			dataUI.setIconPath(ui.getIconUI(), change.text);
+			ui.setItemIconPathForDragging(ui.getIconUI().getIconPath());
+			break;
+		}
+		return true;
 	}
 
 	private static String nonNull(final String value) {

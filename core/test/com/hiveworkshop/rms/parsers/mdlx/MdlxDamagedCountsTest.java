@@ -9,6 +9,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import com.hiveworkshop.rms.util.BinaryReader;
 
@@ -62,6 +63,55 @@ class MdlxDamagedCountsTest {
 		final MdlxModel model = new MdlxModel(buffer);
 		assertEquals(800, model.getVersion());
 		assertEquals(0, model.getGeosets().size());
+	}
+
+	@Test
+	void anUnknownWrapModeIsNamed() {
+		for (final int mode : new int[] { -1, 4, 0x2C0000 }) {
+			final IllegalStateException error = assertThrows(IllegalStateException.class,
+					() -> MdlxTexture.WrapMode.fromId(mode));
+			assertTrue(error.getMessage().contains("wrap mode " + mode), error.getMessage());
+		}
+	}
+
+	/** A material goes to the end its own size gives; a size of 0 read the same one until the memory was full. */
+	@Test
+	@Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+	void aMaterialThatEndsWhereItStartsIsRefused() {
+		final ByteBuffer buffer = header(128);
+		putTag(buffer, "MTLS");
+		buffer.putInt(20);
+		buffer.putInt(0);
+		buffer.putInt(0).putInt(0);
+		putTag(buffer, "LAYS");
+		buffer.putInt(0);
+		buffer.flip();
+		final IllegalStateException error = assertThrows(IllegalStateException.class, () -> new MdlxModel(buffer));
+		assertTrue(error.getMessage().contains("0 bytes"), error.getMessage());
+	}
+
+	@Test
+	void countsOfATextModelAreCheckedAgainstTheTextLeft() {
+		final String[] models = { "Geoset { Vertices 90000000 { { 0, 0, 0 }, } }",
+				"Geoset { Normals 90000000 { { 0, 0, 0 }, } }", "Geoset { TVertices 90000000 { { 0, 0 }, } }",
+				"Geoset { Faces 1 90000000 { Triangles { { 0, 1, 2 }, } } }",
+				"EventObject \"SNDx\" { ObjectId 0, EventTrack 90000000 { 0, } }",
+				"Bone \"b\" { ObjectId 0, Translation 90000000 { Linear, 0: { 0, 0, 0 }, } }",
+				"PivotPoints 90000000 { { 0, 0, 0 }, }", "Geoset { Vertices -1 { } }" };
+		for (final String model : models) {
+			final ByteBuffer text = ByteBuffer.wrap(model.getBytes(StandardCharsets.US_ASCII));
+			final IllegalStateException error = assertThrows(IllegalStateException.class, () -> new MdlxModel(text),
+					model);
+			assertTrue(error.getMessage().contains("a count of"), error.getMessage());
+		}
+	}
+
+	/** The shortest text a count can stand for. */
+	@Test
+	void aTextModelWithoutSpacesIsRead() {
+		final MdlxModel model = new MdlxModel(ByteBuffer.wrap("PivotPoints 2{{1,2,3}{4,5,6}}"
+				.getBytes(StandardCharsets.US_ASCII)));
+		assertEquals(2, model.getPivotPoints().size());
 	}
 
 	@Test

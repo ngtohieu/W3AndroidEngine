@@ -363,13 +363,29 @@ class InventoryTouchDragTest {
 	}
 
 	@Test
-	void aSecondFingerTurningTheDragIntoAPanPutsTheItemBack() {
+	void aSecondFingerDoesNotTakeTheItemFromTheFirst() {
 		start();
 		finger(PointerEvent.Action.DOWN, slotX(0), SLOT_Y);
 		advance(16);
 		finger(PointerEvent.Action.MOVE, slotX(0), SLOT_Y - 80);
 		advance(16);
 		finger(1, PointerEvent.Action.DOWN, 100, 100);
+		finger(1, PointerEvent.Action.MOVE, 180, 100);
+		finger(1, PointerEvent.Action.UP, 180, 100);
+		assertEquals(List.of("pick 0"), this.screen.calls);
+		advance(16);
+		finger(PointerEvent.Action.UP, slotX(1), SLOT_Y);
+		assertEquals(List.of("pick 0", "move 0->1"), this.screen.calls);
+	}
+
+	@Test
+	void theItemGoesBackWhenTheSystemTakesTheFinger() {
+		start();
+		finger(PointerEvent.Action.DOWN, slotX(0), SLOT_Y);
+		advance(16);
+		finger(PointerEvent.Action.MOVE, slotX(0), SLOT_Y - 80);
+		advance(16);
+		finger(PointerEvent.Action.CANCEL, slotX(0), SLOT_Y - 80);
 		assertEquals(List.of("pick 0", "put back 0"), this.screen.calls);
 		assertFalse(this.screen.isCarryingItem());
 	}

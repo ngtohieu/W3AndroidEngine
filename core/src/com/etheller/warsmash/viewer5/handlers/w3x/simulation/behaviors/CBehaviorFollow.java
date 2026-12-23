@@ -18,6 +18,10 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 	private int higlightOrderId;
 	/** Centre distance at which a unit that began inside FollowRange stands; 0 once it has stood or when it began outside. */
 	private float approachStop;
+	/** The owner saw the target since the order, and where it stood last while the unit stood by it. */
+	private boolean targetSeen;
+	private float targetSeenX;
+	private float targetSeenY;
 
 	public CBehaviorFollow(final CUnit unit) {
 		super(unit);
@@ -26,6 +30,7 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 	public CBehavior reset(CSimulation game, final int higlightOrderId, final CWidget target) {
 		this.higlightOrderId = higlightOrderId;
 		this.approachStop = 0f;
+		this.targetSeen = false;
 		if (isAllyTarget(game, target) && this.unit.canReach(target, game.getGameplayConstants().getFollowRange())) {
 			this.approachStop = (float) (0.5 * StrictMath.hypot(target.getX() - this.unit.getX(),
 					target.getY() - this.unit.getY())) + APPROACH_REMAINING_PLUS;
@@ -76,18 +81,37 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 
 	@Override
 	protected CBehavior updateOnInvalidTarget(final CSimulation simulation) {
+		if (this.targetSeen && this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE)
+				&& (this.unit.getMoveBehavior() != null)) {
+			this.targetSeen = false;
+			return this.unit.getMoveBehavior().resetToLastSighting((CUnit) this.target, this.targetSeenX,
+					this.targetSeenY, this);
+		}
 		this.unit.setDefaultBehavior(this.unit.getStopBehavior());
 		return this.unit.pollNextOrderBehavior(simulation);
 	}
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
-		return this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+		if (!this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE)) {
+			return false;
+		}
+		if ((this.target instanceof CUnit) && (((CUnit) this.target).getPlayerIndex() != this.unit.getPlayerIndex())) {
+			if (!((CUnit) this.target).isVisible(simulation, this.unit.getPlayerIndex())) {
+				return !this.targetSeen;
+			}
+			this.targetSeen = true;
+			this.targetSeenX = this.target.getX();
+			this.targetSeenY = this.target.getY();
+		}
+		return true;
 	}
 
 	@Override
 	protected void resetBeforeMoving(final CSimulation simulation) {
-
+		if (this.targetSeen && (this.unit.getMoveBehavior() != null)) {
+			this.unit.getMoveBehavior().setFollowSeenAt(this.targetSeenX, this.targetSeenY);
+		}
 	}
 
 	@Override

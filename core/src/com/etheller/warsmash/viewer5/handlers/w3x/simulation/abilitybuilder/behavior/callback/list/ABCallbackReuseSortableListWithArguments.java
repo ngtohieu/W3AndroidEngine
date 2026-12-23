@@ -27,14 +27,14 @@ public class ABCallbackReuseSortableListWithArguments<T extends Comparable<? sup
 		final String keyS = name.callback(game, caster, localStore, castId);
 		if (config.getReuseCallbacks() != null) {
 			ABCallback callback = config.getReuseCallbacks().get(keyS);
-			if (callback != null && callback instanceof ABListCallback) {
+			if (callback != null && callback instanceof ABSortableListCallback) {
 				if (arguments != null && !arguments.isEmpty()) {
 					for (String argKey : arguments.keySet()) {
 						localStore.put(ABLocalStoreKeys.combineArgumentKey(argKey), arguments.get(argKey));
 					}
 				}
 				
-				return ((ABListCallback<T>) callback).callback(game, caster, localStore, castId);
+				return ((ABSortableListCallback<T>) callback).callback(game, caster, localStore, castId);
 			} else {
 				Log.error("Trying to run ReuseLocationCallback, but key is missing or callback was the wrong type: " + keyS);
 			}

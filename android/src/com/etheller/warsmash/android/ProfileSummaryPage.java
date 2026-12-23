@@ -16,6 +16,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.AchievementDefs;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.ProfileLogic;
 import com.etheller.warsmash.launcher.CampaignChoice;
@@ -79,6 +80,10 @@ final class ProfileSummaryPage extends ProfileViews {
 		this.achievements.forget();
 	}
 
+	int tab() {
+		return this.tab;
+	}
+
 	/** Opens the profile page on a tab; the data of a freshly opened page is read first. */
 	void show(final int tab) {
 		this.tab = tab;
@@ -90,6 +95,7 @@ final class ProfileSummaryPage extends ProfileViews {
 		final int generation = loadingPage(LauncherActivity.RAIL_NONE, LauncherActivity.PAGE_PROFILE);
 		final Runnable read = () -> {
 			final Thread reader = new Thread(() -> {
+				LauncherDisk.WORK.finish();
 				final ProfileData loaded = ProfileData.load(this.activity.profiles, name, this.activity.campaigns,
 						this.activity.catalog.achievementDefs());
 				this.activity.runOnUiThread(() -> {
@@ -268,7 +274,7 @@ final class ProfileSummaryPage extends ProfileViews {
 			if (ProfileGame.SOURCE_LAN.equals(game.source)) {
 				name = name + " (" + getString(R.string.profile_mode_lan) + ")";
 			}
-			fitWidth(label(body, name, d(36, 19), text, nameX, cy, (x + w) - xpW - nameX - d(8, 4), LEFT), 0.8f);
+			label(body, name, d(36, 19), text, nameX, cy, (x + w) - xpW - nameX - d(8, 4), LEFT);
 			final TextView xp = label(body, this.matches.xpText(game), d(36, 19), game.xp > 0 ? gold : text2,
 					(x + w) - xpW, cy, xpW, RIGHT);
 			final View hit = new View(this.activity);
@@ -285,8 +291,8 @@ final class ProfileSummaryPage extends ProfileViews {
 		final float headH = d(62, 27);
 		sectionHeader(body, getString(R.string.profile_tab_achievements), x, headY, w, headH, d(42, 19));
 		if (this.data.achievements == null) {
-			label(body, getString(R.string.profile_ach_none), d(40, 20), text2, x + d(24, 10), headY + headH + d(60, 24), w,
-					LEFT);
+			label(body, getString(R.string.profile_ach_none), d(40, 20), text2, x + d(24, 10), headY + headH + d(60, 24),
+					w - d(24, 10), LEFT, 0.5f);
 			return headY + headH + d(100, 40);
 		}
 		final List<AchievementDefs.Def> newest = newestAchievements();
@@ -385,8 +391,8 @@ final class ProfileSummaryPage extends ProfileViews {
 		final float left = d(18, 18);
 		label(body, getString(R.string.profile_experience), d(32, 18), text2, left, d(372, 168), d(300, 160), LEFT);
 		final com.etheller.warsmash.launcher.AccountXp.Level xp = this.data.progress.level;
-		final String amounts = xp.needed > 0 ? String.format(Locale.ROOT, "%,d / %,d", xp.into, xp.needed)
-				: String.format(Locale.ROOT, "%,d", this.data.progress.xp);
+		final String amounts = xp.needed > 0 ? LauncherNumbers.whole(xp.into) + " / " + LauncherNumbers.whole(xp.needed)
+				: LauncherNumbers.whole(this.data.progress.xp);
 		label(body, amounts, d(32, 18), text, columnEnd - d(320, 170), d(372, 168), d(320, 170), RIGHT);
 		final float barH = d(46, 20);
 		final View experience = bar(xp.needed > 0 ? (float) xp.into / xp.needed : 1);
@@ -451,7 +457,8 @@ final class ProfileSummaryPage extends ProfileViews {
 		final boolean ranked = this.data.progress.missions.size() > 0;
 		final TextView rating = label(body, ranked ? rating(this.data.rating) : "–", d(40, 20), text, textX,
 				d(234, 117), barW, LEFT);
-		hint(rating, getString(R.string.profile_tip_points, rating(this.data.rating), this.data.missionTotal));
+		hint(rating, getString(this.data.missionTotal == 1 ? R.string.profile_tip_points_one
+				: R.string.profile_tip_points, rating(this.data.rating), this.data.missionTotal));
 		final float barH = d(42, 19);
 		place(body, bar(tierProgress(this.data.rating, this.data.tier)), textX, d(293, 149) - (barH / 2), barW, barH);
 		if (this.data.tier < (CampaignMastery.TIERS - 1)) {
@@ -504,9 +511,8 @@ final class ProfileSummaryPage extends ProfileViews {
 		final float barH = d(28, 14);
 		place(body, bar(played ? tierProgress(row.view.rating, tier) : 0), barX, cy - (barH / 2), barW, barH);
 		final float tierX = barX + barW + d(12, 2);
-		final TextView tierText = label(body, tierName(tier), d(36, 19),
+		label(body, tierName(tier), d(36, 19),
 				played ? this.activity.art.gold() : this.activity.art.text2(), tierX, cy, x + w - tierX, RIGHT);
-		fitWidth(tierText, 0.6f);
 		final View hit = new View(this.activity);
 		onTap(hit, false, v -> {
 			chooseCampaign(row.key);
@@ -618,9 +624,8 @@ final class ProfileSummaryPage extends ProfileViews {
 		label(list, CampaignChoice.shortCampaign(glueLabel(row.entry.getData().getHeader(),
 				row.entry.getData().getHeader())), d(40, 20), played ? this.activity.art.text() : this.activity.art.text2(),
 				nameX, cy, w - nameX - tierW - d(30, 10), LEFT);
-		final TextView tierText = label(list, tierName(tier), d(36, 19),
+		label(list, tierName(tier), d(36, 19),
 				played ? this.activity.art.gold() : this.activity.art.text2(), w - tierW - d(16, 8), cy, tierW, RIGHT);
-		fitWidth(tierText, 0.6f);
 		final View hit = new View(this.activity);
 		onTap(hit, false, v -> {
 			chooseCampaign(row.key);
@@ -650,7 +655,8 @@ final class ProfileSummaryPage extends ProfileViews {
 		final boolean reforged = this.activity.campaigns.reforgedMaps(entry,
 				this.activity.profiles.campaignMaps(this.data.name));
 		final List<CampaignMission> missions = ProfileData.playable(entry, reforged);
-		hint(rating, getString(R.string.profile_tip_points, rating(played ? row.view.rating : 0), missions.size()));
+		hint(rating, getString(missions.size() == 1 ? R.string.profile_tip_points_one
+				: R.string.profile_tip_points, rating(played ? row.view.rating : 0), missions.size()));
 		final float barX = d(434, 207);
 		final float barW = d(555, 300);
 		final float barH = d(38, 17);

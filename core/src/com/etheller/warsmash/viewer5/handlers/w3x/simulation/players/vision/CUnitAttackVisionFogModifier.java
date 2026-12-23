@@ -1,11 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
-import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
 public class CUnitAttackVisionFogModifier extends CFogModifier {
 	private CUnit unit;
@@ -29,54 +27,7 @@ public class CUnitAttackVisionFogModifier extends CFogModifier {
 			final CPlayerFogOfWar fogOfWar) {
 		final float radius = game.getGameplayConstants().getFoggedAttackRevealRadius();
 		if (!this.unit.isDead() && !this.unit.isHidden() && (radius > 0)) {
-			final float radiusSq = gridRadiusSq(radius);
-			final boolean flying = this.unit.getMovementType() == MovementType.FLY;
-			final float myX = this.unit.getX();
-			final float myY = this.unit.getY();
-			final int myZ = flying ? Integer.MAX_VALUE : game.getTerrainHeight(myX, myY);
-			fogOfWar.setVisible(game.getPathingGrid().getFogOfWarIndexX(myX),
-					game.getPathingGrid().getFogOfWarIndexY(myY), CFogState.VISIBLE);
-
-			int myXi = game.getPathingGrid().getFogOfWarIndexX(myX);
-			int myYi = game.getPathingGrid().getFogOfWarIndexY(myY);
-			int maxXi = game.getPathingGrid().getFogOfWarIndexX(myX + radius);
-			int maxYi = game.getPathingGrid().getFogOfWarIndexY(myY + radius);
-			for (int a = 1; a <= Math.max(maxYi - myYi, maxXi - myXi); a++) {
-				if (a * a <= radiusSq) {
-					fogOfWar.checkCardinalVision(game, pathingGrid, flying, myXi, myYi - a, myXi, myYi - a + 1, myX,
-							myY - a * CPlayerFogOfWar.GRID_STEP, myX, myY - (a - 1) * CPlayerFogOfWar.GRID_STEP, myZ);
-					fogOfWar.checkCardinalVision(game, pathingGrid, flying, myXi, myYi + a, myXi, myYi + a - 1, myX,
-							myY + a * CPlayerFogOfWar.GRID_STEP, myX, myY + (a - 1) * CPlayerFogOfWar.GRID_STEP, myZ);
-					fogOfWar.checkCardinalVision(game, pathingGrid, flying, myXi - a, myYi, myXi - a + 1, myYi,
-							myX - a * CPlayerFogOfWar.GRID_STEP, myY, myX - (a - 1) * CPlayerFogOfWar.GRID_STEP, myY,
-							myZ);
-					fogOfWar.checkCardinalVision(game, pathingGrid, flying, myXi + a, myYi, myXi + a - 1, myYi,
-							myX + a * CPlayerFogOfWar.GRID_STEP, myY, myX + (a - 1) * CPlayerFogOfWar.GRID_STEP, myY,
-							myZ);
-				}
-			}
-
-			for (int y = 1; y <= maxYi - myYi; y++) {
-				for (int x = 1; x <= maxXi - myXi; x++) {
-					if (x * x + y * y <= radiusSq) {
-						int xf = x * CPlayerFogOfWar.GRID_STEP;
-						int yf = y * CPlayerFogOfWar.GRID_STEP;
-
-						fogOfWar.checkDiagonalVision(game, pathingGrid, flying, x, y, myXi - x, myYi - y, myXi - x + 1,
-								myYi - y + 1, myX - xf, myY - yf, myX - xf + CPlayerFogOfWar.GRID_STEP,
-								myY - yf + CPlayerFogOfWar.GRID_STEP, myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, flying, x, y, myXi - x, myYi + y, myXi - x + 1,
-								myYi + y - 1, myX - xf, myY + yf, myX - xf + CPlayerFogOfWar.GRID_STEP,
-								myY + yf - CPlayerFogOfWar.GRID_STEP, myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, flying, x, y, myXi + x, myYi - y, myXi + x - 1,
-								myYi - y + 1, myX + xf, myY - yf, myX + xf - CPlayerFogOfWar.GRID_STEP,
-								myY - yf + CPlayerFogOfWar.GRID_STEP, myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, flying, x, y, myXi + x, myYi + y, myXi + x - 1,
-								myYi + y - 1, myX + xf, myY + yf, myX + xf - CPlayerFogOfWar.GRID_STEP,
-								myY + yf - CPlayerFogOfWar.GRID_STEP, myZ);
-					}
-				}
-			}
+			showSightOf(this.unit, getRevealCells(radius), game, fogOfWar);
 		}
 	}
 }

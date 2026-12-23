@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -16,10 +18,16 @@ import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.datasources.IndependentStream;
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.PathSolver;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
 class StreamBytesTest {
 	@Test
@@ -128,6 +136,125 @@ class StreamBytesTest {
 		});
 		assertArrayEquals(outer, seen[0]);
 		assertArrayEquals(inner, seen[1]);
+	}
+
+	/** Counts how often it is closed; one that does not tell its length is read without the array kept for the thread. */
+	private static class Recording extends ByteArrayInputStream {
+		private final boolean tellsLength;
+		private int closed;
+
+		Recording(final byte[] file, final boolean tellsLength) {
+			super(file);
+			this.tellsLength = tellsLength;
+		}
+
+		@Override
+		public synchronized int available() {
+			return this.tellsLength ? super.available() : 0;
+		}
+
+		@Override
+		public void close() {
+			this.closed++;
+		}
+	}
+
+	private static final class IndependentRecording extends Recording implements IndependentStream {
+		IndependentRecording(final byte[] file) {
+			super(file, true);
+		}
+	}
+
+	@Test
+	void aParsedStreamIsClosedAfterTheParserHadItsBytes() throws IOException {
+		final byte[] file = { 1, 2, 3, 4 };
+		for (final boolean tellsLength : new boolean[] { true, false }) {
+			final Recording stream = new Recording(file, tellsLength);
+			assertArrayEquals(file, StreamBytes.parseAndClose(stream, StreamBytesTest::bytes));
+			assertEquals(1, stream.closed);
+			final Recording opened = new Recording(file, tellsLength);
+			assertArrayEquals(file,
+					StreamBytes.parseAndClose(new IndependentStream.Opening(() -> opened), StreamBytesTest::bytes));
+			assertEquals(1, opened.closed);
+		}
+	}
+
+	@Test
+	void aStreamIsClosedWhenItsParserFails() throws IOException {
+		final byte[] file = { 1, 2, 3, 4 };
+		for (final boolean tellsLength : new boolean[] { true, false }) {
+			final Recording stream = new Recording(file, tellsLength);
+			final IllegalStateException damaged = new IllegalStateException("damaged");
+			assertSame(damaged, assertThrows(IllegalStateException.class, () -> StreamBytes.parseAndClose(stream, buffer -> {
+				throw damaged;
+			})));
+			assertEquals(1, stream.closed);
+		}
+		// the next parse of the thread is not taken for one within the failed one
+		assertArrayEquals(file, StreamBytes.parse(new ByteArrayInputStream(file), StreamBytesTest::bytes));
+	}
+
+	@Test
+	void aStreamIsClosedWhenItsReadingFails() {
+		final IOException broken = new IOException("broken");
+		final int[] closed = new int[1];
+		final InputStream stream = new InputStream() {
+			@Override
+			public int read() throws IOException {
+				throw broken;
+			}
+
+			@Override
+			public void close() {
+				closed[0]++;
+			}
+		};
+		assertSame(broken,
+				assertThrows(IOException.class, () -> StreamBytes.parseAndClose(stream, StreamBytesTest::bytes)));
+		assertEquals(1, closed[0]);
+	}
+
+	/** A model whose file is read without a viewer to draw it. */
+	private static final class ReadModel extends MdxModel {
+		ReadModel() {
+			super(null, viewer(), ".mdx", PathSolver.DEFAULT, "");
+		}
+
+		private static War3MapViewer viewer() {
+			final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
+			TestObjects.set(viewer, "dynamicShadowManager", new DynamicShadowManager());
+			return viewer;
+		}
+
+		void prepare(final InputStream stream) throws InterruptedException {
+			final ExecutorService helper = Executors.newSingleThreadExecutor();
+			prepareLater(stream, helper);
+			helper.shutdown();
+			assertTrue(helper.awaitTermination(1, TimeUnit.MINUTES));
+		}
+	}
+
+	private static final byte[][] MODEL_FILES = { { 'M', 'D', 'L', 'X' }, { 'M', 'D', 'L', 'X', 'G', 'E', 'O' } };
+
+	@Test
+	void aModelReadAtOnceClosesItsFile() {
+		for (final byte[] file : MODEL_FILES) {
+			final Recording stream = new Recording(file, true);
+			new ReadModel().loadData(stream, null);
+			assertEquals(1, stream.closed);
+		}
+	}
+
+	@Test
+	void aModelPreparedAheadClosesItsFile() throws InterruptedException {
+		for (final byte[] file : MODEL_FILES) {
+			final Recording archived = new Recording(file, true);
+			new ReadModel().prepare(archived);
+			assertEquals(1, archived.closed);
+			final IndependentRecording independent = new IndependentRecording(file);
+			new ReadModel().prepare(independent);
+			assertEquals(1, ((Recording) independent).closed);
+		}
 	}
 
 	@Test

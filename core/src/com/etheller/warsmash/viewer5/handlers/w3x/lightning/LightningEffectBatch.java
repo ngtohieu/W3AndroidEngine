@@ -28,10 +28,8 @@ public class LightningEffectBatch extends RenderBatch {
 	protected static final Vector3 lineHeap = new Vector3();
 	private static final Vector3 crossHeap = new Vector3();
 	private static final Vector3 vertexHeap = new Vector3();
-	private ShortBuffer indexBuffer;
 	public LightningEffectBatch(Scene scene, Model<?> model, TextureMapper textureMapper) {
 		super(scene, model, textureMapper);
-		indexBuffer = ByteBuffer.allocateDirect(2 * 6).order(ByteOrder.nativeOrder()).asShortBuffer();
 	}
 
 	private void bindAndUpdateBuffer(ClientBuffer buffer) {
@@ -40,10 +38,6 @@ public class LightningEffectBatch extends RenderBatch {
 
 		// Ensure there is enough memory for all of the instances data.
 		buffer.reserve(count * LIGHTNING_EFFECT_INSTANCE_BYTES);
-		if(indexBuffer.capacity() < count * LIGHTNING_EFFECT_INDEX_INSTANCE_BYTES) {
-			indexBuffer = ByteBuffer.allocateDirect(count * LIGHTNING_EFFECT_INDEX_INSTANCE_BYTES).order(ByteOrder.nativeOrder()).asShortBuffer();
-		}
-		indexBuffer.clear();
 
 		final FloatBuffer floatView = buffer.floatView;
 
@@ -151,7 +145,23 @@ public class LightningEffectBatch extends RenderBatch {
 			floatView.put(offset++, source.color[1]);
 			floatView.put(offset++, source.color[2]);
 			floatView.put(offset++, source.color[3]);
+		}
 
+		GL20 gl = Gdx.gl;
+		gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
+		if (model.elementBufferLightnings < count) {
+			// The triangles depend only on the lightning's place, so they are made again only for more lightnings.
+			model.elementBufferLightnings = Math.max(count, model.elementBufferLightnings * 2);
+			uploadTriangles(gl, model.elementBufferLightnings);
+		}
+		// Update the buffer.
+		buffer.bindAndReplace(count * LIGHTNING_EFFECT_INSTANCE_BYTES);
+	}
+
+	private static void uploadTriangles(final GL20 gl, final int lightnings) {
+		final int bytes = lightnings * LIGHTNING_EFFECT_INDEX_INSTANCE_BYTES;
+		final ShortBuffer indexBuffer = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asShortBuffer();
+		for (int i = 0; i < lightnings; i++) {
 			int indexBufferGroupIdx = i * 6;
 			indexBuffer.put((short) (indexBufferGroupIdx + 0));
 			indexBuffer.put((short) (indexBufferGroupIdx + 2));
@@ -166,13 +176,8 @@ public class LightningEffectBatch extends RenderBatch {
 			indexBuffer.put((short) (indexBufferGroupIdx + 5));
 			indexBuffer.put((short) (indexBufferGroupIdx + 3));
 		}
-
-		GL20 gl = Gdx.gl;
 		indexBuffer.flip();
-		gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
-		gl.glBufferData(GL20.GL_ELEMENT_ARRAY_BUFFER, indexBuffer.remaining() * 2, indexBuffer, GL20.GL_DYNAMIC_DRAW);
-		// Update the buffer.
-		buffer.bindAndReplace(count * LIGHTNING_EFFECT_INSTANCE_BYTES);
+		gl.glBufferData(GL20.GL_ELEMENT_ARRAY_BUFFER, bytes, indexBuffer, GL20.GL_STATIC_DRAW);
 	}
 
 	@Override

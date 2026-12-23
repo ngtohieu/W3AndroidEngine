@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.jass;
 
 import com.etheller.interpreter.ast.debug.JassException;
 import com.etheller.interpreter.ast.function.JassFunction;
+import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
 import com.etheller.interpreter.ast.scope.trigger.TriggerIntegerExpression;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
@@ -12,6 +13,7 @@ import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassType;
 import com.etheller.interpreter.ast.value.JassValue;
+import com.etheller.interpreter.ast.value.JassValueVisitor;
 import com.etheller.interpreter.ast.value.PrimitiveJassType;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
@@ -31,6 +33,7 @@ import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
 import com.etheller.warsmash.parsers.jass.triggers.StringList;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.manager.MutableObjectData.WorldEditorDataType;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
@@ -48,9 +51,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABDataText;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.event.ABTimeOfDayEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.jass.ABActionJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.jass.ABBooleanCallbackJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.jass.ABConditionJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.jass.ABIDCallbackJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.jass.ABIntegerCallbackJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderConfiguration;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderDupe;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderParser;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderSpecialConfigFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderSpecialDisplayFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template.DataFieldLetter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.ABTimer;
@@ -60,6 +69,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeysEnum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 import java.util.ArrayList;
@@ -71,6 +81,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * Warsmash ability API: lists, ability type data, user data, local stores, configurations, game objects, targeting, threads and timers.
@@ -145,10 +156,8 @@ final class AbilityDataNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final HandleList whichList = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final int x = nullable(arguments, 1, IntegerJassValueVisitor.getInstance());
-					if (whichList != null) {
-						return whichList.get(x);
-					}
-					return handleType.getNullValue();
+					final JassValue element = elementOf(whichList, x);
+					return element == null ? handleType.getNullValue() : element;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("CreateStringList",
 				(arguments, globalScope, triggerScope) -> {
@@ -185,10 +194,8 @@ final class AbilityDataNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final StringList whichList = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final int x = nullable(arguments, 1, IntegerJassValueVisitor.getInstance());
-					if (whichList != null) {
-						return whichList.get(x);
-					}
-					return PrimitiveJassType.STRING.getNullValue();
+					final StringJassValue element = elementOf(whichList, x);
+					return element == null ? PrimitiveJassType.STRING.getNullValue() : element;
 				});
 		// Script file natives
 		jassProgramVisitor.getJassNativeManager().createNative("LoadScriptFile",
@@ -202,8 +209,8 @@ final class AbilityDataNatives extends CommonNatives {
 						}
 					}
 					if (filePath != null) {
-						Jass2.doPreloadScript(dataSource, uiViewport, uiScene, war3MapViewer, filePath, meleeUI,
-								originalFiles, jassProgramVisitor, funcToCall, true);
+						Jass2.doPreloadScript(dataSource, PreloadFiles.playersFile(dataSource, war3MapViewer, filePath),
+								uiViewport, uiScene, war3MapViewer, filePath, meleeUI, originalFiles, jassProgramVisitor, funcToCall, true);
 					}
 					return null;
 				});
@@ -248,8 +255,9 @@ final class AbilityDataNatives extends CommonNatives {
 		// Ability Builder from jass natives:
 		jassProgramVisitor.getJassNativeManager().createNative("IntExpr",
 				(arguments, globalScope, triggerScope) -> {
-					final CodeJassValue func = arguments.get(0).visit(CodeJassValueVisitor.getInstance());
-					return new HandleJassValue(intexprType, new IntExpr(func));
+					final CodeJassValue func = nullable(arguments, 0, CodeJassValueVisitor.getInstance());
+					return func == null ? intexprType.getNullValue()
+							: new HandleJassValue(intexprType, new IntExpr(func));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("DestroyIntExpr",
 				(arguments, globalScope, triggerScope) -> {
@@ -260,7 +268,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectFieldAsStringList",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					if (gameObject != null) {
 						final List<String> javaValueList = gameObject.getFieldAsList(key);
@@ -272,6 +280,12 @@ final class AbilityDataNatives extends CommonNatives {
 					}
 					return stringlistType.getNullValue();
 				});
+	}
+
+	/** The object as every player has it: the values of a graphics package differ between them. */
+	private static GameObject gameObject(final List<JassValue> arguments) {
+		final GameObject object = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+		return object == null ? null : object.getClassic();
 	}
 
 	private void registerAbilityTypeData() {
@@ -289,9 +303,9 @@ final class AbilityDataNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final CTargetType targetType = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (targetType != null)) {
-						final EnumSet<CTargetType> targetsAllowed = levelData.get(level).getTargetsAllowed();
-						targetsAllowed.add(targetType);
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if ((data != null) && (targetType != null)) {
+						data.getTargetsAllowed().add(targetType);
 					}
 					return null;
 				});
@@ -301,9 +315,9 @@ final class AbilityDataNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final CTargetType targetType = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (targetType != null)) {
-						final EnumSet<CTargetType> targetsAllowed = levelData.get(level).getTargetsAllowed();
-						targetsAllowed.remove(targetType);
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if ((data != null) && (targetType != null)) {
+						data.getTargetsAllowed().remove(targetType);
 					}
 					return null;
 				});
@@ -318,14 +332,11 @@ final class AbilityDataNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final DataFieldLetter dataField = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (dataField != null)) {
-						final String data = levelData.get(level).getData().get(dataField.getIndex());
-						if (data.equals("-") || data.isEmpty()) {
-							return JassType.REAL.getNullValue();
-						}
-						return RealJassValue.of(ABDataText.parseFloat(data));
+					final String data = dataOf(levelData, level, dataField);
+					if (data.equals("-") || data.isEmpty()) {
+						return JassType.REAL.getNullValue();
 					}
-					return JassType.REAL.getNullValue();
+					return RealJassValue.of(ABDataText.parseFloat(data));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataInteger",
 				(arguments, globalScope, triggerScope) -> {
@@ -333,44 +344,37 @@ final class AbilityDataNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final DataFieldLetter dataField = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (dataField != null)) {
-						final String data = levelData.get(level).getData().get(dataField.getIndex());
-						if (data.equals("-") || data.isEmpty()) {
-							return JassType.INTEGER.getNullValue();
-						}
-						return IntegerJassValue.of(ABDataText.parseInt(data));
+					final String data = dataOf(levelData, level, dataField);
+					if (data.equals("-") || data.isEmpty()) {
+						return JassType.INTEGER.getNullValue();
 					}
-					return JassType.INTEGER.getNullValue();
+					return IntegerJassValue.of(ABDataText.parseInt(data));
 				});
-		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataAsID",
-				(arguments, globalScope, triggerScope) -> {
-					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
-							ObjectJassValueVisitor.getInstance());
-					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					final DataFieldLetter dataField = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (dataField != null)) {
-						final String data = levelData.get(level).getData().get(dataField.getIndex());
-						if (data.equals("-") || data.isEmpty()) {
-							return JassType.INTEGER.getNullValue();
-						}
-						return IntegerJassValue.of(War3ID.fromFieldValue(data).getValue());
-					}
-					return JassType.INTEGER.getNullValue();
-				});
+		final JassFunction getAbilityTypeLevelDataId = (arguments, globalScope, triggerScope) -> {
+			final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
+					ObjectJassValueVisitor.getInstance());
+			final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+			final DataFieldLetter dataField = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
+			final String data = dataOf(levelData, level, dataField);
+			if (data.equals("-") || data.isEmpty()) {
+				return JassType.INTEGER.getNullValue();
+			}
+			return IntegerJassValue.of(War3ID.fromFieldValue(data).getValue());
+		};
+		// The scripts declare the second name.
+		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataAsID", getAbilityTypeLevelDataId);
+		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataID", getAbilityTypeLevelDataId);
 		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataBoolean",
 				(arguments, globalScope, triggerScope) -> {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final DataFieldLetter dataField = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (dataField != null)) {
-						final String data = levelData.get(level).getData().get(dataField.getIndex());
-						if (data.equals("-") || data.isEmpty()) {
-							return JassType.BOOLEAN.getNullValue();
-						}
-						return BooleanJassValue.of(ABDataText.parseInt(data) == 1);
+					final String data = dataOf(levelData, level, dataField);
+					if (data.equals("-") || data.isEmpty()) {
+						return JassType.BOOLEAN.getNullValue();
 					}
-					return JassType.BOOLEAN.getNullValue();
+					return BooleanJassValue.of(ABDataText.parseInt(data) == 1);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataString",
 				(arguments, globalScope, triggerScope) -> {
@@ -378,23 +382,17 @@ final class AbilityDataNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final DataFieldLetter dataField = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
-					if ((levelData != null) && (dataField != null)) {
-						final String data = levelData.get(level).getData().get(dataField.getIndex());
-						if (data.isEmpty()) {
-							return JassType.STRING.getNullValue();
-						}
-						return StringJassValue.of(data);
-					}
-					return JassType.STRING.getNullValue();
+					final String data = dataOf(levelData, level, dataField);
+					return data.isEmpty() ? JassType.STRING.getNullValue() : StringJassValue.of(data);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetAbilityTypeLevelDataFirstBuffId",
 				(arguments, globalScope, triggerScope) -> {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					if (levelData != null) {
-
-						final List<War3ID> buffs = levelData.get(level).getBuffs();
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if (data != null) {
+						final List<War3ID> buffs = data.getBuffs();
 						if ((buffs != null) && !buffs.isEmpty()) {
 							return IntegerJassValue.of(buffs.get(0).getValue());
 						}
@@ -406,8 +404,9 @@ final class AbilityDataNatives extends CommonNatives {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					if (levelData != null) {
-						return RealJassValue.of(levelData.get(level).getDurationNormal());
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if (data != null) {
+						return RealJassValue.of(data.getDurationNormal());
 					}
 					return JassType.REAL.getNullValue();
 				});
@@ -416,8 +415,9 @@ final class AbilityDataNatives extends CommonNatives {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					if (levelData != null) {
-						return RealJassValue.of(levelData.get(level).getDurationHero());
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if (data != null) {
+						return RealJassValue.of(data.getDurationHero());
 					}
 					return JassType.REAL.getNullValue();
 				});
@@ -426,8 +426,9 @@ final class AbilityDataNatives extends CommonNatives {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					if (levelData != null) {
-						return RealJassValue.of(levelData.get(level).getCastTime());
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if (data != null) {
+						return RealJassValue.of(data.getCastTime());
 					}
 					return JassType.REAL.getNullValue();
 				});
@@ -436,14 +437,21 @@ final class AbilityDataNatives extends CommonNatives {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					if (levelData != null) {
-						final War3ID data = levelData.get(level).getUnitId();
-						if (data != null) {
-							return IntegerJassValue.of(data.getValue());
-						}
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if ((data != null) && (data.getUnitId() != null)) {
+						return IntegerJassValue.of(data.getUnitId().getValue());
 					}
 					return JassType.INTEGER.getNullValue();
 				});
+	}
+
+	/** What the data of an ability type says in a field; empty when it has no such level or field. */
+	private static String dataOf(final List<CAbilityTypeAbilityBuilderLevelData> levelData, final int level,
+			final DataFieldLetter dataField) {
+		final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+		final String text = (data == null) || (dataField == null) ? null
+				: elementOf(data.getData(), dataField.getIndex());
+		return text == null ? "" : text;
 	}
 
 	private void registerUserData() {
@@ -763,7 +771,7 @@ final class AbilityDataNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final String childKey = nullable(arguments, 1, StringJassValueVisitor.getInstance());
-					final CodeJassValue value = arguments.get(2).visit(CodeJassValueVisitor.getInstance());
+					final CodeJassValue value = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
 					final Object object = localStore.put(childKey, value);
 					return BooleanJassValue.of(object != null);
 				});
@@ -828,6 +836,50 @@ final class AbilityDataNatives extends CommonNatives {
 					return new HandleJassValue(localstoreType,
 							CommonTriggerExecutionScope.of(triggerScope).getTriggerLocalStore());
 				});
+	}
+
+	/** A native that puts one value into a configuration; without a configuration or a value it does nothing. */
+	private <T> void createConfigurationSetting(final String name, final JassValueVisitor<T> valueVisitor,
+			final BiConsumer<AbilityBuilderConfiguration, T> setting) {
+		jassProgramVisitor.getJassNativeManager().createNative(name, (arguments, globalScope, triggerScope) -> {
+			final AbilityBuilderConfiguration abConf = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+			final T value = nullable(arguments, 1, valueVisitor);
+			if ((abConf != null) && (value != null)) {
+				setting.accept(abConf, value);
+			}
+			return null;
+		});
+	}
+
+	/** The message is named by its key in the command strings, as the script's constants are, or as the JSON files do. */
+	private void createErrorKeySetting(final String name, final Set<String> reportedErrorKeys,
+			final BiConsumer<AbilityBuilderSpecialConfigFields, CommandStringErrorKeysEnum> setting) {
+		createConfigurationSetting(name, StringJassValueVisitor.getInstance(), (abConf, value) -> {
+			for (final CommandStringErrorKeysEnum errorKey : CommandStringErrorKeysEnum.values()) {
+				if (errorKey.getKey().equals(value) || errorKey.name().equals(value)) {
+					setting.accept(specialFields(abConf), errorKey);
+					return;
+				}
+			}
+			if (reportedErrorKeys.add(value)) {
+				DataErrors.report(DataErrors.UNKNOWN_ID, "command string error key " + value,
+						name + ": unknown command string error key '" + value + "'");
+			}
+		});
+	}
+
+	private static AbilityBuilderSpecialDisplayFields displayFields(final AbilityBuilderConfiguration abConf) {
+		if (abConf.getDisplayFields() == null) {
+			abConf.setDisplayFields(new AbilityBuilderSpecialDisplayFields());
+		}
+		return abConf.getDisplayFields();
+	}
+
+	private static AbilityBuilderSpecialConfigFields specialFields(final AbilityBuilderConfiguration abConf) {
+		if (abConf.getSpecialFields() == null) {
+			abConf.setSpecialFields(new AbilityBuilderSpecialConfigFields());
+		}
+		return abConf.getSpecialFields();
 	}
 
 	private void registerConfigurations() {
@@ -918,6 +970,57 @@ final class AbilityDataNatives extends CommonNatives {
 					abConf.setType(whichType);
 					return null;
 				});
+		final JassValueVisitor<TriggerBooleanExpression> condition = ObjectJassValueVisitor.getInstance();
+		final JassValueVisitor<TriggerIntegerExpression> number = ObjectJassValueVisitor.getInstance();
+		createConfigurationSetting("SetABConfShowOnAndOffIcons", condition,
+				(abConf, value) -> displayFields(abConf).setShowOnAndOffIcons(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfHideAreaCursor", condition,
+				(abConf, value) -> displayFields(abConf).setHideAreaCursor(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfInstantCast", condition,
+				(abConf, value) -> displayFields(abConf).setInstantCast(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfCastlessNoTarget", condition,
+				(abConf, value) -> displayFields(abConf).setCastlessNoTarget(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfToggleable", condition,
+				(abConf, value) -> displayFields(abConf).setToggleable(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfCastToggleOff", condition,
+				(abConf, value) -> displayFields(abConf).setCastToggleOff(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfSeparateOnAndOff", condition,
+				(abConf, value) -> displayFields(abConf).setSeparateOnAndOff(new ABBooleanCallbackJass(value)));
+		createConfigurationSetting("SetABConfFoodCost", number,
+				(abConf, value) -> displayFields(abConf).setFoodCost(new ABIntegerCallbackJass(value)));
+		createConfigurationSetting("SetABConfGoldCost", number,
+				(abConf, value) -> displayFields(abConf).setGoldCost(new ABIntegerCallbackJass(value)));
+		createConfigurationSetting("SetABConfLumberCost", number,
+				(abConf, value) -> displayFields(abConf).setLumberCost(new ABIntegerCallbackJass(value)));
+		createConfigurationSetting("SetABConfAlternateUnitID", number,
+				(abConf, value) -> displayFields(abConf).setAlternateUnitId(new ABIDCallbackJass(value)));
+		createConfigurationSetting("SetABConfBufferManaRequired", number,
+				(abConf, value) -> specialFields(abConf).setBufferManaRequired(new ABIntegerCallbackJass(value)));
+		createConfigurationSetting("SetABConfManaDrainedPerSecond", number,
+				(abConf, value) -> specialFields(abConf).setManaDrainedPerSecond(new ABIntegerCallbackJass(value)));
+		createConfigurationSetting("SetABConfPointTargeted", condition,
+				(abConf, value) -> specialFields(abConf).setPointTargeted(ABConditionJass.wrap(value)));
+		createConfigurationSetting("SetABConfTargetedSpell", condition,
+				(abConf, value) -> specialFields(abConf).setTargetedSpell(ABConditionJass.wrap(value)));
+		createConfigurationSetting("SetABConfAutoAcquireTarget", CodeJassValueVisitor.getInstance(),
+				(abConf, value) -> {
+					if (!value.isNull()) {
+						specialFields(abConf).setAutoAquireTarget(ABActionJass.wrap(value));
+					}
+				});
+		createConfigurationSetting("SetABConfPairAbilityId", number,
+				(abConf, value) -> specialFields(abConf).setPairAbilityId(new ABIDCallbackJass(value)));
+		createConfigurationSetting("SetABConfPairUnitId", number,
+				(abConf, value) -> specialFields(abConf).setPairUnitId(new ABIDCallbackJass(value)));
+		final Set<String> reportedErrorKeys = new HashSet<>();
+		createErrorKeySetting("SetABConfPairUnitTypeError", reportedErrorKeys,
+				AbilityBuilderSpecialConfigFields::setPairUnitTypeError);
+		createErrorKeySetting("SetABConfCantTargetError", reportedErrorKeys,
+				AbilityBuilderSpecialConfigFields::setCantTargetError);
+		createErrorKeySetting("SetABConfCantPairError", reportedErrorKeys,
+				AbilityBuilderSpecialConfigFields::setCantPairError);
+		createErrorKeySetting("SetABConfCantPairOffError", reportedErrorKeys,
+				AbilityBuilderSpecialConfigFields::setCantPairOffError);
 		jassProgramVisitor.getJassNativeManager().createNative("ConvertAutocastType",
 				(arguments, globalScope, triggerScope) -> {
 					final int i = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
@@ -1147,6 +1250,9 @@ final class AbilityDataNatives extends CommonNatives {
 					final int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final AbilityBuilderConfiguration abConf = nullable(arguments, 1,
 							ObjectJassValueVisitor.getInstance());
+					if (abConf == null) {
+						return null;
+					}
 					this.simulation.getAbilityData().registerAbilityBuilderType(new War3ID(rawcode), abConf);
 					return null;
 				});
@@ -1175,7 +1281,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectFieldAsString",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final int index = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (gameObject != null) {
@@ -1185,7 +1291,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectFieldAsInteger",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final int index = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (gameObject != null) {
@@ -1195,7 +1301,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectFieldAsReal",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final int index = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (gameObject != null) {
@@ -1205,7 +1311,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectFieldAsBoolean",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final int index = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (gameObject != null) {
@@ -1215,7 +1321,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectFieldAsID",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final int index = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (gameObject != null) {
@@ -1226,7 +1332,7 @@ final class AbilityDataNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameObjectField",
 				(arguments, globalScope, triggerScope) -> {
-					final GameObject gameObject = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final GameObject gameObject = gameObject(arguments);
 					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					if (gameObject != null) {
 						return new StringJassValue(gameObject.getField(key));
@@ -1292,9 +1398,10 @@ final class AbilityDataNatives extends CommonNatives {
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					final boolean targetedEffect = arguments.get(4).visit(BooleanJassValueVisitor.getInstance());
-					if ((targetUnit != null) && (levelData != null)) {
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if ((targetUnit != null) && (data != null)) {
 
-						final EnumSet<CTargetType> targetsAllowed = levelData.get(level).getTargetsAllowed();
+						final EnumSet<CTargetType> targetsAllowed = data.getTargetsAllowed();
 						if (targetsAllowed.isEmpty()) {
 							return BooleanJassValue.TRUE;
 						}
@@ -1330,9 +1437,10 @@ final class AbilityDataNatives extends CommonNatives {
 					final List<CAbilityTypeAbilityBuilderLevelData> levelData = nullable(arguments, 2,
 							ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
-					if ((targetUnit != null) && (levelData != null)) {
+					final CAbilityTypeAbilityBuilderLevelData data = elementOf(levelData, level);
+					if ((targetUnit != null) && (data != null)) {
 
-						final EnumSet<CTargetType> targetsAllowed = levelData.get(level).getTargetsAllowed();
+						final EnumSet<CTargetType> targetsAllowed = data.getTargetsAllowed();
 						if (targetsAllowed.isEmpty()) {
 							return BooleanJassValue.TRUE;
 						}
@@ -1602,19 +1710,21 @@ final class AbilityDataNatives extends CommonNatives {
 		// code api
 		jassProgramVisitor.getJassNativeManager().createNative("StartThread",
 				(arguments, globalScope, triggerScope) -> {
-					final CodeJassValue threadFunction = arguments.get(0).visit(CodeJassValueVisitor.getInstance());
-					globalScope.queueThread(globalScope.createThread(threadFunction));
+					final CodeJassValue threadFunction = nullable(arguments, 0, CodeJassValueVisitor.getInstance());
+					if (threadFunction != null) {
+						globalScope.queueThread(globalScope.createThread(threadFunction));
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("StartAbilityBuilderThread",
 				(arguments, globalScope, triggerScope) -> {
-					final CodeJassValue threadFunction = arguments.get(0).visit(CodeJassValueVisitor.getInstance());
+					final CodeJassValue threadFunction = nullable(arguments, 0, CodeJassValueVisitor.getInstance());
 
 					final CUnit casterUnit = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final Map<String, Object> localStore = nullable(arguments, 2,
 							ObjectJassValueVisitor.getInstance());
 					final int castId = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
-					if (localStore == null) {
+					if ((localStore == null) || (threadFunction == null)) {
 						return null;
 					}
 
@@ -1625,8 +1735,7 @@ final class AbilityDataNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("CreateABTimer",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit casterUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final Map<String, Object> localStore = nullable(arguments, 1,
-							ObjectJassValueVisitor.getInstance());
+					final Map<String, Object> localStore = localStoreOf(arguments, 1);
 					final int castId = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					final CodeJassValue threadFunction = nullable(arguments, 3, CodeJassValueVisitor.getInstance());
 

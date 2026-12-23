@@ -1,12 +1,13 @@
 package com.etheller.warsmash.parsers.w3x.w3e;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -23,47 +24,53 @@ public class War3MapW3e {
 	private final float[] centerOffset = new float[2];
 	private Corner[][] corners;
 
-	public War3MapW3e(final LittleEndianDataInputStream stream) throws IOException {
+	public War3MapW3e(final InputStream stream) throws IOException {
 		if (stream != null) {
-			this.load(stream);
+			load(new MapFileInput("war3map.w3e", stream));
 		}
 	}
 
-	private boolean load(final LittleEndianDataInputStream stream) throws IOException {
-		final War3ID firstId = ParseUtils.readWar3ID(stream);
+	private void load(final MapFileInput stream) throws IOException {
+		final War3ID firstId = stream.readId();
 		if (!MAGIC_NUMBER.equals(firstId)) {
-			return false;
+			throw new IOException("war3map.w3e is not a terrain file (it starts with " + firstId + ")");
 		}
 
-		this.version = stream.readInt();
-		this.tileset = (char) stream.read();
+		this.version = stream.readVersion();
+		this.tileset = (char) stream.readUInt8();
 		this.hasCustomTileset = stream.readInt();
 
 		for (int i = 0, l = stream.readInt(); i < l; i++) {
-			this.groundTiles.add(ParseUtils.readWar3ID(stream));
+			this.groundTiles.add(stream.readId());
 		}
 
 		for (int i = 0, l = stream.readInt(); i < l; i++) {
-			this.cliffTiles.add(ParseUtils.readWar3ID(stream));
+			this.cliffTiles.add(stream.readId());
 		}
 
-		ParseUtils.readInt32Array(stream, this.mapSize);
-		ParseUtils.readFloatArray(stream, this.centerOffset);
+		stream.readInts(this.mapSize);
+		stream.readFloats(this.centerOffset);
 
-		this.corners = new Corner[this.mapSize[1]][];
-		for (int row = 0, rows = this.mapSize[1]; row < rows; row++) {
-			this.corners[row] = new Corner[this.mapSize[0]];
-
-			for (int column = 0, columns = this.mapSize[0]; column < columns; column++) {
+		final int columns = this.mapSize[0];
+		final int rows = this.mapSize[1];
+		if ((columns < 1) || (rows < 1)) {
+			throw stream.damaged("a terrain of " + columns + "x" + rows + " corners");
+		}
+		// before the arrays are made: a damaged size cannot ask for more than the file holds
+		stream.at("the terrain of " + columns + "x" + rows + " corners", -1);
+		final long corners = (long) columns * rows;
+		stream.need(corners);
+		stream.need(corners * (this.version >= 12 ? 8 : 7));
+		this.corners = new Corner[rows][columns];
+		for (final Corner[] row : this.corners) {
+			for (int column = 0; column < columns; column++) {
 				final Corner corner = new Corner();
 
 				corner.load(stream, this.version);
 
-				this.corners[row][column] = corner;
+				row[column] = corner;
 			}
 		}
-
-		return true;
 	}
 
 	public void save(final LittleEndianDataOutputStream stream) throws IOException {

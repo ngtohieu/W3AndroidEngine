@@ -10,16 +10,28 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.File;
 import java.io.FilterOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAnimationListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SimSound;
 import java.util.Map;
+import java.util.function.Supplier;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -27,7 +39,11 @@ import com.badlogic.gdx.files.FileHandle;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
+import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
+import com.etheller.interpreter.ast.scope.variableevent.VariableEvent;
 import com.etheller.interpreter.ast.value.CodeJassValue;
+import com.etheller.interpreter.ast.value.HandleJassValue;
+import com.etheller.interpreter.ast.value.UnknownEnumHandle;
 import com.etheller.warsmash.launcher.MapFiles;
 import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.parsers.jass.FrameNatives;
@@ -36,6 +52,7 @@ import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.lua.LuaContinuation;
 import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.CampaignMaps;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
@@ -47,16 +64,21 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUbersplat;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
@@ -73,10 +95,10 @@ public final class SavedGame {
 	 * table lets older saves load (see SavedObjectGraph). 3 added the table of script functions to the header, 4 the
 	 * types of the saved globals, 5 the game's random seed, 6 came with the handle table (the map's destructables,
 	 * which are found again by id, are numbered differently), 7 the campaign and difficulty the game is played in, 8 the
-	 * authorship line closing the header, 10 the custom campaign file, 11 the players' lobby setup; 2 is
-	 * still read, its script positions then need the very same scripts.
+	 * authorship line closing the header, 10 the custom campaign file, 11 the players' lobby setup, 12 the frames of a
+	 * map's script; 2 is still read, its script positions then need the very same scripts.
 	 */
-	private static final int FORMAT_VERSION = 11;
+	private static final int FORMAT_VERSION = 12;
 	/** The first format whose header says the campaign and difficulty of the game. */
 	public static final int CAMPAIGN_FORMAT_VERSION = 7;
 	/** The first format whose header closes with the authorship line. */
@@ -87,8 +109,10 @@ public final class SavedGame {
 	public static final int CUSTOM_CAMPAIGN_FORMAT_VERSION = 10;
 	/** The first format whose header keeps the players' names, controllers, colors and teams, before the authorship line. */
 	public static final int PLAYER_SLOTS_FORMAT_VERSION = 11;
+	/** Since then a save ends with the frames a map's script made and the checksum of its header. */
+	static final int FRAMES_FORMAT_VERSION = 12;
 	/** Every game used this seed before the seed was saved. */
-	private static final int SEED_BEFORE_FORMAT_5 = 1337;
+	public static final int SEED_BEFORE_FORMAT_5 = 1337;
 	private static final int OLDEST_FORMAT_VERSION = 2;
 
 	private SavedGame() {
@@ -367,12 +391,35 @@ public final class SavedGame {
 		private List<SavedUbersplat> ubersplats;
 	}
 
-	private static final class ScopeThreads {
+	static final class ScopeThreads {
 		private List<GlobalScopeAssignable> globals;
 		private List<JassThread> threads;
 		private List<JassThread> newThreads;
 		private ArrayDeque<?> triggerQueue;
 		private ArrayDeque<?> runningTriggerQueue;
+		/** Kept here for the ones nothing else holds, as a filter only group scans use; see {@link #restoreHandleIds}. */
+		private List<TriggerBooleanExpression> functionBoolExprs;
+		/** Null in a save made before they were kept. */
+		private Map<String, List<VariableEvent>> scriptVariableEvents;
+
+		static ScopeThreads of(final GlobalScope scope) {
+			final ScopeThreads state = new ScopeThreads();
+			state.globals = scope.getIndexedGlobals();
+			state.threads = scope.getThreads();
+			state.newThreads = scope.getNewThreads();
+			state.triggerQueue = scope.getTriggerQueue();
+			state.runningTriggerQueue = scope.getRunningTriggerQueue();
+			state.functionBoolExprs = new ArrayList<>(scope.getFunctionBoolExprs());
+			state.scriptVariableEvents = scope.getScriptVariableEvents();
+			return state;
+		}
+
+		void restore(final GlobalScope scope) {
+			scope.restoreThreads(this.threads, this.newThreads, this.triggerQueue, this.runningTriggerQueue);
+			if (this.scriptVariableEvents != null) {
+				scope.restoreScriptVariableEvents(this.scriptVariableEvents);
+			}
+		}
 	}
 
 	public static Header readHeader(final FileHandle file) throws IOException {
@@ -416,6 +463,12 @@ public final class SavedGame {
 		unreportedFailure = reason;
 	}
 
+	/** Why loading this very file was turned down since the program started, or null. */
+	public static Loadability failedLoad(final FileHandle file) {
+		// A list of thousands of saves does not ask the disk for the time of each of them when none was turned down.
+		return FAILED_LOADS.isEmpty() ? null : FAILED_LOADS.get(failureKey(file));
+	}
+
 	/** A map's own LoadGame turned down before leaving the game: the menu tells why, as for a player's load. */
 	public static void scriptLoadRefused(final FileHandle file, final Loadability reason) {
 		Log.error("Saved game " + file.name() + " cannot be loaded: " + reason);
@@ -449,6 +502,7 @@ public final class SavedGame {
 		final Loadability reason;
 		final String mapFile;
 		String state;
+		File file;
 
 		Checked(final Loadability reason, final String mapFile) {
 			this.reason = reason;
@@ -456,7 +510,8 @@ public final class SavedGame {
 		}
 	}
 
-	private static final int CHECKED_LIMIT = 512;
+	/** Each time the answers reach another multiple of this many, those of files that are gone are dropped. */
+	private static final int CHECKED_SWEEP = 512;
 	private static final Map<String, Checked> CHECKED = new HashMap<>();
 
 	static void clearCheckedCache() {
@@ -465,8 +520,37 @@ public final class SavedGame {
 		}
 	}
 
-	private static Checked checkFile(final FileHandle file) {
-		try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.read()))) {
+	/** A save as a list shows it: whether this engine can load it, and its header, null when it cannot be read. */
+	public static final class Described {
+		public final Loadability loadability;
+		public final Header header;
+
+		Described(final Loadability loadability, final Header header) {
+			this.loadability = loadability;
+			this.header = header;
+		}
+	}
+
+	/**
+	 * Checks a save as {@link #loadability(FileHandle)} does and gives its header with it, opening the file once; null
+	 * for a file that is not there. Nothing is kept of it.
+	 *
+	 * @param length the size of the file
+	 */
+	public static Described describe(final FileHandle file, final long length) {
+		final Header[] header = new Header[1];
+		final Checked checked = checkFile(file, length, header);
+		return (checked.reason == Loadability.DAMAGED) && (header[0] == null) && !file.exists() ? null
+				: new Described(checked.reason, header[0]);
+	}
+
+	/** @param read takes the header as soon as it is read, also of a save that is then found damaged; may be null */
+	private static Checked checkFile(final FileHandle file, final long length, final Header[] read) {
+		final Header header;
+		final byte[] tableBytes;
+		try (BufferedInputStream opened = new BufferedInputStream(file.read())) {
+			final DataInputStream in = new DataInputStream(opened);
+			opened.mark(8);
 			if (in.readInt() != MAGIC) {
 				return new Checked(Loadability.DAMAGED, null);
 			}
@@ -474,16 +558,19 @@ public final class SavedGame {
 			if ((version < OLDEST_FORMAT_VERSION) || (version > FORMAT_VERSION)) {
 				return new Checked(Loadability.OTHER_VERSION, null);
 			}
-		}
-		catch (final IOException | RuntimeException e) {
-			return new Checked(Loadability.DAMAGED, null);
-		}
-		final Header header;
-		final byte[] tableBytes;
-		try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.read()))) {
-			header = Header.read(in);
-			tableBytes = readBlock(in, file.length());
+			opened.reset();
+			final CRC32 headerSum = new CRC32();
+			header = Header.read(new DataInputStream(new CheckedInputStream(in, headerSum)));
+			if (read != null) {
+				read[0] = header;
+			}
+			tableBytes = readBlock(in, length);
 			checkIntact(tableBytes);
+			checkObjectsNotCut(in);
+			if (header.formatVersion >= FRAMES_FORMAT_VERSION) {
+				checkIntact(readBlock(in, length));
+				checkHeader(in, headerSum);
+			}
 		}
 		catch (final IOException | RuntimeException e) {
 			return new Checked(Loadability.DAMAGED, null);
@@ -498,34 +585,85 @@ public final class SavedGame {
 		return new Checked(Loadability.LOADABLE, header.mapFile);
 	}
 
-	/**
-	 * With a running game, a save of its map is also held against its scripts, as loading would. A save of another
-	 * map can only be checked that far once loading started.
-	 */
-	public static Loadability loadability(final FileHandle file, final War3MapViewer running) {
+	/** What {@link #checkFile} says, read again only after the file changed. */
+	private static Checked checked(final FileHandle file) {
 		// By path alone, so that a save written over another takes its place.
 		final String cacheKey = file.path();
-		final String state = file.lastModified() + "|" + file.length();
+		final long length = file.length();
+		final String state = file.lastModified() + "|" + length;
 		Checked checked;
 		synchronized (CHECKED) {
 			checked = CHECKED.get(cacheKey);
 		}
 		if ((checked == null) || !state.equals(checked.state)) {
-			checked = checkFile(file);
+			checked = checkFile(file, length, null);
 			checked.state = state;
 			if (checked.reason != Loadability.DAMAGED) {
 				synchronized (CHECKED) {
-					if (CHECKED.size() >= CHECKED_LIMIT) {
-						CHECKED.clear();
+					checked.file = file.file();
+					if ((CHECKED.put(cacheKey, checked) == null) && ((CHECKED.size() % CHECKED_SWEEP) == 0)) {
+						CHECKED.values().removeIf(kept -> !kept.file.exists());
 					}
-					CHECKED.put(cacheKey, checked);
 				}
 			}
 		}
+		return checked;
+	}
+
+	/**
+	 * Checks the files of the saves on a thread of its own, so that a list opened later does not read them all at once.
+	 */
+	public static void checkAhead(final Supplier<List<FileHandle>> saves) {
+		final Thread thread = new Thread(() -> {
+			for (final FileHandle file : saves.get()) {
+				checked(file);
+			}
+		}, "saved-game-check");
+		thread.setDaemon(true);
+		thread.setPriority(Thread.MIN_PRIORITY);
+		thread.start();
+	}
+
+	/**
+	 * For a save a running game is about to be left for, which cannot be taken back: the whole file is read, objects
+	 * and all, where a list of saves goes by what {@link #loadability(FileHandle, War3MapViewer)} tells.
+	 */
+	public static Loadability wholeLoadability(final FileHandle file, final War3MapViewer running) {
+		final Loadability state = loadability(file, running);
+		if (state != Loadability.LOADABLE) {
+			return state;
+		}
+		final Header header;
+		final byte[] tableBytes;
+		try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.read(), 1 << 16))) {
+			header = Header.read(in);
+			tableBytes = readBlock(in, file.length());
+			checkIntact(readBlock(in, file.length()));
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.error("Saved game " + file.name() + " is damaged: " + e.getMessage());
+			return Loadability.DAMAGED;
+		}
+		try (DataInputStream table = gunzip(tableBytes)) {
+			SavedObjectGraph.checkObjectsKnown(table, header.formatVersion);
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.error("Saved game " + file.name() + " cannot be loaded: " + e.getMessage());
+			return Loadability.OTHER_VERSION;
+		}
+		return Loadability.LOADABLE;
+	}
+
+	/**
+	 * With a running game, a save of its map is also held against its scripts, as loading would. A save of another
+	 * map can only be checked that far once loading started.
+	 */
+	public static Loadability loadability(final FileHandle file, final War3MapViewer running) {
+		final Checked checked = checked(file);
 		if (checked.reason != Loadability.LOADABLE) {
 			return checked.reason;
 		}
-		final Loadability failed = FAILED_LOADS.get(failureKey(file));
+		final Loadability failed = failedLoad(file);
 		if (failed != null) {
 			return failed;
 		}
@@ -610,6 +748,7 @@ public final class SavedGame {
 
 	public static boolean save(final War3MapViewer viewer, final FileHandle file) {
 		final CSimulation simulation = viewer.simulation;
+		final CheckpointSaves checkpoints = viewer.scriptUiState.getCheckpointSaves();
 		final List<JassAIEnvironment> aiEnvironments = new ArrayList<>();
 		final Header header = new Header();
 		header.mapFile = viewer.getMapFileName();
@@ -642,23 +781,14 @@ public final class SavedGame {
 			header.scopeSizes.add(scope.getInstructions().size());
 		}
 		final SavedGameRules rules = new SavedGameRules(viewer, scopes, aiEnvironments);
-		for (final CDestructable destructable : simulation.getDestructables()) {
-			rules.nameDestructable(destructable, destructable.getHandleId());
-		}
-		simulation.dropStalePathfindingNodes();
+		rules.nameDestructables(simulation.getDestructables());
 		try {
 			final Root root = new Root();
 			root.simulation = simulation;
 			root.aiEnvironments = aiEnvironments;
 			root.scopes = new ArrayList<>();
 			for (final GlobalScope scope : scopes) {
-				final ScopeThreads state = new ScopeThreads();
-				state.globals = scope.getIndexedGlobals();
-				state.threads = scope.getThreads();
-				state.newThreads = scope.getNewThreads();
-				state.triggerQueue = scope.getTriggerQueue();
-				state.runningTriggerQueue = scope.getRunningTriggerQueue();
-				root.scopes.add(state);
+				root.scopes.add(ScopeThreads.of(scope));
 			}
 			final LuaEnvironment luaEnvironment = luaEnvironmentOf(viewer);
 			root.luaState = luaEnvironment == null ? null : luaEnvironment.capture();
@@ -691,26 +821,38 @@ public final class SavedGame {
 				}
 			}
 
+			final byte[] frames = viewer.scriptUiState.getFrameSaver() == null ? null
+					: viewer.scriptUiState.getFrameSaver().capture();
 			// Only taking the state apart has to happen between two steps; the rest is left to the save writer.
 			// The bodies are most of the save and are compressed as they are written, by a thread beside this one:
 			// kept whole until the background write they were a second copy of the state, tens of megabytes at once.
 			final SavedObjectGraph.Bytes bodyBytes = new SavedObjectGraph.Bytes(1 << 20);
 			final SavedObjectGraph.GzipPipe bodyPipe = new SavedObjectGraph.GzipPipe();
 			final SavedObjectGraph.Writer writer;
-			final SavedObjectGraph.Bytes compressedBodies;
+			boolean bodiesWritten = false;
+			simulation.beginSave();
 			simulation.getHandleIdAllocator().beginSave();
 			try {
+				for (final JassAIEnvironment ai : aiEnvironments) {
+					ai.getController().beginSave();
+				}
 				bodyBytes.streamTo(bodyPipe);
 				try (SavedObjectGraph.BytesData bodies = new SavedObjectGraph.BytesData(bodyBytes)) {
 					writer = new SavedObjectGraph.Writer(rules, bodies);
 					writer.writeRoot(root);
 				}
 				bodyBytes.finishStream();
-				compressedBodies = bodyPipe.finish();
+				bodiesWritten = true;
 			}
 			finally {
+				simulation.endSave();
 				simulation.getHandleIdAllocator().endSave();
-				bodyPipe.abort();
+				for (final JassAIEnvironment ai : aiEnvironments) {
+					ai.getController().endSave();
+				}
+				if (!bodiesWritten) {
+					bodyPipe.abort();
+				}
 			}
 			header.positions = rules.getPositions();
 			header.positions.recordGlobals(scopes);
@@ -721,24 +863,8 @@ public final class SavedGame {
 			try (DataOutputStream out = new DataOutputStream(headerBytes)) {
 				header.write(out);
 			}
-			// The two lengths come before the data they count, so they are filled in once the data is written.
-			final long[] lengthAt = new long[2];
-			final int[] length = new int[2];
-			CSaveStorage.writeInBackground(file, out -> {
-				headerBytes.writeTo(out);
-				lengthAt[0] = out.size();
-				out.writeInt(0);
-				length[0] = gzip(table::writeToAndRelease, out);
-				lengthAt[1] = out.size();
-				out.writeInt(0);
-				length[1] = compressedBodies.size();
-				compressedBodies.writeToAndRelease(out);
-			}, patched -> {
-				for (int i = 0; i < 2; i++) {
-					patched.seek(lengthAt[i]);
-					patched.writeInt(length[i]);
-				}
-			});
+			writeFile(file, headerBytes.toByteArray(), table::writeToAndRelease,
+					out -> bodyPipe.finish().writeToAndRelease(out), frames == null ? new byte[0] : frames, checkpoints);
 			final StringBuilder report = new StringBuilder("Saved game ").append(file.name()).append(": ")
 					.append(writer.objectCount()).append(" objects, ")
 					.append(bodySize + tableSize).append(" bytes before compression, ")
@@ -751,11 +877,41 @@ public final class SavedGame {
 		}
 		catch (final Exception exc) {
 			Log.error(exc);
+			checkpoints.finished(file, false);
 			return false;
 		}
 	}
 
-	private interface Content {
+	/** Writes the parts of a save beside the game and tells the checkpoint saves how that ended. */
+	static void writeFile(final FileHandle file, final byte[] header, final Content table, final Content packedBodies,
+			final byte[] frames, final CheckpointSaves checkpoints) {
+		// The lengths come before the data they count, so they are filled in once the data is written.
+		final long[] lengthAt = new long[3];
+		final int[] length = new int[3];
+		CSaveStorage.writeInBackground(file, out -> {
+			out.write(header);
+			lengthAt[0] = out.size();
+			out.writeInt(0);
+			length[0] = gzip(table, out);
+			lengthAt[1] = out.size();
+			out.writeInt(0);
+			packedBodies.writeTo(out);
+			length[1] = (int) (out.size() - lengthAt[1]) - 4;
+			lengthAt[2] = out.size();
+			out.writeInt(0);
+			length[2] = gzip(bytes -> bytes.write(frames), out);
+			final CRC32 headerSum = new CRC32();
+			headerSum.update(header);
+			out.writeInt((int) headerSum.getValue());
+		}, patched -> {
+			for (int i = 0; i < 3; i++) {
+				patched.seek(lengthAt[i]);
+				patched.writeInt(length[i]);
+			}
+		}, written -> checkpoints.finished(file, written));
+	}
+
+	interface Content {
 		void writeTo(OutputStream out) throws IOException;
 	}
 
@@ -786,9 +942,7 @@ public final class SavedGame {
 	static byte[] gunzipFully(final byte[] compressed) throws IOException {
 		try (DataInputStream in = gunzip(compressed)) {
 			final int n = compressed.length;
-			final long size = (n < 4) ? -1
-					: ((compressed[n - 4] & 0xFFL) | ((compressed[n - 3] & 0xFFL) << 8)
-							| ((compressed[n - 2] & 0xFFL) << 16) | ((compressed[n - 1] & 0xFFL) << 24));
+			final long size = unpackedSize(compressed);
 			// Deflate cannot pack more than about 1000 to 1, so a trailer saying more is damaged.
 			if ((size >= 0) && (size < Integer.MAX_VALUE - 8) && (size <= (n * 1100L) + 1024)) {
 				final byte[] result = new byte[(int) size];
@@ -799,6 +953,14 @@ public final class SavedGame {
 			}
 			throw new IOException("Damaged save: content length differs from its trailer");
 		}
+	}
+
+	/** What the end of gzip data says of its content, -1 for data too short to say it. */
+	private static long unpackedSize(final byte[] compressed) {
+		final int n = compressed.length;
+		return (n < 4) ? -1
+				: ((compressed[n - 4] & 0xFFL) | ((compressed[n - 3] & 0xFFL) << 8) | ((compressed[n - 2] & 0xFFL) << 16)
+						| ((compressed[n - 1] & 0xFFL) << 24));
 	}
 
 	/**
@@ -829,20 +991,28 @@ public final class SavedGame {
 		private static final int SLICE_SHOW = 7;
 		/** What the read of the objects takes of a frame, before the next one is let in. */
 		private static final long READ_SLICE_NANOS = 8_000_000L;
+		/** The unpacked objects are held when they are not more than this part of the free memory. */
+		private static final int UNPACKED_SHARE = 16;
 		private final War3MapViewer viewer;
 		private final FileHandle file;
 		private final AiScriptStarter aiStarter;
 		private int slice;
 		private Header header;
+		/** The packed objects, or null when there was room to unpack them while the file was checked. */
 		private byte[] bodyBytes;
-		private byte[] table;
+		private byte[] unpackedBodies;
+		private long bodySize;
+		private SavedObjectGraph.Table table;
+		private byte[] frames;
 		private List<JassAIEnvironment> aiEnvironments;
 		private Map<Integer, CDestructable> placedDestructables;
+		/** Those the loaded game may not have, whose peers go then. */
+		private List<CDestructable> preparedDestructables;
 		private List<GlobalScope> loadedScopes;
 		private List<SavedScriptPositions.Program> programs;
 		private SavedScriptPositions.Mapping mapping;
 		private Root root;
-		private DataInputStream bodies;
+		private InputStream bodies;
 		private SavedObjectGraph.Reader reader;
 		private List<LuaContinuation> luaContinuations = Collections.emptyList();
 		private List<Object> frameRegistrations = Collections.emptyList();
@@ -890,15 +1060,35 @@ public final class SavedGame {
 
 		private void readFile() throws IOException {
 			try (DataInputStream in = new DataInputStream(new BufferedInputStream(this.file.read(), 1 << 16))) {
-				this.header = Header.read(in);
+				final CRC32 headerSum = new CRC32();
+				this.header = Header.read(new DataInputStream(new CheckedInputStream(in, headerSum)));
 				final long fileLength = this.file.length();
 				final byte[] tableBytes = readBlock(in, fileLength);
 				this.bodyBytes = readBlock(in, fileLength);
-				checkIntact(this.bodyBytes);
-				this.table = gunzipFully(tableBytes);
+				this.bodySize = unpackedSize(this.bodyBytes);
+				// Checking them is unpacking them, which is done once where a second copy is no matter.
+				final Runtime memory = Runtime.getRuntime();
+				final long free = memory.maxMemory() - (memory.totalMemory() - memory.freeMemory());
+				if ((this.bodySize * UNPACKED_SHARE) <= free) {
+					this.unpackedBodies = gunzipFully(this.bodyBytes);
+					this.bodyBytes = null;
+				}
+				else {
+					checkIntact(this.bodyBytes);
+				}
+				if (this.header.formatVersion >= FRAMES_FORMAT_VERSION) {
+					final byte[] frameBytes = readBlock(in, fileLength);
+					checkIntact(frameBytes);
+					this.frames = gunzipFully(frameBytes);
+					checkHeader(in, headerSum);
+				}
+				// First, as unpacking takes the length from the end of the data.
+				checkIntact(tableBytes);
+				final byte[] table = gunzipFully(tableBytes);
 				// A save from another engine build must be refused here, while the map can still start normally.
 				try {
-					SavedObjectGraph.checkClassesMatch(this.table, this.header.formatVersion);
+					this.table = new SavedObjectGraph.Table(table, this.header.formatVersion);
+					this.table.checkClassesMatch();
 				}
 				catch (final IOException e) {
 					throw new LoadRefused(Loadability.OTHER_VERSION, e.getMessage());
@@ -938,9 +1128,10 @@ public final class SavedGame {
 						this.header.formatVersion < 6 ? legacyHandleId++ : destructable.getHandleId(), destructable);
 			}
 			for (final War3MapViewer.CreatedDestructable created : this.header.createdDestructables) {
-				this.placedDestructables.put(created.savedHandleId,
-						this.viewer.createDestructableForSavedGame(created));
+				this.placedDestructables.put(created.savedHandleId, this.viewer.createDestructableForSavedGame(created));
 			}
+			// An older save names a removed one beside the later one that got its id: both were made here.
+			this.preparedDestructables = new ArrayList<>(simulation.getDestructables());
 			this.loadedScopes = scopesOf(simulation, this.aiEnvironments);
 			this.programs = new ArrayList<>();
 			for (final GlobalScope scope : this.loadedScopes) {
@@ -973,9 +1164,14 @@ public final class SavedGame {
 				rules.nameDestructable(destructable.getValue(), destructable.getKey());
 			}
 			try {
-				this.bodies = gunzip(this.bodyBytes);
-				this.reader = SavedObjectGraph.Reader.incremental(rules, this.table, this.bodies,
-						this.header.formatVersion);
+				if ((this.frames != null) && (this.frames.length > 0)) {
+					this.viewer.scriptUiState.getFrameSaver().restore(this.frames);
+				}
+				this.frames = null;
+				this.bodies = this.unpackedBodies != null ? new ByteArrayInputStream(this.unpackedBodies)
+						: gunzip(this.bodyBytes);
+				this.unpackedBodies = null;
+				this.reader = SavedObjectGraph.Reader.incremental(rules, this.table, this.bodies, this.bodySize);
 			}
 			catch (final IOException e) {
 				throw new IllegalStateException("Could not read the saved game " + this.file.name(), e);
@@ -995,9 +1191,16 @@ public final class SavedGame {
 		}
 
 		private void finishObjects() {
-			try (DataInputStream bodies = this.bodies) {
+			try (InputStream bodies = this.bodies) {
 				this.root = (Root) this.reader.root();
+				for (final JassAIEnvironment ai : this.aiEnvironments) {
+					ai.getController().finishLoad();
+				}
+				restoreConstants(this.reader, this.viewer);
 				restoreHandleIds(this.reader, this.viewer.simulation, this.header.formatVersion);
+				this.viewer.simulation.renewSightHeights();
+				this.viewer.simulation.keepLoadedSettingsIn(this.viewer.getMapConfig());
+				this.viewer.simulation.giveSightBonusesEffect(this.reader.objectsOf(CUnit.class));
 				this.sounds = this.reader.objectsOf(CSound.class);
 				this.restoredSounds = this.reader.objectsOf(SimSound.class);
 				this.luaContinuations = this.reader.objectsOf(LuaContinuation.class);
@@ -1020,8 +1223,7 @@ public final class SavedGame {
 			final CSimulation simulation = this.viewer.simulation;
 			final List<GlobalScope> scopes = scopesOf(simulation, this.aiEnvironments);
 			for (int i = 0; i < scopes.size(); i++) {
-				scopes.get(i).restoreThreads(this.root.scopes.get(i).threads, this.root.scopes.get(i).newThreads,
-						this.root.scopes.get(i).triggerQueue, this.root.scopes.get(i).runningTriggerQueue);
+				this.root.scopes.get(i).restore(scopes.get(i));
 			}
 			for (int i = 0; i < this.aiEnvironments.size(); i++) {
 				simulation.getPlayer(this.header.aiScripts.get(i).playerIndex)
@@ -1036,7 +1238,7 @@ public final class SavedGame {
 			}
 			this.viewer.scriptUiState.restoreFrameRegistrations(this.frameRegistrations);
 			this.frameRegistrations = Collections.emptyList();
-			this.viewer.finishLoadingSavedGame(this.placedDestructables.values());
+			this.viewer.finishLoadingSavedGame(this.preparedDestructables);
 			this.viewer.restoreSoundVoices(this.restoredSounds);
 			this.restoredSounds = Collections.emptyList();
 		}
@@ -1049,14 +1251,12 @@ public final class SavedGame {
 			for (final SavedLightning lightning : this.root.lightnings) {
 				lightning.show(this.viewer);
 			}
-			for (final SavedWeather weather : this.root.weathers) {
-				weather.show(this.viewer);
-			}
+			showWeathers(this.viewer, this.root.weathers);
 			for (final SavedUbersplat splat : this.root.ubersplats) {
 				splat.show(this.viewer);
 			}
 			for (final CImage image : simulation.getScriptImages()) {
-				this.viewer.updateImage(image);
+				this.viewer.updateImage(image, image.copy());
 			}
 			for (final TextTag textTag : simulation.getScriptTextTags()) {
 				if (textTag instanceof SavedTextTag) {
@@ -1090,12 +1290,83 @@ public final class SavedGame {
 		}
 	}
 
+	/** The map's own weather, made as every map starts, is one of the saved ones; a script may have changed it since. */
+	static void showWeathers(final War3MapViewer viewer, final List<SavedWeather> weathers) {
+		for (final RenderWeatherEffect weather : new ArrayList<>(viewer.getWeatherEffects())) {
+			weather.remove();
+		}
+		for (final SavedWeather weather : weathers) {
+			weather.show(viewer);
+		}
+	}
+
+	/** Races and enum values the engine has no constant for exist once per game, because scripts compare identity. */
+	static void restoreConstants(final SavedObjectGraph.Reader reader, final War3MapViewer viewer) {
+		// The simulation holds a loaded copy of the race table as well.
+		final CRaceManager races = viewer.getGameData().getRaceManager();
+		final CSimulation simulation = viewer.simulation;
+		for (final HandleJassValue handle : reader.objectsOf(HandleJassValue.class)) {
+			final Object value = handle.getJavaValue();
+			Object original = null;
+			if (value instanceof CRace) {
+				original = races.getRace(((CRace) value).getId());
+			}
+			else if (value instanceof CRacePreference) {
+				original = races.getRacePreference(((CRacePreference) value).getBitMaskValue());
+			}
+			else if (value instanceof UnknownEnumHandle) {
+				original = handle.getType().getUnknownEnumValue(((UnknownEnumHandle) value).getHandleId()).getJavaValue();
+			}
+			if (original != null) {
+				handle.replaceCopy(original);
+			}
+		}
+		for (int i = 0; i < simulation.getGameData().getMaxPlayers(); i++) {
+			final CPlayer player = simulation.getPlayer(i);
+			final CRace race = player.getRace() == null ? null : races.getRace(player.getRace().getId());
+			if (race != null) {
+				player.replaceCopiedRace(race);
+			}
+		}
+		restoreBuffIds(reader, simulation);
+		// Scripts, timers and buffs may still hold them, and nothing shows them that would give them a listener.
+		for (final CUnit unit : reader.objectsOf(CUnit.class)) {
+			if (unit.isRemovedFromGame()) {
+				unit.setUnitAnimationListener(CUnitAnimationListener.NONE);
+			}
+		}
+	}
+
+	/**
+	 * A buff renews one that is there when both have the very same id object of the ability data. The saved buffs and
+	 * abilities have copies of those, and one of an ability the unit got later would stand beside them.
+	 */
+	private static void restoreBuffIds(final SavedObjectGraph.Reader reader, final CSimulation simulation) {
+		final Map<War3ID, War3ID> originals = new IdentityHashMap<>();
+		final List<AbilityBuilderAbility> abilities = reader.objectsOf(AbilityBuilderAbility.class);
+		for (final AbilityBuilderAbility ability : abilities) {
+			final CAbilityType<?> type = simulation.getAbilityData().getAbilityType(ability.getAlias());
+			if (type instanceof CAbilityTypeAbilityBuilder) {
+				((CAbilityTypeAbilityBuilder) type).replaceCopiedIds(ability, originals);
+			}
+		}
+		// A spell can pick its buff when it is learned and keep the id for later.
+		for (final AbilityBuilderAbility ability : abilities) {
+			ability.getLocalStore().replaceAll((key, value) -> value instanceof War3ID
+					? originals.getOrDefault(value, (War3ID) value)
+					: value);
+		}
+		for (final ABBuff buff : reader.objectsOf(ABBuff.class)) {
+			buff.replaceCopiedAlias(originals);
+		}
+	}
+
 	/**
 	 * Handles from a save made before they had ids get them now, in the order the save holds them; Condition and
 	 * Filter find their saved handles again. In a newer save an id of 0 is a handle the script never saw, which gets
 	 * its id only when asked, as it would have in the saved game.
 	 */
-	private static void restoreHandleIds(final SavedObjectGraph.Reader reader, final CSimulation simulation,
+	static void restoreHandleIds(final SavedObjectGraph.Reader reader, final CSimulation simulation,
 			final int formatVersion) {
 		final HandleIdAllocator handleIds = simulation.getHandleIdAllocator();
 		for (final CAllocatedHandle handle : reader.objectsOf(CAllocatedHandle.class)) {
@@ -1131,6 +1402,35 @@ public final class SavedGame {
 		final byte[] block = new byte[length];
 		in.readFully(block);
 		return block;
+	}
+
+	/**
+	 * Goes to the end of the packed objects without reading them, which are most of a save: a save cut short while it
+	 * was copied ends before them, or has zeros where the packed data ends with its own size.
+	 */
+	private static void checkObjectsNotCut(final DataInputStream in) throws IOException {
+		final int length = in.readInt();
+		if (length < 4) {
+			throw new IOException("Damaged save: " + length + " bytes of objects");
+		}
+		int left = length - 4;
+		while (left > 0) {
+			final int skipped = in.skipBytes(left);
+			if (skipped <= 0) {
+				throw new EOFException("Damaged save: its objects are cut short");
+			}
+			left -= skipped;
+		}
+		if (in.readInt() == 0) {
+			throw new IOException("Damaged save: its objects are cut short");
+		}
+	}
+
+	/** The packed parts have checksums of their own; a changed header could start another map or another player's game. */
+	private static void checkHeader(final DataInputStream in, final CRC32 headerSum) throws IOException {
+		if (in.readInt() != (int) headerSum.getValue()) {
+			throw new IOException("Damaged save: its header was changed");
+		}
 	}
 
 	private static void checkIntact(final byte[] compressed) throws IOException {

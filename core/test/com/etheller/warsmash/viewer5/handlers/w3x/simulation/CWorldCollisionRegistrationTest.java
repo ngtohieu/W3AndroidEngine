@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 
@@ -233,5 +234,30 @@ class CWorldCollisionRegistrationTest {
 			return false;
 		});
 		assertTrue(found.isEmpty());
+	}
+
+	private static CUnit building(final ArgbImage footprint, final float collisionSize) {
+		final CUnit building = unit(300, 300);
+		TestObjects.set(building, "structure", true);
+		TestObjects.set(building.getUnitType(), "collisionSize", collisionSize);
+		TestObjects.set(building.getUnitType(), "buildingPathingPixelMap", footprint);
+		return building;
+	}
+
+	private static boolean blocksWalkers(final CUnit building) {
+		final CWorldCollision collision = collision();
+		collision.addUnit(building);
+		final boolean blocks = blocksGround(collision, 340, 300);
+		collision.removeUnit(building);
+		assertFalse(blocksGround(collision, 340, 300));
+		return blocks;
+	}
+
+	@Test
+	void onlyABuildingWithoutAFootprintBlocksWithItsCollisionSize() {
+		assertTrue(blocksWalkers(building(null, 64f)));
+		assertFalse(blocksWalkers(building(null, 0f)));
+		assertFalse(blocksWalkers(building(new ArgbImage(0, 0, new int[0]), 64f)));
+		assertFalse(blocksWalkers(building(new ArgbImage(4, 4, new int[16]), 64f)));
 	}
 }

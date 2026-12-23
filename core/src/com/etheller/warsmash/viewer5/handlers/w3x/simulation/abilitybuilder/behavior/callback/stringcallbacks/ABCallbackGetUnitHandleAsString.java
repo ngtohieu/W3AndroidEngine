@@ -12,8 +12,14 @@ public class ABCallbackGetUnitHandleAsString extends ABStringCallback {
 	
 	@Override
 	public String callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		final var source = unit.callback(game, caster, localStore, castId);
-		return source == null ? "0" : "" + source.getHandleId();
+		return "" + handleId(game, caster, localStore, castId);
+	}
+
+	/** The number the string is made of, 0 without a unit. */
+	public int handleId(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId) {
+		final CUnit source = unit.callback(game, caster, localStore, castId);
+		return source == null ? 0 : source.getHandleId();
 	}
 
 }

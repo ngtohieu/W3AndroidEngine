@@ -28,6 +28,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightning;
 
 public class CAbilityChainLightning extends CAbilityTargetSpellBase implements SavedAddedFields {
+	/** Also the time from the spell effect to the first damage. */
 	private static final float SECONDS_BETWEEN_JUMPS = 0.25f;
 	private static final float BOLT_LIFETIME_SECONDS = 2.00f;
 	private String lightningNamePrimary;
@@ -78,21 +79,73 @@ public class CAbilityChainLightning extends CAbilityTargetSpellBase implements S
 			final SimulationRenderComponentLightning lightning = simulation.createLightning(caster, lightningNamePrimary,
 					targetUnit);
 			simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
-			final int jumpDelayEndTick = simulation.getGameTurnTick()
+			final int firstHitTick = simulation.getGameTurnTick()
 					+ CTimer.ceilSteps(SECONDS_BETWEEN_JUMPS);
 			final int boltLifetimeEndTick = simulation.getGameTurnTick()
 					+ CTimer.ceilSteps(BOLT_LIFETIME_SECONDS);
-			targetUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.LIGHTNING,
-					CWeaponSoundTypeJass.WHOKNOWS.name(), damagePerTarget);
-			final float remainingDamageJumpMultiplier = 1.0f - damageReductionPerTarget;
-			final Set<CUnit> previousTargets = new HashSet<>();
-			previousTargets.add(targetUnit);
-			simulation.registerEffect(new CEffectChainLightningBolt(boltLifetimeEndTick, jumpDelayEndTick,
-					damagePerTarget * remainingDamageJumpMultiplier, remainingDamageJumpMultiplier, caster, targetUnit,
-					lightning, getAlias(), lightningNameSecondary, getTargetsAllowed(), this.areaOfEffect,
-					this.numberOfTargetsHit - 1, previousTargets));
+			simulation.registerEffect(new CEffectChainLightningFirstHit(firstHitTick, boltLifetimeEndTick,
+					damagePerTarget, 1.0f - damageReductionPerTarget, caster, targetUnit, lightning, getAlias(),
+					lightningNameSecondary, getTargetsAllowed(), this.areaOfEffect, this.numberOfTargetsHit - 1));
 		}
 		return false;
+	}
+
+	/** The bolt on its way to the first target: damages it once the time is over and hands on to the jumps. */
+	private static final class CEffectChainLightningFirstHit implements CEffect {
+		private final int hitTick;
+		private final int boltLifetimeEndTick;
+		private final float damage;
+		private final float remainingDamageJumpMultiplier;
+		private final CUnit caster;
+		private final CUnit targetUnit;
+		private final SimulationRenderComponentLightning boltFx;
+		private final War3ID abilityId;
+		private final String jumpLightningName;
+		private final EnumSet<CTargetType> jumpTargetsAllowed;
+		private final float jumpRadius;
+		private final int remainingJumps;
+
+		private CEffectChainLightningFirstHit(final int hitTick, final int boltLifetimeEndTick, final float damage,
+				final float remainingDamageJumpMultiplier, final CUnit caster, final CUnit targetUnit,
+				final SimulationRenderComponentLightning boltFx, final War3ID abilityId,
+				final String jumpLightningName, final EnumSet<CTargetType> jumpTargetsAllowed, final float jumpRadius,
+				final int remainingJumps) {
+			this.hitTick = hitTick;
+			this.boltLifetimeEndTick = boltLifetimeEndTick;
+			this.damage = damage;
+			this.remainingDamageJumpMultiplier = remainingDamageJumpMultiplier;
+			this.caster = caster;
+			this.targetUnit = targetUnit;
+			this.boltFx = boltFx;
+			this.abilityId = abilityId;
+			this.jumpLightningName = jumpLightningName;
+			this.jumpTargetsAllowed = jumpTargetsAllowed;
+			this.jumpRadius = jumpRadius;
+			this.remainingJumps = remainingJumps;
+		}
+
+		@Override
+		public boolean update(final CSimulation game) {
+			final int gameTurnTick = game.getGameTurnTick();
+			if (gameTurnTick < this.hitTick) {
+				return false;
+			}
+			// Measured on 1.29: a first target removed from the game before the hit ends the whole chain; only the
+			// lightning stays for its time.
+			final boolean targetGone = this.targetUnit.isRemovedFromGame() || game.isRemovalPending(this.targetUnit);
+			if (!targetGone) {
+				this.targetUnit.damage(game, this.caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.LIGHTNING,
+						CWeaponSoundTypeJass.WHOKNOWS.name(), this.damage);
+			}
+			final Set<CUnit> previousTargets = new HashSet<>();
+			previousTargets.add(this.targetUnit);
+			game.registerEffect(new CEffectChainLightningBolt(this.boltLifetimeEndTick,
+					gameTurnTick + CTimer.ceilSteps(SECONDS_BETWEEN_JUMPS),
+					this.damage * this.remainingDamageJumpMultiplier, this.remainingDamageJumpMultiplier, this.caster,
+					this.targetUnit, this.boltFx, this.abilityId, this.jumpLightningName, this.jumpTargetsAllowed,
+					this.jumpRadius, targetGone ? 0 : this.remainingJumps, previousTargets));
+			return true;
+		}
 	}
 
 	private static final class CEffectChainLightningBolt implements CEffect, SavedAddedFields {

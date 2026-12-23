@@ -1,10 +1,11 @@
 package com.etheller.warsmash.parsers.jass;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.ObjIntConsumer;
+import java.util.function.ToIntFunction;
 
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
@@ -19,18 +20,22 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
+import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CPrimaryAttribute;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CRegenType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.state.CUnitState;
 
 /**
@@ -106,7 +111,163 @@ final class ObjectFieldNatives {
 				| fourChars.charAt(3);
 	}
 
-	private static final List<String> ITEM_ARMOR_TYPES = Arrays.asList("flesh", "metal", "wood", "ethereal", "stone");
+	/** ARMOR_TYPE_WHOKNOWS, _FLESH, _METAL, _WOOD, _ETHREAL and _STONE of common.j, as the data name them. */
+	private static final String[] ARMOR_TYPES = { "", "Flesh", "Metal", "Wood", "Ethereal", "Stone" };
+
+	/** In the order of REGENERATION_TYPE_NONE, _ALWAYS, _BLIGHT, _DAY and _NIGHT of common.j. */
+	private static final CRegenType[] REGEN_TYPES = { CRegenType.NONE, CRegenType.ALWAYS, CRegenType.BLIGHT,
+			CRegenType.DAY, CRegenType.NIGHT };
+
+	private static int armorTypeIndex(final String armorType) {
+		for (int i = 1; i < ARMOR_TYPES.length; i++) {
+			if (ARMOR_TYPES[i].equalsIgnoreCase(armorType)) {
+				return i;
+			}
+		}
+		return 0;
+	}
+
+	private static void typeField(final String code, final ToIntFunction<CUnit> get, final ObjIntConsumer<CUnit> set) {
+		UNIT_INT_GET.put(id(code), (n, u) -> get.applyAsInt(u));
+		UNIT_INT_SET.put(id(code), (n, u, v) -> {
+			set.accept(u, v);
+			return true;
+		});
+	}
+
+	// The next ones are kept for the unit or item and read back; what the original does with them in the game was
+	// never measured, so nothing else reads them. One a script did not set has the value of the type's data.
+
+	private static void keptUnitInt(final String code, final int least, final int most, final IntGet<CUnit> ofType) {
+		final int field = id(code);
+		UNIT_INT_GET.put(field, (n, u) -> {
+			final Object set = u.getScriptField(field);
+			return set != null ? (Integer) set : ofType.get(n, u);
+		});
+		UNIT_INT_SET.put(field, (n, u, v) -> {
+			if ((v < least) || (v > most)) {
+				return false;
+			}
+			u.setScriptField(field, v);
+			return true;
+		});
+	}
+
+	/** The data of the unit's type as every player has them, whichever graphics they play with. */
+	private static GameObject unitRow(final ObjectFieldNatives natives, final CUnit unit) {
+		final GameObject row = natives.simulation.getUnitData().getTypeData(unit.getTypeId());
+		return row == null ? null : row.getClassic();
+	}
+
+	private static void keptUnitInt(final String code, final String column) {
+		keptUnitInt(code, Integer.MIN_VALUE, Integer.MAX_VALUE, (n, u) -> {
+			final GameObject row = unitRow(n, u);
+			return row == null ? 0 : row.getFieldAsInteger(column, 0);
+		});
+	}
+
+	private static void keptUnitReal(final String code, final RealGet<CUnit> ofType) {
+		final int field = id(code);
+		UNIT_REAL_GET.put(field, (n, u) -> {
+			final Object set = u.getScriptField(field);
+			return set != null ? (Float) set : ofType.get(n, u);
+		});
+		UNIT_REAL_SET.put(field, (n, u, v) -> {
+			u.setScriptField(field, v);
+			return true;
+		});
+	}
+
+	private static void keptUnitReal(final String code, final String column) {
+		keptUnitReal(code, (n, u) -> {
+			final GameObject row = unitRow(n, u);
+			return row == null ? 0 : row.getFieldAsFloat(column, 0);
+		});
+	}
+
+	private static void keptUnitBool(final String code, final BoolGet<CUnit> ofType) {
+		final int field = id(code);
+		UNIT_BOOL_GET.put(field, (n, u) -> {
+			final Object set = u.getScriptField(field);
+			return set != null ? (Boolean) set : ofType.get(n, u);
+		});
+		UNIT_BOOL_SET.put(field, (n, u, v) -> {
+			u.setScriptField(field, v);
+			return true;
+		});
+	}
+
+	private static void keptUnitBool(final String code, final String column) {
+		keptUnitBool(code, (n, u) -> {
+			final GameObject row = unitRow(n, u);
+			return (row != null) && row.getFieldAsBoolean(column, 0);
+		});
+	}
+
+	private static void keptUnitString(final String code, final String column) {
+		final int field = id(code);
+		UNIT_STRING_GET.put(field, (n, u) -> {
+			final Object set = u.getScriptField(field);
+			if (set != null) {
+				return (String) set;
+			}
+			final GameObject row = unitRow(n, u);
+			return row == null ? "" : row.getFieldAsString(column, 0);
+		});
+		UNIT_STRING_SET.put(field, (n, u, v) -> {
+			u.setScriptField(field, v);
+			return true;
+		});
+	}
+
+	private static void keptItemInt(final String code, final int least, final int most, final IntGet<CItem> ofType) {
+		final int field = id(code);
+		ITEM_INT_GET.put(field, (n, i) -> {
+			final Object set = i.getScriptField(field);
+			return set != null ? (Integer) set : ofType.get(n, i);
+		});
+		ITEM_INT_SET.put(field, (n, i, v) -> {
+			if ((v < least) || (v > most)) {
+				return false;
+			}
+			i.setScriptField(field, v);
+			return true;
+		});
+	}
+
+	private static void keptItemString(final String code, final StringGet<CItem> ofType) {
+		final int field = id(code);
+		ITEM_STRING_GET.put(field, (n, i) -> {
+			final Object set = i.getScriptField(field);
+			return set != null ? (String) set : ofType.get(n, i);
+		});
+		ITEM_STRING_SET.put(field, (n, i, v) -> {
+			i.setScriptField(field, v);
+			return true;
+		});
+	}
+
+	/** TARGET_FLAG_GROUND (2), _AIR (4) and so on of common.j, which begins with TARGET_FLAG_NONE (1). */
+	private static final CTargetType[] TARGET_FLAGS = { CTargetType.NONE, CTargetType.GROUND, CTargetType.AIR,
+			CTargetType.STRUCTURE, CTargetType.WARD, CTargetType.ITEM, CTargetType.TREE, CTargetType.WALL,
+			CTargetType.DEBRIS, CTargetType.DECORATION, CTargetType.BRIDGE };
+
+	/** UNIT_CATEGORY_GIANT (1), _UNDEAD (2) and so on of common.j. */
+	private static final CUnitClassification[] UNIT_CATEGORIES = { CUnitClassification.GIANT,
+			CUnitClassification.UNDEAD, CUnitClassification.SUMMONED, CUnitClassification.MECHANICAL,
+			CUnitClassification.PEON, CUnitClassification.SAPPER, CUnitClassification.TOWNHALL,
+			CUnitClassification.ANCIENT, CUnitClassification.NEUTRAL, CUnitClassification.WARD,
+			CUnitClassification.STANDON, CUnitClassification.TAUREN };
+
+	private static <T> int flags(final T[] order, final Set<T> has) {
+		int flags = 0;
+		for (int i = 0; i < order.length; i++) {
+			if (has.contains(order[i])) {
+				flags |= 1 << i;
+			}
+		}
+		return flags;
+	}
 
 	private static void tintItemField(final String code, final int channel) {
 		ITEM_INT_GET.put(id(code), (n, i) -> i.getTint(channel));
@@ -218,14 +379,39 @@ final class ObjectFieldNatives {
 			hero.setHeroLevel(n.simulation, u, v, false);
 			return true;
 		});
-		UNIT_INT_GET.put(id("upra"), (n, u) -> heroAttribute(u.getUnitType().getPrimaryAttribute()));
-		UNIT_INT_GET.put(id("uori"), (n, u) -> u.getUnitType().getOrientationInterpolation());
-		UNIT_INT_GET.put(id("ubba"), (n, u) -> u.getUnitType().getGoldBountyAwardedBase());
-		UNIT_INT_GET.put(id("ubdi"), (n, u) -> u.getUnitType().getGoldBountyAwardedDice());
-		UNIT_INT_GET.put(id("ubsi"), (n, u) -> u.getUnitType().getGoldBountyAwardedSides());
-		UNIT_INT_GET.put(id("ulba"), (n, u) -> u.getUnitType().getLumberBountyAwardedBase());
-		UNIT_INT_GET.put(id("ulbd"), (n, u) -> u.getUnitType().getLumberBountyAwardedDice());
-		UNIT_INT_GET.put(id("ulbs"), (n, u) -> u.getUnitType().getLumberBountyAwardedSides());
+		keptUnitInt("upra", 1, 3, (n, u) -> heroAttribute(u.getUnitType().getPrimaryAttribute()));
+		keptUnitInt("uori", "orientInterp");
+		keptUnitInt("utar", 0, Integer.MAX_VALUE, (n, u) -> flags(TARGET_FLAGS, u.getTargetedAs()));
+		keptUnitInt("utyp", 0, Integer.MAX_VALUE, (n, u) -> flags(UNIT_CATEGORIES, u.getClassifications()));
+		keptUnitInt("ufor", "formation");
+		keptUnitInt("uept", "elevPts");
+		keptUnitInt("ucar", "cargoSize");
+		keptUnitInt("upar", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, u) -> 0);
+		keptUnitInt("upap", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, u) -> 0);
+		keptUnitInt("ulfi", "LoopingSoundFadeIn");
+		keptUnitInt("ulfo", "LoopingSoundFadeOut");
+		typeField("ubba", CUnit::getGoldBountyAwardedBase, CUnit::setGoldBountyAwardedBase);
+		typeField("ubdi", CUnit::getGoldBountyAwardedDice, CUnit::setGoldBountyAwardedDice);
+		typeField("ubsi", CUnit::getGoldBountyAwardedSides, CUnit::setGoldBountyAwardedSides);
+		typeField("ulba", CUnit::getLumberBountyAwardedBase, CUnit::setLumberBountyAwardedBase);
+		typeField("ulbd", CUnit::getLumberBountyAwardedDice, CUnit::setLumberBountyAwardedDice);
+		typeField("ulbs", CUnit::getLumberBountyAwardedSides, CUnit::setLumberBountyAwardedSides);
+		UNIT_INT_GET.put(id("uhrt"), (n, u) -> u.getLifeRegenType().ordinal());
+		UNIT_INT_SET.put(id("uhrt"), (n, u, v) -> {
+			if ((v < 0) || (v >= REGEN_TYPES.length)) {
+				return false;
+			}
+			u.setLifeRegenType(REGEN_TYPES[v]);
+			return true;
+		});
+		UNIT_INT_GET.put(id("uarm"), (n, u) -> armorTypeIndex(u.getArmorType()));
+		UNIT_INT_SET.put(id("uarm"), (n, u, v) -> {
+			if ((v < 0) || (v >= ARMOR_TYPES.length)) {
+				return false;
+			}
+			u.setArmorType(ARMOR_TYPES[v]);
+			return true;
+		});
 		heroAttributeFields("ustc", "ustm", "ustb", 0);
 		heroAttributeFields("uagc", "uagm", "uagb", 1);
 		heroAttributeFields("uinc", "uinm", "uinb", 2);
@@ -252,7 +438,7 @@ final class ObjectFieldNatives {
 		});
 		UNIT_REAL_GET.put(id("umvc"), (n, u) -> u.getSpeed());
 		UNIT_REAL_SET.put(id("umvc"), (n, u, v) -> {
-			u.setSpeed((int) v);
+			u.setSpeed(v);
 			return true;
 		});
 		UNIT_REAL_GET.put(id("umvr"), (n, u) -> u.getTurnRate());
@@ -284,10 +470,8 @@ final class ObjectFieldNatives {
 			if (scale != null) {
 				return scale;
 			}
-			return n.render.call("unit scale", () -> {
-				final RenderUnitType typeData = n.viewer.getUnitTypeData(u.getTypeId());
-				return typeData == null ? 1f : typeData.getScalingValue();
-			});
+			final GameObject row = unitRow(n, u);
+			return row == null ? 1f : row.getFieldAsFloat("modelScale", 0);
 		});
 		UNIT_REAL_SET.put(id("usca"), (n, u, v) -> {
 			u.setScalingOverride(v);
@@ -304,10 +488,8 @@ final class ObjectFieldNatives {
 			if (speed != null) {
 				return speed;
 			}
-			return n.render.call("unit walk speed", () -> {
-				final RenderUnitType typeData = n.viewer.getUnitTypeData(u.getTypeId());
-				return typeData == null ? 0f : typeData.getAnimationWalkSpeed();
-			});
+			final GameObject row = unitRow(n, u);
+			return row == null ? 0f : row.getFieldAsFloat("walk", 0);
 		});
 		UNIT_REAL_SET.put(id("uwal"), (n, u, v) -> {
 			u.setAnimationWalkSpeedOverride(v);
@@ -324,10 +506,8 @@ final class ObjectFieldNatives {
 			if (speed != null) {
 				return speed;
 			}
-			return n.render.call("unit run speed", () -> {
-				final RenderUnitType typeData = n.viewer.getUnitTypeData(u.getTypeId());
-				return typeData == null ? 0f : typeData.getAnimationRunSpeed();
-			});
+			final GameObject row = unitRow(n, u);
+			return row == null ? 0f : row.getFieldAsFloat("run", 0);
 		});
 		UNIT_REAL_SET.put(id("urun"), (n, u, v) -> {
 			u.setAnimationRunSpeedOverride(v);
@@ -339,15 +519,42 @@ final class ObjectFieldNatives {
 			});
 			return true;
 		});
-		UNIT_REAL_GET.put(id("usir"), (n, u) -> u.getCurrentSightRadius(n.simulation));
-		UNIT_REAL_GET.put(id("upri"), (n, u) -> u.getUnitType().getPriority());
-		UNIT_REAL_GET.put(id("udtm"), (n, u) -> u.getUnitType().getDeathTime());
+		keptUnitReal("usir", (n, u) -> u.getCurrentSightRadius(n.simulation));
+		keptUnitReal("upri", (n, u) -> u.getUnitType().getPriority());
+		// The graphics packages change these in the data: a value of the type would differ between the players.
+		keptUnitReal("ussc", (n, u) -> 0);
+		keptUnitReal("uslz", (n, u) -> 0);
+		keptUnitReal("ushx", "shadowX");
+		keptUnitReal("ushy", "shadowY");
+		keptUnitReal("ushw", "shadowW");
+		keptUnitReal("ushh", "shadowH");
+		keptUnitReal("umxp", "maxPitch");
+		keptUnitReal("umxr", "maxRoll");
+		keptUnitReal("uerd", "elevRad");
+		keptUnitReal("ufrd", "fogRad");
+		keptUnitReal("uble", (n, u) -> 0);
+		keptUnitReal("uocc", "occH");
+		keptUnitReal("uimz", "impactZ");
+		keptUnitReal("uisz", "impactSwimZ");
+		keptUnitReal("ulpx", "launchX");
+		keptUnitReal("ulpy", "launchY");
+		keptUnitReal("ulpz", "launchZ");
+		keptUnitReal("ulsz", "launchSwimZ");
+		UNIT_REAL_GET.put(id("udtm"), (n, u) -> u.getDeathTime());
+		UNIT_REAL_SET.put(id("udtm"), (n, u, v) -> {
+			u.setDeathTime(v);
+			return true;
+		});
 		UNIT_REAL_GET.put(id("ucpt"), (n, u) -> u.getUnitType().getCastPoint());
 		UNIT_REAL_GET.put(id("ucbs"), (n, u) -> u.getUnitType().getCastBackswingPoint());
-		UNIT_REAL_GET.put(id("uamn"), (n, u) -> u.getUnitType().getMinimumAttackRange());
-		UNIT_REAL_GET.put(id("ustp"), (n, u) -> u.getUnitType().getStrengthPerLevel());
-		UNIT_REAL_GET.put(id("uagp"), (n, u) -> u.getUnitType().getAgilityPerLevel());
-		UNIT_REAL_GET.put(id("uinp"), (n, u) -> u.getUnitType().getIntelligencePerLevel());
+		UNIT_REAL_GET.put(id("uamn"), (n, u) -> u.getMinimumAttackRange());
+		UNIT_REAL_SET.put(id("uamn"), (n, u, v) -> {
+			u.setMinimumAttackRange(v);
+			return true;
+		});
+		keptUnitReal("ustp", (n, u) -> u.getUnitType().getStrengthPerLevel());
+		keptUnitReal("uagp", (n, u) -> u.getUnitType().getAgilityPerLevel());
+		keptUnitReal("uinp", (n, u) -> u.getUnitType().getIntelligencePerLevel());
 
 		UNIT_BOOL_GET.put(id("urai"), (n, u) -> u.isRaisable());
 		UNIT_BOOL_SET.put(id("urai"), (n, u, v) -> {
@@ -359,9 +566,12 @@ final class ObjectFieldNatives {
 			u.setDecays(v);
 			return true;
 		});
-		UNIT_BOOL_GET.put(id("ubdg"), (n, u) -> u.getUnitType().isBuilding());
-		UNIT_BOOL_GET.put(id("ulos"), (n, u) -> u.getUnitType().isExtendedLineOfSight());
-		UNIT_BOOL_GET.put(id("unbm"), (n, u) -> u.getUnitType().isNeutralBuildingShowMinimapIcon());
+		keptUnitBool("usew", "selCircOnWater");
+		keptUnitBool("uscb", "scaleBull");
+		keptUnitBool("ushr", "shadowOnWater");
+		keptUnitBool("ubdg", (n, u) -> u.getUnitType().isBuilding());
+		keptUnitBool("ulos", (n, u) -> u.getUnitType().isExtendedLineOfSight());
+		keptUnitBool("unbm", (n, u) -> u.getUnitType().isNeutralBuildingShowMinimapIcon());
 		UNIT_BOOL_GET.put(id("uhom"), (n, u) -> u.isHideOnMinimap());
 		UNIT_BOOL_SET.put(id("uhom"), (n, u, v) -> {
 			u.setHideOnMinimap(v);
@@ -383,6 +593,8 @@ final class ObjectFieldNatives {
 			return true;
 		});
 
+		keptUnitString("ushu", "unitShadow");
+		keptUnitString("uubs", "uberSplat");
 		UNIT_STRING_GET.put(id("unam"), (n, u) -> u.getName());
 		UNIT_STRING_SET.put(id("unam"), (n, u, v) -> {
 			u.setName(v);
@@ -403,11 +615,11 @@ final class ObjectFieldNatives {
 
 		ITEM_INT_GET.put(id("iuse"), (n, i) -> i.getCharges());
 		ITEM_INT_SET.put(id("iuse"), (n, i, v) -> {
-			i.setCharges(v);
+			i.setChargesByScript(v);
 			return true;
 		});
-		ITEM_INT_GET.put(id("ilev"), (n, i) -> i.getItemType().getLevel());
-		ITEM_INT_GET.put(id("ihtp"), (n, i) -> i.getItemType().getMaxLife());
+		keptItemInt("ilev", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, i) -> i.getItemType().getLevel());
+		keptItemInt("ihtp", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, i) -> i.getItemType().getMaxLife());
 		ITEM_INT_GET.put(id("ihpc"), (n, i) -> Math.round(i.getLife()));
 		ITEM_INT_SET.put(id("ihpc"), (n, i, v) -> {
 			i.setLife(n.simulation, v);
@@ -431,13 +643,10 @@ final class ObjectFieldNatives {
 			i.setDescriptionOverride(v);
 			return true;
 		});
-		ITEM_INT_GET.put(id("icid"), (n, i) -> i.getItemType().getCooldownGroup() == null ? 0
-				: i.getItemType().getCooldownGroup().getValue());
-		ITEM_INT_GET.put(id("ipri"), (n, i) -> i.getItemType().getPriority());
-		ITEM_INT_GET.put(id("iarm"), (n, i) -> {
-			final int index = ITEM_ARMOR_TYPES.indexOf(String.valueOf(i.getItemType().getArmorType()).toLowerCase(Locale.ROOT));
-			return Math.max(0, index);
-		});
+		keptItemInt("icid", Integer.MIN_VALUE, Integer.MAX_VALUE,
+				(n, i) -> i.getItemType().getCooldownGroup() == null ? 0 : i.getItemType().getCooldownGroup().getValue());
+		keptItemInt("ipri", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, i) -> i.getItemType().getPriority());
+		keptItemInt("iarm", 0, ARMOR_TYPES.length - 1, (n, i) -> armorTypeIndex(i.getItemType().getArmorType()));
 		tintItemField("iclr", 0);
 		tintItemField("iclg", 1);
 		tintItemField("iclb", 2);
@@ -488,9 +697,13 @@ final class ObjectFieldNatives {
 			i.setActivelyUsed(v);
 			return true;
 		});
-		ITEM_STRING_GET.put(id("iico"), (n, i) -> {
+		keptItemString("ifil", (n, i) -> {
+			final GameObject row = n.simulation.getItemData().getTypeData(i.getTypeId());
+			return row == null ? "" : row.getClassic().getFieldAsString("file", 0);
+		});
+		keptItemString("iico", (n, i) -> {
 			final ItemUI ui = n.itemUI(i);
-			return ui == null ? "" : ui.getIconUI().getIconPath();
+			return ui == null ? "" : ui.getIconUI().getSharedIconPath();
 		});
 	}
 
@@ -499,7 +712,6 @@ final class ObjectFieldNatives {
 	private final CSimulation simulation;
 
 	private final RenderSide render;
-
 	private ObjectFieldNatives(final JassProgram program, final War3MapViewer viewer) {
 		this.program = program;
 		this.viewer = viewer;

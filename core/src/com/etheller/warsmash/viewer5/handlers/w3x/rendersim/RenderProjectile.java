@@ -57,7 +57,7 @@ public class RenderProjectile implements RenderEffect {
 			final float z, final float arc, final War3MapViewer war3MapViewer) {
 		this(simulationProjectile, modelInstance, z, arc, war3MapViewer, simulationProjectile.getX(),
 				simulationProjectile.getY(), simulationProjectile.getTargetX(), simulationProjectile.getTargetY(),
-				targetFlyHeight(simulationProjectile), targetImpactZ(simulationProjectile), 0, 0,
+				targetFlyHeight(simulationProjectile), targetImpactZ(war3MapViewer, simulationProjectile), 0, 0,
 				War3MapViewer.isDrawnOnFlyerHeight(simulationProjectile.getTarget().visit(AbilityTargetWidgetVisitor.INSTANCE)));
 	}
 
@@ -101,9 +101,10 @@ public class RenderProjectile implements RenderEffect {
 		return widget == null ? 0 : widget.getFlyHeight();
 	}
 
-	private static float targetImpactZ(final CProjectile projectile) {
+	private static float targetImpactZ(final War3MapViewer war3MapViewer, final CProjectile projectile) {
 		final CWidget widget = projectile.getTarget().visit(AbilityTargetWidgetVisitor.INSTANCE);
-		return widget == null ? 0 : widget.getImpactZ();
+		return widget == null ? 0
+				: war3MapViewer.simulation.getUnitData().getProjectileImpactZ(war3MapViewer.simulation, widget);
 	}
 
 	/** The number the frames of the game give this missile; without it the missile is shown from the live one. */
@@ -146,13 +147,15 @@ public class RenderProjectile implements RenderEffect {
 			this.done = this.simulationProjectile.isDone();
 		}
 		if (this.done) {
-			final MdxModel model = (MdxModel) this.modelInstance.model;
-			final List<Sequence> sequences = model.getSequences();
-			final IndexedSequence sequence = SequenceUtils.selectSequence(PrimaryTag.DEATH, SequenceUtils.EMPTY,
-					sequences, true);
-			if ((sequence != null) && this.done && !wasDone) {
-				this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
-				this.modelInstance.setSequence(sequence.index);
+			if (!wasDone) {
+				final MdxModel model = (MdxModel) this.modelInstance.model;
+				final List<Sequence> sequences = model.getSequences();
+				final IndexedSequence sequence = SequenceUtils.selectSequence(PrimaryTag.DEATH, SequenceUtils.EMPTY,
+						sequences, true);
+				if (sequence != null) {
+					this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
+					this.modelInstance.setSequence(sequence.index);
+				}
 			}
 		}
 		else {
@@ -224,6 +227,7 @@ public class RenderProjectile implements RenderEffect {
 				|| (this.deathTimeElapsed >= this.deathTime));
 		if (everythingDone && !war3MapViewer.worldScene.leaveParticles(this.modelInstance)) {
 			war3MapViewer.worldScene.removeInstance(this.modelInstance);
+			this.modelInstance.retire();
 		}
 		return everythingDone;
 	}

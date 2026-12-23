@@ -29,7 +29,8 @@ public class CUnitDefaultAccuracyCheckListener implements CUnitAttackPreDamageLi
 					miss = true;
 				}
 			}
-			miss = miss || ((CUnit) target).checkForMiss(simulation, attacker, true, miss, null, null,
+			miss = miss || ((CUnit) target).checkForMiss(simulation, attacker, true,
+					attack.getWeaponType().isRanged(), attack.getAttackType(), attack.getWeaponType().getDamageType(),
 					damageResult.getBaseDamage(), damageResult.getBonusDamage());
 
 		}

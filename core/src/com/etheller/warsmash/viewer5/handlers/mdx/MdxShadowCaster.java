@@ -6,6 +6,7 @@ import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.viewer5.Shaders;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
+import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 
 /**
@@ -163,7 +164,6 @@ public final class MdxShadowCaster {
 		private int boneWidth;
 		private int boneHeight;
 		private float boneBase = Float.NaN;
-		ShadowMesh mesh;
 
 		void setCutout(final ShaderProgram shader, final boolean value) {
 			final int next = value ? 1 : 0;
@@ -179,7 +179,6 @@ public final class MdxShadowCaster {
 			this.cutout = -1;
 			this.boneTexture = null;
 			this.boneBase = Float.NaN;
-			this.mesh = null;
 		}
 	}
 
@@ -197,6 +196,9 @@ public final class MdxShadowCaster {
 	private final ProgramState depthSkinMesh = new ProgramState();
 	private int frame;
 	private DataTexture boundBoneTexture;
+	/** The mesh whose buffers and attributes are bound, for the program they were bound for: GL has one binding of each. */
+	private ShadowMesh boundMesh;
+	private ShaderProgram boundMeshProgram;
 	private final float[] heightRow = new float[4];
 
 	/**
@@ -219,6 +221,7 @@ public final class MdxShadowCaster {
 	public void beginFrame() {
 		this.frame++;
 		this.boundBoneTexture = null;
+		this.boundMesh = null;
 	}
 
 	public static int heightUnit() {
@@ -324,9 +327,7 @@ public final class MdxShadowCaster {
 				state.forget();
 				// The draw bound the model's own buffers, so a mesh is bound again before it is drawn: an HD model
 				// with a classic geoset (the gore of a corpse) has both in one instance.
-				this.skinMesh.mesh = null;
-				this.flatSkinMesh.mesh = null;
-				this.depthSkinMesh.mesh = null;
+				this.boundMesh = null;
 				this.boundBoneTexture = null;
 				continue;
 			}
@@ -353,11 +354,22 @@ public final class MdxShadowCaster {
 			}
 			else {
 				if (!instance.bindBones(shader)) {
+					// a mesh made just now has its own buffers bound, and is not drawn
+					this.boundMesh = null;
 					continue;
 				}
 				state.boneTexture = null;
 				state.boneBase = Float.NaN;
 				this.boundBoneTexture = null;
+			}
+			if ((mesh != this.boundMesh) || (shader != this.boundMeshProgram)) {
+				this.boundMesh = mesh;
+				this.boundMeshProgram = shader;
+				final GL20 gl = model.viewer.gl;
+				DrawState.bindArrayBuffer(gl, mesh.vertexBuffer);
+				DrawState.bindElementBuffer(gl, mesh.indexBuffer);
+				DrawState.forgetAttributes();
+				mesh.bind(shader);
 			}
 			batchGroup.renderShadowMesh(instance, shader, mesh, state);
 		}

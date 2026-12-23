@@ -51,8 +51,16 @@ public class MdlxEventObject extends MdlxGenericObject {
 	public void readMdl(final MdlTokenInputStream stream, final int version) {
 		for (final String token : super.readMdlGeneric(stream)) {
 			if (MdlUtils.TOKEN_EVENT_TRACK.equals(token)) {
-				this.keyFrames = new long[stream.readInt()];
-				stream.readIntArray(this.keyFrames);
+				this.keyFrames = new long[stream.readCount(1)];
+				stream.read(); // {
+				if (MdlUtils.TOKEN_GLOBAL_SEQ_ID.equals(stream.peek())) {
+					stream.read();
+					this.globalSequenceId = stream.readInt();
+				}
+				for (int i = 0; i < this.keyFrames.length; i++) {
+					this.keyFrames[i] = stream.readInt();
+				}
+				stream.read(); // }
 			}
 			else {
 				throw new RuntimeException("Unknown token in EventObject " + this.name + ": " + token);
@@ -65,6 +73,9 @@ public class MdlxEventObject extends MdlxGenericObject {
 		stream.startObjectBlock(MdlUtils.TOKEN_EVENT_OBJECT, this.name);
 		writeGenericHeader(stream);
 		stream.startBlock(MdlUtils.TOKEN_EVENT_TRACK, this.keyFrames.length);
+		if (this.globalSequenceId != -1) {
+			stream.writeAttrib(MdlUtils.TOKEN_GLOBAL_SEQ_ID, this.globalSequenceId);
+		}
 
 		for (final long keyFrame : this.keyFrames) {
 			stream.writeFlagUInt32(keyFrame);

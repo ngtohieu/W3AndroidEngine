@@ -13,6 +13,7 @@ import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CExtensibleHandleAbstract;
+import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -23,7 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CWidgetEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.IgnoringAbilityTargetCheckReceiver;
 
 /**
  * As in 1.29, the id of a removed widget waits while a script variable or hashtable entry still points at it, and a
@@ -42,6 +43,7 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	private boolean handleReleased;
 	private boolean handleIdKept;
 	private int referenceCount;
+	private HandleWait handleWait;
 	private int[] poolImageIds;
 	private int[] poolUbersplatIds;
 	private float x;
@@ -82,6 +84,11 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	}
 
 	@Override
+	public boolean isHandleReleased() {
+		return this.handleReleased;
+	}
+
+	@Override
 	public void keepHandleId() {
 		this.handleIdKept = true;
 	}
@@ -100,6 +107,16 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	@Override
 	public int getReferenceCount() {
 		return this.referenceCount;
+	}
+
+	@Override
+	public void setHandleWait(final HandleWait wait) {
+		this.handleWait = wait;
+	}
+
+	@Override
+	public HandleWait getHandleWait() {
+		return this.handleWait;
 	}
 
 	/** Image pool numbers of its shadow while it lives. */
@@ -166,6 +183,17 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 		this.life = life;
 	}
 
+	/**
+	 * A script's real past the float range arrives as infinity and counts as the largest number, so that nothing of it is
+	 * nothing. An amount that is no number (infinity less infinity) is no damage. No life is left without a value.
+	 */
+	static float finiteDamage(final float amount) {
+		if (Float.isNaN(amount)) {
+			return 0;
+		}
+		return Math.abs(amount) <= Float.MAX_VALUE ? amount : Math.copySign(Float.MAX_VALUE, amount);
+	}
+
 	public abstract float damage(final CSimulation simulation, final CUnit source, final CDamageFlags flags,
 			final CAttackType attackType, final CDamageType damageType, final String weaponSoundType,
 			final float damage);
@@ -191,7 +219,7 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	public boolean canBeTargetedBy(final CSimulation simulation, final CUnit source,
 			final Set<CTargetType> targetsAllowed) {
 		return canBeTargetedBy(simulation, source, targetsAllowed,
-				new BooleanAbilityTargetCheckReceiver<CWidget>());
+				IgnoringAbilityTargetCheckReceiver.<CWidget>getInstance());
 	}
 
 	public double distanceSquaredNoCollision(final AbilityTarget target) {
@@ -241,6 +269,21 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 		final List<CWidgetEvent> eventList = getEventList(playerEvent.getEventType());
 		if (eventList != null) {
 			eventList.remove(playerEvent);
+		}
+	}
+
+	/**
+	 * A widget gone from the game fires nothing any more, so the triggers that listened to it let it go; a trigger that
+	 * lives as long as the game would keep every unit it was ever registered for.
+	 */
+	void dropEvents() {
+		if (this.eventTypeToEvents != null) {
+			for (final List<CWidgetEvent> events : this.eventTypeToEvents.values()) {
+				for (final CWidgetEvent event : events) {
+					event.widgetGone();
+				}
+			}
+			this.eventTypeToEvents = null;
 		}
 	}
 

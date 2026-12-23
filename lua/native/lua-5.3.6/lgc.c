@@ -475,8 +475,9 @@ static lu_mem traversetable (global_State *g, Table *h) {
 */
 static int traverseproto (global_State *g, Proto *f) {
   int i;
-  if (f->cache && iswhite(f->cache))
-    f->cache = NULL;  /* allow cache to be collected */
+  /* WC-DET: the last closure stays. Whether a function made again is the same one must not depend on when the collector
+     ran, which differs with the sizes of the platform's objects: the script sees it, as the key of a table for one. */
+  markobjectN(g, f->cache);
   markobjectN(g, f->source);
   for (i = 0; i < f->sizek; i++)  /* mark literals */
     markvalue(g, &f->k[i]);
@@ -970,6 +971,8 @@ void luaC_freeallobjects (lua_State *L) {
   callallpendingfinalizers(L);
   lua_assert(g->tobefnz == NULL);
   g->currentwhite = WHITEBITS; /* this "white" makes all objects look dead */
+  /* WC-PERSIST: a coroutine read from a save may be freed after what its variables hold; closing them must not mark it */
+  g->gcstate = GCSpause;
   g->gckind = KGC_NORMAL;
   sweepwholelist(L, &g->finobj);
   sweepwholelist(L, &g->allgc);

@@ -39,7 +39,7 @@ public final class SoundLabelParams {
 		if (!row.getField("Pitch").isEmpty()) {
 			params.hasPitch = true;
 			params.pitch = row.getFieldFloatValue("Pitch");
-			params.pitchVariance = hasFlag(row, "RANDOMPITCH") ? row.getFieldFloatValue("PitchVariance") : 0f;
+			params.pitchVariance = pitchVariance(row.getField("Flags"), row.getFieldFloatValue("PitchVariance"));
 		}
 		if (!row.getField("Channel").isEmpty()) {
 			params.hasChannel = true;
@@ -76,12 +76,18 @@ public final class SoundLabelParams {
 		}
 	}
 
-	private static boolean hasFlag(final Element row, final String flag) {
-		for (final String value : row.getField("Flags").split("[,|]")) {
-			if (flag.equals(value.trim())) {
-				return true;
+	/**
+	 * How far the pitch of a label's plays strays from the label's own: only a row with the RANDOMPITCH flag varies, and
+	 * a variance of 1, which would reach from silence to an octave up, is the tables' way to write none.
+	 */
+	public static float pitchVariance(final String flags, final float variance) {
+		if (variance != 1f) {
+			for (final String flag : flags.split("[,|]")) {
+				if ("RANDOMPITCH".equals(flag.trim())) {
+					return variance;
+				}
 			}
 		}
-		return false;
+		return 0f;
 	}
 }

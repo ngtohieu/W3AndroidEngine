@@ -1,7 +1,6 @@
 package com.etheller.warsmash.parsers.jass;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
-import com.badlogic.gdx.files.FileHandle;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
@@ -18,6 +17,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.Bounds;
+import com.etheller.warsmash.viewer5.handlers.w3x.DrawnHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -114,13 +114,12 @@ final class InterfaceNatives extends CommonNatives {
 						// at the moment
 						// the model's bounds and the flyer height map belong to the render side
 						final boolean flyer = War3MapViewer.isDrawnOnFlyerHeight(whichUnit);
-						final float[] drawn = this.link.onRender("SetTextTagPosUnit", () -> {
+						textTag.setPosition(x, y, new DrawnHeight(() -> {
 							final RenderUnit renderPeer = war3MapViewer.getRenderPeer(whichUnit);
 							final Bounds bounds = renderPeer == null ? null : renderPeer.instance.getBounds();
-							return new float[] { war3MapViewer.getFlyHeightBase(flyer, x, y),
-									bounds == null ? 0f : bounds.getEstimatedMaxZ() };
-						});
-						textTag.setPosition(x, y, drawn[0] + flyHeight + drawn[1] + heightOffset);
+							return war3MapViewer.getFlyHeightBase(flyer, x, y) + flyHeight
+									+ (bounds == null ? 0f : bounds.getEstimatedMaxZ()) + heightOffset;
+						}));
 					}
 					return null;
 				});
@@ -293,7 +292,10 @@ final class InterfaceNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final String filename = nullable(arguments, 0, StringJassValueVisitor.getInstance());
 					if ((filename != null) && (this.preloadGenLines != null)) {
-						writePreloadFile(filename, this.preloadGenLines);
+						// The recorded game wrote it; what the player has in the file now stays when the game is watched.
+						if (!war3MapViewer.isReplayPlayback()) {
+							writePreloadFile(filename, this.preloadGenLines);
+						}
 					}
 					this.preloadGenLines = null;
 					return null;
@@ -314,7 +316,9 @@ final class InterfaceNatives extends CommonNatives {
 					}
 					final boolean showScoreScreen = arguments.get(0).visit(BooleanJassValueVisitor.getInstance());
 					war3MapViewer.runAfterPendingSave(() -> {
-						war3MapViewer.setRestartAsNextLevel();
+						if (!war3MapViewer.isReplayPlayback()) {
+							war3MapViewer.setRestartAsNextLevel();
+						}
 						meleeUI.endGame(showScoreScreen);
 					});
 					return null;
@@ -332,8 +336,12 @@ final class InterfaceNatives extends CommonNatives {
 					final String filename = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					// Campaign maps name .pld files the game data does not ship (NightElfX05); a preload list
 					// only warms the cache.
-					if ((filename != null) && (dataSource.has(filename) || PreloadFiles.exists(filename))) {
-						Jass2.doPreloadScript(dataSource, uiViewport, uiScene, war3MapViewer, filename, meleeUI,
+					if (filename == null) {
+						return null;
+					}
+					final byte[] playersFile = PreloadFiles.playersFile(dataSource, war3MapViewer, filename);
+					if (dataSource.has(filename) || (playersFile != null)) {
+						Jass2.doPreloadScript(dataSource, playersFile, uiViewport, uiScene, war3MapViewer, filename, meleeUI,
 								originalFiles, jassProgramVisitor, "PreloadFiles", true);
 					}
 					return null;
@@ -398,11 +406,15 @@ final class InterfaceNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final String message = displayedText(arguments, 3);
-					if (whichPlayer == this.simulation
-							.getPlayer(war3MapViewer.getLocalPlayerIndex())) {
+					if (whichPlayer != null) {
+						final int playerIndex = whichPlayer.getId();
 						// Measured on 1.29: longer texts stay longer, up to about 10.7 s.
 						final float duration = Math.min(2.8f + (0.1f * message.length()), 10.7f);
-						this.link.send(RenderEvent.DISPLAY_TEXT, () -> meleeUI.displayTimedText(x, y, duration, message));
+						this.link.send(RenderEvent.DISPLAY_TEXT, () -> {
+							if (war3MapViewer.isViewedPlayer(playerIndex)) {
+								meleeUI.displayTimedText(x, y, duration, message);
+							}
+						});
 					}
 					return null;
 				});
@@ -466,10 +478,12 @@ final class InterfaceNatives extends CommonNatives {
 		// Measured: it acts as an Escape press, so it also fires EVENT_PLAYER_END_CINEMATIC (skips a cinematic).
 		jassProgramVisitor.getJassNativeManager().createNative("ForceUICancel",
 				(arguments, globalScope, triggerScope) -> {
-					this.link.send(RenderEvent.FRAME_COMMAND, () -> {
-						meleeUI.keyDown(com.badlogic.gdx.Input.Keys.ESCAPE);
-						meleeUI.keyUp(com.badlogic.gdx.Input.Keys.ESCAPE);
-					});
+					// The event is one of the replay's commands; the open dialogs are those of who watches.
+					if (war3MapViewer.isReplayPlayback()) {
+						return null;
+					}
+					this.link.send(RenderEvent.FRAME_COMMAND,
+							() -> meleeUI.tapKey(com.badlogic.gdx.Input.Keys.ESCAPE));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ShowInterfaceError",
@@ -494,7 +508,14 @@ final class InterfaceNatives extends CommonNatives {
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGetHUDScale",
-				(arguments, globalScope, triggerScope) -> RealJassValue.of(100));
+				(arguments, globalScope, triggerScope) -> RealJassValue
+						.of(war3MapViewer.scriptUiState.getSwitches().hudScale));
+		jassProgramVisitor.getJassNativeManager().createNative("BlzSetHUDScale",
+				(arguments, globalScope, triggerScope) -> {
+					war3MapViewer.scriptUiState.getSwitches().hudScale = arguments.get(0)
+							.visit(IntegerJassValueVisitor.getInstance());
+					return null;
+				});
 	}
 
 	private void clearPreloadGenLines() {
@@ -512,17 +533,8 @@ final class InterfaceNatives extends CommonNatives {
 			text.append("\tcall Preload( \"").append(line.replace("\\", "\\\\")).append("\" )\r\n");
 		}
 		text.append("\tcall PreloadEnd( 0.0 )\r\n\nendfunction\n\n\r\n");
-		try {
-			final FileHandle file = PreloadFiles.file(filename);
-			if (file == null) {
-				Log.error("PreloadGenEnd(\"" + filename + "\") names a file outside the preload folder");
-				return;
-			}
-			file.writeString(text.toString(), false, "UTF-8");
-		}
-		catch (final Exception exc) {
-			Log.error("PreloadGenEnd(\"" + filename + "\") failed!");
-			Log.error(exc);
+		if (!PreloadFiles.writeInBackground(filename, text.toString())) {
+			Log.error("PreloadGenEnd(\"" + filename + "\") names a file outside the preload folder");
 		}
 	}
 

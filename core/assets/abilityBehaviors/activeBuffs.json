@@ -97,6 +97,7 @@
 				}
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 8,
 				"actions": [{
 					"type": "multiplyDamageTakenMultiplier",
 					"multiplier": {
@@ -308,6 +309,7 @@
 				}
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 5,
 				"actions": [{
 					"type": "if",
 					"condition": {
@@ -319,7 +321,7 @@
 							"type": "getAttackTypeFromString",
 							"id": {
 								"type": "rawString",
-								"value": "SPELLS"
+								"value": "MAGIC"
 							}
 						}
 					},
@@ -760,7 +762,7 @@
 			}
 		}]
 	},{
-		"ids": [{"id":"Ablo", "castId": "bloodlust", "autoCastOnId": "bloodluston", "autoCastOffId": "bloodlustoff", "autoCastType": "ATTACKINGENEMY"}],
+		"ids": [{"id":"Ablo", "castId": "bloodlust", "autoCastOnId": "bloodluston", "autoCastOffId": "bloodlustoff", "autoCastType": "FARTHESTATTACKINGENEMY"}],
 		"type": "NORMAL_UNITTARGET",
 		"extraAutoTargetConditions": [{
 			"type": "not",
@@ -882,21 +884,40 @@
 							}
 					}],
 					"onAddActions": [{
-						"type": "multiplyUnitScale",
-						"unit": {
-							"type": "getBuffedUnit"
-						},
-						"value": {
-							"type": "f+",
-							"value1": {
-								"type": "rawFloat",
-								"value": 1.0
+							"type": "buffStoreUniqueValue",
+							"buff": {
+								"type": "thisBuff"
 							},
-							"value2": {
-								"type": "getAbilityDataAsFloat",
-								"dataField": "C"
+							"key": {
+								"type": "rawString",
+								"value": "scale"
+							},
+							"valueToStore": {
+								"type": "f+",
+								"value1": {
+									"type": "rawFloat",
+									"value": 1.0
+								},
+								"value2": {
+									"type": "getAbilityDataAsFloat",
+									"dataField": "C"
+								}
 							}
-						}
+						},{
+							"type": "multiplyUnitScale",
+							"unit": {
+								"type": "getBuffedUnit"
+							},
+							"value": {
+								"type": "getBuffUniqueValueFloat",
+								"buff": {
+									"type": "thisBuff"
+								},
+								"key": {
+									"type": "rawString",
+									"value": "scale"
+								}
+							}
 					}],
 					"onRemoveActions": [{
 						"type": "multiplyUnitScale",
@@ -910,14 +931,13 @@
 								"value": 1.0
 							},
 							"value2": {
-								"type": "f+",
-								"value1": {
-									"type": "rawFloat",
-									"value": 1.0
+								"type": "getBuffUniqueValueFloat",
+								"buff": {
+									"type": "thisBuff"
 								},
-								"value2": {
-									"type": "getAbilityDataAsFloat",
-									"dataField": "C"
+								"key": {
+									"type": "rawString",
+									"value": "scale"
 								}
 							}
 						}
@@ -1058,6 +1078,65 @@
 							"type": "rawString",
 							"value": "mvbuff"
 						}
+				}],
+				"onAddActions": [{
+					"type": "buffStoreUniqueValue",
+					"buff": {
+						"type": "thisBuff"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "scale"
+					},
+					"valueToStore": {
+						"type": "f+",
+						"value1": {
+							"type": "rawFloat",
+							"value": 1.0
+						},
+						"value2": {
+							"type": "getAbilityDataAsFloat",
+							"dataField": "C"
+						}
+					}
+				},{
+					"type": "multiplyUnitScale",
+					"unit": {
+						"type": "getBuffedUnit"
+					},
+					"value": {
+						"type": "getBuffUniqueValueFloat",
+						"buff": {
+							"type": "thisBuff"
+						},
+						"key": {
+							"type": "rawString",
+							"value": "scale"
+						}
+					}
+				}],
+				"onRemoveActions": [{
+					"type": "multiplyUnitScale",
+					"unit": {
+						"type": "getBuffedUnit"
+					},
+					"value": {
+						"type": "f/",
+						"value1": {
+							"type": "rawFloat",
+							"value": 1.0
+						},
+						"value2": {
+							"type": "getBuffUniqueValueFloat",
+							"buff": {
+								"type": "thisBuff"
+							},
+							"key": {
+								"type": "rawString",
+								"value": "scale"
+							}
+						}
+					}
 				}]
 			},{
 				"type": "addBuff",

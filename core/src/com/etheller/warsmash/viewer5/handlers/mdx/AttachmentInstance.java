@@ -55,6 +55,7 @@ public class AttachmentInstance implements UpdatableObject {
 		// a gate) must stop on its last frame, not fall again and again.
 		internalInstance.setSequenceLoopMode(SequenceLoopMode.MODEL_LOOP);
 		internalInstance.dontInheritScaling = false;
+		internalInstance.emitted = instance.emitted;
 		internalInstance.hide();
 		internalInstance.setParent(instance.nodes[attachment.objectId]);
 		internalInstance.setAnimationSpeed(instance.getAnimationSpeed());

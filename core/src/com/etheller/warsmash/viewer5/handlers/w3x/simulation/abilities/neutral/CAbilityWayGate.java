@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -48,12 +50,12 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-
+		game.getWayGates().add(unit, this);
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-
+		game.getWayGates().remove(game.getPathingGrid(), this);
 	}
 
 	@Override
@@ -100,15 +102,8 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 			final CUnit unitTarget = target.visit(AbilityTargetVisitor.UNIT);
 			if (unitTarget != null) {
 				if (!unitTarget.isMovementDisabled()) {
-					final float targetX = target.getX();
-					if (Math.abs(targetX - caster.getX()) <= (this.teleportAreaWidth / 2)) {
-						final float targetY = target.getY();
-						if (Math.abs(targetY - caster.getY()) <= (this.teleportAreaHeight / 2)) {
-							receiver.targetOk(target);
-						}
-						else {
-							receiver.targetCheckFailed(CommandStringErrorKeys.TARGET_IS_OUTSIDE_RANGE);
-						}
+					if (isInArea(caster, target.getX(), target.getY())) {
+						receiver.targetOk(target);
 					}
 					else {
 						receiver.targetCheckFailed(CommandStringErrorKeys.TARGET_IS_OUTSIDE_RANGE);
@@ -203,7 +198,31 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 	 */
 	public boolean isDestinationBlockedFor(final CSimulation game, final CUnit unit) {
 		return (this.destination != null)
-				&& !game.getPathingGrid().isPathable(this.destination.x, this.destination.y, unit.getMovementType());
+				&& isDestinationBlockedFor(game.getPathingGrid(), unit.getMovementType());
+	}
+
+	private boolean isDestinationBlockedFor(final PathingGrid grid, final MovementType movementType) {
+		return !grid.isPathable(this.destination.x, this.destination.y, movementType);
+	}
+
+	/** Whether the gate now takes a unit that moves like that somewhere. */
+	public boolean isOpenTo(final PathingGrid grid, final CUnit gate, final MovementType movementType) {
+		return this.gateEnabled && !isDisabled() && !gate.isDead() && !gate.isRemovedFromGame()
+				&& (this.destination != null) && !isDestinationBlockedFor(grid, movementType);
+	}
+
+	/** Whether a point is in the area the gate takes units from. */
+	public boolean isInArea(final CUnit gate, final float x, final float y) {
+		return (Math.abs(gate.getX() - x) <= (this.teleportAreaWidth / 2))
+				&& (Math.abs(gate.getY() - y) <= (this.teleportAreaHeight / 2));
+	}
+
+	public float getTeleportAreaWidth() {
+		return this.teleportAreaWidth;
+	}
+
+	public float getTeleportAreaHeight() {
+		return this.teleportAreaHeight;
 	}
 
 	public boolean teleport(final CSimulation game, final CUnit gate, final CUnit unit) {
@@ -221,6 +240,9 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 	public static CAbilityWayGate getWayGateAbility(final CSimulation game, final CUnit caster, final CUnit transport,
 			final boolean ignoreRange, final boolean ignoreDisabled) {
 		for (final CAbility potentialLoadAbility : transport.getAbilities()) {
+			if (potentialLoadAbility.isSwitchedOff()) {
+				continue;
+			}
 			if (potentialLoadAbility instanceof CAbilityWayGate) {
 				final CAbilityWayGate abilityLoad = (CAbilityWayGate) potentialLoadAbility;
 				final BooleanAbilityActivationReceiver transportUnitReceiver = new BooleanAbilityActivationReceiver();

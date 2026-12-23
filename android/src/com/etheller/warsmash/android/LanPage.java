@@ -423,7 +423,8 @@ final class LanPage extends LauncherViews {
 		place(box, text(LanText.changeMapTitle(), t ? 52 : 30, this.activity.art.gold()), inset, t ? 40 : 20, w, -1);
 		final float buttonH = t ? 128 : 96;
 		final float top = t ? 120 : 70;
-		final LinearLayout rows = scrollList(box, inset, top, w - (2 * inset), h - top - buttonH - (t ? 80 : 50));
+		final RowList rows = longList(
+				scrollList(box, inset, top, w - (2 * inset), h - top - buttonH - (t ? 80 : 50)));
 		this.changeChosen = null;
 		final LauncherKit.GlueButton ok = button(glueLabel("OK", getString(R.string.game_ok)), buttonH, t ? 36 : 26,
 				v -> changeMapTo(this.changeChosen));
@@ -434,19 +435,11 @@ final class LanPage extends LauncherViews {
 		place(box, ok, w - inset - (t ? 420 : 300), h - buttonH - (t ? 40 : 26), t ? 420 : 300, buttonH);
 	}
 
-	private void fillChangeList(final LinearLayout rows, final LauncherKit.GlueButton ok, final float rowH) {
-		fillFolderList(rows, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER, this.changeChosen, rowH,
-				entry -> {
-					final View row = mapRow(entry, rowH);
-					onTap(row, false, v -> {
-						for (int i = 0; i < rows.getChildCount(); i++) {
-							markRow(rows.getChildAt(i), rows.getChildAt(i) == v);
-						}
-						this.changeChosen = entry.path;
-						ok.setEnabled(true);
-					});
-					markRow(row, entry.path.equals(this.changeChosen));
-					return row;
+	private void fillChangeList(final RowList rows, final LauncherKit.GlueButton ok, final float rowH) {
+		fillFolderList(rows, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER, () -> this.changeChosen, rowH,
+				entry -> mapRow(entry, rowH), entry -> {
+					this.changeChosen = entry.path;
+					ok.setEnabled(true);
 				}, null);
 	}
 
@@ -523,26 +516,13 @@ final class LanPage extends LauncherViews {
 		final float rowH = t ? 100 : 72;
 		final LinearLayout rows = scrollList(listPanel, frame, frame, rowW, h - (2 * frame));
 		final String chosen = CampaignChoice.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps);
-		final LinearLayout list = new LinearLayout(this.activity);
-		list.setOrientation(LinearLayout.VERTICAL);
-		rows.addView(list, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
-		final View chosenRow = fillFolderList(list, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER, chosen,
-				rowH, entry -> {
-					final View row = mapRow(entry, rowH);
-					onTap(row, false, v -> {
-						for (int i = 0; i < list.getChildCount(); i++) {
-							markRow(list.getChildAt(i), list.getChildAt(i) == v);
-						}
-						this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
-						loadMapDetails(entry.path);
-					});
-					markRow(row, entry.path.equals(CampaignChoice
-							.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps)));
-					return row;
-				}, null);
-		if (chosenRow != null) {
-			reveal(chosenRow);
-		}
+		final RowList list = longList(rows);
+		list.reveal(fillFolderList(list, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER,
+				() -> CampaignChoice.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps), rowH,
+				entry -> mapRow(entry, rowH), entry -> {
+					this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
+					loadMapDetails(entry.path);
+				}, null));
 		final float rx = listW + gap;
 		final float rw = b.contentW - rx;
 		final float ms = t ? 440 : 150;
@@ -616,8 +596,7 @@ final class LanPage extends LauncherViews {
 			place(panel, minimap, frame, frame, picture, picture);
 			place(panel, fitWidth(text(LauncherKit.glueText(details.name), 28, this.activity.art.text()), 0.6f),
 					factsX, frame - 2, textW, -1);
-			final String line = LauncherKit.glueText(details.suggested) + " \u00b7 " + details.size + " \u00b7 "
-					+ details.tileset;
+			final String line = details.facts(LauncherKit.glueText(details.suggested));
 			place(panel, fitWidth(text(line, 20, this.activity.art.text()), 0.6f), factsX, frame + 44, textW, -1);
 			return;
 		}
@@ -695,11 +674,11 @@ final class LanPage extends LauncherViews {
 			place(panel, text(LauncherText.get("lan_game_settings"), 30, this.activity.art.gold()), frame + 8, frame - 4, 600, -1);
 			final float fx = frame + 330;
 			final float fw = w - (2 * frame) - 340;
-			place(panel, text(LauncherText.get("lan_game_name"), 28, this.activity.art.text()), frame + 8, frame + (66 * k), 300, -1);
+			place(panel, fitWidth(text(LauncherText.get("lan_game_name"), 28, this.activity.art.text()), 0.6f), frame + 8, frame + (66 * k), 300, -1);
 			place(panel, name, fx, frame + (48 * k), fw, 80);
-			place(panel, text(LauncherText.get("lan_game_speed"), 28, this.activity.art.text()), frame + 8, frame + (166 * k), 300, -1);
+			place(panel, fitWidth(text(LauncherText.get("lan_game_speed"), 28, this.activity.art.text()), 0.6f), frame + 8, frame + (166 * k), 300, -1);
 			place(panel, dropdown(speeds, this.speed, true, 80, 28, c -> this.speed = c), fx, frame + (146 * k), 420, 80);
-			place(panel, text(LauncherText.get("lan_observers"), 28, this.activity.art.text()), frame + 8, frame + (258 * k), 300, -1);
+			place(panel, fitWidth(text(LauncherText.get("lan_observers"), 28, this.activity.art.text()), 0.6f), frame + 8, frame + (258 * k), 300, -1);
 			place(panel, dropdown(observerModes, this.observers, true, 80, 28, c -> this.observers = c), fx,
 					frame + (238 * k), 420, 80);
 			place(panel, text(glueLabel("ADVANCED_OPTIONS"), 28, this.activity.art.gold()), frame + 8, frame + (340 * k), 600, -1);
@@ -707,16 +686,16 @@ final class LanPage extends LauncherViews {
 			final float colw = (w - (2 * frame) - 16) / 2;
 			for (int i = 0; i < labels.length; i++) {
 				final int option = i;
-				place(panel, checkLine(labels[i], this.options[i], 66, 26, on -> this.options[option] = on),
+				place(panel, checkLine(labels[i], this.options[i], colw - 10, 66, 26, on -> this.options[option] = on),
 						frame + 8 + ((i % 2) * colw), frame + (392 * k) + ((i / 2) * 66 * k), colw - 10, 66);
 			}
 		}
 		else {
-			place(panel, text(LauncherText.get("lan_game_name"), 18, this.activity.art.gold()), frame + 6, frame + 4, 140, -1);
+			place(panel, fitWidth(text(LauncherText.get("lan_game_name"), 18, this.activity.art.gold()), 0.6f), frame + 6, frame + 4, 140, -1);
 			place(panel, name, frame + 150, frame - 8, w - (2 * frame) - 160, 56);
-			place(panel, text(LauncherText.get("lan_speed"), 18, this.activity.art.gold()), frame + 6, frame + 72, 140, -1);
+			place(panel, fitWidth(text(LauncherText.get("lan_speed"), 18, this.activity.art.gold()), 0.6f), frame + 6, frame + 72, 140, -1);
 			place(panel, dropdown(speeds, this.speed, true, 56, 20, c -> this.speed = c), frame + 150, frame + 54, 200, 56);
-			place(panel, text(LauncherText.get("lan_observers"), 18, this.activity.art.gold()), frame + 372, frame + 72, 110, -1);
+			place(panel, fitWidth(text(LauncherText.get("lan_observers"), 18, this.activity.art.gold()), 0.6f), frame + 372, frame + 72, 110, -1);
 			place(panel, dropdown(observerModes, this.observers, true, 56, 20, c -> this.observers = c), frame + 480,
 					frame + 54, w - (2 * frame) - 490, 56);
 			place(panel, text(glueLabel("ADVANCED_OPTIONS"), 20, this.activity.art.gold()), frame + 6, frame + 130, 600, -1);
@@ -724,7 +703,7 @@ final class LanPage extends LauncherViews {
 			final float colw = (w - (2 * frame) - 12) / 2;
 			for (int i = 0; i < labels.length; i++) {
 				final int option = i;
-				place(panel, checkLine(labels[i], this.options[i], 56, 20, on -> this.options[option] = on),
+				place(panel, checkLine(labels[i], this.options[i], colw - 10, 56, 20, on -> this.options[option] = on),
 						frame + 6 + ((i % 2) * colw), frame + 168 + ((i / 2) * 60), colw - 10, 56);
 			}
 		}

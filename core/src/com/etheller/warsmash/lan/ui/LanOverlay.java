@@ -2,6 +2,8 @@ package com.etheller.warsmash.lan.ui;
 
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.lan.LanPlay;
+import com.etheller.warsmash.launcher.LauncherText;
+import com.etheller.warsmash.launcher.lan.LanText;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -18,7 +20,7 @@ import net.warsmash.lan.protocol.LanProtocol;
 
 /**
  * The window of a LAN game that waits: who is waited for and why, for how long, and what the others may do about it
- * ("Continue without them", "Claim victory"), or that the host is gone. It is built from the same frames as a map
+ * (go on without them, claim the victory), or that the host is gone. It is built from the same frames as a map
  * script's dialog, so it looks and takes clicks like one. The rules of when it shows and what it offers are
  * {@link LanPlay}'s; this class only draws them. Also moves the lines about players who left into the game's
  * message area.
@@ -107,13 +109,13 @@ public final class LanOverlay {
 	static String reasonText(final int reason) {
 		switch (reason) {
 		case LanProtocol.LAG_BACKGROUND:
-			return "app in background";
+			return LauncherText.get("lan_wait_background");
 		case LanProtocol.LAG_RECONNECTING:
-			return "reconnecting";
+			return LauncherText.get("lan_wait_reconnecting");
 		case LanProtocol.LAG_MIGRATING:
-			return "host migration";
+			return LauncherText.get("lan_wait_migrating");
 		default:
-			return "not responding";
+			return LauncherText.get("lan_wait_not_responding");
 		}
 	}
 
@@ -121,43 +123,47 @@ public final class LanOverlay {
 	static String textOf(final LanPlay.Window window) {
 		final StringBuilder b = new StringBuilder();
 		if (window.cannotSync) {
-			return com.etheller.warsmash.launcher.lan.LanText.cannotSync();
+			return LanText.cannotSync();
 		}
 		if (window.rejoinPercent >= 0) {
-			return com.etheller.warsmash.launcher.lan.LanText.rejoining(window.rejoinPercent, window.rejoinTime);
+			return LanText.rejoining(window.rejoinPercent, window.rejoinTime);
 		}
 		if (window.migrating) {
-			return "Host migration...";
+			return LauncherText.get("lan_wait_host_migration");
 		}
 		if (window.hostLost) {
-			return "The host has left the game.|nThe game cannot go on.";
+			return LauncherText.get("lan_wait_host_left") + "|n" + LauncherText.get("lan_wait_cannot_go_on");
 		}
 		if (window.loading) {
-			b.append("Waiting for players to load...");
+			b.append(LauncherText.get("lan_wait_players_load"));
 			for (final LanPlay.Row row : window.rows) {
-				b.append("|n|cff").append(MeleeChat.playerTextHex(row.color)).append(row.name).append("|r - loading - ")
-						.append(row.loadPercent).append(" %");
+				b.append("|n").append(LauncherText.get("lan_wait_loading", nameOf(row), row.loadPercent));
 			}
 			return b.toString();
 		}
 		if (window.absentOnly) {
-			return "Your opponents are absent.";
+			return LauncherText.get("lan_wait_absent");
 		}
-		b.append("Waiting for players...");
+		b.append(LauncherText.get("lan_wait_players"));
 		for (final LanPlay.Row row : window.rows) {
-			b.append("|n|cff").append(MeleeChat.playerTextHex(row.color)).append(row.name).append("|r - ")
-					.append(reasonText(row.reason)).append(" - ").append(row.waitedMs / 1000).append(" s");
+			b.append("|n").append(LauncherText.get("lan_wait_row", nameOf(row), reasonText(row.reason),
+					(int) (row.waitedMs / 1000)));
 		}
 		return b.toString();
 	}
 
+	private static String nameOf(final LanPlay.Row row) {
+		return "|cff" + MeleeChat.playerTextHex(row.color) + row.name + "|r";
+	}
+
 	static String continueLabelOf(final LanPlay.Window window) {
-		return window.canContinue() ? "Continue without them"
-				: "Continue without them (" + window.continueInSeconds + ")";
+		final String label = LauncherText.get("lan_wait_continue");
+		return window.canContinue() ? label : LauncherText.get("lan_wait_count", label, window.continueInSeconds);
 	}
 
 	static String claimLabelOf(final LanPlay.Window window) {
-		return window.canClaim() ? "Claim victory" : "Claim victory (" + window.claimInSeconds + ")";
+		final String label = LauncherText.get("lan_wait_claim");
+		return window.canClaim() ? label : LauncherText.get("lan_wait_count", label, window.claimInSeconds);
 	}
 
 	private void hide() {
@@ -192,7 +198,7 @@ public final class LanOverlay {
 		this.minButtonWidth = 0;
 		UIFrame last = this.text;
 		if (window.hostLost || window.migrating || window.cannotSync) {
-			last = addButton(last, "Leave game", () -> this.host.leave(), false);
+			last = addButton(last, LauncherText.get("lan_wait_leave"), () -> this.host.leave(), false);
 		}
 		else {
 			if (window.continueInSeconds >= 0) {

@@ -65,6 +65,10 @@ public class CAbilityDrop extends AbstractGenericSingleIconNoSmartActiveAbility 
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
+		if (CAbilityCargoHold.isSwitchedOff(unit)) {
+			receiver.disabled();
+			return;
+		}
 		receiver.useOk();
 	}
 

@@ -3,11 +3,13 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -22,6 +24,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 
 public class CItem extends CWidget {
 	private java.util.Map<War3ID, Integer> carriedCooldownEnds;
+	/** The cooldowns that belong to this item alone, by its ability and not by the group they are part of. */
+	private java.util.Map<War3ID, Integer> carriedOwnCooldownEnds;
 	private final static int COLLISION_SIZE = 16;
 	private War3ID typeId;
 	private CItemType itemType;
@@ -29,9 +33,13 @@ public class CItem extends CWidget {
 	private boolean removed;
 	private boolean invulnerable;
 	private int charges;
+	private boolean spent;
 	private CAbilityInventory containedInventory;
 	private CUnit containedUnit;
 	private CUnit lastHolder;
+	// Only while the events of its drop run, so never in a save.
+	@SavedTransient
+	private transient boolean beingDropped;
 	private Rectangle registeredEnumRectangle;
 	private boolean dropOnDeath;
 	private boolean droppable;
@@ -54,6 +62,8 @@ public class CItem extends CWidget {
 	private Boolean activelyUsedOverride;
 	private Boolean useAutomaticallyOverride;
 	private Boolean includeAsRandomChoiceOverride;
+	/** What a script set of the fields that nothing but their getters reads, by field id. */
+	private TreeMap<Integer, Object> scriptFields;
 	// The abilities this one item gives its carrier, after a script added or removed one; null reads what the item
 	// type says. groundAbilities are the abilities of an item lying on the ground, made when a script asks for them.
 	private List<War3ID> abilityIds;
@@ -71,14 +81,14 @@ public class CItem extends CWidget {
 	}
 	
 	public void setTypeId(CSimulation game, War3ID typeId) {
-		int slot = 0;
-		if (this.containedInventory != null) {
-			slot = this.getContainedInventory().getSlot(this);
-			this.forceDropIfHeld(game);
-		}
+		final CAbilityInventory inventory = this.containedInventory;
+		final CUnit holder = this.containedUnit;
+		final int slot = inventory == null ? -1 : inventory.getSlot(this);
+		this.forceDropIfHeld(game);
 		this.typeId = typeId;
 		this.itemType = game.getItemData().getItemType(typeId);
 		this.charges = this.itemType.getNumberOfCharges();
+		this.spent = false;
 		this.dropOnDeath = this.itemType.isDroppedWhenCarrierDies();
 		this.droppable = this.itemType.isCanBeDropped();
 		this.pawnable = this.itemType.isPawnable();
@@ -91,13 +101,14 @@ public class CItem extends CWidget {
 		this.activelyUsedOverride = null;
 		this.useAutomaticallyOverride = null;
 		this.includeAsRandomChoiceOverride = null;
+		this.scriptFields = null;
 		this.abilityIds = null;
 		this.groundAbilities = null;
 
 		game.updateItemModel(this);
-		// a worn item has no numbered slot to go back to
-		if ((this.containedInventory != null) && (slot >= 0)) {
-			this.containedInventory.giveItem(game, this.containedUnit, this, slot, false);
+		// a worn item has no numbered slot to go back to, and the drop event may have taken the inventory
+		if ((slot >= 0) && (holder.getInventoryData() == inventory)) {
+			inventory.giveItem(game, holder, this, slot, false);
 		}
 		
 	}
@@ -115,10 +126,11 @@ public class CItem extends CWidget {
 	@Override
 	public float damage(final CSimulation simulation, final CUnit source, final CDamageFlags flags,
 			final CAttackType attackType, final CDamageType damageType, final String weaponSoundType,
-			final float damage) {
+			final float amount) {
 		if (this.invulnerable && !flags.isIgnoreInvulnerable()) {
 			return 0;
 		}
+		final float damage = finiteDamage(amount);
 		final boolean wasDead = isDead();
 		this.life -= damage;
 		simulation.itemDamageEvent(this, weaponSoundType, this.itemType.getArmorType());
@@ -262,16 +274,53 @@ public class CItem extends CWidget {
 				: this.carriedCooldownEnds;
 	}
 
+	/** A cooldown a script gave to an ability of this item only, which no other item of its group takes part in. */
+	public void carryOwnCooldown(final War3ID abilityId, final int endTick) {
+		if (this.carriedOwnCooldownEnds == null) {
+			this.carriedOwnCooldownEnds = new java.util.HashMap<>();
+		}
+		this.carriedOwnCooldownEnds.put(abilityId, endTick);
+	}
+
+	public Integer getCarriedOwnCooldownEnd(final War3ID abilityId) {
+		return (this.carriedOwnCooldownEnds == null) ? null : this.carriedOwnCooldownEnds.get(abilityId);
+	}
+
 	public void clearCarriedCooldowns() {
 		this.carriedCooldownEnds = null;
+		this.carriedOwnCooldownEnds = null;
 	}
 
 	public void setCharges(final int charges) {
 		final boolean changed = this.charges != charges;
 		this.charges = charges;
+		if (charges > 0) {
+			this.spent = false;
+		}
 		if (changed && (this.containedUnit != null)) {
 			this.containedUnit.onItemChargesChanged();
 		}
+	}
+
+	/**
+	 * An item a script takes the last charge from can be used once more and is gone after that; one that had none
+	 * before stays as it is.
+	 */
+	public void setChargesByScript(final int charges) {
+		final boolean takesTheLast = (charges <= 0) && ((this.charges > 0) || this.spent);
+		setCharges(Math.max(0, charges));
+		this.spent = takesTheLast;
+	}
+
+	/** Leaves the item without charges and with one use, as after a script took the last charge. */
+	public void setSpent() {
+		setCharges(0);
+		this.spent = true;
+	}
+
+	/** Whether a script took the last charge, so that the next use is the last one. */
+	public boolean isSpent() {
+		return this.spent;
 	}
 
 	public void setContainedInventory(final CAbilityInventory containedInventory, final CUnit containedUnit) {
@@ -290,6 +339,15 @@ public class CItem extends CWidget {
 
 	public void setLastHolder(final CUnit lastHolder) {
 		this.lastHolder = lastHolder;
+	}
+
+	/** Whether the events of its drop are running: the drop goes on after them, and no other one starts meanwhile. */
+	public boolean isBeingDropped() {
+		return this.beingDropped;
+	}
+
+	public void setBeingDropped(final boolean beingDropped) {
+		this.beingDropped = beingDropped;
 	}
 
 	public CUnit getContainedUnit() {
@@ -411,6 +469,18 @@ public class CItem extends CWidget {
 
 	public void setIncludeAsRandomChoice(final boolean includeAsRandomChoice) {
 		this.includeAsRandomChoiceOverride = includeAsRandomChoice;
+	}
+
+	/** What a script set of an object field that only its getter reads, or null when it set nothing. */
+	public Object getScriptField(final int field) {
+		return this.scriptFields == null ? null : this.scriptFields.get(field);
+	}
+
+	public void setScriptField(final int field, final Object value) {
+		if (this.scriptFields == null) {
+			this.scriptFields = new TreeMap<>();
+		}
+		this.scriptFields.put(field, value);
 	}
 
 	/** The ids of the abilities this item gives its carrier. */

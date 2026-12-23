@@ -46,7 +46,7 @@ public class COrderStartTransformation extends COrderNoTarget {
 			return false;
 		}
 		final COrderStartTransformation other = (COrderStartTransformation) obj;
-		if (this.transformBehavior.equals(other.transformBehavior)) {
+		if (!this.transformBehavior.equals(other.transformBehavior)) {
 			return false;
 		}
 		if (this.getOrderId() != other.getOrderId()) {

@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.i
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
@@ -13,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.list
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementStacking;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUnitVisionFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 
@@ -46,16 +48,49 @@ public class CAbilitySoulTrap extends CAbilityTargetSpellBase {
 		simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 		targetUnit.setHidden(true);
 		final CPlayer revealedTo = simulation.getPlayer(targetUnit.getPlayerIndex());
-		final CUnitVisionFogModifier reveal = new CUnitVisionFogModifier(caster, false);
+		final CUnitVisionFogModifier reveal = new HolderReveal(caster, targetUnit);
 		revealedTo.addFogModifer(simulation, reveal, false);
 		caster.addDeathReplacementEffect(CUnitDeathReplacementEffectPriority.GENERALONDEATHACTIONS,
 				new SoulRelease(targetUnit, revealedTo, reveal));
 		return false;
 	}
 
+	/** Ends as well when the holder or the hero is taken out of the game, which is no death of the holder. */
+	private static final class HolderReveal extends CUnitVisionFogModifier {
+		private final CUnit holder;
+		private final CUnit trapped;
+
+		private HolderReveal(final CUnit holder, final CUnit trapped) {
+			super(holder, false);
+			this.holder = holder;
+			this.trapped = trapped;
+		}
+
+		@Override
+		public void update(final CSimulation game, final CPlayer player, final PathingGrid pathingGrid,
+				final CPlayerFogOfWar fogOfWar) {
+			if (this.holder.isRemovedFromGame() || this.trapped.isRemovedFromGame()) {
+				player.removeFogModifer(game, this);
+				return;
+			}
+			super.update(game, player, pathingGrid, fogOfWar);
+		}
+	}
+
+	/** The trapped unit changed hands: its new owner sees what its holder sees, the old one no longer does. */
+	public static void moveSightToOwner(final CSimulation simulation, final CUnitDeathReplacementEffect effect,
+			final CUnit trapped) {
+		if ((effect instanceof SoulRelease) && (((SoulRelease) effect).trapped == trapped)) {
+			final SoulRelease soul = (SoulRelease) effect;
+			soul.revealedTo.removeFogModifer(simulation, soul.reveal);
+			soul.revealedTo = simulation.getPlayer(trapped.getPlayerIndex());
+			soul.revealedTo.addFogModifer(simulation, soul.reveal, false);
+		}
+	}
+
 	private static final class SoulRelease implements CUnitDeathReplacementEffect {
 		private final CUnit trapped;
-		private final CPlayer revealedTo;
+		private CPlayer revealedTo;
 		private final CUnitVisionFogModifier reveal;
 
 		private SoulRelease(final CUnit trapped, final CPlayer revealedTo, final CUnitVisionFogModifier reveal) {

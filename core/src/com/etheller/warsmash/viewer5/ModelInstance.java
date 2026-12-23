@@ -7,10 +7,12 @@ import java.util.Collections;
 import java.util.List;
 
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.math.collision.Ray;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.util.Vector4;
+import com.etheller.warsmash.viewer5.handlers.mdx.EmitterStaging;
 
 public abstract class ModelInstance extends Node {
 
@@ -44,6 +46,10 @@ public abstract class ModelInstance extends Node {
 	public boolean hiddenInFog;
 	/** An effect that is also not drawn on ground the viewer has never explored (the black mask). */
 	public boolean hiddenInMask;
+	/** Whether the scene did not draw it when it was last updated, although it was in view: the fog or its carrier hid it. */
+	boolean unseen;
+	/** Whether the colors and texture animations are not those of the current frame, because nobody saw them. */
+	private boolean lookOutdated;
 
 	public Scene scene;
 
@@ -110,6 +116,30 @@ public abstract class ModelInstance extends Node {
 
 	public abstract void updateAnimations(float dt);
 
+	/** Whether what is only drawn, and nothing goes on from, may be left out of the update; it is then made up for. */
+	protected final boolean leavesOutLook() {
+		this.lookOutdated |= this.unseen;
+		return this.unseen;
+	}
+
+	/** Whether the colors and texture animations have to be read anew, which they then are. */
+	protected final boolean takeLookOutdated() {
+		final boolean outdated = this.lookOutdated;
+		this.lookOutdated = false;
+		return outdated;
+	}
+
+	final void seen() {
+		this.unseen = false;
+		if (this.lookOutdated) {
+			updateOutdatedLook();
+		}
+	}
+
+	/** Reads the colors and texture animations of the current frame. */
+	protected void updateOutdatedLook() {
+	}
+
 	/**
 	 * Advances only the animation clock (frame, sequence end, loops) of an instance that is out of view, without
 	 * computing nodes or batches, so what the viewer sees on return is where the animation would be.
@@ -165,9 +195,24 @@ public abstract class ModelInstance extends Node {
 
 	@Override
 	public Node moveTo(final float[] offset) {
+		// a unit that stands still is put where it is every frame
+		final Vector3 location = this.localLocation;
+		if (!this.dirty && (offset[0] == location.x) && (offset[1] == location.y) && (offset[2] == location.z)) {
+			return this;
+		}
 		final Node result = super.moveTo(offset);
 		updateSceneGridLocationInfo();
 		return result;
+	}
+
+	@Override
+	public Node setLocalRotation(final Quaternion rotation) {
+		final Quaternion set = this.localRotation;
+		if (!this.dirty && (rotation.x == set.x) && (rotation.y == set.y) && (rotation.z == set.z)
+				&& (rotation.w == set.w)) {
+			return this;
+		}
+		return super.setLocalRotation(rotation);
 	}
 
 	@Override
@@ -342,6 +387,10 @@ public abstract class ModelInstance extends Node {
 	public void beginAfterlife() {
 	}
 
+	/** To be called when the instance left its scene for good: what it is made of may serve the next one of its model. */
+	public void retire() {
+	}
+
 	public boolean isBatched() {
 		return false;
 	}
@@ -349,6 +398,10 @@ public abstract class ModelInstance extends Node {
 	public abstract void renderOpaque(Matrix4 mvp);
 
 	public abstract void renderTranslucent();
+
+	/** Hands over what the emitters of the instance draw in {@link #renderTranslucent()}, which follows. */
+	public void stageEmitters(final EmitterStaging staging) {
+	}
 
 	public void packBones(final BoneAtlas atlas) {
 	}

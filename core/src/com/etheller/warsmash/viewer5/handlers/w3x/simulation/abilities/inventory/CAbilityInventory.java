@@ -1,10 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CEquipmentType;
@@ -23,9 +25,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveAutoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveFlexTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActivePointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveUnitTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorAbilityBuilderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorDropItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
@@ -56,12 +60,14 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	// Worn items by loadout slot (the 3.0 equipment); null until something is equipped.
 	private CItem[] loadout;
 	private List<CAbility>[] loadoutAbilities;
-	private CItem droppingItem;
 	private CBehaviorGetItem behaviorGetItem;
 	private CBehaviorDropItem behaviorDropItem;
 	private CBehaviorGiveItemToHero behaviorGiveItem;
 	private CAbility chargeOnEffectAbility;
 	private CItem chargeOnEffectItem;
+	// Only while the events of its last drops run, so never in a save.
+	@SavedTransient
+	private transient boolean leavingUnit;
 
 	public CAbilityInventory(final int handleId, final War3ID code, final War3ID alias, final boolean canDropItems,
 			final boolean canGetItems, final boolean canUseItems, final boolean dropItemsOnDeath,
@@ -115,12 +121,39 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		if (unit.isIllusion()) {
+			removeItemsOfIllusion(game, unit);
+			return;
+		}
+		this.leavingUnit = true;
+		try {
+			for (int slot = slotToEmpty(); slot >= 0; slot = slotToEmpty()) {
+				dropItem(game, unit, slot, unit.getX(), unit.getY(), false);
+			}
+			dropEquipment(game, unit, false);
+		}
+		finally {
+			this.leavingUnit = false;
+		}
+	}
+
+	/** The first slot whose item is not on its way out; a script of the last one's event may have moved others there. */
+	private int slotToEmpty() {
 		for (int i = 0; i < this.itemsHeld.length; i++) {
-			if (this.itemsHeld[i] != null) {
-				dropItem(game, unit, i, unit.getX(), unit.getY(), false);
+			if ((this.itemsHeld[i] != null) && !this.itemsHeld[i].isBeingDropped()) {
+				return i;
 			}
 		}
-		dropEquipment(game, unit, false);
+		return -1;
+	}
+
+	/**
+	 * Whether the unit still has this inventory to put an item in. A script of the item's events may have taken it away or
+	 * removed the unit.
+	 */
+	private boolean isOpen(final CSimulation game, final CUnit unit) {
+		return !this.leavingUnit && (unit.getInventoryData() == this) && !unit.isRemovalPending()
+				&& !unit.isRemovedFromGame() && isRequirementsMet(game, unit);
 	}
 
 	@Override
@@ -149,9 +182,10 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					forwardedOrderId = ((SingleOrderAbility) cAbility).getBaseOrderId();
 				}
 				// An order that did not come from the command card (a script, a replay) is not checked before it gets
-				// here; an item still cooling down or short of mana does nothing and spends nothing.
+				// here; an item still cooling down or short of mana does nothing and spends nothing, and neither does one
+				// of a unit that was hexed after the click.
 				final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
-				cAbility.checkCanUse(game, caster, playerIndex, forwardedOrderId, false, activation.reset());
+				checkCanUse(game, caster, playerIndex, orderId, false, activation.reset());
 				if (!activation.isUseOk()) {
 					final String errorKey = activation.getExternStringKey();
 					if ((errorKey != null) && !errorKey.isEmpty()) {
@@ -159,6 +193,8 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					}
 					return false;
 				}
+				// The effect may run scripts that move the item to another slot or put a new one in its place.
+				final CItem usedItem = this.itemsHeld[slot];
 				final boolean checkResult = cAbility.checkBeforeQueue(game, caster, playerIndex, forwardedOrderId,
 						false, target);
 				if (!checkResult) {
@@ -169,8 +205,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					// that would be stupid but I don't think we will do that since checkCanUse
 					// should be failing at that point. So then we should have never called
 					// checkBeforeQueue.
-					final CItem cItem = this.itemsHeld[slot];
-					consumePerishableCharge(game, caster, slot, cItem);
+					consumePerishableCharge(game, caster, usedItem);
 				}
 				return checkResult;
 			}
@@ -179,12 +214,12 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	}
 
 	/**
-	 * Spends a charge of a held item whose ability does it only when its effect happens (Town Portal).
+	 * Spends a charge of an item, if the caster still holds it, whose ability does it only when its effect happens.
 	 */
-	public void spendItemCharge(final CSimulation game, final CUnit caster, final CItem item) {
-		final int slot = getSlot(item);
-		if (slot >= 0) {
-			consumePerishableCharge(game, caster, slot, item);
+	public static void spendItemCharge(final CSimulation game, final CUnit caster, final CItem item) {
+		final CAbilityInventory inventory = caster.getInventoryData();
+		if (inventory != null) {
+			inventory.consumePerishableCharge(game, caster, item);
 		}
 	}
 
@@ -196,46 +231,59 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		return ability == this.chargeOnEffectAbility;
 	}
 
-	public void onItemAbilityEffect(final CSimulation game, final CUnit caster, final CAbility ability) {
-		if ((ability == this.chargeOnEffectAbility) && (this.chargeOnEffectItem != null)) {
-			final CItem item = this.chargeOnEffectItem;
-			this.chargeOnEffectAbility = null;
-			this.chargeOnEffectItem = null;
-			spendItemCharge(game, caster, item);
-		}
+	/**
+	 * The item whose charge the effect of the ability costs, null for none; the caller spends it. The next order may use
+	 * another item before that.
+	 */
+	public static CItem takeItemToCharge(final CUnit caster, final CAbility ability) {
+		final CAbilityInventory inventory = caster.getInventoryData();
+		return inventory == null ? null : inventory.takeItemToCharge(ability);
 	}
 
-	private void useItemCharge(final CSimulation game, final CUnit caster, final int slot, final CAbility ability,
+	private CItem takeItemToCharge(final CAbility ability) {
+		if (ability != this.chargeOnEffectAbility) {
+			return null;
+		}
+		final CItem item = this.chargeOnEffectItem;
+		this.chargeOnEffectAbility = null;
+		this.chargeOnEffectItem = null;
+		return item;
+	}
+
+	private void useItemCharge(final CSimulation game, final CUnit caster, final CItem cItem, final CAbility ability,
 			final CBehavior behavior) {
-		final CItem cItem = this.itemsHeld[slot];
 		if (ability instanceof ItemChargeSpentOnEffect) {
 			return;
 		}
 		// A spell with a point or unit target walks into range first (its behavior then moves, it is not yet the
 		// spell's own), so its charge goes with the effect as well.
 		if ((behavior instanceof CBehaviorTargetSpellBase) || (behavior instanceof CBehaviorNoTargetSpellBase)
-				|| isRangedAbilityBuilderSpell(ability)
+				|| (behavior instanceof CBehaviorAbilityBuilderNoTarget) || isRangedAbilityBuilderSpell(ability)
 				|| ((behavior != null) && (ability instanceof CAbilitySpellBase))) {
 			this.chargeOnEffectAbility = ability;
 			this.chargeOnEffectItem = cItem;
 			return;
 		}
-		consumePerishableCharge(game, caster, slot, cItem);
+		consumePerishableCharge(game, caster, cItem);
 	}
 
-	/** An ability builder spell with a target walks into range first, so its item charge is spent when it takes effect. */
+	/**
+	 * An ability builder spell with a target walks into range or turns to it first, so its item charge is spent when it
+	 * takes effect.
+	 */
 	private static boolean isRangedAbilityBuilderSpell(final CAbility ability) {
 		return (ability instanceof CAbilityAbilityBuilderActiveUnitTarget)
+				|| (ability instanceof CAbilityAbilityBuilderActiveAutoTarget)
 				|| (ability instanceof CAbilityAbilityBuilderActivePointTarget)
 				|| ((ability instanceof CAbilityAbilityBuilderActiveFlexTarget)
 						&& ((CAbilityAbilityBuilderActiveFlexTarget) ability).isTargetedSpell());
 	}
 
-	private void consumePerishableCharge(final CSimulation game, final CUnit caster, final int slot,
-			final CItem cItem) {
-		if (cItem == null) {
+	private void consumePerishableCharge(final CSimulation game, final CUnit caster, final CItem cItem) {
+		if ((cItem == null) || (getSlot(cItem) < 0)) {
 			return;
 		}
+		final boolean lastUse = cItem.isSpent();
 		final int updatedCharges = cItem.getCharges() - 1;
 		if (updatedCharges >= 0) {
 			cItem.setCharges(updatedCharges);
@@ -243,8 +291,9 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		// Measured on 1.29: the use event sees the charge already spent and the item still held; a used-up
 		// perishable item then fires a drop event before it goes.
 		caster.fireUseItemEvents(game, cItem);
-		if ((updatedCharges == 0) && cItem.isPerishable() && (this.itemsHeld[slot] == cItem)) {
-			dropItem(game, caster, slot, caster.getX(), caster.getY(), false);
+		final boolean usedUp = ((updatedCharges == 0) && cItem.isPerishable()) || (lastUse && cItem.isSpent());
+		if (usedUp && (getSlot(cItem) >= 0)) {
+			dropItem(game, caster, cItem, caster.getX(), caster.getY(), false);
 			game.removeItem(cItem);
 		}
 	}
@@ -272,7 +321,8 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	 * pickup and never takes a slot.
 	 */
 	public boolean hasRoomFor(final CSimulation game, final CItem item) {
-		if (item.isUseAutomaticallyWhenAcquired()) {
+		// An inventory that uses no items carries a power up like any other item.
+		if (this.canUseItems && item.isUseAutomaticallyWhenAcquired()) {
 			return true;
 		}
 		final int stackMax = game.getGameplayConstants().isItemStackingEnabled() ? item.getStackMax() : 0;
@@ -335,6 +385,20 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		return null;
 	}
 
+	/** Another object stands in for an ability of an item carried or worn in this inventory. */
+	public void replaceItemAbility(final CAbility replaced, final CAbility replacement) {
+		for (final List<CAbility> slotAbilities : this.itemsHeldAbilities) {
+			Collections.replaceAll(slotAbilities, replaced, replacement);
+		}
+		if (this.loadoutAbilities != null) {
+			for (final List<CAbility> slotAbilities : this.loadoutAbilities) {
+				if (slotAbilities != null) {
+					Collections.replaceAll(slotAbilities, replaced, replacement);
+				}
+			}
+		}
+	}
+
 	/** Whether the ability is one of the abilities of an item carried or worn in this inventory. */
 	public boolean isHeldItemAbility(final CAbility ability) {
 		for (final List<CAbility> slotAbilities : this.itemsHeldAbilities) {
@@ -375,9 +439,10 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
 				}
+				final CItem usedItem = this.itemsHeld[slot];
 				caster.endChannelBeforeRecast(game, ability);
 				final CBehavior behavior = ability.begin(game, caster, playerIndex, forwardedOrderId, false, target);
-				useItemCharge(game, caster, slot, ability, behavior);
+				useItemCharge(game, caster, usedItem, ability, behavior);
 				return behavior;
 			}
 			// An item-use order on an emptied slot ends like the point and no-target variants; it never turns into
@@ -416,9 +481,10 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
 				}
+				final CItem usedItem = this.itemsHeld[slot];
 				caster.endChannelBeforeRecast(game, ability);
 				final CBehavior behavior = ability.begin(game, caster, playerIndex, forwardedOrderId, false, point);
-				useItemCharge(game, caster, slot, ability, behavior);
+				useItemCharge(game, caster, usedItem, ability, behavior);
 				return behavior;
 			}
 		}
@@ -440,9 +506,10 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
 				}
+				final CItem usedItem = this.itemsHeld[slot];
 				caster.endChannelBeforeRecast(game, ability);
 				final CBehavior behavior = ability.beginNoTarget(game, caster, playerIndex, forwardedOrderId, false);
-				useItemCharge(game, caster, slot, ability, behavior);
+				useItemCharge(game, caster, usedItem, ability, behavior);
 				return behavior;
 			}
 		}
@@ -680,10 +747,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	 */
 	public int giveItem(final CSimulation simulation, final CUnit hero, final CItem item, final int slotPreference,
 			final boolean playUserUISounds) {
-		if ((item != null) && !item.isDead() && !item.isHidden() && isRequirementsMet(simulation, hero)) {
+		if ((item != null) && !item.isDead() && !item.isHidden() && isOpen(simulation, hero)) {
 			final CItemType itemType = item.getItemType();
 			if (this.canUseItems && item.isUseAutomaticallyWhenAcquired()) {
-				if (item.isActivelyUsed()) {
+				final boolean activelyUsed = item.isActivelyUsed();
+				if (activelyUsed || !item.getAbilityIds().isEmpty()) {
 
 					// TODO when we give unit ability here, then use ability
 					final List<CAbility> addedAbilities = new ArrayList<>();
@@ -703,7 +771,9 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 								abilityFromItem.checkCanUse(simulation, hero, hero.getPlayerIndex(), baseOrderId, false,
 										act);
 								if (act.isUseOk()) {
-									item.setLife(simulation, 0);
+									if (activelyUsed) {
+										item.setLife(simulation, 0);
+									}
 									final BooleanAbilityTargetCheckReceiver<CWidget> booleanUnitTargetReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 									abilityFromItem.checkCanTarget(simulation, hero, hero.getPlayerIndex(), baseOrderId,
 											false, hero, booleanUnitTargetReceiver);
@@ -739,7 +809,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 									}
 								}
 							}
-							else {
+							else if (activelyUsed) {
 								// A power up whose ability is not an ordered one (a passive) has nothing to wait for.
 								item.setLife(simulation, 0);
 							}
@@ -750,12 +820,17 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					for (final CAbility ability : addedAbilities) {
 						hero.remove(simulation, ability);
 					}
-					if (addedAbilities.isEmpty()) {
+					if (!activelyUsed) {
+						// Measured on 1.29: its ability acts, the event sees it alive and not held, and then it dies. Maps
+						// sell their goods as such items and hand out the real one from the event.
+						item.setLife(simulation, 0);
+					}
+					else if (addedAbilities.isEmpty()) {
 						// Measured on 1.29: a power up that is actively used but has no ability is consumed all the same.
 						item.setLife(simulation, 0);
 					}
 				}
-				else if (item.getAbilityIds().isEmpty()) {
+				else {
 					// Measured on 1.29: a power up with no ability is picked up (the event sees it alive and not
 					// held) and then dies; UnitAddItem returns true.
 					hero.onPickUpItem(simulation, item, true);
@@ -782,7 +857,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 									this.itemsHeldAbilities[itemIndex].add(abilityFromItem);
 								}
 							}
-							applyCarriedCooldowns(simulation, hero, item);
+							applyCarriedCooldowns(simulation, hero, item, this.itemsHeldAbilities[itemIndex]);
 						}
 						hero.onPickUpItem(simulation, item, true);
 						return itemIndex;
@@ -813,7 +888,8 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	/**
 	 * Takes the charges of a picked up item into the held items of its type that have room (stackMax), in slot
 	 * order. An item whose charges all went is absorbed: it is picked up into the stack that took the last of it, and
-	 * then removed. Returns that slot, or -1 when the item still has charges and goes to a free slot as usual.
+	 * then removed. Returns that slot, or -1 when the item still has charges and goes to a free slot as usual. An item a
+	 * stack event's trigger removed or gave to someone is not picked up any more; the slot is the one it stacked into.
 	 */
 	private int stackCharges(final CSimulation simulation, final CUnit hero, final CItem item) {
 		final int stackMax = simulation.getGameplayConstants().isItemStackingEnabled() ? item.getStackMax() : 0;
@@ -835,9 +911,18 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			item.setCharges(item.getCharges() - moved);
 			lastSlot = i;
 			hero.fireStackItemEvents(simulation, item, target, previousCharges);
+			if (item.isDead() || item.isHidden()) {
+				return i;
+			}
+			final boolean open = isOpen(simulation, hero);
 			if (item.getCharges() <= 0) {
-				hero.onPickUpItem(simulation, item, true, target);
+				if (open) {
+					hero.onPickUpItem(simulation, item, true, target);
+				}
 				simulation.removeItem(item);
+				return i;
+			}
+			if (!open) {
 				return i;
 			}
 		}
@@ -899,9 +984,14 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		for (final CAbility ability : itemAbilities) {
 			final War3ID key = cooldownKey(item, ability);
 			if (key != null) {
-				final int remaining = hero.getCooldownRemainingTicks(simulation, key);
+				final int remaining = hero.getCooldownRemainingTicks(simulation, ability, key);
 				if (remaining > 0) {
-					item.carryCooldown(key, simulation.getGameTurnTick() + remaining);
+					if (hero.hasOwnCooldown(ability)) {
+						item.carryOwnCooldown(ability.getAlias(), simulation.getGameTurnTick() + remaining);
+					}
+					else {
+						item.carryCooldown(key, simulation.getGameTurnTick() + remaining);
+					}
 				}
 			}
 		}
@@ -929,11 +1019,22 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		return null;
 	}
 
-	private static void applyCarriedCooldowns(final CSimulation simulation, final CUnit hero, final CItem item) {
+	private static void applyCarriedCooldowns(final CSimulation simulation, final CUnit hero, final CItem item,
+			final List<CAbility> itemAbilities) {
 		for (final java.util.Map.Entry<War3ID, Integer> entry : item.getCarriedCooldownEnds().entrySet()) {
 			final int remaining = entry.getValue() - simulation.getGameTurnTick();
 			if (remaining > hero.getCooldownRemainingTicks(simulation, entry.getKey())) {
 				hero.beginCooldown(simulation, entry.getKey(), remaining * WarsmashConstants.SIMULATION_STEP_TIME);
+			}
+		}
+		for (final CAbility ability : itemAbilities) {
+			final Integer ownEnd = item.getCarriedOwnCooldownEnd(ability.getAlias());
+			if (ownEnd != null) {
+				final int remaining = ownEnd - simulation.getGameTurnTick();
+				if (remaining > 0) {
+					hero.beginOwnCooldown(simulation, ability, cooldownKey(item, ability),
+							remaining * WarsmashConstants.SIMULATION_STEP_TIME);
+				}
 			}
 		}
 		item.clearCarriedCooldowns();
@@ -949,67 +1050,96 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 
 	public void dropItem(final CSimulation simulation, final CUnit hero, final CItem itemToDrop, final float x,
 			final float y, final boolean playUserUISounds) {
-		final int index = getSlot(itemToDrop);
-		final int worn = (index < 0) ? getLoadoutSlot(itemToDrop) : -1;
-		if (((index < 0) && (worn < 0)) || (itemToDrop == this.droppingItem)) {
+		if (((getSlot(itemToDrop) < 0) && (getLoadoutSlot(itemToDrop) < 0)) || itemToDrop.isBeingDropped()) {
 			// Not held, or a drop event's trigger removed the item while it is being dropped: the outer drop
 			// finishes it.
 			return;
 		}
 		// Measured on 1.29: the drop event fires while the hero still holds the item.
-		this.droppingItem = itemToDrop;
+		itemToDrop.setBeingDropped(true);
 		try {
-			if (worn >= 0) {
+			if (getLoadoutSlot(itemToDrop) >= 0) {
 				hero.fireUnequipItemEvents(simulation, itemToDrop);
 			}
 			hero.fireDropItemEvents(simulation, itemToDrop);
 		}
 		finally {
-			this.droppingItem = null;
+			itemToDrop.setBeingDropped(false);
 		}
+		if (takeFromSlot(simulation, hero, itemToDrop, playUserUISounds) && !itemToDrop.isDead()) {
+			itemToDrop.setHidden(false);
+			itemToDrop.setPointAndCheckUnstuck(x, y, simulation);
+		}
+	}
+
+	/** False if the unit does not hold the item any more. */
+	private boolean takeFromSlot(final CSimulation simulation, final CUnit hero, final CItem itemToDrop,
+			final boolean playUserUISounds) {
+		// A script may have moved it to another slot, put it on or taken it off in the event.
+		final int index = getSlot(itemToDrop);
+		final int worn = (index < 0) ? getLoadoutSlot(itemToDrop) : -1;
+		// The slot is free from here on: what a script puts into it while the abilities go has its own list.
 		final List<CAbility> itemAbilities;
 		if (index >= 0) {
-			if (this.itemsHeld[index] != itemToDrop) {
-				return;
-			}
 			this.itemsHeld[index] = null;
 			itemAbilities = this.itemsHeldAbilities[index];
+			this.itemsHeldAbilities[index] = new ArrayList<>();
 		}
-		else {
-			if (this.loadout[worn] != itemToDrop) {
-				return;
-			}
+		else if (worn >= 0) {
 			this.loadout[worn] = null;
 			itemAbilities = this.loadoutAbilities[worn];
+			this.loadoutAbilities[worn] = null;
+		}
+		else {
+			return false;
 		}
 		hero.onDropItem(simulation, itemToDrop, playUserUISounds);
 		carryCooldowns(simulation, hero, itemToDrop, itemAbilities);
 		itemToDrop.setLastHolder(hero);
 		itemToDrop.setContainedInventory(null, null);
 		for (final CAbility ability : itemAbilities) {
+			// A new form in the event of the drop has ended them already when the inventory was on its way out.
 			hero.remove(simulation, ability);
 		}
-		itemAbilities.clear();
-		if (!itemToDrop.isDead()) {
-			itemToDrop.setHidden(false);
-			itemToDrop.setPointAndCheckUnstuck(x, y, simulation);
+		return true;
+	}
+
+	/**
+	 * RemoveUnit fires the drop event of each item inside the call. The unit does not hold the item any
+	 * more then, and it is gone afterwards instead of lying on the ground.
+	 */
+	public void removeItemsWithUnit(final CSimulation simulation, final CUnit hero) {
+		if (hero.isIllusion()) {
+			removeItemsOfIllusion(simulation, hero);
+			return;
+		}
+		for (int slot = slotToEmpty(); slot >= 0; slot = slotToEmpty()) {
+			removeWithUnit(simulation, hero, this.itemsHeld[slot]);
+		}
+		for (int i = 0; (this.loadout != null) && (i < this.loadout.length); i++) {
+			removeWithUnit(simulation, hero, this.loadout[i]);
+		}
+	}
+
+	private void removeWithUnit(final CSimulation simulation, final CUnit hero, final CItem item) {
+		// One in the middle of its own drop has had its event, and that drop goes on.
+		if ((item == null) || item.isBeingDropped()) {
+			return;
+		}
+		if (!takeFromSlot(simulation, hero, item, false)) {
+			return;
+		}
+		hero.fireDropItemEvents(simulation, item);
+		// A script may have removed it or given it to another unit.
+		if (!item.isRemoved() && (item.getContainedInventory() == null)) {
+			simulation.removeItem(item);
 		}
 	}
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit hero) {
 		if (hero.isIllusion()) {
-			// An illusion's items are copies and vanish with it.
-			for (int i = 0; i < this.itemsHeld.length; i++) {
-				if (this.itemsHeld[i] != null) {
-					game.removeItem(this.itemsHeld[i]);
-				}
-			}
-			for (int i = 0; (this.loadout != null) && (i < this.loadout.length); i++) {
-				if (this.loadout[i] != null) {
-					game.removeItem(this.loadout[i]);
-				}
-			}
+			removeItemsOfIllusion(game, hero);
 			return;
 		}
 		if (this.dropItemsOnDeath) {
@@ -1019,6 +1149,30 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				}
 			}
 			dropEquipment(game, hero, false);
+		}
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		if (unit.isIllusion()) {
+			removeItemsOfIllusion(game, unit);
+		}
+	}
+
+	/** An illusion's items are copies and nobody's: they vanish with it, and no script is told of a drop. */
+	private void removeItemsOfIllusion(final CSimulation game, final CUnit illusion) {
+		for (int i = 0; i < this.itemsHeld.length; i++) {
+			removeCopy(game, illusion, this.itemsHeld[i]);
+		}
+		for (int i = 0; (this.loadout != null) && (i < this.loadout.length); i++) {
+			removeCopy(game, illusion, this.loadout[i]);
+		}
+	}
+
+	private void removeCopy(final CSimulation game, final CUnit illusion, final CItem copy) {
+		if (copy != null) {
+			takeFromSlot(game, illusion, copy, false);
+			game.removeItem(copy);
 		}
 	}
 

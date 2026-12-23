@@ -16,12 +16,14 @@ public class BuffBarIcon extends AbstractClickableActionFrame implements Clickab
 
 	private String toolTip;
 	private String uberTip;
+	private final String levelWord;
 	private boolean positive;
 	private boolean leveled;
 	private Texture texture;
 
-	public BuffBarIcon(final String name, final UIFrame parent) {
+	public BuffBarIcon(final String name, final UIFrame parent, final String levelWord) {
 		super(name, parent);
+		this.levelWord = levelWord;
 	}
 
 	public void setIconFrame(final TextureFrame iconFrame) {
@@ -97,12 +99,12 @@ public class BuffBarIcon extends AbstractClickableActionFrame implements Clickab
 	public void setUberTip(final String uberTip) {
 		if (uberTip != null) {
 			if (this.leveled) {
-				this.uberTip = "|c007d7d7dLevel:|r " + this.level + "|n|n" + uberTip;
+				this.uberTip = "|c007d7d7d" + this.levelWord + "|r " + this.level + "|n|n" + uberTip;
 			} else {
 				this.uberTip = uberTip;
 			}
 		} else {
-			this.uberTip = "|c007d7d7dLevel:|r " + this.level;
+			this.uberTip = "|c007d7d7d" + this.levelWord + "|r " + this.level;
 		}
 	}
 

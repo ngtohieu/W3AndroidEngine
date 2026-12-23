@@ -12,6 +12,7 @@ import java.nio.ByteOrder;
 import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.zip.Deflater;
 
@@ -339,5 +340,56 @@ class MPQArchiveTest {
 		final byte[] archive = builder.build(new byte[0]);
 		assertArrayEquals(TEXT, read(archive, "war3map.j"));
 		assertArrayEquals(bytes("plain"), read(archive, "war3map.w3i"));
+	}
+
+	@Test
+	void onlyTheLowBitsOfTheSectorShiftCount() throws Exception {
+		final byte[] text = new byte[5000];
+		Arrays.fill(text, (byte) 'x');
+		final Builder builder = new Builder(64).shift(0xFF0F);
+		builder.chain("war3map.j", 0,
+				builder.block(sectored(deflate(text), "war3map.j", true), text.length, EXISTS | COMPRESS | ENCRYPTED));
+		assertArrayEquals(text, read(builder.build(new byte[0]), "war3map.j"));
+	}
+
+	/** What a cut archive lacks at the end of a file reads as zeros, whatever the size of its sectors. */
+	@Test
+	void aFileAFewBytesShortIsFilledWithZeros() throws Exception {
+		for (final int flags : new int[] { EXISTS, EXISTS | BlockTable.FLAG_SINGLE_UNIT }) {
+			for (final int stored : new int[] { 3000, 100_000 }) {
+				final byte[] content = new byte[stored];
+				Arrays.fill(content, (byte) 7);
+				final byte[] whole = shortFile(content, stored, flags);
+				int start = 0;
+				while ((whole[start] != 7) || (whole[start + 9] != 7)) {
+					start++;
+				}
+				// ten bytes more than there are up to the end of the archive, the tables behind the file included
+				final int size = (whole.length - start) + 10;
+				final byte[] archive = shortFile(content, size, flags);
+				assertArrayEquals(Arrays.copyOf(Arrays.copyOfRange(archive, start, archive.length), size),
+						read(archive, "war3map.w3i"), flags + " " + stored);
+			}
+		}
+	}
+
+	private static byte[] shortFile(final byte[] content, final int size, final int flags) throws Exception {
+		final Builder builder = new Builder(64).shift(9);
+		builder.chain("war3map.w3i", 0, builder.block(content, size, flags));
+		return builder.build(new byte[0]);
+	}
+
+	/** The block table of a cut or damaged archive holds any sizes; no more is read than there is. */
+	@Test
+	void aFileThatClaimsMoreThanTheArchiveHoldsIsRefused() throws Exception {
+		final int singleUnit = BlockTable.FLAG_SINGLE_UNIT;
+		for (final int flags : new int[] { EXISTS, EXISTS | singleUnit }) {
+			for (final int size : new int[] { 100_000, 1_900_000_000 }) {
+				final Builder builder = new Builder(64);
+				builder.chain("war3map.w3i", 0, builder.block(bytes("short"), size, flags));
+				final byte[] archive = builder.build(new byte[0]);
+				assertThrows(IOException.class, () -> read(archive, "war3map.w3i"), flags + " " + size);
+			}
+		}
 	}
 }

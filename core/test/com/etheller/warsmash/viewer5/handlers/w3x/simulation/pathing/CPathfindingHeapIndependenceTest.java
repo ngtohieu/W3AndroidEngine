@@ -17,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor.SharedGraph;
@@ -105,6 +106,7 @@ class CPathfindingHeapIndependenceTest {
 	private static String play(final int size, final Heap heap, final boolean prewarm) throws IOException {
 		final PathingGrid grid = grid(size);
 		final CSimulation simulation = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(simulation, "wayGates", new CWayGates());
 		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, size * CELL, size * CELL), 64f);
 		final SharedGraph graph = new SharedGraph();
 		graph.useHeap(heap);

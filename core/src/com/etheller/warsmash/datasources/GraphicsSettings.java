@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.IntSupplier;
 
+import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 
@@ -48,6 +49,10 @@ public final class GraphicsSettings {
 	public static final int[] TEXTURE_SIZES = { 512, 1024, 2048, 0 };
 	/** Below this much memory a tablet is treated as a phone. */
 	private static final long TABLET_MEMORY_MB = 6 * 1024;
+	/** The short side of a tablet's screen: 7 inches at 16:9 have 3.43, the widest phones 3.25. */
+	private static final float TABLET_INCHES = 3.4f;
+	/** The short side in the system's units the platform calls a tablet, for a screen that does not tell its size. */
+	private static final float TABLET_DP = 600;
 	/** Below this much memory a device is a 4 GB one (they tell 3.5 to 3.8 GB), which the system kills a game on first. */
 	private static final long LOW_MEMORY_MB = 4608;
 	/**
@@ -282,6 +287,27 @@ public final class GraphicsSettings {
 	}
 
 	/**
+	 * Whether a screen is a tablet's, by its size in inches. The units of the system's own rule grow and shrink with the
+	 * display size chosen in its settings, which would make a phone of a tablet.
+	 *
+	 * @param widthPixels  the panel's own pixels, whatever size the system draws at
+	 * @param xdpi         pixels per inch as the device tells them; some tell nothing useful, which shows in how far
+	 *                     they are from the density it was made with
+	 * @param madeDensity  the density of the device before any display size was chosen
+	 */
+	public static boolean isTablet(final int widthPixels, final int heightPixels, final float xdpi, final float ydpi,
+			final int madeDensity) {
+		if (told(xdpi, madeDensity) && told(ydpi, madeDensity) && (Math.max(xdpi, ydpi) < (1.25f * Math.min(xdpi, ydpi)))) {
+			return Math.min(widthPixels / xdpi, heightPixels / ydpi) >= TABLET_INCHES;
+		}
+		return ((Math.min(widthPixels, heightPixels) * 160f) / madeDensity) >= TABLET_DP;
+	}
+
+	private static boolean told(final float dpi, final int madeDensity) {
+		return (dpi > (0.5f * madeDensity)) && (dpi < (2 * madeDensity));
+	}
+
+	/**
 	 * Whether the model textures of a game are uploaded as ETC2 blocks. Only the HD and DE graphics are, Classic keeps
 	 * its textures as they are. Mobile GPUs read the blocks directly, so "Auto" turns it on there; desktop drivers
 	 * mostly expand them again, which saves nothing, so it needs "On".
@@ -500,9 +526,9 @@ public final class GraphicsSettings {
 
 	/** The language folders of the graphics packages, the chosen language before the one the data is configured with. */
 	private static String[] languages(final DataTable ini) {
-		final String base = locale(ini);
-		final String chosen = GameLanguage.configured(ini).toLowerCase(Locale.ROOT);
-		return chosen.isEmpty() || chosen.equals(base) ? new String[] { base } : new String[] { chosen, base };
+		final String base = GameLanguage.ofData(ini).toLowerCase(Locale.ROOT);
+		final String chosen = GameLanguage.effective(ini).toLowerCase(Locale.ROOT);
+		return chosen.equals(base) ? new String[] { base } : new String[] { chosen, base };
 	}
 
 	public static String locale(final DataTable ini) {
@@ -511,7 +537,8 @@ public final class GraphicsSettings {
 			return "enus";
 		}
 		final List<String> prefixes = new ArrayList<>();
-		for (int i = 0; i < sources.size(); i++) {
+		final int count = CustomContent.sourceCount(sources);
+		for (int i = 0; i < count; i++) {
 			final String prefixField = sources.getField(String.format(Locale.ROOT, "Prefixes%02d", i));
 			if (!prefixField.isEmpty()) {
 				prefixes.addAll(Arrays.asList(prefixField.split(",")));

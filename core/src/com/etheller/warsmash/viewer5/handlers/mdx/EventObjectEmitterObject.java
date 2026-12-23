@@ -24,8 +24,10 @@ import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.handlers.EmitterObject;
+import com.etheller.warsmash.viewer5.handlers.w3x.SharedSounds;
+import com.etheller.warsmash.viewer5.handlers.w3x.SoundLabelFiles;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
-import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundLabelParams;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxEventObject;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2;
 
@@ -54,10 +56,13 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 		}
 	}
 
-	/** A sound file read from the stream the viewer gave, named as {@link DataSourceFileHandle} names it. */
-	private static final class SoundFileHandle extends FileHandle {
-		private final String path;
-		private final InputStream data;
+	/**
+	 * A sound file named as {@link DataSourceFileHandle} names it. The first read takes the stream the viewer gave;
+	 * a backend that has to convert the file reads it again, and gets it from the data source.
+	 */
+	static final class SoundFileHandle extends FileHandle {
+		private final DataSourceFileHandle named;
+		private InputStream data;
 
 		SoundFileHandle(final DataSource dataSource, final String filename, final InputStream data) {
 			this(DataSourceFileHandle.ofResolved(dataSource, filename), data);
@@ -65,18 +70,23 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 
 		private SoundFileHandle(final DataSourceFileHandle named, final InputStream data) {
 			super(named.file());
-			this.path = named.path();
+			this.named = named;
 			this.data = data;
 		}
 
 		@Override
 		public String path() {
-			return this.path;
+			return this.named.path();
 		}
 
 		@Override
 		public InputStream read() {
-			return this.data;
+			final InputStream given = this.data;
+			if (given == null) {
+				return this.named.read();
+			}
+			this.data = null;
+			return given;
 		}
 	}
 
@@ -230,24 +240,38 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 		return byEventCode;
 	}
 
+	/** The sound a row of AnimLookups names; null when the row is without a label or the table of the sounds is damaged. */
+	private static MappedDataRow labelledSound(final MappedDataRow row, final List<GenericResource> tables) {
+		final MappedData animSounds = (MappedData) tables.get(1).data;
+		final String label = text(row, "SoundLabel");
+		return (animSounds == null) || (label == null) ? null : animSounds.getRow(label);
+	}
+
+	/** A cell as text: one without its quotes reads as a number. */
+	private static String text(final MappedDataRow row, final String name) {
+		final Object value = row.get(name);
+		return value == null ? null : value.toString();
+	}
+
 	/** The files of a row of the AnimSounds table; some Reforged rows have none. */
 	private static String[] soundFileNames(final MappedDataRow animSoundsRow) {
 		final Object fileNamesValue = animSoundsRow.get("FileNames");
 		return (fileNamesValue instanceof String) && !"_".equals(fileNamesValue)
-				? ((String) fileNamesValue).split(",")
+				? SoundLabelFiles.names((String) fileNamesValue)
 				: new String[0];
 	}
 
 	/** The path of a file of a row of the AnimSounds table, before the path solver and the sound formats. */
 	private static String soundFilePath(final MappedDataRow animSoundsRow, final String fileName) {
-		final String directoryBase = (String) animSoundsRow.get("DirectoryBase");
+		final String directoryBase = text(animSoundsRow, "DirectoryBase");
 		String path;
 		if ((directoryBase != null) && !"_".equals(directoryBase)) {
-			path = (directoryBase) + fileName;
+			path = SoundLabelFiles.path(directoryBase, fileName);
 		}
 		else {
 			path = fileName;
 		}
+		path = path.trim();
 		if (!DataSourceFileHandle.isSoundPath(path)) {
 			// 2.0 and later tables also give a few sounds as a bare name (PeasantDeath1).
 			path = path + ".wav";
@@ -280,8 +304,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 		}
 		MappedDataRow animSoundsRow = row;
 		if (!byEventCode) {
-			final MappedData animSounds = (MappedData) tables.get(1).data;
-			animSoundsRow = animSounds == null ? null : animSounds.getRow((String) row.get("SoundLabel"));
+			animSoundsRow = labelledSound(row, tables);
 		}
 		if (animSoundsRow == null) {
 			return;
@@ -291,7 +314,8 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				final String pathString = DataSourceFileHandle.resolveSoundPath(viewer.dataSource,
 						model.pathSolver.solve(soundFilePath(animSoundsRow, fileName), model.solverParams).finalSrc);
 				if (!viewer.has(pathString) && started.add(pathString)) {
-					Extensions.audio.prefetchSound(DataSourceFileHandle.ofResolved(viewer.dataSource, pathString));
+					final FileHandle handle = DataSourceFileHandle.ofResolved(viewer.dataSource, pathString);
+					SharedSounds.file(handle).prefetch(handle);
 				}
 			}
 			catch (final RuntimeException e) {
@@ -300,29 +324,29 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 		}
 	}
 
-	private float getFloat(final MappedDataRow row, final String name) {
-		// Reforged tables put "_" in a cell that takes the default.
-		final Object x = row.get(name);
-		if (!(x instanceof Number)) {
-			return Float.NaN;
-		}
-		else {
-			return ((Number) x).floatValue();
-		}
+	static float pitchVariance(final MappedDataRow row) {
+		final Object flags = row.get("Flags");
+		final Object variance = row.get("PitchVariance");
+		return (flags instanceof String) && (variance instanceof Number)
+				? SoundLabelParams.pitchVariance((String) flags, ((Number) variance).floatValue())
+				: 0f;
 	}
 
-	private int getInt(final MappedDataRow row, final String name) {
-		return getInt(row, name, Integer.MIN_VALUE);
+	/** A cell without a number is 0: Reforged's tables put "_" in one that takes the default. */
+	static float getFloat(final MappedDataRow row, final String name) {
+		final Object x = row.get(name);
+		return x instanceof Number ? ((Number) x).floatValue() : 0;
 	}
 
-	private int getInt(final MappedDataRow row, final String name, final int defaultValue) {
+	/** How far a sound carries: its cutoff, or its largest distance when the table gives none. */
+	static float distanceCutoff(final MappedDataRow row) {
+		return row.get("DistanceCutoff") instanceof Number ? getFloat(row, "DistanceCutoff")
+				: getFloat(row, "MaxDistance");
+	}
+
+	static int getInt(final MappedDataRow row, final String name) {
 		final Object x = row.get(name);
-		if (!(x instanceof Number)) {
-			return defaultValue;
-		}
-		else {
-			return ((Number) x).intValue();
-		}
+		return x instanceof Number ? ((Number) x).intValue() : 0;
 	}
 
 	private void load(final List<GenericResource> tables) {
@@ -342,7 +366,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				// before the instances of the model that spawns it load; until then nothing is spawned.
 				final boolean deferBefore = viewer.setDeferModelLoads(viewer.isDeferModelTextures());
 				try {
-					this.internalModel = War3MapViewer.loadModelMdx(viewer.dataSource, viewer, (String) row.get("Model"),
+					this.internalModel = War3MapViewer.loadModelMdx(viewer.dataSource, viewer, text(row, "Model"),
 							pathSolver, model.solverParams);
 				}
 				finally {
@@ -366,8 +390,8 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 
 				if ("SPL".equals(this.type) || "FPT".equals(this.type)) {
 					this.footprint = "FPT".equals(this.type);
-					this.columns = getInt(row, "Columns");
-					this.rows = getInt(row, "Rows");
+					this.columns = Math.max(1, getInt(row, "Columns"));
+					this.rows = Math.max(1, getInt(row, "Rows"));
 					this.lifeSpan = getFloat(row, "Lifespan") + getFloat(row, "Decay");
 					this.intervalTimes = new float[] { getFloat(row, "Lifespan"), getFloat(row, "Decay") };
 					this.intervals = new float[][] {
@@ -385,7 +409,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				}
 
 				final int[] blendModes = FilterMode
-						.emitterFilterMode(MdlxParticleEmitter2.FilterMode.fromId(getInt(row, "BlendMode", 0)));
+						.emitterFilterMode(MdlxParticleEmitter2.FilterMode.fromId(getInt(row, "BlendMode")));
 
 				this.blendSrc = blendModes[0];
 				this.blendDst = blendModes[1];
@@ -403,17 +427,15 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 						animSoundsRow = row;
 					}
 					else {
-						final MappedData animSounds = (MappedData) tables.get(1).data;
-						animSoundsRow = animSounds.getRow((String) row.get("SoundLabel"));
+						animSoundsRow = labelledSound(row, tables);
 					}
 
 					if (animSoundsRow != null) {
 						this.maxDistance = getFloat(animSoundsRow, "MaxDistance");
-						final float cutoff = getFloat(animSoundsRow, "DistanceCutoff");
-						this.distanceCutoff = Float.isNaN(cutoff) ? this.maxDistance : cutoff;
+						this.distanceCutoff = distanceCutoff(animSoundsRow);
 						this.minDistance = getFloat(animSoundsRow, "MinDistance");
 						this.pitch = getFloat(animSoundsRow, "Pitch");
-						this.pitchVariance = getFloat(animSoundsRow, "PitchVariance");
+						this.pitchVariance = pitchVariance(animSoundsRow);
 						this.volume = getFloat(animSoundsRow, "Volume") / 127f;
 						this.channel = (int) getFloat(animSoundsRow, "Channel");
 
@@ -483,7 +505,9 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 	public int getValue(final long[] out, final MdxComplexInstance instance) {
 		if (this.globalSequence != -1) {
 
-			return getValueAtTime(out, instance.counter % this.globalSequence, 0, this.globalSequence);
+			// one of length 0 stays at its start, as it does for the timelines
+			return getValueAtTime(out, this.globalSequence == 0 ? 0 : instance.counter % this.globalSequence, 0,
+					this.globalSequence);
 		}
 		else if (instance.sequence != -1) {
 			final long[] interval = this.model.getSequences().get(instance.sequence).getInterval();

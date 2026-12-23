@@ -1,5 +1,6 @@
 package com.etheller.warsmash.units;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -15,6 +16,43 @@ public interface GameObject {
 	public void setField(String slk, String field, String value, int index);
 
 	public void clearFieldList(String slk, String field);
+
+	/**
+	 * Gives the levels after the last one that has a value the value of that level.
+	 *
+	 * @param levels  how many levels the object has
+	 * @param highest a level above which the object has no field, {@link #getHighestNamedLevel()}
+	 */
+	public default void carryLastLevel(final String slk, final LevelFieldNames fields, final int levels,
+			final int highest) {
+		int last = Math.min(levels, highest);
+		while ((last > 0) && getField(fields.get(last)).isEmpty()) {
+			last--;
+		}
+		if (last > 0) {
+			final List<String> values = new ArrayList<>(getFieldAsList(fields.get(last)));
+			for (int level = last + 1; level <= levels; level++) {
+				final String field = fields.get(level);
+				clearFieldList(slk, field);
+				for (int k = 0; k < values.size(); k++) {
+					setField(slk, field, values.get(k), k);
+				}
+			}
+		}
+	}
+
+	/** The highest number at the end of the name of a field the object has: no level above it has any value. */
+	public default int getHighestNamedLevel() {
+		return Integer.MAX_VALUE;
+	}
+
+	/** Sets the values of a field's list from one index up to before another. */
+	public default void setFieldRange(final String slk, final String field, final String value, final int from,
+			final int to) {
+		for (int i = from; i < to; i++) {
+			setField(slk, field, value, i);
+		}
+	}
 
 	public String getField(String field);
 
@@ -75,6 +113,20 @@ public interface GameObject {
 	public String getName();
 
 	public String getLegacyName();
+
+	/** The name in the game's text files (or the map's changes to it), null for an object they give none. */
+	default String getTextFileName() {
+		final String name = getField("Name", 0);
+		return name.isEmpty() ? null : name;
+	}
+
+	/**
+	 * The object as every player of a game has it: without the values a graphics package gives the fields of its
+	 * looks. What a script reads must come from here, or players with other graphics would go on with other numbers.
+	 */
+	default GameObject getClassic() {
+		return this;
+	}
 
 	public Set<String> keySet();
 

@@ -2,8 +2,8 @@ package com.etheller.warsmash.parsers.w3x.w3i;
 
 import java.io.IOException;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -22,22 +22,22 @@ public class Player {
 	private long enemyLowPrioritiesFlags;
 	private long enemyHighPrioritiesFlags;
 
-	public void load(final LittleEndianDataInputStream stream, final int version, final boolean hasRaceHud)
+	public void load(final MapFileInput stream, final int version, final boolean hasRaceHud)
 			throws IOException {
-		this.id = (int) ParseUtils.readUInt32(stream);
+		this.id = (int) stream.readUInt32();
 		this.type = stream.readInt();
 		this.race = stream.readInt();
 		if (hasRaceHud) {
 			this.raceHud = stream.readInt();
 		}
 		this.isFixedStartPosition = stream.readInt();
-		this.name = ParseUtils.readUntilNull(stream);
-		ParseUtils.readFloatArray(stream, this.startLocation);
-		this.allyLowPriorities = ParseUtils.readUInt32(stream);
-		this.allyHighPriorities = ParseUtils.readUInt32(stream);
+		this.name = stream.readString();
+		stream.readFloats(this.startLocation);
+		this.allyLowPriorities = stream.readUInt32();
+		this.allyHighPriorities = stream.readUInt32();
 		if (version > 30) {
-			this.enemyLowPrioritiesFlags = ParseUtils.readUInt32(stream);
-			this.enemyHighPrioritiesFlags = ParseUtils.readUInt32(stream);
+			this.enemyLowPrioritiesFlags = stream.readUInt32();
+			this.enemyHighPrioritiesFlags = stream.readUInt32();
 		}
 	}
 

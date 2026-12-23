@@ -1,7 +1,13 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 import com.etheller.warsmash.units.DataTable;
@@ -45,7 +51,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  * Fills the interface state of a frame for the local player's current selection, from simulation state only. It is called from
  * the same place that writes the world frame, after the world part, before the frame is published, on the thread that
  * runs the steps. It reads the simulation and the object data tables, changes nothing in them, and keeps no state
- * about the simulation between steps except the layout counter of the command card.
+ * about the simulation between steps except the layout counter of the command card and which menus' icons it named.
  * <p>
  * What the render side owns and hands in: the selection (handles, which one is active, the sub menu that is open,
  * whether a command waits for its target), the control groups, the unit under the pointer and the part of the
@@ -63,6 +69,8 @@ public final class UiFrameWriter {
 	private static final int ITEM_SLOTS = UnitDetailsModel.INVENTORY_SLOTS;
 	/** Slots of the hero bar; the slots kept for the local player's heroes are padded up to this count at most. */
 	private static final int HERO_BAR_SIZE = UiFrameState.MAX_HEROES;
+	/** The items to pick up are looked for in every so manieth write; the frames between carry what was found. */
+	private static final int ITEM_PICKUP_WRITES = 3;
 
 	private final CommandCardModelBuilder cardBuilder;
 	private final TooltipModelBuilder tooltipBuilder;
@@ -84,6 +92,7 @@ public final class UiFrameWriter {
 	private volatile int hoveredPanelTip = -1;
 	private volatile int reservedHeroButtons = 3;
 	private volatile ArenaHudModel.Source arenaSource;
+	private volatile boolean itemPickup;
 	private volatile long[][] controlGroupMembers = new long[UiFrameState.CONTROL_GROUPS][0];
 
 	/** Render thread: counts the changes of the inputs above; the simulation side writes again when it moved on. */
@@ -93,6 +102,12 @@ public final class UiFrameWriter {
 
 	private int layoutVersion;
 	private long lastLayoutHash;
+	private long lastPanelHash;
+	private final MenuIcons menuIcons = new MenuIcons();
+	private long lastItemTexts;
+	private final ItemPickupModel itemPickupFound = new ItemPickupModel();
+	private final List<CUnit> itemTakers = new ArrayList<>();
+	private int itemPickupAge;
 
 	private long steps;
 	private long totalNanos;
@@ -129,6 +144,11 @@ public final class UiFrameWriter {
 	/** Whoever writes what the Hero Arena console draws; null while there is none. */
 	public void setArenaSource(final ArenaHudModel.Source source) {
 		this.arenaSource = source;
+	}
+
+	/** Whether the pick-up buttons over items can be shown. */
+	public void setItemPickup(final boolean itemPickup) {
+		this.itemPickup = itemPickup;
 	}
 
 	public void setLocalPlayerIndex(final int localPlayerIndex) {
@@ -256,6 +276,7 @@ public final class UiFrameWriter {
 			final CPlayer viewingPlayer = viewing < game.getPlayers().size() ? game.getPlayer(viewing) : localPlayer;
 			this.panelWriter.write(game, viewingPlayer, gameTimeMillis, ui.panel);
 			writePanelTip(game, ui, viewingPlayer);
+			writeItemPickup(game, ui, local);
 			final ArenaHudModel.Source arena = this.arenaSource;
 			if (arena != null) {
 				arena.fill(game, ui);
@@ -268,6 +289,18 @@ public final class UiFrameWriter {
 		if (took > this.maxNanos) {
 			this.maxNanos = took;
 		}
+	}
+
+	private void writeItemPickup(final CSimulation game, final UiFrameState ui, final int local) {
+		if (!this.itemPickup) {
+			this.itemPickupAge = 0;
+			ui.itemPickup.clear();
+			return;
+		}
+		if ((this.itemPickupAge++ % ITEM_PICKUP_WRITES) == 0) {
+			this.itemPickupFound.write(game, local, this.itemTakers);
+		}
+		ui.itemPickup.copyFrom(this.itemPickupFound);
 	}
 
 	/** How the players relate to each other and their colours: what the world UI needs of the other players. */
@@ -329,6 +362,8 @@ public final class UiFrameWriter {
 
 	private void writeSelection(final CSimulation game, final UiFrameState ui, final long[] selected, final int local) {
 		ui.flags.clear();
+		ui.selectionRoles = 0;
+		ui.selectionHarvests = false;
 		int count = 0;
 		CUnit active = null;
 		int activeHandle = 0;
@@ -341,6 +376,8 @@ public final class UiFrameWriter {
 			final int handle = handleOf(key);
 			ui.selected[count] = handle;
 			fillSelected(ui.selectedDetails[count], unit);
+			ui.selectionRoles |= SelectionRoles.of(game, unit, local);
+			ui.selectionHarvests |= SelectionRoles.harvests(unit, local);
 			count++;
 			// The wanted active unit if it is selected, else the first selected one.
 			if ((active == null) || (handle == wantedActive)) {
@@ -359,21 +396,87 @@ public final class UiFrameWriter {
 		this.cardBuilder.build(game, active, this.subMenuOrderId, this.exitMenuOrderId, multiSelect, this.targeting,
 				local, ui.commandCard, ui.active);
 		fillDetails(game, active, ui.active, local);
+		noteItemTexts(ui.active);
 		writeFlags(game, active, ui.flags);
-		stampLayout(ui, stockVersion(active));
+		if (stampLayout(ui, stockVersion(active)) && !this.targeting) {
+			final CUnit cardUnit = active;
+			this.menuIcons.note(active.getTypeId().getValue(), ui.commandCard,
+					(menuOrderId, menu) -> this.cardBuilder.build(game, cardUnit, menuOrderId, 0, multiSelect,
+							local, menu, null));
+		}
 	}
 
-	/** Raises the layout version when what the panel lays out from the frame is no longer what it was. */
-	void stampLayout(final UiFrameState ui, final int stockVersion) {
+	/** Raises the layout version when what the panel lays out from the frame is no longer what it was, and says so. */
+	boolean stampLayout(final UiFrameState ui, final int stockVersion) {
 		long hash = (layoutHash(ui.commandCard) * 31) + stockVersion;
 		for (int i = 0; i < ui.selectedCount; i++) {
 			hash = (((hash * 31) + ui.selected[i]) * 31) + ui.selectedDetails[i].typeId;
 		}
-		if (hash != this.lastLayoutHash) {
+		final boolean changed = hash != this.lastLayoutHash;
+		if (changed) {
 			this.lastLayoutHash = hash;
 			this.layoutVersion++;
 		}
+		final long panelHash = panelHash(ui);
+		if (panelHash != this.lastPanelHash) {
+			this.lastPanelHash = panelHash;
+			this.layoutVersion++;
+		}
 		ui.commandCard.layoutVersion = this.layoutVersion;
+		return changed;
+	}
+
+	/** The icons of the menus the cards shown so far can open, for the render thread to read before they are opened. */
+	public MenuIcons getMenuIcons() {
+		return this.menuIcons;
+	}
+
+	/** An icon by its path, and whether its button shows it as usable. */
+	public static final class MenuIcon {
+		public final String path;
+		public final boolean enabled;
+
+		MenuIcon(final String path, final boolean enabled) {
+			this.path = path;
+			this.enabled = enabled;
+		}
+	}
+
+	/** Makes the card of a menu the shown card opens. */
+	interface MenuBuilder {
+		void build(int menuOrderId, CommandCardModel menu);
+	}
+
+	/**
+	 * Names the icons of the menus (build menu, hero skills, spell book) a new card can open, once for a menu of a kind
+	 * of unit. Noted where the frames are written, taken by the render thread.
+	 */
+	public static final class MenuIcons {
+		private final Set<Long> notedMenus = new HashSet<>();
+		private final CommandCardModel menu = new CommandCardModel();
+		private final Queue<MenuIcon> waiting = new ConcurrentLinkedQueue<>();
+
+		void note(final int unitType, final CommandCardModel card, final MenuBuilder builder) {
+			for (int i = 0; i < card.buttonCount; i++) {
+				final CommandButtonModel button = card.buttons[i];
+				if ((button.kind != CommandButtonModel.KIND_MENU) || !button.enabled || (button.id == 0)
+						|| !this.notedMenus.add(((long) unitType << 32) | (button.id & 0xFFFFFFFFL))) {
+					continue;
+				}
+				builder.build(button.id, this.menu);
+				for (int j = 0; j < this.menu.buttonCount; j++) {
+					final CommandButtonModel menuButton = this.menu.buttons[j];
+					if (menuButton.iconPath != null) {
+						this.waiting.add(new MenuIcon(menuButton.iconPath, menuButton.enabled));
+					}
+				}
+			}
+		}
+
+		/** Render thread: the next icon to read, null when none waits. */
+		public MenuIcon poll() {
+			return this.waiting.poll();
+		}
 	}
 
 	private void fillSelected(final SelectedUnitModel out, final CUnit unit) {
@@ -406,6 +509,20 @@ public final class UiFrameWriter {
 		return version;
 	}
 
+	/** A script gives the items a unit carries another name, text or icon, and no event of the unit says so. */
+	private void noteItemTexts(final UnitDetailsModel unit) {
+		long texts = 0;
+		for (int i = 0; i < unit.inventoryCapacity; i++) {
+			texts = (texts * 31) + Objects.hashCode(unit.itemNames[i]);
+			texts = (texts * 31) + Objects.hashCode(unit.itemUberTips[i]);
+			texts = (texts * 31) + Objects.hashCode(unit.itemIconPaths[i]);
+		}
+		if (texts != this.lastItemTexts) {
+			this.lastItemTexts = texts;
+			this.layoutVersion++;
+		}
+	}
+
 	private static long layoutHash(final CommandCardModel card) {
 		long hash = card.unitHandle;
 		hash = (hash * 31) + card.buttonCount;
@@ -417,8 +534,89 @@ public final class UiFrameWriter {
 			hash = (hash * 31) + (button.iconPath == null ? 0 : button.iconPath.hashCode());
 			hash = (hash * 31) + (button.enabled ? 1 : 0);
 			hash = (hash * 31) + (button.autocastable ? 1 : 0);
+			// A button that stays grey can need something else, when the buyer at a neutral building gets a building.
+			hash = (hash * 31) + Objects.hashCode(button.tooltip.title);
+			hash = (hash * 31) + button.bodyVersion;
+			hash = (hash * 31) + button.goldCost;
+			hash = (hash * 31) + button.lumberCost;
+			hash = (hash * 31) + button.foodCost;
+			hash = (hash * 31) + button.manaCost;
+			// Mana comes back and a script switches auto casting without an event that redraws the card.
+			hash = (hash * 31) + button.autoCastOrderId;
+			hash = (hash * 31) + ((button.autocastOn ? 1 : 0) | (button.toggledOn ? 2 : 0) | (button.shortOfMana ? 4 : 0));
+			hash = (hash * 31) + button.charges;
 		}
 		return hash;
+	}
+
+	/**
+	 * What the info panel, the inventory and the multi-selection grid show and do not follow every frame. Much of it
+	 * changes without an event of the unit: armor by a buff, a maximum or a name by a script, the passengers' life, a
+	 * selected unit that is not the active one.
+	 */
+	static long panelHash(final UiFrameState ui) {
+		long hash = ui.selectedCount;
+		for (int i = 0; i < ui.selectedCount; i++) {
+			final SelectedUnitModel unit = ui.selectedDetails[i];
+			hash = (hash * 31) + unit.unitHandle;
+			hash = (hash * 31) + unit.typeId;
+			hash = (hash * 31) + Float.floatToIntBits(unit.maxLife);
+			hash = (hash * 31) + Float.floatToIntBits(unit.maxMana);
+		}
+		final UnitDetailsModel d = ui.active;
+		hash = (hash * 31) + d.unitHandle;
+		hash = (hash * 31) + Objects.hashCode(d.name);
+		hash = (hash * 31) + Objects.hashCode(d.typeName);
+		hash = (hash * 31) + Objects.hashCode(d.classText);
+		hash = (hash * 31) + d.level;
+		hash = (hash * 31) + Float.floatToIntBits(d.maxHp);
+		hash = (hash * 31) + d.maxManaInt;
+		hash = (hash * 31) + ((d.hero ? 1 : 0) | (d.building ? 2 : 0) | (d.illusion ? 4 : 0) | (d.constructing ? 8 : 0)
+				| (d.inventoryShown ? 16 : 0) | (d.inventoryEnabled ? 32 : 0) | (d.queueShown ? 64 : 0)
+				| (d.timedLifeLabel != null ? 128 : 0));
+		hash = (hash * 31) + Objects.hashCode(d.armorText);
+		hash = (hash * 31) + d.armorType;
+		hash = (hash * 31) + d.armorUpgradeLevel;
+		hash = (hash * 31) + d.weaponUpgradeLevel;
+		hash = (hash * 31) + d.attackCount;
+		for (int i = 0; i < d.attackCount; i++) {
+			hash = (hash * 31) + d.attackTypes[i];
+			hash = (hash * 31) + Objects.hashCode(d.attackTexts[i]);
+			hash = (hash * 31) + (d.attackShown[i] ? 1 : 0);
+		}
+		hash = (hash * 31) + d.primaryAttribute;
+		hash = (hash * 31) + d.heroXp;
+		hash = (hash * 31) + d.heroXpToNextLevel;
+		hash = (hash * 31) + Objects.hashCode(d.strengthText);
+		hash = (hash * 31) + Objects.hashCode(d.agilityText);
+		hash = (hash * 31) + Objects.hashCode(d.intelligenceText);
+		hash = (hash * 31) + d.rank;
+		hash = (hash * 31) + d.foodMade;
+		hash = (hash * 31) + d.buffCount;
+		for (int i = 0; i < d.buffCount; i++) {
+			hash = (hash * 31) + d.buffIds[i];
+			hash = (hash * 31) + d.buffLevels[i];
+		}
+		hash = (hash * 31) + d.inventoryCapacity;
+		for (int i = 0; i < d.inventoryCapacity; i++) {
+			hash = (hash * 31) + d.itemTypeIds[i];
+			hash = (hash * 31) + d.itemCharges[i];
+			hash = (hash * 31) + ((d.itemActive[i] ? 1 : 0) | (d.itemPawnable[i] ? 2 : 0));
+		}
+		hash = (hash * 31) + d.cargoCapacity;
+		hash = (hash * 31) + d.cargoCount;
+		for (int i = 0; i < d.cargoCount; i++) {
+			hash = (hash * 31) + d.cargoHandles[i];
+			// in hundredths, less than a pixel of the bars
+			hash = (hash * 31) + (int) (d.cargoLife[i] * 100);
+			hash = (hash * 31) + (int) (d.cargoMana[i] * 100);
+		}
+		hash = (hash * 31) + d.queueCount;
+		for (int i = 0; i < d.queueCount; i++) {
+			hash = (hash * 31) + d.queueTypeIds[i];
+			hash = (hash * 31) + d.queueKinds[i];
+		}
+		return (hash * 31) + d.workerHandle;
 	}
 
 	/** The hero bar: the local player's heroes, then the heroes of players that share their units. */
@@ -757,6 +955,7 @@ public final class UiFrameWriter {
 				d.cargoTips[i] = contained.getUnitType().getName();
 				d.cargoUberTips[i] = unitUI == null ? null : unitUI.getUberTip();
 			}
+			d.cargoHandles[i] = contained.getHandleId();
 			d.cargoLife[i] = contained.getLife() / contained.getMaximumLife();
 			d.cargoHasMana[i] = contained.getMaximumMana() > 0;
 			d.cargoMana[i] = d.cargoHasMana[i] ? contained.getMana() / contained.getMaximumMana() : 0;

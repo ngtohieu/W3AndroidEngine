@@ -116,6 +116,13 @@ public final class StreamBytes {
 		}
 	}
 
+	/** {@link #parse} of a stream that nothing reads afterwards: it is closed, also when the reading or the parser fails. */
+	public static <T> T parseAndClose(final InputStream stream, final Parser<T> parser) throws IOException {
+		try (InputStream opened = stream) {
+			return parse(opened, parser);
+		}
+	}
+
 	public static byte[] readAll(InputStream stream) throws IOException {
 		while (stream instanceof Passing) {
 			stream = ((Passing) stream).inner();

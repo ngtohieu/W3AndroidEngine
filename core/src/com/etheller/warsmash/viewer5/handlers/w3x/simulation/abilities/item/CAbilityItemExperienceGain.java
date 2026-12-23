@@ -39,7 +39,7 @@ public class CAbilityItemExperienceGain extends AbstractCAbilityItemInstantUse {
 		if (heroData == null) {
 			return;
 		}
-		heroData.addXp(game, caster, this.xpToGain, true);
+		heroData.addXpUnscaled(game, caster, this.xpToGain, true);
 		game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 	}
 

@@ -3,16 +3,11 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build;
 import java.util.EnumSet;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.CBehaviorHumanRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 /** Repair that also helps build (power build) a building another Peasant is building. */
 public class CAbilityHumanRepair extends AbstractCAbilityRepair {
@@ -34,28 +29,8 @@ public class CAbilityHumanRepair extends AbstractCAbilityRepair {
 	}
 
 	@Override
-	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
-			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		if (target.canBeTargetedBy(game, unit, this.targetsAllowed, receiver)) {
-			final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
-			final boolean underConstruction = (targetUnit != null) && targetUnit.isConstructing();
-			final boolean doHumanBuild = underConstruction && targetUnit.isConstructingPaused()
-					&& (this.powerBuildTimeRatio != 0);
-			if (doHumanBuild) {
-				// you can human build something even if it is mysteriously 100% hp somehow
-				receiver.targetOk(target);
-			}
-			else if (underConstruction) {
-				refuse(orderId, receiver, CommandStringErrorKeys.THAT_BUILDING_IS_CURRENTLY_UNDER_CONSTRUCTION);
-			}
-			else if (target.getLife() < target.getMaxLife()) {
-				receiver.targetOk(target);
-			}
-			else {
-				refuse(orderId, receiver, CommandStringErrorKeys.TARGET_IS_NOT_DAMAGED);
-			}
-		}
-		// else receiver called by canBeTargetedBy
+	protected boolean canHelpToBuild(final CUnit target) {
+		return target.isConstructingPaused() && (this.powerBuildTimeRatio != 0);
 	}
 
 	@Override

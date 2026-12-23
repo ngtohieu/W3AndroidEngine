@@ -48,6 +48,9 @@ public class CBehaviorFinishTransformation implements CBehavior {
 	private boolean instantTransformAtDurationEnd;
 
 	private int castStartTick = 0;
+	/** False in games saved before a morph went on through a pause; one under way there is known by its start tick. */
+	private boolean begunUnpaused = false;
+	private boolean transformed = false;
 
 	public CBehaviorFinishTransformation(CUnit sourceUnit, Map<String, Object> localStore, final CUnit unit,
 			AbilityBuilderAbility ability, CUnitType newType, final boolean keepRatios, OnTransformationActions actions,
@@ -85,14 +88,23 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		this.landing = unit.getMovementType() == MovementType.FLY && newType.getMovementType() != MovementType.FLY;
 
 		if (this.landing) {
-			this.transformationTickDuration += this.landingDelay > 0
-					? Math.round(altitudeAdjustmentDuration / WarsmashConstants.SIMULATION_STEP_TIME)
-					: 0;
+			this.transformationTickDuration += Math
+					.round(altitudeAdjustmentDuration / WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 	}
 
 	@Override
 	public CBehavior update(CSimulation game) {
+		if (this.transformed) {
+			return this.unit.pollNextOrderBehavior(game);
+		}
+		if (!this.unit.getAbilities().contains(this.ability) && !isStillLeavingForm() && !hasTakenOff()) {
+			// The form goes with its ability, on the way into it as well.
+			this.localStore.remove(ABLocalStoreKeys.PREVIOUSBEHAVIOR);
+			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability, null);
+			cleanupInputs();
+			return this.unit.pollNextOrderBehavior(game);
+		}
 		if (this.castStartTick == 0) {
 			this.castStartTick = game.getGameTurnTick();
 			TransformationHandler.startSlowTransformation(game, localStore, unit, newType, keepRatios, actions, ability,
@@ -105,21 +117,19 @@ public class CBehaviorFinishTransformation implements CBehavior {
 			TransformationHandler.finishSlowTransformation(game, localStore, unit, newType, keepRatios, actions,
 					ability, addAlternateTagAfter, permanent, takingOff);
 
-			if (instantTransformAtDurationEnd) {
-				TransformationHandler.createInstantTransformBackBuff(game, sourceUnit, localStore, unit, baseTypeForDuration,
-						keepRatios, actions.createUntransformActions(), ability, buffId, addAlternateTagAfter,
-						transformationTime, duration, permanent);
-			} else {
-				TransformationHandler.createSlowTransformBackBuff(game, sourceUnit, localStore, unit, baseTypeForDuration,
-						keepRatios, actions.createUntransformActions(), ability, buffId, addAlternateTagAfter,
-						transformationTime, duration, permanent, takingOff, landing, immediateTakeoff, immediateLanding,
-						altitudeAdjustmentDelay, landingDelay, altitudeAdjustmentDuration);
-			}
+			startFormTime(game);
 
+			// It is done, whatever the events below do to the unit: a stun in them comes back to this behavior.
+			this.transformed = true;
 			if (!Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.QUIET_TRANSFORM_EVENTS))) {
 				this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this.ability, null);
 			}
 			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability, null);
+			if (this.unit.getCurrentBehavior() != this) {
+				localStore.remove(ABLocalStoreKeys.PREVIOUSBEHAVIOR);
+				cleanupInputs();
+				return this.unit.getCurrentBehavior();
+			}
 			CBehavior newBehavior = (CBehavior) localStore.get(ABLocalStoreKeys.NEWBEHAVIOR);
 			if (this.equals(newBehavior)) {
 			}
@@ -130,9 +140,37 @@ public class CBehaviorFinishTransformation implements CBehavior {
 				return newBehavior;
 			}
 			cleanupInputs();
+			if (this.unit.isPaused() && !this.unit.getOrderQueue().isEmpty()) {
+				// The next order may cast or attack as it begins, so it waits for the end of the pause.
+				return this;
+			}
 			return this.unit.pollNextOrderBehavior(game);
 		}
 		return this;
+	}
+
+	/** On the way back a unit that lost the ability, but not the form, still has to get its own type. */
+	private boolean isStillLeavingForm() {
+		return !this.addAlternateTagAfter && this.unit.getTypeId()
+				.equals(this.ability.getLevelData().get(this.ability.getLevel() - 1).getUnitId());
+	}
+
+	/** A unit that rises has its new type from the start, and that type need not have the ability. */
+	private boolean hasTakenOff() {
+		return this.takingOff && (this.castStartTick != 0) && this.unit.getTypeId().equals(this.newType.getTypeId());
+	}
+
+	private void startFormTime(final CSimulation game) {
+		if (instantTransformAtDurationEnd) {
+			TransformationHandler.createInstantTransformBackBuff(game, sourceUnit, localStore, unit, baseTypeForDuration,
+					keepRatios, actions.createUntransformActions(), ability, buffId, addAlternateTagAfter,
+					transformationTime, duration, permanent);
+		} else {
+			TransformationHandler.createSlowTransformBackBuff(game, sourceUnit, localStore, unit, baseTypeForDuration,
+					keepRatios, actions.createUntransformActions(), ability, buffId, addAlternateTagAfter,
+					transformationTime, duration, permanent, takingOff, landing, immediateTakeoff, immediateLanding,
+					altitudeAdjustmentDelay, landingDelay, altitudeAdjustmentDuration);
+		}
 	}
 
 	private void cleanupInputs() {
@@ -145,12 +183,22 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		return this.ability == transformAbility;
 	}
 
+	/** Whether the morph was under way before its unit was paused and is not done yet. */
+	public boolean isUnderWayBeforePause() {
+		return !this.transformed && (this.begunUnpaused || (this.castStartTick != 0));
+	}
+
 	@Override
 	public void begin(CSimulation game) {
+		this.begunUnpaused = !this.unit.isPaused();
 	}
 
 	@Override
 	public void end(CSimulation game, boolean interrupted) {
+		if (interrupted && this.unit.isDead() && this.takingOff && (this.castStartTick != 0)) {
+			// It has the form already, so it dies in it as after the morph.
+			startFormTime(game);
+		}
 	}
 
 	@Override

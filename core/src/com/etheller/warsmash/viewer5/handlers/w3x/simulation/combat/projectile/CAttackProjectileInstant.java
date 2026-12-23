@@ -20,6 +20,12 @@ public class CAttackProjectileInstant extends CAttackProjectile {
 		this.attack = unitAttack;
 		this.settings = settings;
 	}
+
+	@Override
+	protected boolean turnsEveryStep() {
+		return true;
+	}
+
 	@Override
 	public boolean update(final CSimulation game) {
 		final float tx = getTargetX();

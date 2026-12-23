@@ -5,6 +5,7 @@ import static com.etheller.warsmash.launcher.CustomGame.RACES;
 import java.util.ArrayList;
 import java.util.List;
 
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
@@ -55,8 +56,9 @@ final class ProfileIconsPage extends ProfileViews {
 			this.editionChosen = true;
 		}
 		if ((this.selected == null) || (this.selected.expansion != this.expansion)) {
-			this.selected = (current != null) && (current.expansion == this.expansion) ? current
-					: PlayerIcons.row(this.expansion, 1).get(0);
+			this.selected = (current != null) && (current.expansion == this.expansion)
+					&& shownIcons(this.expansion, current.race).contains(current) ? current
+							: firstIcon(this.expansion);
 		}
 		final float panelH = fullH - top;
 		final float inset = b.pageInset;
@@ -88,7 +90,7 @@ final class ProfileIconsPage extends ProfileViews {
 		final float[] cy = { rowPitch / 2 };
 		final FrameLayout detail = framed(content, rightX, top, rightW, panelH);
 		for (final int race : ORDER) {
-			final List<PlayerIcons.Icon> row = PlayerIcons.row(this.expansion, race);
+			final List<PlayerIcons.Icon> row = shownIcons(this.expansion, race);
 			if (row.isEmpty()) {
 				continue;
 			}
@@ -132,7 +134,9 @@ final class ProfileIconsPage extends ProfileViews {
 			cy[0] += rowPitch;
 		}
 		endAt(body, cy[0] + d(10, 4));
-		fillDetail(detail, rightW, panelH, rebuild);
+		if (this.selected != null) {
+			fillDetail(detail, rightW, panelH, rebuild);
+		}
 	}
 
 	private String nameOf(final PlayerIcons.Icon icon) {
@@ -210,8 +214,8 @@ final class ProfileIconsPage extends ProfileViews {
 		final float rowY = buttonY - d(100, 44);
 		label(detail, glueLabel("COLON_CURRENT_ICON"), d(36, 20), this.activity.art.text2(), inset, rowY, inner * 0.6f, LEFT);
 		final float small = d(100, 46);
-		final View shown = current != null ? iconTile(iconArt(current), small, false, true)
-				: playerIcon(this.data, small);
+		final Bitmap currentArt = iconArt(current);
+		final View shown = currentArt != null ? iconTile(currentArt, small, false, true) : playerIcon(this.data, small);
 		place(detail, shown, w - inset - small, rowY - (small / 2), small, small);
 		// The icon in use is tapped again to go back to the one the profile's wins give.
 		final boolean inUse = (current != null) && current.key.equals(icon.key);

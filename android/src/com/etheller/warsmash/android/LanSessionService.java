@@ -96,6 +96,17 @@ public final class LanSessionService extends Service {
 		return START_NOT_STICKY;
 	}
 
+	/**
+	 * The app was swiped away: nobody is left to play or to close the lobby, and the locks would be held for as long as
+	 * the process lives. The end of the session stops this service.
+	 */
+	@Override
+	public void onTaskRemoved(final Intent rootIntent) {
+		super.onTaskRemoved(rootIntent);
+		LauncherActivity.taskRemoved();
+		AndroidLauncher.endLanSession();
+	}
+
 	@Override
 	public void onDestroy() {
 		synchronized (STATE) {

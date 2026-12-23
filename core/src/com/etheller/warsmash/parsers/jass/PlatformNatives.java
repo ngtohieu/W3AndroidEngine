@@ -1,11 +1,11 @@
 package com.etheller.warsmash.parsers.jass;
 
 import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -15,10 +15,10 @@ import java.util.regex.PatternSyntaxException;
 
 import com.badlogic.gdx.Gdx;
 import com.etheller.interpreter.ast.function.JassFunction;
-import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.util.JassStrings;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
@@ -30,11 +30,15 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
+import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 
 /**
  * The natives that custom map platforms (DzAPI, the JASS API plugins behind the Chinese maps' Dz, EX and JN natives,
@@ -42,21 +46,21 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
  * without that platform has no server to talk to and no window to hook, so the natives read what a game alone
  * would: no account data, no pressed keys, the player as the host. The natives that only compute (bit operations,
  * strings, conversions, the clock) do compute; account values are kept for the length of the game, so that what a
- * map sets it reads back; data a map syncs between players reaches the map's own handlers at once, as there is one
- * player. The rest of the family has no code and reads as nothing, as any declared native without code does.
+ * map sets it reads back; data a map syncs between players goes to every machine as that of BlzSendSyncData does. The
+ * rest of the family has no code and reads as nothing, as any declared native without code does.
  */
 final class PlatformNatives {
+	private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
 	private final JassProgram program;
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
-	private final Map<String, Object> accounts = new HashMap<>();
-	private final Map<String, List<Trigger>> syncTriggers = new HashMap<>();
-	private String syncData = "";
+	private final ScriptDataSender sender;
 
-	private PlatformNatives(final JassProgram program, final War3MapViewer viewer) {
+	private PlatformNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
 		this.viewer = viewer;
 		this.simulation = viewer.simulation;
+		this.sender = new ScriptDataSender(viewer, ui);
 	}
 
 	/** Whether a native of this name is one a map platform provides, so that a map's script may declare it. */
@@ -76,8 +80,8 @@ final class PlatformNatives {
 		return false;
 	}
 
-	static void register(final JassProgram program, final War3MapViewer viewer) {
-		final PlatformNatives natives = new PlatformNatives(program, viewer);
+	static void register(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
+		final PlatformNatives natives = new PlatformNatives(program, viewer, ui);
 		natives.registerBits();
 		natives.registerStrings();
 		natives.registerSystem();
@@ -109,7 +113,32 @@ final class PlatformNatives {
 	}
 
 	private static JassValue text(final String value) {
-		return StringJassValue.of(value);
+		return StringJassValue.of(JassStrings.cut(value));
+	}
+
+	/** Every place of the old text by the new one, as far as a string of a script reaches. */
+	private static String replace(final String value, final String old, final String with) {
+		final StringBuilder replaced = new StringBuilder();
+		int from = 0;
+		for (int at = value.indexOf(old); (at >= 0)
+				&& (replaced.length() <= JassStrings.LONGEST); at = value.indexOf(old, from)) {
+			replaced.append(value, from, at).append(with);
+			from = at + old.length();
+		}
+		return replaced.append(value, from, value.length()).toString();
+	}
+
+	private static String part(final String value, final String separator, final int index) {
+		int from = 0;
+		for (int i = 0; i < index; i++) {
+			final int at = value.indexOf(separator, from);
+			if (at < 0) {
+				return "";
+			}
+			from = at + separator.length();
+		}
+		final int end = value.indexOf(separator, from);
+		return value.substring(from, end < 0 ? value.length() : end);
 	}
 
 	private void registerBits() {
@@ -180,7 +209,7 @@ final class PlatformNatives {
 		});
 		add("JNStringReplace", (arguments, globalScope, triggerScope) -> {
 			final String old = string(arguments, 1);
-			return text(old.isEmpty() ? string(arguments, 0) : string(arguments, 0).replace(old, string(arguments, 2)));
+			return text(old.isEmpty() ? string(arguments, 0) : replace(string(arguments, 0), old, string(arguments, 2)));
 		});
 		add("JNStringReverse", (arguments, globalScope, triggerScope) -> text(
 				new StringBuilder(string(arguments, 0)).reverse().toString()));
@@ -190,8 +219,7 @@ final class PlatformNatives {
 			if (separator.isEmpty() || (index < 0)) {
 				return text("");
 			}
-			final String[] parts = string(arguments, 0).split(Pattern.quote(separator), -1);
-			return text(index < parts.length ? parts[index] : "");
+			return text(part(string(arguments, 0), separator, index));
 		});
 		add("JNStringRegex", (arguments, globalScope, triggerScope) -> {
 			final int group = integer(arguments, 2);
@@ -224,18 +252,22 @@ final class PlatformNatives {
 		add("IsHostPlayer", (arguments, globalScope, triggerScope) -> BooleanJassValue.TRUE);
 		add("IsReplayMode", (arguments, globalScope, triggerScope) -> BooleanJassValue
 				.of(this.viewer.isReplayPlayback()));
-		add("JNGetLocalUnixTime", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of((int) (System.currentTimeMillis() / 1000)));
-		add("JNServerUnixTime", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of((int) (System.currentTimeMillis() / 1000)));
-		add("JNGetLocalDateTime", (arguments, globalScope, triggerScope) -> text(dateTime("yyyy-MM-dd HH:mm:ss")));
-		add("JNServerTime", (arguments, globalScope, triggerScope) -> text(dateTime("yyyy-MM-dd HH:mm:ss")));
-		add("DzGetLocale", (arguments, globalScope, triggerScope) -> text("enUS"));
+		// The clock counts on from the game's start with the game's time (see CGameStartTime), the same on every
+		// machine of the game and in its replay.
+		for (final String name : new String[] { "JNGetLocalUnixTime", "JNServerUnixTime" }) {
+			add(name, (arguments, globalScope, triggerScope) -> IntegerJassValue.of((int) secondsNow()));
+		}
+		for (final String name : new String[] { "JNGetLocalDateTime", "JNServerTime" }) {
+			add(name, (arguments, globalScope, triggerScope) -> text(DATE_TIME.format(LocalDateTime
+					.ofEpochSecond(secondsNow() + this.simulation.getStartTimeZoneOffset(), 0, ZoneOffset.UTC))));
+		}
+		add("DzGetLocale", (arguments, globalScope, triggerScope) -> text(
+				this.viewer.replayedLocalText(GameLanguage.inGame())));
 		add("DzIsWindowActive", (arguments, globalScope, triggerScope) -> BooleanJassValue.TRUE);
 		add("DzGetWindowWidth", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of(Gdx.graphics == null ? 0 : Gdx.graphics.getWidth()));
+				.of(this.viewer.replayedLocalInt(Gdx.graphics == null ? 0 : Gdx.graphics.getWidth())));
 		add("DzGetWindowHeight", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of(Gdx.graphics == null ? 0 : Gdx.graphics.getHeight()));
+				.of(this.viewer.replayedLocalInt(Gdx.graphics == null ? 0 : Gdx.graphics.getHeight())));
 		add("DzExecuteFunc", (arguments, globalScope, triggerScope) -> {
 			final Integer function = globalScope.getUserFunctionInstructionPtr(string(arguments, 0));
 			if (function != null) {
@@ -251,8 +283,9 @@ final class PlatformNatives {
 		add("DzSetMemory", (arguments, globalScope, triggerScope) -> null);
 	}
 
-	private static String dateTime(final String format) {
-		return new SimpleDateFormat(format, Locale.ROOT).format(new Date());
+	private long secondsNow() {
+		return this.simulation.getStartTime()
+				.secondsAfter(this.simulation.getGameTurnTick() * WarsmashConstants.SIMULATION_STEP_TIME);
 	}
 
 	/**
@@ -267,7 +300,7 @@ final class PlatformNatives {
 				return null;
 			});
 			add(prefix + "GetInt", (arguments, globalScope, triggerScope) -> {
-				final Object value = this.accounts.get(key(family, arguments));
+				final Object value = accounts().get(key(family, arguments));
 				return IntegerJassValue.of(value instanceof Integer ? (Integer) value : 0);
 			});
 			add(prefix + "SetReal", (arguments, globalScope, triggerScope) -> {
@@ -275,7 +308,7 @@ final class PlatformNatives {
 				return null;
 			});
 			add(prefix + "GetReal", (arguments, globalScope, triggerScope) -> {
-				final Object value = this.accounts.get(key(family, arguments));
+				final Object value = accounts().get(key(family, arguments));
 				return RealJassValue.of(value instanceof Double ? (Double) value : 0);
 			});
 			add(prefix + "SetString", (arguments, globalScope, triggerScope) -> {
@@ -283,7 +316,7 @@ final class PlatformNatives {
 				return null;
 			});
 			add(prefix + "GetString", (arguments, globalScope, triggerScope) -> {
-				final Object value = this.accounts.get(key(family, arguments));
+				final Object value = accounts().get(key(family, arguments));
 				return text(value instanceof String ? (String) value : "");
 			});
 			add(prefix + "SetBoolean", (arguments, globalScope, triggerScope) -> {
@@ -291,31 +324,35 @@ final class PlatformNatives {
 				return null;
 			});
 			add(prefix + "GetBoolean", (arguments, globalScope, triggerScope) -> BooleanJassValue
-					.of(Boolean.TRUE.equals(this.accounts.get(key(family, arguments)))));
+					.of(Boolean.TRUE.equals(accounts().get(key(family, arguments)))));
 			add(prefix + "RemoveField", (arguments, globalScope, triggerScope) -> {
-				this.accounts.remove(key(family, arguments));
+				accounts().remove(key(family, arguments));
 				return null;
 			});
 			add(prefix + "ClearField", (arguments, globalScope, triggerScope) -> {
 				final String start = family + "|" + string(arguments, 0) + "|";
-				this.accounts.keySet().removeIf(name -> name.startsWith(start));
+				accounts().keySet().removeIf(name -> name.startsWith(start));
 				return null;
 			});
 		}
 		add("JNObjectScoreSet", (arguments, globalScope, triggerScope) -> {
-			this.accounts.put(key("Score", arguments), integer(arguments, 2));
+			accounts().put(key("Score", arguments), integer(arguments, 2));
 			return null;
 		});
 		add("JNObjectScoreAdd", (arguments, globalScope, triggerScope) -> {
-			final Object value = this.accounts.get(key("Score", arguments));
-			this.accounts.put(key("Score", arguments), (value instanceof Integer ? (Integer) value : 0)
+			final Object value = accounts().get(key("Score", arguments));
+			accounts().put(key("Score", arguments), (value instanceof Integer ? (Integer) value : 0)
 					+ integer(arguments, 2));
 			return null;
 		});
 		add("JNObjectScoreGet", (arguments, globalScope, triggerScope) -> {
-			final Object value = this.accounts.get(key("Score", arguments));
+			final Object value = accounts().get(key("Score", arguments));
 			return IntegerJassValue.of(value instanceof Integer ? (Integer) value : 0);
 		});
+	}
+
+	private Map<String, Object> accounts() {
+		return this.simulation.getPlatformData().getAccounts();
 	}
 
 	private static String key(final String family, final List<JassValue> arguments) {
@@ -336,52 +373,38 @@ final class PlatformNatives {
 		else {
 			stored = value.visit(BooleanJassValueVisitor.getInstance());
 		}
-		this.accounts.put(key(family, arguments), stored);
+		accounts().put(key(family, arguments), stored);
 	}
 
 	/**
-	 * DzSyncData sends a string to every player's handlers of its prefix; one player gets it at once, from himself.
+	 * DzSyncData sends a string to the handlers of its prefix on every machine, which get it in one step as a command of
+	 * the player who sent it; so does the one player of a game alone.
 	 */
 	private void registerSync() {
 		add("DzTriggerRegisterSyncData", (arguments, globalScope, triggerScope) -> {
 			final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
 			if (trigger != null) {
-				this.syncTriggers.computeIfAbsent(string(arguments, 1), prefix -> new ArrayList<>()).add(trigger);
+				this.simulation.getPlatformData().addSyncTrigger(string(arguments, 1), trigger);
 			}
 			return null;
 		});
 		add("DzSyncData", (arguments, globalScope, triggerScope) -> {
-			final List<Trigger> triggers = this.syncTriggers.get(string(arguments, 0));
-			if (triggers == null) {
-				return null;
-			}
-			final String previous = this.syncData;
-			this.syncData = string(arguments, 1);
-			try {
-				for (final Trigger trigger : new ArrayList<>(triggers)) {
-					if (trigger.isEnabled()) {
-						fire(trigger, globalScope, triggerScope);
-					}
+			if (this.sender.canSend()) {
+				for (final String chunk : CGameCacheSync.scriptData(string(arguments, 0), string(arguments, 1))) {
+					this.sender.send(CGameCacheSync.PREFIX, chunk);
 				}
-			}
-			finally {
-				this.syncData = previous;
 			}
 			return null;
 		});
-		add("DzGetTriggerSyncData", (arguments, globalScope, triggerScope) -> text(this.syncData));
-		add("DzGetTriggerSyncPlayer", (arguments, globalScope, triggerScope) -> localPlayer(globalScope));
-	}
-
-	private static void fire(final Trigger trigger, final GlobalScope globalScope,
-			final TriggerExecutionScope triggerScope) {
-		trigger.fire(globalScope, new CommonTriggerExecutionScope(trigger, triggerScope),
-				new CommonTriggerExecutionScope(trigger, triggerScope));
-	}
-
-	private JassValue localPlayer(final GlobalScope globalScope) {
-		return new HandleJassValue(globalScope.getHandleType("player"),
-				this.simulation.getPlayer(this.viewer.getLocalPlayerIndex()));
+		add("DzGetTriggerSyncData", (arguments, globalScope, triggerScope) -> {
+			final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.of(triggerScope);
+			return text(scope.getSyncData() == null ? "" : scope.getSyncData());
+		});
+		add("DzGetTriggerSyncPlayer", (arguments, globalScope, triggerScope) -> {
+			final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.of(triggerScope);
+			return new HandleJassValue(globalScope.getHandleType("player"),
+					scope.getSyncData() == null ? null : scope.getTriggeringPlayer());
+		});
 	}
 
 	private void registerUnits() {

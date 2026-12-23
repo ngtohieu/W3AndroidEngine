@@ -220,6 +220,82 @@ class RegionGraphTest {
 		}
 	}
 
+	/** A loading map makes all of it; searches before and after changes of the ground must not be able to tell. */
+	@Test
+	void aGraphMadeAheadFindsTheSameChainsAtTheSameCost() throws IOException {
+		final Random random = new Random(17);
+		int chains = 0;
+		for (int seed = 0; seed < 20; seed++) {
+			final short[] pathing = new short[SIZE * SIZE];
+			for (int i = 0; i < pathing.length; i++) {
+				if (random.nextDouble() < 0.1) {
+					pathing[i] = WALL;
+				}
+			}
+			final PathingGrid grid = grid(pathing);
+			final float collision = (seed % 2) == 0 ? 16f : 32f;
+			final RegionGraph asked = new RegionGraph(grid, MovementType.FOOT, collision, (seed % 2) == 1);
+			final RegionGraph ahead = new RegionGraph(grid, MovementType.FOOT, collision, (seed % 2) == 1);
+			ahead.makeAll(grid);
+			for (int round = 0; round < 20; round++) {
+				final int goalX = random.nextInt(SIZE);
+				final int goalY = random.nextInt(SIZE);
+				final int startX = random.nextInt(SIZE);
+				final int startY = random.nextInt(SIZE);
+				final int pops = corridor(grid, asked, goalX, goalY, startX, startY);
+				final String where = "seed " + seed + " round " + round;
+				assertEquals(pops, corridor(grid, ahead, goalX, goalY, startX, startY), "regions settled, " + where);
+				assertEquals(asked.outcome, ahead.outcome, where);
+				if (pops >= 0) {
+					chains++;
+					assertEquals(corridorPoints(asked), corridorPoints(ahead), "chain, " + where);
+				}
+				final int[] pixels = new int[36];
+				Arrays.fill(pixels, 0xFFFF0000);
+				final RemovablePathingMapInstance building = grid.blitRemovablePathingOverlayTexture(
+						(random.nextInt(SIZE) * 32f) + 16f, (random.nextInt(SIZE) * 32f) + 16f, 0,
+						new ArgbImage(6, 6, pixels));
+				if (random.nextBoolean()) {
+					building.remove();
+				}
+			}
+		}
+		assertTrue(chains > 60, "chains: " + chains);
+	}
+
+	private static CPathfindingProcessor.SharedGraph.Heap heap(final long max, final long used) {
+		return new CPathfindingProcessor.SharedGraph.Heap() {
+			@Override
+			public long max() {
+				return max;
+			}
+
+			@Override
+			public long used() {
+				return used;
+			}
+		};
+	}
+
+	@Test
+	void theLoadingMapLeavesTheGraphToTheSearchesWhenAThirdOfTheHeapWouldNotStayFree() throws IOException {
+		final PathingGrid grid = grid(wallWithGap(80, 20, 22));
+		final CPathfindingProcessor.SharedGraph graph = new CPathfindingProcessor.SharedGraph();
+		graph.useHeap(heap(300_000_000, 200_000_000));
+		graph.prewarmParts(grid, MovementType.FOOT, 16f);
+		assertTrue(graph.regionGraph(grid, MovementType.FOOT, 16f, true).clustersToMake() > 0);
+	}
+
+	@Test
+	void theLoadingMapMakesAllOfTheGraphOfAUnitSize() throws IOException {
+		final PathingGrid grid = grid(wallWithGap(80, 20, 22));
+		final CPathfindingProcessor.SharedGraph graph = new CPathfindingProcessor.SharedGraph();
+		graph.useHeap(heap(300_000_000, 190_000_000));
+		graph.prewarmParts(grid, MovementType.FOOT, 16f);
+		assertEquals(0, graph.regionGraph(grid, MovementType.FOOT, 16f, true).clustersToMake());
+		assertEquals(441, new RegionGraph(grid, MovementType.FOOT, 16f, true).clustersToMake());
+	}
+
 	@Test
 	void noChainWhenTheStartAndTheGoalAreInOneRegionOrOneIsClosed() throws IOException {
 		final PathingGrid grid = grid(wallWithGap(80, 20, 22));

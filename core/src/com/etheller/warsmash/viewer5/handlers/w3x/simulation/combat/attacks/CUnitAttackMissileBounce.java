@@ -51,8 +51,8 @@ public class CUnitAttackMissileBounce extends CUnitAttackMissile {
 
 	@Override
 	public CUnitAttack copy() {
-		return new CUnitAttackMissileBounce(getAnimationBackswingPoint(), getAnimationDamagePoint(), getAttackType(),
-				getCooldownTime(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
+		return new CUnitAttackMissileBounce(getAnimationBackswingPointBase(), getAnimationDamagePointBase(), getAttackType(),
+				getCooldownTimeBase(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
 				getRange(), getRangeMotionBuffer(), isShowUI(), getTargetsAllowed(), getWeaponSound(), getWeaponType(),
 				getAnimationTag(), getProjectileArc(), getProjectileArt(), isProjectileHomingEnabled(),
 				getProjectileSpeed(), this.damageLossFactor, this.maximumNumberOfTargets, this.areaOfEffectFullDamage,

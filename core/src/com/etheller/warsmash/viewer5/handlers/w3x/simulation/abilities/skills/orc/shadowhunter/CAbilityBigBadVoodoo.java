@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
@@ -51,7 +52,7 @@ public class CAbilityBigBadVoodoo extends CAbilityNoTargetSpellBase {
 		this.channelEndTick = simulation.getGameTurnTick()
 				+ CTimer.ceilSteps(getDuration());
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
-		if (this.casterBuffId != null) {
+		if (!War3ID.NONE.equals(this.casterBuffId)) {
 			this.casterBuff = new CBuffBigBadVoodoo(simulation.getHandleIdAllocator().createId(), this.casterBuffId,
 					false);
 			caster.add(simulation, this.casterBuff);
@@ -65,7 +66,8 @@ public class CAbilityBigBadVoodoo extends CAbilityNoTargetSpellBase {
 		simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.areaOfEffect,
 				(enumUnit) -> {
 					if ((enumUnit.getPlayerIndex() == caster.getPlayerIndex()) && (enumUnit.getHeroData() == null)
-							&& enumUnit.canBeTargetedBy(simulation, caster, getTargetsAllowed())) {
+							&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.VISIBLE,
+									getTargetsAllowed())) {
 						inArea.add(enumUnit);
 					}
 					return false;
@@ -102,7 +104,9 @@ public class CAbilityBigBadVoodoo extends CAbilityNoTargetSpellBase {
 		}
 		this.protectedUnits.clear();
 		if (this.casterBuff != null) {
-			unit.remove(game, this.casterBuff);
+			if (unit.getAbilities().contains(this.casterBuff)) {
+				unit.remove(game, this.casterBuff);
+			}
 			this.casterBuff = null;
 		}
 	}

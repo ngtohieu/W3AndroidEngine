@@ -62,6 +62,7 @@ public class CBehaviorDrop implements CRangedBehavior {
 		if ((cargoData == null) || cargoData.isEmpty()) {
 			return this.unit.pollNextOrderBehavior(game);
 		}
+		cargoData.stopUnloadingAll();
 		if (dropSpot(game) != null) {
 			this.dropping = true;
 			return dropStep(game);
@@ -216,11 +217,14 @@ public class CBehaviorDrop implements CRangedBehavior {
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
-		return this.dropping || (dropSpot(simulation) != null) || isAtMeetingPoint();
+		return this.dropping || !CAbilityCargoHold.canCarry(this.unit) || (dropSpot(simulation) != null) || isAtMeetingPoint();
 	}
 
 	@Override
 	public CBehavior update(final CSimulation simulation) {
+		if (!CAbilityCargoHold.canCarry(this.unit)) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
 		if (!this.dropping) {
 			if (dropSpot(simulation) == null) {
 				// A ship stopped by the shore a little short of its meeting point drops as if it stood there.
@@ -238,36 +242,49 @@ public class CBehaviorDrop implements CRangedBehavior {
 
 	private CBehavior dropStep(final CSimulation simulation) {
 		final CAbilityCargoHold cargoData = this.unit.getCargoData();
-		if (cargoData.isEmpty()) {
-			return this.unit.pollNextOrderBehavior(simulation);
+		if (!cargoData.isUnloadingAll()) {
+			cargoData.startUnloadingAll();
+		}
+		if (!cargoData.hasUnloadLine()) {
+			return finish(simulation, cargoData);
 		}
 		final int gameTurnTick = simulation.getGameTurnTick();
 		final int durationTicks = CTimer.ceilSteps(cargoData.getDuration());
 		if (durationTicks <= 0) {
-			while (!cargoData.isEmpty()) {
+			while (cargoData.hasUnloadLine()) {
 				if (!dropOne(simulation, cargoData)) {
-					return this.unit.pollNextOrderBehavior(simulation);
+					return finish(simulation, cargoData);
 				}
 			}
-			return this.unit.pollNextOrderBehavior(simulation);
+			return finish(simulation, cargoData);
 		}
 		if ((gameTurnTick - this.lastDropTick) >= durationTicks) {
 			if (!dropOne(simulation, cargoData)) {
-				return this.unit.pollNextOrderBehavior(simulation);
+				return finish(simulation, cargoData);
 			}
 			this.unit.notifyOrdersChanged();
 			this.lastDropTick = gameTurnTick;
-			if (cargoData.isEmpty()) {
-				return this.unit.pollNextOrderBehavior(simulation);
+			if (!cargoData.hasUnloadLine()) {
+				return finish(simulation, cargoData);
 			}
 		}
 		return this;
 	}
 
+	private CBehavior finish(final CSimulation simulation, final CAbilityCargoHold cargoData) {
+		// A drop that is over as it is ordered never becomes the unit's behavior, so its end is not called.
+		cargoData.stopUnloadingAll();
+		return this.unit.pollNextOrderBehavior(simulation);
+	}
+
 	private boolean dropOne(final CSimulation simulation, final CAbilityCargoHold cargoData) {
-		final float[] spot = dropSpot(simulation);
-		if (spot == null) {
-			return false;
+		float[] spot = dropSpot(simulation);
+		while (spot == null) {
+			cargoData.skipNextDrop();
+			if (!cargoData.hasUnloadLine()) {
+				return false;
+			}
+			spot = dropSpot(simulation);
 		}
 		final CUnit dropped = cargoData.dropUnitByIndex(simulation, this.unit, cargoData.getNextDropIndex(), spot[0], spot[1]);
 		if ((this.shoreSpot == null) && (StrictMath.hypot(dropped.getX() - this.target.x,
@@ -288,6 +305,10 @@ public class CBehaviorDrop implements CRangedBehavior {
 
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
+		final CAbilityCargoHold cargoData = this.unit.getCargoData();
+		if (cargoData != null) {
+			cargoData.stopUnloadingAll();
+		}
 	}
 
 	@Override

@@ -12,7 +12,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
 
 import com.badlogic.gdx.Gdx;
 import com.etheller.warsmash.launcher.CustomKeys;
@@ -20,6 +22,7 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
@@ -38,7 +41,7 @@ public class AbilityDataUI {
 	private static final String ICON_RESEARCH = "ResearchArt"; // replaced from 'arar'
 	private static final String ICON_RESEARCH_XY = "Researchbuttonpos"; // replaced from 'arpx'
 	private static final java.util.regex.Pattern LEVEL_REFERENCE = java.util.regex.Pattern
-			.compile("<[^<>,]+,[Ll][Ee][Vv][Ee][Ll]>");
+			.compile("<[^<>,]+, *[Ll][Ee][Vv][Ee][Ll] *>");
 	private static final String ABILITY_TIP = "Tip"; // replaced from 'atp1'
 	private static final String ABILITY_UBER_TIP = "Ubertip"; // replaced from 'aub1'
 	private static final String ABILITY_UN_TIP = "Untip"; // replaced from 'aut1'
@@ -118,6 +121,10 @@ public class AbilityDataUI {
 	/** The abilities whose UI is not made yet, by rawcode; guards the making. */
 	private final Map<War3ID, String> unbuiltAbilityAliases = new HashMap<>();
 	private final ObjectData abilityData;
+	private final ObjectData buffData;
+	/** Of the abilities and buffs whose looks a graphics package changes, how they are without it. */
+	private final Map<War3ID, AbilityUI> sharedAbilityUI = new HashMap<>();
+	private final Map<War3ID, BuffUI> sharedBuffUI = new HashMap<>();
 	private final Map<War3ID, BuffUI> rawcodeToBuffUI = new HashMap<>();
 	private final Map<String, BuffUI> lowerCaseRawcodeToBuffUI = new HashMap<>();
 	private final Map<War3ID, UnitIconUI> rawcodeToUnitUI = new HashMap<>();
@@ -145,6 +152,7 @@ public class AbilityDataUI {
 	private final GameUI gameUI;
 	private final Map<COrderButton, OrderButtonUI> buttonToRenderPeer = new java.util.concurrent.ConcurrentHashMap<>();
 	private final CustomKeys customKeys = playerKeys();
+	private final Function<String, GameObject> tooltipObjects;
 	private final UnaryOperator<String> uberTipReader;
 
 	public AbilityDataUI(final Warcraft3MapRuntimeObjectData allObjectData, final GameUI gameUI,
@@ -155,13 +163,15 @@ public class AbilityDataUI {
 		final ObjectData itemData = allObjectData.getItems();
 		final ObjectData upgradeData = allObjectData.getUpgrades();
 		this.gameUI = gameUI;
-		this.uberTipReader = text -> parseUbertip(allObjectData, text);
+		this.tooltipObjects = rawcode -> tooltipObject(allObjectData, rawcode);
+		this.uberTipReader = text -> TooltipText.resolve(text, this.tooltipObjects, true);
 		this.disabledPrefix = gameUI.getSkinField("CommandButtonDisabledArtPath");
 		final Set<String> abilityAliases = new HashSet<>(abilityData.keySet());
 		// The Select User button is read from the Anei row, which a map that replaces the ability tables with its own
 		// can leave out; the button's fields then read as empty, like any field the tables do not have.
 		abilityAliases.add(NEUTRAL_INTERACT);
 		this.abilityData = abilityData;
+		this.buffData = buffData;
 		for (final String alias : abilityAliases) {
 			if (alias.length() != 4) {
 				// AbilitySkin.txt contains placeholder sections that are not rawcodes, e.g. [DummySec]
@@ -174,65 +184,7 @@ public class AbilityDataUI {
 			// table, but I was already using an object editor tab emulator that I wrote
 			// previously and so it has these divided...
 			final GameObject abilityTypeData = buffData.get(alias);
-			final String iconNormalPath = gameUI.trySkinField(abilityTypeData.getFieldAsString(BUFF_ICON_NORMAL, 0));
-			final String iconTip = abilityTypeData.getFieldAsString(BUFF_ABILITY_TIP, 0);
-			final String iconUberTip = abilityTypeData.getFieldAsString(BUFF_ABILITY_UBER_TIP, 0);
-			final IconTexture iconNormal = new IconTexture(gameUI, iconNormalPath);
-			final IconTexture iconNormalDisabled = new IconTexture(gameUI, disable(iconNormalPath, this.disabledPrefix));
-
-			final List<EffectAttachmentUI> targetArt = new ArrayList<>();
-			final List<String> targetArtPaths = abilityTypeData.getFieldAsList(BUFF_TARGET_ART);
-			final int targetAttachmentCount = abilityTypeData.getFieldAsInteger(BUFF_TARGET_ART_ATTACHMENT_COUNT, 0);
-			final int targetAttachmentIndexMax = Math.min(targetAttachmentCount - 1, targetArtPaths.size() - 1);
-			final int targetIteratorCount = Math.max(targetAttachmentCount, targetArtPaths.size());
-			for (int i = 0; i < targetIteratorCount; i++) {
-				final String modelPath = targetArtPaths.isEmpty() ? ""
-						: targetArtPaths.get(Math.max(0, Math.min(i, targetAttachmentIndexMax)));
-				final String attachmentPointKey = tryGet(BUFF_TARGET_ART_ATTACHMENT_POINT, i);
-				final List<String> attachmentPoints = abilityTypeData.getFieldAsList(attachmentPointKey);
-				targetArt.add(new EffectAttachmentUI(modelPath, attachmentPoints));
-			}
-			final List<EffectAttachmentUI> specialArt = new ArrayList<>();
-			final List<String> specialArtPaths = Arrays
-					.asList(abilityTypeData.getFieldAsString(BUFF_SPECIAL_ART, 0).split(","));
-			for (int i = 0; i < specialArtPaths.size(); i++) {
-				final String modelPath = specialArtPaths.get(i);
-				final List<String> attachmentPoints = Arrays
-						.asList(abilityTypeData.getFieldAsString(BUFF_SPECIAL_ART_ATTACHMENT_POINT, 0).split(","));
-				specialArt.add(new EffectAttachmentUI(modelPath, attachmentPoints));
-			}
-			final List<EffectAttachmentUI> effectArt = new ArrayList<>();
-			final List<String> effectArtPaths = Arrays
-					.asList(abilityTypeData.getFieldAsString(BUFF_EFFECT_ART, 0).split(","));
-			for (int i = 0; i < effectArtPaths.size(); i++) {
-				final String modelPath = effectArtPaths.get(i);
-				// TODO so if this is used with buffs or whatever, it would break because of
-				// using ability meta on buff meta, just bad in a lot of ways
-				final String effectAttach = abilityTypeData.readSLKTag("Effectattach");
-				final List<String> attachmentPoints = ((effectAttach == null) || effectAttach.isEmpty())
-						? Collections.emptyList()
-						: Arrays.asList(effectAttach);
-				effectArt.add(new EffectAttachmentUI(modelPath, attachmentPoints));
-			}
-			final List<EffectAttachmentUIMissile> missileArt = new ArrayList<>();
-			final List<String> missileArtPaths = Arrays
-					.asList(abilityTypeData.getFieldAsString(BUFF_MISSILE_ART, 0).split(","));
-			final float missileArc = abilityTypeData.getFieldAsFloat(MISSILE_ARC, 0);
-			final float missileSpeed = abilityTypeData.getFieldAsFloat(MISSILE_SPEED, 0);
-			final boolean missileHoming = abilityTypeData.getFieldAsBoolean(MISSILE_HOMING, 0);
-			for (final String missileArtPath : missileArtPaths) {
-				missileArt.add(new EffectAttachmentUIMissile(missileArtPath, Collections.emptyList(), missileArc, missileSpeed, missileHoming));
-			}
-
-			final List<String> lightningEffects = lightningEffects(abilityTypeData);
-
-			final String effectSound = abilityTypeData.getFieldAsString(BUFF_ABILITY_EFFECT_SOUND, 0);
-			final String effectSoundLooped = abilityTypeData.getFieldAsString(BUFF_ABILITY_EFFECT_SOUND_LOOPED, 0);
-
-			final BuffUI buffUI = new BuffUI(
-					new IconUI(iconNormal, iconNormalDisabled, 0, 0, iconTip, iconUberTip,
-							uberTipParser(iconUberTip), '\0'), targetArt,
-					specialArt, effectArt, missileArt, lightningEffects, effectSound, effectSoundLooped);
+			final BuffUI buffUI = buildBuffUI(abilityTypeData);
 			this.rawcodeToBuffUI.put(War3ID.fromString(alias), buffUI);
 			this.lowerCaseRawcodeToBuffUI.put(alias.toLowerCase(Locale.ROOT), buffUI);
 		}
@@ -248,9 +200,11 @@ public class AbilityDataUI {
 			final char iconHotkey = getHotkey(abilityTypeData, UNIT_HOTKEY);
 			final IconTexture iconNormal = new IconTexture(gameUI, iconNormalPath);
 			final IconTexture iconNormalDisabled = new IconTexture(gameUI, disable(iconNormalPath, this.disabledPrefix));
-			this.rawcodeToUnitUI.put(War3ID.fromString(alias), new UnitIconUI(iconNormal, iconNormalDisabled,
-					iconNormalX, iconNormalY, iconTip, iconUberTip, uberTipParser(iconUberTip), iconHotkey, reviveTip,
-					awakenTip));
+			final UnitIconUI unitUI = new UnitIconUI(iconNormal, iconNormalDisabled, iconNormalX, iconNormalY, iconTip,
+					iconUberTip, uberTipParser(iconUberTip), iconHotkey, reviveTip, awakenTip);
+			unitUI.withShared(abilityTypeData.getClassic().getFieldAsString(UNIT_ICON_NORMAL, 0),
+					abilityTypeData.getFieldAsString(UNIT_TIP, 0), dataHotkey(abilityTypeData, UNIT_HOTKEY, iconHotkey));
+			this.rawcodeToUnitUI.put(War3ID.fromString(alias), unitUI);
 		}
 		for (final String alias : itemData.keySet()) {
 			final GameObject abilityTypeData = itemData.get(alias);
@@ -270,7 +224,11 @@ public class AbilityDataUI {
 					.put(War3ID.fromString(alias),
 							new ItemUI(
 									new IconUI(iconNormal, iconNormalDisabled, iconNormalX, iconNormalY, iconTip,
-											iconUberTip, uberTipParser(iconUberTip), iconHotkey),
+											iconUberTip, uberTipParser(iconUberTip), iconHotkey)
+											.withShared(
+													abilityTypeData.getClassic().getFieldAsString(ITEM_ICON_NORMAL, 0),
+													abilityTypeData.getFieldAsString(ITEM_TIP, 0),
+													dataHotkey(abilityTypeData, ITEM_HOTKEY, iconHotkey)),
 									abilityTypeData.getName(), iconDescription, iconNormalPath));
 		}
 		for (final String alias : upgradeData.keySet()) {
@@ -334,83 +292,37 @@ public class AbilityDataUI {
 		return tip.indexOf('<') == -1 ? tip : LEVEL_REFERENCE.matcher(tip).replaceAll(Integer.toString(level));
 	}
 
+	/**
+	 * As {@link #withLevel}, but a unit's or an item's level (&lt;hwat,level&gt; in the text of a summoning) stays to be
+	 * read from its data with the text's other references.
+	 */
+	private String withAbilityLevel(final String uberTip, final int level) {
+		if (uberTip.indexOf('<') == -1) {
+			return uberTip;
+		}
+		final Matcher matcher = LEVEL_REFERENCE.matcher(uberTip);
+		final StringBuffer out = new StringBuffer();
+		while (matcher.find()) {
+			final String reference = matcher.group();
+			final GameObject object = TooltipText.find(reference.substring(1, reference.indexOf(',')),
+					this.tooltipObjects);
+			final boolean ability = (object == null) || (this.abilityData.get(object.getId()) == object);
+			matcher.appendReplacement(out, ability ? Integer.toString(level) : Matcher.quoteReplacement(reference));
+		}
+		return matcher.appendTail(out).toString();
+	}
+
 	/** The ubertip's references to object data are read when the tip is first shown, as hardly any are. */
 	private UnaryOperator<String> uberTipParser(final String uberTip) {
 		return uberTip.indexOf('<') == -1 ? null : this.uberTipReader;
 	}
 
-	private static String parseUbertip(final Warcraft3MapRuntimeObjectData allObjectData, final String originalText) {
-		String tooltipText = originalText;
-		int openBracketIndex = tooltipText.indexOf('<');
-		int closeBracketIndex = tooltipText.indexOf('>');
-		while ((openBracketIndex < closeBracketIndex) && (openBracketIndex != -1)) {
-			final String textBefore = tooltipText.substring(0, openBracketIndex);
-			final String textAfter = tooltipText.substring(closeBracketIndex + 1);
-			final String codeText = tooltipText.substring(openBracketIndex + 1, closeBracketIndex);
-			final String[] codeTextParts = codeText.split(",");
-			String valueText = "";
-			boolean percent = false;
-			if (((codeTextParts.length == 2)
-					|| ((codeTextParts.length == 3) && (percent = "%".equals(codeTextParts[2]))))) {
-				final GameObject unit = findTooltipObject(allObjectData, codeTextParts[0]);
-				if (unit != null) {
-					if (percent) {
-						// The small addition keeps 0.29 * 100 (28.999998 in float) from showing as 28.
-						valueText = Integer.toString((int) ((unit.readSLKTagFloat(codeTextParts[1]) * 100f) + 0.001f));
-					}
-					else {
-						valueText = withoutTrailingZero(unit.readSLKTag(codeTextParts[1]));
-					}
-				}
-				else {
-					valueText = codeText + "{missing}";
-				}
-			}
-
-			// TODO less java.lang.String memory allocation here could be achieved using one
-			// string builder for all loop iterations
-			tooltipText = textBefore + valueText + textAfter;
-
-			openBracketIndex = tooltipText.indexOf('<');
-			closeBracketIndex = tooltipText.indexOf('>');
+	private static GameObject tooltipObject(final Warcraft3MapRuntimeObjectData allObjectData, final String rawcode) {
+		GameObject object = allObjectData.getUnits().get(rawcode);
+		if (object == null) {
+			object = allObjectData.getItems().get(rawcode);
 		}
-		return tooltipText;
-	}
-
-	/** A map's real value is kept as 400.0, which a tooltip shows as 400. */
-	private static String withoutTrailingZero(final String value) {
-		return (value.length() > 2) && value.endsWith(".0") && value.indexOf('.') == (value.length() - 2)
-				&& isDigits(value, value.length() - 2) ? value.substring(0, value.length() - 2) : value;
-	}
-
-	private static boolean isDigits(final String value, final int end) {
-		final int start = (value.charAt(0) == '-') ? 1 : 0;
-		for (int i = start; i < end; i++) {
-			if (!Character.isDigit(value.charAt(i))) {
-				return false;
-			}
-		}
-		return end > start;
-	}
-
-	/**
-	 * The object a tooltip reference names. The editor writes a custom object as "custom:base" (&lt;A03X:ACnr,DataA1&gt;),
-	 * so the part before the colon is looked up first, then the one after it.
-	 */
-	private static GameObject findTooltipObject(final Warcraft3MapRuntimeObjectData allObjectData, final String reference) {
-		for (final String rawcode : reference.split(":")) {
-			GameObject object = allObjectData.getUnits().get(rawcode);
-			if (object == null) {
-				object = allObjectData.getItems().get(rawcode);
-			}
-			if (object == null) {
-				object = allObjectData.getAbilities().get(rawcode);
-			}
-			if (object != null) {
-				return object;
-			}
-		}
-		return null;
+		return object == null ? allObjectData.getAbilities().get(rawcode) : object;
 	}
 
 	private char getHotkey(final GameObject abilityTypeData, final String abilityHotkeyNormal) {
@@ -419,6 +331,12 @@ public class AbilityDataUI {
 
 	private char getHotkey(final GameObject abilityTypeData, final String abilityHotkeyNormal, final int index) {
 		return getHotkeyChar(keyString(abilityTypeData, abilityHotkeyNormal, index));
+	}
+
+	/** The key the game data give a command, whatever the player's own is. */
+	private char dataHotkey(final GameObject typeData, final String hotkeyField, final char playerKey) {
+		final String dataKey = typeData.getFieldAsString(hotkeyField, 0);
+		return keyString(typeData, hotkeyField, 0).equals(dataKey) ? playerKey : getHotkeyChar(dataKey);
 	}
 
 	/** The key of a command as the player has it: their own keys and layout over the game data's. */
@@ -539,14 +457,79 @@ public class AbilityDataUI {
 		return hotkeyString.length() > 0 ? hotkeyString.charAt(0) : '\0';
 	}
 
+	private BuffUI buildBuffUI(final GameObject abilityTypeData) {
+		final String iconNormalPath = this.gameUI.trySkinField(abilityTypeData.getFieldAsString(BUFF_ICON_NORMAL, 0));
+		final String iconTip = abilityTypeData.getFieldAsString(BUFF_ABILITY_TIP, 0);
+		final String iconUberTip = abilityTypeData.getFieldAsString(BUFF_ABILITY_UBER_TIP, 0);
+		final IconTexture iconNormal = new IconTexture(this.gameUI, iconNormalPath);
+		final IconTexture iconNormalDisabled = new IconTexture(this.gameUI, disable(iconNormalPath, this.disabledPrefix));
+
+		final List<EffectAttachmentUI> targetArt = new ArrayList<>();
+		final List<String> targetArtPaths = abilityTypeData.getFieldAsList(BUFF_TARGET_ART);
+		final int targetAttachmentCount = Math.min(AbilityFields.MOST_ATTACHMENT_POINTS,
+				abilityTypeData.getFieldAsInteger(BUFF_TARGET_ART_ATTACHMENT_COUNT, 0));
+		final int targetAttachmentIndexMax = Math.min(targetAttachmentCount - 1, targetArtPaths.size() - 1);
+		final int targetIteratorCount = Math.max(targetAttachmentCount, targetArtPaths.size());
+		for (int i = 0; i < targetIteratorCount; i++) {
+			final String modelPath = targetArtPaths.isEmpty() ? ""
+					: targetArtPaths.get(Math.max(0, Math.min(i, targetAttachmentIndexMax)));
+			final String attachmentPointKey = tryGet(BUFF_TARGET_ART_ATTACHMENT_POINT, i);
+			final List<String> attachmentPoints = abilityTypeData.getFieldAsList(attachmentPointKey);
+			targetArt.add(new EffectAttachmentUI(modelPath, attachmentPoints));
+		}
+		final List<EffectAttachmentUI> specialArt = new ArrayList<>();
+		final List<String> specialArtPaths = Arrays
+				.asList(abilityTypeData.getFieldAsString(BUFF_SPECIAL_ART, 0).split(","));
+		for (int i = 0; i < specialArtPaths.size(); i++) {
+			final String modelPath = specialArtPaths.get(i);
+			final List<String> attachmentPoints = Arrays
+					.asList(abilityTypeData.getFieldAsString(BUFF_SPECIAL_ART_ATTACHMENT_POINT, 0).split(","));
+			specialArt.add(new EffectAttachmentUI(modelPath, attachmentPoints));
+		}
+		final List<EffectAttachmentUI> effectArt = new ArrayList<>();
+		final List<String> effectArtPaths = Arrays
+				.asList(abilityTypeData.getFieldAsString(BUFF_EFFECT_ART, 0).split(","));
+		for (int i = 0; i < effectArtPaths.size(); i++) {
+			final String modelPath = effectArtPaths.get(i);
+			// TODO so if this is used with buffs or whatever, it would break because of
+			// using ability meta on buff meta, just bad in a lot of ways
+			final String effectAttach = abilityTypeData.readSLKTag("Effectattach");
+			final List<String> attachmentPoints = ((effectAttach == null) || effectAttach.isEmpty())
+					? Collections.emptyList()
+					: Arrays.asList(effectAttach);
+			effectArt.add(new EffectAttachmentUI(modelPath, attachmentPoints));
+		}
+		final List<EffectAttachmentUIMissile> missileArt = new ArrayList<>();
+		final List<String> missileArtPaths = Arrays
+				.asList(abilityTypeData.getFieldAsString(BUFF_MISSILE_ART, 0).split(","));
+		final float missileArc = abilityTypeData.getFieldAsFloat(MISSILE_ARC, 0);
+		final float missileSpeed = abilityTypeData.getFieldAsFloat(MISSILE_SPEED, 0);
+		final boolean missileHoming = abilityTypeData.getFieldAsBoolean(MISSILE_HOMING, 0);
+		for (final String missileArtPath : missileArtPaths) {
+			missileArt.add(new EffectAttachmentUIMissile(missileArtPath, Collections.emptyList(), missileArc, missileSpeed, missileHoming));
+		}
+
+		final List<String> lightningEffects = lightningEffects(abilityTypeData);
+
+		final String effectSound = abilityTypeData.getFieldAsString(BUFF_ABILITY_EFFECT_SOUND, 0);
+		final String effectSoundLooped = abilityTypeData.getFieldAsString(BUFF_ABILITY_EFFECT_SOUND_LOOPED, 0);
+
+		return new BuffUI(
+				new IconUI(iconNormal, iconNormalDisabled, 0, 0, iconTip, iconUberTip,
+						uberTipParser(iconUberTip), '\0'), targetArt,
+				specialArt, effectArt, missileArt, lightningEffects, effectSound, effectSoundLooped);
+	}
+
 	/**
 	 * The ability's UI is made when it is first asked for: the data holds a thousand abilities and a game shows the
 	 * few of its units, which kept their UI in the heap of a phone for nothing.
 	 */
-	private AbilityUI buildAbilityUI(final String alias) {
-		final GameObject abilityTypeData = row(this.abilityData, alias);
+	private AbilityUI buildAbilityUI(final GameObject abilityTypeData) {
 		final String iconResearchPath = this.gameUI.trySkinField(abilityTypeData.getFieldAsString(ICON_RESEARCH, 0));
 		final String iconNormalPath = orTemp(this.gameUI.trySkinField(abilityTypeData.getFieldAsString(ICON_NORMAL, 0)));
+		final GameObject classicData = abilityTypeData.getClassic();
+		final String sharedIconPath = orTemp(classicData.getFieldAsString(ICON_NORMAL, 0));
+		final String sharedTurnOffPath = classicData.getFieldAsString(ICON_TURN_OFF, 0);
 		final String iconTurnOffPath = this.gameUI.trySkinField(abilityTypeData.getFieldAsString(ICON_TURN_OFF, 0));
 		final char iconHotkey = getHotkey(abilityTypeData, ABILITY_HOTKEY_NORMAL);
 		final char iconTurnOffHotkey = getHotkey(abilityTypeData, ABILITY_HOTKEY_TURNOFF);
@@ -554,6 +537,8 @@ public class AbilityDataUI {
 				abilityTypeData.getFieldAsString(ABILITY_RESEARCH_TIP, 0));
 		final String iconResearchUberTip = abilityTypeData.getFieldAsString(ABILITY_RESEARCH_UBER_TIP, 0);
 		final char iconResearchHotkey = getHotkey(abilityTypeData, ABILITY_HOTKEY_LEARN);
+		final char sharedHotkey = dataHotkey(abilityTypeData, ABILITY_HOTKEY_NORMAL, iconHotkey);
+		final char sharedTurnOffHotkey = dataHotkey(abilityTypeData, ABILITY_HOTKEY_TURNOFF, iconTurnOffHotkey);
 		final int iconResearchX = abilityTypeData.getFieldAsInteger(ICON_RESEARCH_XY, 0);
 		final int iconResearchY = abilityTypeData.getFieldAsInteger(ICON_RESEARCH_XY, 1);
 		final int iconNormalX = abilityTypeData.getFieldAsInteger(ICON_NORMAL_XY, 0);
@@ -569,26 +554,30 @@ public class AbilityDataUI {
 		final IconTexture iconTurnOff = new IconTexture(this.gameUI, iconTurnOffPath);
 		final IconTexture iconTurnOffDisabled = new IconTexture(this.gameUI, disable(iconTurnOffPath, this.disabledPrefix));
 
-		final List<IconUI> turnOffIconUIs = new ArrayList<>();
-		final List<IconUI> normalIconUIs = new ArrayList<>();
-		final int levels = Math.max(1, abilityTypeData.getFieldAsInteger(AbilityFields.LEVELS, 0));
-		for (int i = 0; i < levels; i++) {
+		final int levels = Math.max(1, LevelFieldNames.abilityLevels(abilityTypeData));
+		final List<IconUI> normalIconUIs = new LevelIcons(levels, i -> {
 			final String iconTip = withLevel(retip(abilityTypeData, ABILITY_HOTKEY_NORMAL, 0,
 					abilityTypeData.getFieldAsString(ABILITY_TIP, i)), i + 1);
-			final String iconUberTip = withLevel(abilityTypeData.getFieldAsString(ABILITY_UBER_TIP, i), i + 1);
+			final String iconUberTip = withAbilityLevel(abilityTypeData.getFieldAsString(ABILITY_UBER_TIP, i), i + 1);
+			return new IconUI(iconNormal, iconNormalDisabled, iconNormalX, iconNormalY, iconTip, iconUberTip,
+					uberTipParser(iconUberTip), iconHotkey).withShared(sharedIconPath,
+							withLevel(abilityTypeData.getFieldAsString(ABILITY_TIP, i), i + 1), sharedHotkey);
+		});
+		final List<IconUI> turnOffIconUIs = new LevelIcons(levels, i -> {
 			final String iconTurnOffTip = withLevel(retip(abilityTypeData, ABILITY_HOTKEY_TURNOFF, 0,
 					abilityTypeData.getFieldAsString(ABILITY_UN_TIP, i)), i + 1);
-			final String iconTurnOffUberTip = withLevel(abilityTypeData.getFieldAsString(ABILITY_UN_UBER_TIP, i), i + 1);
-
-			normalIconUIs.add(new IconUI(iconNormal, iconNormalDisabled, iconNormalX, iconNormalY, iconTip,
-					iconUberTip, uberTipParser(iconUberTip), iconHotkey));
-			turnOffIconUIs.add(new IconUI(iconTurnOff, iconTurnOffDisabled, iconTurnOffX, iconTurnOffY,
-					iconTurnOffTip, iconTurnOffUberTip, uberTipParser(iconTurnOffUberTip), iconTurnOffHotkey));
-		}
+			final String iconTurnOffUberTip = withAbilityLevel(abilityTypeData.getFieldAsString(ABILITY_UN_UBER_TIP, i),
+					i + 1);
+			return new IconUI(iconTurnOff, iconTurnOffDisabled, iconTurnOffX, iconTurnOffY, iconTurnOffTip,
+					iconTurnOffUberTip, uberTipParser(iconTurnOffUberTip), iconTurnOffHotkey).withShared(
+							sharedTurnOffPath, withLevel(abilityTypeData.getFieldAsString(ABILITY_UN_TIP, i), i + 1),
+							sharedTurnOffHotkey);
+		});
 
 		final List<EffectAttachmentUI> casterArt = new ArrayList<>();
 		final List<String> casterArtPaths = abilityTypeData.getFieldAsList(CASTER_ART);
-		final int casterAttachmentCount = abilityTypeData.getFieldAsInteger(CASTER_ART_ATTACHMENT_COUNT, 0);
+		final int casterAttachmentCount = Math.min(AbilityFields.MOST_ATTACHMENT_POINTS,
+				abilityTypeData.getFieldAsInteger(CASTER_ART_ATTACHMENT_COUNT, 0));
 		final int casterAttachmentIndexMax = Math.min(casterAttachmentCount - 1, casterArtPaths.size() - 1);
 		final int casterIteratorCount = Math.max(casterAttachmentCount, casterArtPaths.size());
 		for (int i = 0; i < casterIteratorCount; i++) {
@@ -600,7 +589,8 @@ public class AbilityDataUI {
 		}
 		final List<EffectAttachmentUI> targetArt = new ArrayList<>();
 		final List<String> targetArtPaths = abilityTypeData.getFieldAsList(TARGET_ART);
-		final int targetAttachmentCount = abilityTypeData.getFieldAsInteger(TARGET_ART_ATTACHMENT_COUNT, 0);
+		final int targetAttachmentCount = Math.min(AbilityFields.MOST_ATTACHMENT_POINTS,
+				abilityTypeData.getFieldAsInteger(TARGET_ART_ATTACHMENT_COUNT, 0));
 		final int targetAttachmentIndexMax = Math.min(targetAttachmentCount - 1, targetArtPaths.size() - 1);
 		final int targetIteratorCount = Math.max(targetAttachmentCount, targetArtPaths.size());
 		for (int i = 0; i < targetIteratorCount; i++) {
@@ -657,7 +647,9 @@ public class AbilityDataUI {
 		return new AbilityUI(
 						new IconUI(iconResearch, iconResearchDisabled, iconResearchX, iconResearchY,
 								iconResearchTip, iconResearchUberTip, uberTipParser(iconResearchUberTip),
-								iconResearchHotkey),
+								iconResearchHotkey).withShared(classicData.getFieldAsString(ICON_RESEARCH, 0),
+										abilityTypeData.getFieldAsString(ABILITY_RESEARCH_TIP, 0),
+										dataHotkey(abilityTypeData, ABILITY_HOTKEY_LEARN, iconResearchHotkey)),
 						normalIconUIs, turnOffIconUIs, casterArt, targetArt, specialArt, effectArt, areaEffectArt,
 						missileArt, LightningEffects, effectSound, effectSoundLooped, hasButtonPosition);
 	}
@@ -679,9 +671,39 @@ public class AbilityDataUI {
 			if (alias == null) {
 				return null;
 			}
-			final AbilityUI ui = buildAbilityUI(alias);
+			final AbilityUI ui = buildAbilityUI(row(this.abilityData, alias));
 			this.rawcodeToUI.put(rawcode, ui);
 			return ui;
+		}
+	}
+
+	/** The ability as every player has it: scripts read its art here, not that of the player's graphics. */
+	public AbilityUI getSharedUI(final War3ID rawcode) {
+		final AbilityUI own = getUI(rawcode);
+		if (own == null) {
+			return null;
+		}
+		final GameObject data = row(this.abilityData, rawcode.asStringValue());
+		if (data.getClassic() == data) {
+			return own;
+		}
+		synchronized (this.sharedAbilityUI) {
+			return this.sharedAbilityUI.computeIfAbsent(rawcode, code -> buildAbilityUI(data.getClassic()));
+		}
+	}
+
+	/** The buff as every player has it, see {@link #getSharedUI}. */
+	public BuffUI getSharedBuffUI(final War3ID rawcode) {
+		final BuffUI own = getBuffUI(rawcode);
+		if (own == null) {
+			return null;
+		}
+		final GameObject data = row(this.buffData, rawcode.asStringValue());
+		if (data.getClassic() == data) {
+			return own;
+		}
+		synchronized (this.sharedBuffUI) {
+			return this.sharedBuffUI.computeIfAbsent(rawcode, code -> buildBuffUI(data.getClassic()));
 		}
 	}
 
@@ -708,7 +730,8 @@ public class AbilityDataUI {
 
 	public IconUI getUpgradeUI(final War3ID rawcode, final int level) {
 		final List<IconUI> upgradeUI = this.rawcodeToUpgradeUI.get(rawcode);
-		if (upgradeUI != null) {
+		// An upgrade of no levels has no icon, like one that is not there.
+		if ((upgradeUI != null) && !upgradeUI.isEmpty()) {
 			if (level < upgradeUI.size()) {
 				return upgradeUI.get(level);
 			}
@@ -719,9 +742,11 @@ public class AbilityDataUI {
 		return null;
 	}
 
+	/** The path may be a name of the interface's skin, as the object data have for some icons. */
 	public void setIconPath(final IconUI iconUI, final String path) {
-		iconUI.setIcon(new IconTexture(this.gameUI, path),
-				new IconTexture(this.gameUI, disable(path, this.disabledPrefix)));
+		final String file = this.gameUI.trySkinField(path);
+		iconUI.setIcon(new IconTexture(this.gameUI, file),
+				new IconTexture(this.gameUI, disable(file, this.disabledPrefix)), path);
 	}
 
 	public static String disable(final String path, final String disabledPrefix) {

@@ -31,6 +31,7 @@ import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
+import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -137,6 +138,8 @@ public class BattleNetUI {
 	private War3MapConfig customCreateCurrentMapConfig;
 	private War3MapW3i customCreateCurrentMapInfo;
 	private War3Map customCreateCurrentMap;
+	/** The server was asked for a game of the map above; its answer shows the map in the lobby. */
+	private boolean customCreateGameRequested;
 	private UIFrame battleNetGameChatroom;
 	private IntIntMap gameChatroomServerSlotToMapSlot;
 	private IntIntMap gameChatroomMapSlotToServerSlot;
@@ -149,11 +152,10 @@ public class BattleNetUI {
 	private ListBoxFrame joinGameListBox;
 	private TeamSetupPane gameChatroomTeamSetupPane;
 	private War3MapConfig gameChatroomMapConfig;
-	private War3Map gameChatroomMap;
 	private War3MapW3i gameChatroomMapInfo;
 
 	public BattleNetUI(final GameUI rootFrame, final Viewport uiViewport, final Scene uiScene,
-			final DataSource dataSource, final BattleNetUIActionListener actionListener) {
+			final DataSource dataSource, final DataTable ini, final BattleNetUIActionListener actionListener) {
 		this.rootFrame = rootFrame;
 		this.uiViewport = uiViewport;
 		this.uiScene = uiScene;
@@ -422,9 +424,7 @@ public class BattleNetUI {
 			public void run() {
 
 				// clear these out when leaving a screen
-				BattleNetUI.this.customCreateCurrentMapConfig = null;
-				BattleNetUI.this.customCreateCurrentMapInfo = null;
-				BattleNetUI.this.customCreateCurrentMap = null;
+				releaseCustomCreateMap();
 				BattleNetUI.this.customCreatePanelCurrentSelectedMapPath = null;
 				actionListener.showCreateGameMenu();
 			}
@@ -482,6 +482,9 @@ public class BattleNetUI {
 		this.customCreatePanelBackButton.setOnClick(new Runnable() {
 			@Override
 			public void run() {
+				if (!BattleNetUI.this.customCreateGameRequested) {
+					releaseCustomCreateMap();
+				}
 				actionListener.openCustomGameMenu();
 			}
 		});
@@ -490,7 +493,7 @@ public class BattleNetUI {
 
 		final StringFrame mapListLabel = (StringFrame) this.rootFrame.getFrameByName("MapListLabel", 0);
 		final MapListContainer mapListContainer = new MapListContainer(this.rootFrame, this.uiViewport,
-				"MapListContainer", dataSource, mapListLabel.getFrameFont());
+				"MapListContainer", dataSource, mapListLabel.getFrameFont(), ini);
 		mapListContainer.addSelectionListener(new ListBoxSelelectionListener() {
 			String prevSelectedItem = "";
 
@@ -502,13 +505,13 @@ public class BattleNetUI {
 					}
 					this.prevSelectedItem = newSelectedItem;
 
-					BattleNetUI.this.customCreateCurrentMapConfig = null;
-					BattleNetUI.this.customCreateCurrentMapInfo = null;
+					releaseCustomCreateMap();
 
 					BattleNetUI.this.customCreatePanelCurrentSelectedMapPath = newSelectedItem;
 
 					try {
 						final War3Map map = War3MapViewer.beginLoadingMap(dataSource, newSelectedItem);
+						BattleNetUI.this.customCreateCurrentMap = map;
 
 						final War3MapW3i mapInfo = map.readMapInformation();
 						final WTS wtsFile = Warcraft3MapObjectData.loadWTS(map);
@@ -522,10 +525,10 @@ public class BattleNetUI {
 								war3MapConfig);
 						BattleNetUI.this.customCreateCurrentMapConfig = war3MapConfig;
 						BattleNetUI.this.customCreateCurrentMapInfo = mapInfo;
-						BattleNetUI.this.customCreateCurrentMap = map;
 					}
 					catch (final Exception exc) {
 						Log.error(exc);
+						releaseCustomCreateMap();
 						actionListener.showError("NETERROR_MAPLOADERROR");
 					}
 				}
@@ -632,6 +635,7 @@ public class BattleNetUI {
 				String mapName = BattleNetUI.this.customCreatePanelCurrentSelectedMapPath;
 				mapName = mapName.substring(Math.max(mapName.lastIndexOf('/'), mapName.lastIndexOf('\\')) + 1);
 
+				BattleNetUI.this.customCreateGameRequested = true;
 				actionListener.createGame(gameName, mapName, mapPlayerSlots, gameSpeed, hostedGameVisibility,
 						mapChecksum, BattleNetUI.this.customCreateCurrentMap);
 			}
@@ -708,7 +712,32 @@ public class BattleNetUI {
 		this.cancelButton.setOnClick(this.exitLoginRunnable);
 	}
 
+	/**
+	 * Closes the map the create panel holds: another one is selected, the panel or the lobby of its game is left, or
+	 * the game starts, which reads the map again for itself.
+	 */
+	public void releaseCustomCreateMap() {
+		if (this.customCreateCurrentMap != null) {
+			try {
+				this.customCreateCurrentMap.close();
+			}
+			catch (final IOException e) {
+				Log.error(e);
+			}
+		}
+		this.customCreateCurrentMap = null;
+		this.customCreateCurrentMapInfo = null;
+		this.customCreateCurrentMapConfig = null;
+	}
+
+	/** The server refused the game asked for: no lobby will show the create panel's map. */
+	public void customGameNotCreated() {
+		this.customCreateGameRequested = false;
+	}
+
 	public void hide() {
+		releaseCustomCreateMap();
+		this.customCreateGameRequested = false;
 		this.battleNetLoginPanel.setVisible(false);
 		this.battleNetCancelBackdrop.setVisible(false);
 		this.battleNetChatPanel.setVisible(false);
@@ -783,6 +812,9 @@ public class BattleNetUI {
 	}
 
 	public void joinedChannel(final String channelName) {
+		if (!this.customCreateGameRequested) {
+			releaseCustomCreateMap();
+		}
 		this.currentChannel = channelName;
 		this.rootFrame.setText(this.chatChannelNameLabel, channelName);
 		final String messageText = String.format(Locale.ROOT, this.rootFrame.getTemplates().getDecoratedString("BNET_JOIN_CHANNEL"),
@@ -871,15 +903,18 @@ public class BattleNetUI {
 	}
 
 	public void setJoinGamePreviewMap(final File mapLookupFile) {
-		War3Map map;
 		try {
-			map = War3MapViewer.beginLoadingMap(this.dataSource, mapLookupFile.getPath());
-
-			final War3MapW3i mapInfo = map.readMapInformation();
-			final WTS wtsFile = Warcraft3MapObjectData.loadWTS(map);
-			this.rootFrame.setMapStrings(wtsFile);
-			final War3MapConfig war3MapConfig = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
-			setGameChatroomMap(map, mapInfo, war3MapConfig);
+			final War3Map map = War3MapViewer.beginLoadingMap(this.dataSource, mapLookupFile.getPath());
+			try {
+				final War3MapW3i mapInfo = map.readMapInformation();
+				final WTS wtsFile = Warcraft3MapObjectData.loadWTS(map);
+				this.rootFrame.setMapStrings(wtsFile);
+				final War3MapConfig war3MapConfig = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
+				setGameChatroomMap(map, mapInfo, war3MapConfig);
+			}
+			finally {
+				map.close();
+			}
 		}
 		catch (final IOException e) {
 			Log.error(e);
@@ -890,7 +925,6 @@ public class BattleNetUI {
 
 	private void setGameChatroomMap(final War3Map map, final War3MapW3i mapInfo, final War3MapConfig war3MapConfig)
 			throws IOException {
-		this.gameChatroomMap = map;
 		this.gameChatroomMapInfo = mapInfo;
 		this.gameChatroomMapConfig = war3MapConfig;
 		war3MapConfig.applyPlayerLayout(mapInfo);
@@ -1038,6 +1072,7 @@ public class BattleNetUI {
 		try {
 			setGameChatroomMap(this.customCreateCurrentMap, this.customCreateCurrentMapInfo,
 					this.customCreateCurrentMapConfig);
+			this.customCreateGameRequested = false;
 		}
 		catch (final IOException e) {
 			throw new IllegalStateException(e);
@@ -1061,10 +1096,6 @@ public class BattleNetUI {
 
 	public IntIntMap getGameChatroomServerSlotToMapSlot() {
 		return this.gameChatroomServerSlotToMapSlot;
-	}
-
-	public War3Map getGameChatroomMap() {
-		return this.gameChatroomMap;
 	}
 
 	public War3MapConfig getGameChatroomMapConfig() {

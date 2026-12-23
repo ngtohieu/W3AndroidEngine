@@ -50,14 +50,19 @@ public class COrderNoTarget implements COrder {
 	@Override
 	public CBehavior begin(final CSimulation game, final CUnit caster) {
 		if (this.abilityHandleId == 0) {
+			if (this.queued && (this.orderId == OrderIds.stop)) {
+				caster.fireOrderEvents(game, this);
+			}
+			else if (this.queued && (this.orderId == OrderIds.holdposition)
+					&& (caster.getHoldPositionBehavior() != null)) {
+				caster.setDefaultBehavior(caster.getHoldPositionBehavior());
+				return caster.getHoldPositionBehavior();
+			}
 			return caster.getStopBehavior();
 		}
 		final CAbility ability = game.getAbility(this.abilityHandleId);
 		if (ability == null) {
-			if (!caster.order(game, this.orderId, null)) {
-				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(), "NOTEXTERN: No such ability");
-			}
-			return caster.pollNextOrderBehavior(game);
+			return caster.beginWithPresentAbility(game, this, null, this.autoOrder);
 		}
 		final ExternStringMsgAbilityActivationReceiver activation = new ExternStringMsgAbilityActivationReceiver();
 		ability.checkCanUse(game, caster, this.playerIndex, this.orderId, this.autoOrder, activation);
@@ -66,6 +71,9 @@ public class COrderNoTarget implements COrder {
 			ability.checkCanTargetNoTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, targetReceiver.reset());
 			if (targetReceiver.getExternStringKey() == null) { 
 				caster.fireOrderEvents(game, this);
+				if (!caster.goesOnWithOrder(this, ability)) {
+					return caster.pollNextOrderBehavior(game);
+				}
 				caster.endChannelBeforeRecast(game, ability);
 				return ability.beginNoTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder);
 			} else {

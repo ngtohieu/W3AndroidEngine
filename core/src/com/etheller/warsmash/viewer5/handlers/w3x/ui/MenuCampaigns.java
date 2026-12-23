@@ -32,6 +32,7 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CampaignUnlock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManagerEntry;
@@ -317,23 +318,29 @@ final class MenuCampaigns {
 		this.campaignFade.setSequence("Birth");
 		this.difficultySelect.getPopupMenuFrame().setVisible(false);
 		this.menu.currentMapConfig.setGameDifficulty(this.campaignDifficulty);
-		int localPlayerIndex = -1;
 		for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
 			final CBasePlayer player = this.menu.currentMapConfig.getPlayer(i);
 			if (player.getController() == CMapControl.USER) {
 				player.setSlotState(CPlayerSlotState.PLAYING);
 				player.setName(this.menu.profileManager.getCurrentProfile());
-				if (localPlayerIndex == -1) {
-					localPlayerIndex = i;
-				}
 			}
 		}
 		final BeginGameInformation beginGameInformation = new BeginGameInformation();
 		this.menu.beginGameInformation = beginGameInformation;
 		beginGameInformation.gameMapLookup = new CurrentNetGameMapLookupPath(mission.getMapFilename());
-		beginGameInformation.localPlayerIndex = localPlayerIndex;
+		beginGameInformation.localPlayerIndex = localPlayerIndex(this.menu.currentMapConfig);
 		this.menu.mapStart.setCampaign(campaignNumber, reforged);
 		return true;
+	}
+
+	/** The first player a user controls; a mission without one is watched as the first player. */
+	static int localPlayerIndex(final War3MapConfig config) {
+		for (int i = 0; i < WarsmashConstants.MAX_PLAYERS; i++) {
+			if (config.getPlayer(i).getController() == CMapControl.USER) {
+				return i;
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -394,7 +401,10 @@ final class MenuCampaigns {
 				if (mission != null) {
 					// Its victory is recorded as one started by a launcher is.
 					this.startedEntry = this.campaignCatalog.getEntry(campaignNumber);
-					startMission(campaignNumber, mission, reforged);
+					this.menu.mapStart.clearStartFailure();
+					if (!startMission(campaignNumber, mission, reforged)) {
+						this.menu.mapStart.showStartFailure();
+					}
 				}
 				return;
 			}
@@ -537,7 +547,14 @@ final class MenuCampaigns {
 			return;
 		}
 		final int mission = CampaignResult.playedMission(this.campaignCatalog, entry, mapFile);
-		if (mission >= 0) {
+		if (mission < 0) {
+			return;
+		}
+		if (entry.isCustom()) {
+			CCampaignProgress.setCustomMissionWon(entry.getNumber(), mission,
+					entry.getMissions(false).get(mission).getMapFilename(), difficultyOrdinal(difficulty));
+		}
+		else {
 			CCampaignProgress.setMissionWon(entry.getNumber(), mission, difficultyOrdinal(difficulty));
 		}
 	}

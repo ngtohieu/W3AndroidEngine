@@ -11,13 +11,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.testing.TestArchive;
+import com.etheller.warsmash.util.DataErrors;
 
 class War3CampaignLayersTest {
 	@Test
@@ -52,6 +57,31 @@ class War3CampaignLayersTest {
 		assertFalse(War3Campaign.isCampaignFile("Chapter1.w3x"));
 		assertFalse(War3Campaign.isCampaignFile(null));
 		assertEquals("a campaign.w3n", War3Campaign.keyOf(new File("Folder", "A Campaign.w3n")));
+	}
+
+	/** A campaign whose information ends inside the second mission opens with the first, in the words of its own strings. */
+	@Test
+	public void aCampaignCutShortOpensWithTheMissionsThereAre(@TempDir final Path folder) throws IOException {
+		final MadeUpMapFiles.Out info = new MadeUpMapFiles.Out().i(1, 3, 6059).s("TRIGSTR_001").s("").s("").s("").i(0, -1)
+				.s("").s("").i(-1).s("").i(0).f(0, 0, 0).b(0, 0, 0, 0).i(0, 2);
+		info.i(1).s("TRIGSTR_002").s("The Start").s("One.w3x").i(1).s("Chapter Two").s("The E");
+		final Map<String, byte[]> files = new LinkedHashMap<>();
+		files.put("war3campaign.w3f", info.build());
+		files.put("war3campaign.wts",
+				"STRING 1\n{\nMy Campaign\n}\nSTRING 2\n{\nPrologue\n}\nSTRING 3\n{\nLost".getBytes(StandardCharsets.UTF_8));
+		final Path file = folder.resolve("a.w3n");
+		java.nio.file.Files.write(file, TestArchive.archive(files));
+		DataErrors.clear();
+		try (War3Campaign campaign = War3Campaign.open(file.toFile())) {
+			assertEquals("My Campaign", campaign.getName());
+			assertEquals(1, campaign.getInfo().getButtons().size());
+			assertEquals("Prologue", campaign.text(campaign.getInfo().getButtons().get(0).getChapter()));
+			assertEquals(0, campaign.buttonOf("One.w3x"));
+			assertEquals("", campaign.text("TRIGSTR_003"));
+		}
+		assertEquals("[bad data entry: a.w3n: war3campaign.w3f, bad data entry: war3campaign.wts]",
+				DataErrors.entries().toString());
+		DataErrors.clear();
 	}
 
 	private static String text(final DataSource source, final String path) throws IOException {

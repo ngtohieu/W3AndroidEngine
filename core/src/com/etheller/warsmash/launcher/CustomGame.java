@@ -357,6 +357,8 @@ public final class CustomGame {
 		final LaunchRequest request = new LaunchRequest();
 		request.customMap = details.path;
 		request.mapFile = details.path;
+		request.chosen = details.file;
+		request.chosenStamp = details.stamp;
 		request.slots = slots.toString();
 		request.options = options.toString();
 		return request;

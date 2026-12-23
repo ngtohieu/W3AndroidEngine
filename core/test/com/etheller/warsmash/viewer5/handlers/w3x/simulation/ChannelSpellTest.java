@@ -162,7 +162,7 @@ class ChannelSpellTest {
 		final CUnit unit = unitWith(cast, other);
 		cast.doEffect(simulation(), unit, null);
 
-		unit.releaseChannelOrdersLock();
+		unit.releaseChannelOrdersLock(simulation());
 		assertFalse(unit.isChannelOrdersLocked());
 		assertFalse(other.isDisabled());
 		assertFalse(cast.getChannelSpell().isLockingOrders());

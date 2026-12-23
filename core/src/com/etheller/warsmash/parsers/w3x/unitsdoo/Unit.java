@@ -4,10 +4,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class Unit {
@@ -100,15 +100,15 @@ public class Unit {
 	private final int[] v12AfterCreationNumber = new int[2];
 	private final List<short[]> v12Entries = new ArrayList<>();
 
-	public void load(final LittleEndianDataInputStream stream, final Layout layout) throws IOException {
-		this.id = ParseUtils.readWar3ID(stream);
+	public void load(final MapFileInput stream, final Layout layout) throws IOException {
+		this.id = stream.readId();
 		this.variation = stream.readInt();
-		ParseUtils.readFloatArray(stream, this.location);
+		stream.readFloats(this.location);
 		this.angle = stream.readFloat();
-		ParseUtils.readFloatArray(stream, this.scale);
+		stream.readFloats(this.scale);
 
 		if (layout.skinId) {
-			this.skinId = ParseUtils.readWar3ID(stream);
+			this.skinId = stream.readId();
 		}
 		else {
 			this.skinId = this.id;
@@ -117,9 +117,9 @@ public class Unit {
 			this.v12AfterSkin = stream.readInt();
 		}
 
-		this.flags = ParseUtils.readUInt8(stream);
+		this.flags = stream.readUInt8();
 		this.player = stream.readInt();
-		this.unknown = ParseUtils.readUInt16(stream);
+		this.unknown = stream.readUInt16();
 		this.hitpoints = stream.readInt();
 		this.mana = stream.readInt();
 
@@ -164,12 +164,12 @@ public class Unit {
 		this.randomFlag = stream.readInt();
 
 		if (this.randomFlag == 0) {
-			ParseUtils.readUInt8Array(stream, this.level);
-			this.itemClass = ParseUtils.readUInt8(stream);
+			stream.readUInt8s(this.level);
+			this.itemClass = stream.readUInt8();
 		}
 		else if (this.randomFlag == 1) {
-			this.unitGroup = ParseUtils.readUInt32(stream);
-			this.positionInGroup = ParseUtils.readUInt32(stream);
+			this.unitGroup = stream.readUInt32();
+			this.positionInGroup = stream.readUInt32();
 		}
 		else if (this.randomFlag == 2) {
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
@@ -189,7 +189,7 @@ public class Unit {
 			this.v12AfterCreationNumber[1] = stream.readInt();
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
 				final short[] entry = new short[36];
-				ParseUtils.readUInt8Array(stream, entry);
+				stream.readUInt8s(entry);
 				this.v12Entries.add(entry);
 			}
 		}

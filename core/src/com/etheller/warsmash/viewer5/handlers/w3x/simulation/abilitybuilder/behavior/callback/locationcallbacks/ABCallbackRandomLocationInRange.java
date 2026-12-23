@@ -19,8 +19,8 @@ public class ABCallbackRandomLocationInRange extends ABLocationCallback {
 		final float d = this.range.callback(game, caster, localStore, castId) * game.getSeededRandom().nextFloat();
 		final float a = (float) (Math.PI * 2 * game.getSeededRandom().nextFloat());
 		
-		orig.add((float)(d * StrictMath.cos(a)), (float)(d * StrictMath.sin(a)));
-		return orig;
+		return new AbilityPointTarget(orig.getX() + (float)(d * StrictMath.cos(a)),
+				orig.getY() + (float)(d * StrictMath.sin(a)));
 	}
 
 }

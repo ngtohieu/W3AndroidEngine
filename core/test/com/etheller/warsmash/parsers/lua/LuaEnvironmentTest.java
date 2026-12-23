@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.lua;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
@@ -16,6 +17,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.execution.ScriptWatch;
+import com.etheller.interpreter.ast.execution.instruction.JassInstruction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.JassProgram;
@@ -24,12 +27,14 @@ import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
+import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.visitor.CodeJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
+import com.etheller.warsmash.NoSurvivedErrors;
 import com.etheller.warsmash.lua.LuaRandomSource;
 import com.etheller.warsmash.lua.LuaState;
 
@@ -55,6 +60,7 @@ class LuaEnvironmentTest {
 			"native RunSync takes code c returns boolean",
 			"native ForGroup takes code c returns nothing",
 			"native TriggerSleepAction takes real seconds returns nothing",
+			"native TriggerSyncReady takes nothing returns nothing",
 			"globals",
 			"    constant integer THE_ANSWER = 42",
 			"    constant thing THE_THING = null",
@@ -185,6 +191,13 @@ class LuaEnvironmentTest {
 				this.sleepers.add(thread);
 				return null;
 			});
+			natives.createNative("TriggerSyncReady", (arguments, scope, trigger) -> {
+				if (scope.canCurrentThreadWait()) {
+					scope.getCurrentThread().setSleeping(true);
+					this.sleepers.add(scope.getCurrentThread());
+				}
+				return null;
+			});
 			new SmashJassParser(new StringReader(COMMON)).scanAndParse("common.j", this.program);
 			if (scenario != null) {
 				new SmashJassParser(new StringReader(scenario)).scanAndParse("scenario.j", this.program);
@@ -252,6 +265,64 @@ class LuaEnvironmentTest {
 			lua.queue(main, false);
 			fixture.runToEnd();
 			return fixture.log;
+		}
+	}
+
+	/** A native that runs a function which calls natives still has its own arguments, at any depth. */
+	@Test
+	void aNativeKeepsItsArgumentsWhileAFunctionItRunsCallsOthers() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		final List<String> seen = new ArrayList<>();
+		final GlobalScope scope = fixture.program.getGlobalScope();
+		fixture.program.getJassNativeManager().createNative("Around", (arguments, globals, trigger) -> {
+			final CodeJassValue inner = arguments.get(1).visit(CodeJassValueVisitor.getInstance());
+			final JassValue result = inner.callAndExecuteCapturingReturnValue(globals, trigger, "Around",
+					BooleanJassValue.FALSE);
+			seen.add(arguments.size() + ":" + arguments.get(0).visit(IntegerJassValueVisitor.getInstance()) + ":"
+					+ arguments.get(2).visit(RealJassValueVisitor.getInstance()) + ":" + result.getClass().getSimpleName());
+			return result;
+		});
+		new SmashJassParser(new StringReader("native Around takes integer a, code c, real b returns integer"))
+				.scanAndParse("around.j", fixture.program);
+		fixture.program.initialize();
+		try (LuaEnvironment lua = new LuaEnvironment(scope, host())) {
+			lua.runNow(lua.loadChunk(String.join("\n", "local depth = 0", //
+					"local function inner()", //
+					"  depth = depth + 1", //
+					"  local d = depth", //
+					"  Add(100, 200)", //
+					"  if d < 4 then pcall(Add, 1) return Around(d, inner, d + 0.5) + Add(d, 1000) end", //
+					"  return 1", //
+					"end", //
+					"LogInt('all', Around(0, inner, 0.5))").getBytes(StandardCharsets.UTF_8), "around.lua"));
+		}
+		assertEquals(List.of("3:3:3.5:IntegerJassValue", "3:2:2.5:IntegerJassValue", "3:1:1.5:IntegerJassValue",
+				"3:0:0.5:IntegerJassValue"), seen);
+		assertEquals(List.of("all 3007"), fixture.log);
+	}
+
+	/** What a filter of a search costs: neither a thread and its frames nor a list for each call of a native. */
+	@Test
+	void aFunctionRunForItsResultAllocatesLittle() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		final com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory
+				.getThreadMXBean();
+		final long thread = Thread.currentThread().getId();
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			lua.runNow(lua.loadChunk("function Wanted() return Add(1, 2) == 3 and Flip(false) and Add(3, 4) == 7 end"
+					.getBytes(StandardCharsets.UTF_8), "filter.lua"));
+			final LuaCodeJassValue wanted = lua.getGlobalFunction("Wanted");
+			lua.holdFunction(wanted.getId());
+			long least = Long.MAX_VALUE;
+			for (int round = 0; round < 5; round++) {
+				final long before = threads.getThreadAllocatedBytes(thread);
+				for (int i = 0; i < 1000; i++) {
+					assertSame(BooleanJassValue.TRUE, wanted.callAndExecuteCapturingReturnValue(
+							fixture.program.getGlobalScope(), TriggerExecutionScope.EMPTY, "filter", BooleanJassValue.FALSE));
+				}
+				least = Math.min(least, (threads.getThreadAllocatedBytes(thread) - before) / 1000);
+			}
+			assertTrue(least < 250, least + " bytes for a call");
 		}
 	}
 
@@ -492,6 +563,57 @@ class LuaEnvironmentTest {
 	}
 
 	@Test
+	void theWaitForThePlayersSleepsInAThreadAndPassesWhereNothingCan() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			lua.runNow(lua.loadChunk(String.join("\n", "function Waits()", "  Log('before')",
+					"  ForGroup(function() TriggerSyncReady() Log('passed in a group') end)",
+					"  coroutine.wrap(function() TriggerSyncReady() Log('passed in a coroutine') end)()",
+					"  TriggerSyncReady()", "  Log('after')", "end", "Later(Waits)")
+					.getBytes(StandardCharsets.UTF_8), "ready"));
+			fixture.program.getGlobalScope().runThreads();
+			final List<String> before = Arrays.asList("before", "passed in a group", "passed in a coroutine");
+			assertEquals(before, fixture.log);
+			assertEquals(1, fixture.sleepers.size());
+			fixture.runToEnd();
+			assertEquals("after", fixture.log.get(3));
+			assertEquals(4, fixture.log.size());
+		}
+	}
+
+	@Test
+	void aWatchSeesTheNativesThatLuaCalls() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			final List<String> seen = new ArrayList<>();
+			final ScriptWatch watch = new ScriptWatch() {
+				@Override
+				public void run(final JassInstruction instruction, final JassThread thread) {
+					instruction.run(thread);
+				}
+
+				@Override
+				public long beforeNative() {
+					return 7;
+				}
+
+				@Override
+				public void afterNative(final String function, final String nativeName, final long before) {
+					seen.add(nativeName + before);
+				}
+			};
+			final LuaCodeJassValue code = lua
+					.loadChunk("Log(I or 'x') Add(1, 2)".getBytes(StandardCharsets.UTF_8), "watched");
+			fixture.program.getGlobalScope().setScriptWatch(watch);
+			lua.runNow(code);
+			fixture.program.getGlobalScope().setScriptWatch(null);
+			lua.runNow(lua.loadChunk("Log('y')".getBytes(StandardCharsets.UTF_8), "unwatched"));
+			assertEquals(Arrays.asList("Log7", "Add7"), seen);
+			assertEquals(Arrays.asList("x", "y"), fixture.log);
+		}
+	}
+
+	@Test
 	void theSameFunctionGivesTheSameCodeKey() throws Exception {
 		final Fixture fixture = new Fixture(null);
 		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
@@ -538,6 +660,7 @@ class LuaEnvironmentTest {
 	}
 
 	@Test
+	@NoSurvivedErrors.Expected("The operation limit")
 	void aScriptThatNeverEndsIsStopped() throws Exception {
 		final Fixture fixture = new Fixture(null);
 		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
@@ -648,6 +771,46 @@ class LuaEnvironmentTest {
 		}
 	}
 
+	/** Functions that became code only in the saved game run, are held and let go in the game that loads it. */
+	@Test
+	void codeOfTheSavedGameRunsAfterItIsLoaded() throws Exception {
+		try (Run first = new Run(); Run second = new Run()) {
+			first.lua.runNow(first.lua.loadChunk("function Kept() Log('kept') return true end function Other() end"
+					.getBytes(StandardCharsets.UTF_8), "first.lua"));
+			final LuaCodeJassValue kept = first.lua.getGlobalFunction("Kept");
+			first.lua.holdFunction(kept.getId());
+			second.lua.restore(first.lua.capture(), Collections.emptyList());
+			final GlobalScope scope = second.fixture.program.getGlobalScope();
+			final LuaCodeJassValue loaded = second.lua.getGlobalFunction("Kept");
+			assertEquals(kept.getId(), loaded.getId());
+			for (int i = 0; i < 3; i++) {
+				assertSame(BooleanJassValue.TRUE, loaded.callAndExecuteCapturingReturnValue(scope,
+						TriggerExecutionScope.EMPTY, "filter", BooleanJassValue.FALSE));
+			}
+			assertEquals(List.of("kept", "kept", "kept"), second.fixture.log);
+			second.lua.releaseCode(loaded.getId());
+			assertTrue(second.lua.statistics().contains("codes 0, refs 0"), second.lua.statistics());
+			assertTrue(second.lua.getGlobalFunction("Other").getId() > kept.getId());
+		}
+	}
+
+	/** The names of Lua's own functions are free for a script: the engine still finds them. */
+	@Test
+	void aScriptMayUseTheNamesOfLuasFunctionsForItsVariables() throws Exception {
+		final LuaEnvironment.Snapshot snapshot;
+		try (Run first = new Run()) {
+			first.lua.run("next, pairs, ipairs, table, type, setmetatable, tostring, xpcall = 1, 2, 3, 4, 5, 6, 7, 8 "
+					+ "function Cond() Log('cond') return true end RunSync(Cond)", "=names");
+			snapshot = first.lua.capture();
+		}
+		try (Run second = new Run()) {
+			second.lua.restore(snapshot, new ArrayList<>());
+			second.lua.run("LogInt('sum', next + pairs + ipairs + table + type + setmetatable + tostring + xpcall) RunSync(Cond)",
+					"=check");
+			assertEquals(Arrays.asList("sum 36", "cond"), second.fixture.log);
+		}
+	}
+
 	/** A map that hooks a native keeps the old one under a global of its own; the save names it as the game gave it. */
 	@Test
 	void aNativeAHookKeptUnderAnotherGlobalIsSavedAndLoaded() throws Exception {
@@ -701,39 +864,52 @@ class LuaEnvironmentTest {
 			}
 			assertTrue(!saved.isEmpty(), "a thread is waiting");
 
+			// Loaded, saved again before anything ran, and loaded once more.
+			final LuaEnvironment.Snapshot again;
+			final List<JassThread> savedAgain;
+			try (Run loaded = new Run()) {
+				savedAgain = load(loaded, snapshot, saved);
+				again = loaded.lua.capture();
+			}
 			try (Run second = new Run()) {
-				final GlobalScope scope = second.fixture.program.getGlobalScope();
-				final List<LuaContinuation> continuations = new ArrayList<>();
-				final List<JassThread> loaded = new ArrayList<>();
-				for (final JassThread thread : saved) {
-					final LuaContinuation continuation = (LuaContinuation) thread.getContinuation();
-					final JassThread copy = scope.createThread(new LuaCodeJassValue(second.lua, continuation.getCodeId()),
-							TriggerExecutionScope.EMPTY);
-					final LuaContinuation restored = (LuaContinuation) copy.getContinuation();
-					restored.setSaveIndex(continuation.getSaveIndex());
-					continuations.add(restored);
-					loaded.add(copy);
-				}
-				// The saved handles were made in another program: a game that loads has its own types for them.
-				final List<HandleJassValue> loadedHandles = new ArrayList<>();
-				for (final HandleJassValue handle : snapshot.handles) {
-					loadedHandles.add(new HandleJassValue(second.fixture.thingType, handle.getJavaValue()));
-					// ... and the objects it keeps are the ones the natives give.
-					second.fixture.things.put((Integer) ((Object[]) handle.getJavaValue())[0], handle.getJavaValue());
-				}
-				snapshot.handles = loadedHandles;
-				second.lua.restore(snapshot, continuations);
-				for (final JassThread copy : loaded) {
-					copy.setSleeping(true);
-					second.fixture.sleepers.add(copy);
-					scope.queueThread(copy);
-				}
+				load(second, again, savedAgain);
 				second.fixture.runToEnd();
 				final List<String> all = new ArrayList<>(before);
 				all.addAll(second.fixture.log);
 				assertEquals(control, all, "saved after " + rounds + " rounds");
 			}
 		}
+	}
+
+	private static List<JassThread> load(final Run run, final LuaEnvironment.Snapshot snapshot,
+			final List<JassThread> saved) {
+		final GlobalScope scope = run.fixture.program.getGlobalScope();
+		final List<LuaContinuation> continuations = new ArrayList<>();
+		final List<JassThread> loaded = new ArrayList<>();
+		for (final JassThread thread : saved) {
+			final LuaContinuation continuation = (LuaContinuation) thread.getContinuation();
+			final JassThread copy = scope.createThread(new LuaCodeJassValue(run.lua, continuation.getCodeId()),
+					TriggerExecutionScope.EMPTY);
+			final LuaContinuation restored = (LuaContinuation) copy.getContinuation();
+			restored.setSaveIndex(continuation.getSaveIndex());
+			continuations.add(restored);
+			loaded.add(copy);
+		}
+		// The saved handles were made in another program: a game that loads has its own types for them.
+		final List<HandleJassValue> loadedHandles = new ArrayList<>();
+		for (final HandleJassValue handle : snapshot.handles) {
+			loadedHandles.add(new HandleJassValue(run.fixture.thingType, handle.getJavaValue()));
+			// ... and the objects it keeps are the ones the natives give.
+			run.fixture.things.put((Integer) ((Object[]) handle.getJavaValue())[0], handle.getJavaValue());
+		}
+		snapshot.handles = loadedHandles;
+		run.lua.restore(snapshot, continuations);
+		for (final JassThread copy : loaded) {
+			copy.setSleeping(true);
+			run.fixture.sleepers.add(copy);
+			scope.queueThread(copy);
+		}
+		return loaded;
 	}
 
 	@SuppressWarnings("unused")

@@ -10,9 +10,12 @@ import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.GetAbilityByRawcodeVisitor;
@@ -36,8 +39,11 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 	private volatile int localPlayer = -1;
 	private volatile int lockTarget;
 	private volatile int lockSerial;
+	private volatile int aimTarget;
+	private volatile int aimSerial;
 	private volatile ArenaSettings settings = ArenaSettings.DEFAULTS;
 	private volatile Supplier<CUnit> heroSource;
+	private volatile Supplier<CUnit> chosenSource = () -> null;
 	private volatile List<CTimerDialog> timerDialogs;
 	private final HeroArenaRoster roster = new HeroArenaRoster();
 	private HeroArenaRoster.Source rosterSource;
@@ -64,6 +70,17 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 		this.heroSource = heroSource;
 		this.lockTarget = lockTarget;
 		this.lockSerial = lockSerial;
+	}
+
+	/** Render thread: the unit or destructable under a finger that aims, 0 for none. */
+	void setAim(final int aimTarget, final int aimSerial) {
+		this.aimTarget = aimTarget;
+		this.aimSerial = aimSerial;
+	}
+
+	/** The hero the player selected alone last, null while none was. */
+	void setChosenHero(final Supplier<CUnit> chosenSource) {
+		this.chosenSource = chosenSource;
 	}
 
 	/** The timer windows of the game, whose countdowns tell how long a dead hero stays dead. */
@@ -137,10 +154,58 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 		}
 		final CUnit hero = heroSource.get();
 		model.schemeHero = hero == null ? 0 : hero.getHandleId();
+		final CUnit chosen = this.chosenSource.get();
+		model.chosenHeroDead = chosen != null ? chosen.isDead() : (hero != null) && hero.isDead();
+		if (hero != null) {
+			model.schemeHeroDead = hero.isDead();
+			model.schemeHeroAttacks = hero.getFirstAbilityOfType(CAbilityAttack.class) != null;
+			model.schemeHeroType = hero.getTypeId();
+			model.schemeHeroX = hero.getX();
+			model.schemeHeroY = hero.getY();
+		}
+		writeLock(game, model, hero, this.lockTarget, this.lockSerial);
+		writeAim(game, model, hero, this.aimTarget, this.aimSerial);
 		writeStick(game, state, model, hero);
 		if (minions != null) {
 			minions.setSettings(this.settings);
 			minions.think(game, heroSource, this.lockTarget, this.lockSerial, state.selected, state.selectedCount);
+		}
+	}
+
+	private void writeLock(final CSimulation game, final ArenaHudModel model, final CUnit hero, final int handle,
+			final int serial) {
+		if (handle == 0) {
+			return;
+		}
+		model.lockTarget = handle;
+		model.lockSerial = serial;
+		final CUnit target = MeleeUI.arenaLockUnit(game, handle, serial);
+		model.lockLost = MeleeUI.arenaLockLost(game, this.localPlayer, hero, target);
+		model.lockDistance = MeleeUI.arenaLockDistance(hero, target);
+		model.lockRange = hero == null ? 0 : hero.getAcquisitionRange();
+	}
+
+	/** What becomes of the unit or destructable a finger aims at when it lets go. */
+	private void writeAim(final CSimulation game, final ArenaHudModel model, final CUnit hero, final int handle,
+			final int serial) {
+		if (handle == 0) {
+			return;
+		}
+		model.aimTarget = handle;
+		model.aimSerial = serial;
+		final CWidget target = game.getWidget(handle);
+		if (target instanceof CUnit) {
+			final CUnit unit = (CUnit) target;
+			model.aimDeniable = (unit.getCreationSerial() == serial) && MeleeUI.arenaDeniable(unit);
+		}
+		else if (target instanceof CDestructable) {
+			final CDestructable destructable = (CDestructable) target;
+			if (destructable.getCreationSerial() == serial) {
+				final CAbilityAttack attack = hero == null ? null : hero.getFirstAbilityOfType(CAbilityAttack.class);
+				model.aimHeroAttacks = (attack != null) && !hero.isDead()
+						&& MeleeUI.arenaCanAttackDestructable(game, this.localPlayer, hero, attack, destructable);
+				model.aimMinionsAttack = MeleeUI.arenaMinionsAttack(destructable);
+			}
 		}
 	}
 
@@ -156,6 +221,7 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 				heroListed |= unit == hero;
 			}
 		}
+		model.stickSelected = count;
 		if (!heroListed && (count < ArenaHudModel.MAX_STICK)) {
 			writeStickUnit(game, model, count++, hero);
 		}
@@ -229,7 +295,8 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 			model.skillMaxLevel[at] = maxLevel;
 			model.skillAttribute[at] = HeroArenaHud.isAttributeBonus(abilityData, skill);
 			model.skillLearnable[at] = (hero.getSkillPoints() > 0) && (level < maxLevel)
-					&& (hero.getHeroLevel() >= required) && hero.isIconShowing();
+					&& (hero.getHeroLevel() >= required) && hero.isIconShowing()
+					&& !CAbilityHero.isUnavailable(game, unit, skill);
 			model.skillAbility[at] = 0;
 			if (level > 0) {
 				final CLevelingAbility learned = unit.getAbility(GetAbilityByRawcodeVisitor.getInstance().reset(skill));

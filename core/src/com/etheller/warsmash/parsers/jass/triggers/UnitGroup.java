@@ -10,21 +10,27 @@ import java.util.Spliterator;
 import java.util.function.Consumer;
 
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
+import com.etheller.interpreter.ast.util.GoneFromGame;
+import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 
 /**
  * Measured on 1.29: a removed unit leaves every group it was in, so ForGroup,
  * CountUnitsInGroup, FirstOfGroup and IsUnitInGroup no longer see it. Removed members are dropped on read.
  */
-public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
+public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle, GoneFromGame {
 	/**
-	 * Counts the units removed from the game. Only a change signal: it lets a group skip a pass over its members that
-	 * could not find anything new; what a pass finds depends on the members alone.
+	 * Counts the units removed from the game or given another type. Only a change signal: it lets a group skip
+	 * a pass over its members that could not find anything new; what a pass finds depends on the members alone.
 	 */
 	private static long removalEpoch = 1;
-
 	public static void unitRemoved() {
+		removalEpoch++;
+	}
+
+	public static void unitTypeChanged() {
 		removalEpoch++;
 	}
 
@@ -32,6 +38,7 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 	private boolean handleReleased;
 	private boolean handleIdKept;
 	private int referenceCount;
+	private HandleWait handleWait;
 	/** How many times each unit is in the list, for contains; read only by key, never iterated. */
 	@SavedTransient
 	private Map<CUnit, Integer> counts;
@@ -41,6 +48,11 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 	/** The removal epoch of the last pass that dropped removed units; 0 when none is known to be current. */
 	@SavedTransient
 	private long prunedEpoch;
+	/** Where a unit goes, worked out from the list again after a change made around the overrides below. */
+	@SavedTransient
+	private UnitGroupRuns runs;
+	@SavedTransient
+	private int runsModCount;
 
 	public UnitGroup(int handleId) {
 		this.handleId = handleId;
@@ -66,6 +78,16 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 	}
 
 	@Override
+	public boolean isHandleReleased() {
+		return this.handleReleased;
+	}
+
+	@Override
+	public boolean isGoneFromGame() {
+		return this.handleReleased;
+	}
+
+	@Override
 	public void keepHandleId() {
 		this.handleIdKept = true;
 	}
@@ -86,27 +108,44 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 		return this.referenceCount;
 	}
 
+	@Override
+	public void setHandleWait(final HandleWait wait) {
+		this.handleWait = wait;
+	}
+
+	@Override
+	public HandleWait getHandleWait() {
+		return this.handleWait;
+	}
+
 	/**
-	 * Measured on 1.29: a group keeps its units in a fixed order, whatever the order they were added in; ForGroup and
-	 * FirstOfGroup follow it. Units made after the game started come first, newest first (by handle id). Then come the
-	 * units made while the map was loading (the map's own units): grouped by unit type, the type of the unit made last
-	 * first, and inside a type in the order they were made.
+	 * The place of a unit in the group: before the first one of its type that has a higher slot. When there is none, a
+	 * hero goes to the front and any other unit to the end, which can tear the units of a type apart. A unit that is
+	 * in the group already stays where it is.
 	 */
 	@Override
 	public boolean add(final CUnit unit) {
-		int index = super.size();
-		if (unit != null) {
-			for (int i = 0; i < super.size(); i++) {
-				final CUnit other = super.get(i);
-				if ((other == null) || precedes(unit, other)) {
-					index = i;
-					break;
-				}
+		// First, as a unit that is gone now has no place any more.
+		dropRemovedUnits();
+		if (!runsValid()) {
+			if (this.runs == null) {
+				this.runs = new UnitGroupRuns();
 			}
+			this.runs.read(this, super.size());
+		}
+		final int index = this.runs.isRegular() && (unit != null) ? this.runs.add(this, super.size(), unit)
+				: placeByWalk(unit);
+		if (index == UnitGroupRuns.HELD) {
+			this.runsModCount = this.modCount;
+			return true;
 		}
 		final boolean indexed = countsValid();
 		super.add(index, unit);
-		if ((unit != null) && unit.isRemovedFromGame()) {
+		this.runsModCount = this.modCount;
+		if (unit == null) {
+			this.runsModCount = -1;
+		}
+		else if (unit.isRemovedFromGame()) {
 			this.prunedEpoch = 0;
 		}
 		if (indexed) {
@@ -114,6 +153,44 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 			this.countsModCount = this.modCount;
 		}
 		return true;
+	}
+
+	/** For a list whose units do not stand as {@link UnitGroupRuns} describes. */
+	private int placeByWalk(final CUnit unit) {
+		final int size = super.size();
+		if (unit == null) {
+			return size;
+		}
+		final CUnitType type = unit.getUnitType();
+		final int slot = unit.getSlot();
+		int index = -1;
+		for (int i = 0; i < size; i++) {
+			final CUnit other = super.get(i);
+			if (other == unit) {
+				return UnitGroupRuns.HELD;
+			}
+			if ((index == -1) && (other != null) && (other.getSlot() > slot) && (other.getUnitType() == type)) {
+				index = i;
+			}
+		}
+		if (index == -1) {
+			index = (type != null) && type.isHero() ? 0 : size;
+		}
+		return index;
+	}
+
+	private boolean runsValid() {
+		return (this.runs != null) && (this.runsModCount == this.modCount);
+	}
+
+	/** Appends a unit of a saved group, which has its members in their places already. */
+	public void addSaved(final CUnit unit) {
+		super.add(unit);
+	}
+
+	/** The unit at a place of the list as it is, for {@link UnitGroupRuns}. */
+	CUnit getAsIs(final int index) {
+		return super.get(index);
 	}
 
 	@Override
@@ -156,7 +233,7 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 		if (!counts().containsKey(o)) {
 			return false;
 		}
-		super.remove(o);
+		removeAt(super.indexOf(o));
 		decrement(o);
 		this.countsModCount = this.modCount;
 		return true;
@@ -165,10 +242,20 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 	@Override
 	public CUnit remove(final int index) {
 		final boolean indexed = countsValid();
-		final CUnit removed = super.remove(index);
+		final CUnit removed = removeAt(index);
 		if (indexed) {
 			decrement(removed);
 			this.countsModCount = this.modCount;
+		}
+		return removed;
+	}
+
+	private CUnit removeAt(final int index) {
+		final boolean valid = runsValid();
+		final CUnit removed = super.remove(index);
+		if (valid) {
+			this.runs.removed(this, index);
+			this.runsModCount = this.modCount;
 		}
 		return removed;
 	}
@@ -200,10 +287,16 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 	@Override
 	public CUnit set(final int index, final CUnit unit) {
 		this.counts = null;
+		this.runsModCount = -1;
 		this.prunedEpoch = 0;
 		return super.set(index, unit);
 	}
 
+	/**
+	 * The order of the units of one player's computer and of a Mass Teleport: units made after the game started first,
+	 * newest first (by handle id); then those made while the map was loading, by type, the type made last first, and in
+	 * a type in the order they were made.
+	 */
 	public static boolean precedes(final CUnit unit, final CUnit other) {
 		final boolean unitFromStart = unit.isMadeBeforeStart();
 		final boolean otherFromStart = other.isMadeBeforeStart();
@@ -234,6 +327,8 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle {
 			return;
 		}
 		this.prunedEpoch = removalEpoch;
+		// for the units that have another type now
+		this.runsModCount = -1;
 		final boolean indexed = countsValid();
 		final boolean changed = super.removeIf(unit -> {
 			if ((unit != null) && unit.isRemovedFromGame()) {

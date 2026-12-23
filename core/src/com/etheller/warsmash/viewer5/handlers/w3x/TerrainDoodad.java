@@ -79,7 +79,7 @@ public class TerrainDoodad {
 		int best = -1;
 		for (int i = Math.max(minCellX, 0); i <= maxX; i++) {
 			for (int j = Math.max(minCellY, 0); j <= maxY; j++) {
-				final int type = terrain.corners[i][j].getCliffTexture();
+				final int type = terrain.corners.getCliffTexture(i, j);
 				if ((type >= 0) && (type < NO_CLIFF_TEXTURE)) {
 					counts[type]++;
 					if ((best == -1) || (counts[type] > counts[best])) {
@@ -102,7 +102,7 @@ public class TerrainDoodad {
 		final int maxY = Math.min(minCellY + cellsY, terrain.rows - 1);
 		for (int i = Math.max(minCellX, 0); i <= maxX; i++) {
 			for (int j = Math.max(minCellY, 0); j <= maxY; j++) {
-				minLayer = Math.min(minLayer, terrain.corners[i][j].getLayerHeight());
+				minLayer = Math.min(minLayer, terrain.corners.getLayerHeight(i, j));
 			}
 		}
 		if (minLayer == Integer.MAX_VALUE) {

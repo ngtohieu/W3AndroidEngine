@@ -25,8 +25,23 @@ public final class HandleReferences {
 			final CAllocatedHandle allocated = (CAllocatedHandle) handle;
 			// A save from before the counting holds references never counted; they must not take the count below 0.
 			if ((delta > 0) || (allocated.getReferenceCount() > 0)) {
-				allocated.changeReferenceCount(delta);
+				if ((allocated.changeReferenceCount(delta) == 0) && (delta < 0)) {
+					referencesChanged(allocated);
+				}
 			}
+		}
+	}
+
+	/** A local variable still pointed at the handle when its function returned, see {@link CAllocatedHandle}. */
+	public static void keepId(final CAllocatedHandle handle) {
+		handle.keepHandleId();
+		referencesChanged(handle);
+	}
+
+	private static void referencesChanged(final CAllocatedHandle handle) {
+		final HandleWait wait = handle.getHandleWait();
+		if (wait != null) {
+			wait.referencesChanged();
 		}
 	}
 }

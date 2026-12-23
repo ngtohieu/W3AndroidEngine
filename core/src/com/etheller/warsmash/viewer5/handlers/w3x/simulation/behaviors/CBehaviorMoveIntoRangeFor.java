@@ -47,6 +47,10 @@ public class CBehaviorMoveIntoRangeFor extends CAbstractRangedBehavior {
 					// Found with its range checked: a transport that cannot move takes the unit in from where it is.
 					return true;
 				}
+				if (partnerAbility instanceof CAbilityWayGate) {
+					// Found with its area checked, which is a rectangle.
+					return true;
+				}
 				return this.unit.canReach(this.target, partnerAbility.getCastRange());
 			}
 		}

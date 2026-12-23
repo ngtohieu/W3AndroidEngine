@@ -1,12 +1,15 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills;
 
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -77,6 +80,10 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 				this.castEventsFired = true;
 				final CBehavior prevBeh = this.unit.getCurrentBehavior();
 				this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this.ability, null);
+				if ((this.unit.getCurrentBehavior() != prevBeh) && !this.unit.isDead()) {
+					CUnitScriptPlacement.finishCastStoppedInChannelEvent(this.unit, simulation, this.ability);
+					return leaveCastEndedInEvent(simulation);
+				}
 				final int castingTicks = this.ability.isCastingTimeBeforeCast() && !this.ability.isInstantCast()
 						? Math.round(this.ability.getCastingTime() / WarsmashConstants.SIMULATION_STEP_TIME) : 0;
 				if (castingTicks > 0) {
@@ -88,7 +95,7 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 					this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this.ability, null);
 				}
 				if (this.unit.getCurrentBehavior() != prevBeh) {
-					return this.unit.getCurrentBehavior();
+					return leaveCastEndedInEvent(simulation);
 				}
 			}
 			if (this.castEventTick == 0) {
@@ -106,7 +113,7 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			final CBehavior prevBeh = this.unit.getCurrentBehavior();
 			this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this.ability, null);
 			if (this.unit.getCurrentBehavior() != prevBeh) {
-				return this.unit.getCurrentBehavior();
+				return leaveCastEndedInEvent(simulation);
 			}
 			startCastAnimation();
 		}
@@ -120,16 +127,27 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			}
 			this.backswing.start(simulation, backswingEndTime());
 		}
-		if (this.doneEffect || this.castPoint.check(simulation, this::effectAtCastPoint)) {
+		if (this.doneEffect || (this.castPoint.isDue(simulation)
+				&& this.castPoint.check(simulation, this::effectAtCastPoint))) {
 			final CBehavior next = effect(simulation);
 			if (next != null) {
 				return next;
+			}
+			if (!this.castEventsFired) {
+				// The cast was ended in its effect or in a tick of its channel: the unit does what it was then told.
+				return this.unit.getCurrentBehavior();
 			}
 		}
 		if (this.doneEffect && !this.channeling && backswingOver(simulation)) {
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
 		return this;
+	}
+
+	/** A cast whose caster is stunned in one of its events ends there; it does not go on after the stun. */
+	private CBehavior leaveCastEndedInEvent(final CSimulation simulation) {
+		this.unit.endIfInterrupted(simulation, this);
+		return this.unit.getCurrentBehavior();
 	}
 
 	/**
@@ -177,7 +195,7 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 		if (this.backswing == null) {
 			return (simulation.getGameTurnTick() - this.castStartTick) >= CTimer.wholeSteps(backswingEndTime());
 		}
-		return this.backswing.check(simulation, this::endBackswingInStep);
+		return this.backswing.isDue(simulation) && this.backswing.check(simulation, this::endBackswingInStep);
 	}
 
 	private void endBackswingInStep(final CSimulation simulation) {
@@ -189,24 +207,41 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 	/** The effect at the cast point, then a channel tick; a behavior to switch to, or null. */
 	private CBehavior effect(final CSimulation simulation) {
 		boolean wasEffectDone = this.doneEffect;
+		final CBehavior castingBehavior = this.unit.getCurrentBehavior();
 		if (!wasEffectDone) {
 			this.doneEffect = true;
+			// Nothing is channelled before the effect: a cast that ends sooner has no channel to end.
+			this.channeling = false;
 			final int manaCost = CReleaseCheats.manaCost(simulation, this.unit, this.ability.getManaCost());
 			if (this.unit.getMana() < manaCost) {
 				simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(), CommandStringErrorKeys.NOT_ENOUGH_MANA);
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
-			this.unit.beginCooldown(simulation, this.ability.getCooldownKey(), this.ability.getCooldown());
-			// 1.29: the effect event still sees the mana from before the cast; the cost is paid after it.
+			// The effect may take the ability from the unit or use its item up.
+			final War3ID cooldownKey = this.ability.getCooldownKey();
+			final float cooldown = this.ability.getCooldown();
+			// 1.29: the effect event still sees the mana from before the cast and no cooldown; the cost is paid after it,
+			// and the cooldown starts after the effect and the item charge.
+			// Taken before the event: an order given in it may use another item.
+			final CItem item = CAbilityInventory.takeItemToCharge(this.unit, this.ability);
 			if (this.ability.firesSpellEvents()) {
 				this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this.ability, null);
 			}
 			this.unit.setMana(Math.max(0, this.unit.getMana() - manaCost));
+			if (!this.unit.isDead()
+					&& ((this.unit.getCurrentBehavior() != castingBehavior) || !this.doneEffect)) {
+				// Measured on 1.29: a caster that a script stopped, placed or ordered anew in the effect event pays the
+				// mana, and the effect does not happen.
+				CAbilityInventory.spendItemCharge(simulation, this.unit, item);
+				this.unit.beginCooldown(simulation, cooldownKey, cooldown);
+				return leaveCastEndedInEvent(simulation);
+			}
 			this.channeling = this.ability.doEffect(simulation, this.unit, null);
 			// 1.29: a spell without a target takes its Effectart on the caster, the caster being its target.
 			simulation.createTemporarySpellEffectOnUnit(this.unit, this.ability.getAlias(), CEffectType.EFFECT);
-			if (this.unit.getInventoryData() != null) {
-				this.unit.getInventoryData().onItemAbilityEffect(simulation, this.unit, this.ability);
+			CAbilityInventory.spendItemCharge(simulation, this.unit, item);
+			if (!this.unit.isRemovedFromGame()) {
+				this.unit.beginCooldown(simulation, cooldownKey, cooldown);
 			}
 			if (this.channeling) {
 				simulation.unitLoopSoundEffectEvent(this.unit, this.ability.getAlias());
@@ -215,18 +250,29 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			}
 		}
 		this.channeled |= this.channeling;
-		if (!wasEffectDone && this.channeling
-				&& ((this.unit.getCurrentBehavior() != this) || this.unit.isDead())) {
-			// The effect or what a script did on it took the caster out of this cast before it was channelling.
+		if (!wasEffectDone && isTakenFromCast(castingBehavior)) {
 			checkEndChannel(simulation, true);
 			return this.unit.getCurrentBehavior();
 		}
-		final boolean wasChanneling = this.channeling;
-		this.channeling = wasChanneling && this.ability.doChannelTick(simulation, this.unit, null);
-		if (wasChanneling && !this.channeling) {
-			endChannel(simulation, false);
+		if (this.channeling) {
+			final boolean goesOn = this.ability.doChannelTick(simulation, this.unit, null);
+			if (isTakenFromCast(castingBehavior)) {
+				checkEndChannel(simulation, true);
+				return this.unit.getCurrentBehavior();
+			}
+			if (!goesOn) {
+				checkEndChannel(simulation, false);
+			}
 		}
 		return null;
+	}
+
+	/**
+	 * Whether what the spell did, or a script on it, took the caster out of this cast: dead, on another order or on a
+	 * new cast. While a walk into range ends the behavior of the unit is still that walk, so it is told by the change.
+	 */
+	private boolean isTakenFromCast(final CBehavior castingBehavior) {
+		return (this.unit.getCurrentBehavior() != castingBehavior) || !this.doneEffect || this.unit.isDead();
 	}
 
 	/** A cast point inside a step takes effect at its exact time (1.29), not on a step. */

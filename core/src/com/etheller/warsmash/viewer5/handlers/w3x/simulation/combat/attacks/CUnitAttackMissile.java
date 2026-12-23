@@ -47,8 +47,8 @@ public class CUnitAttackMissile extends CUnitAttack {
 
 	@Override
 	public CUnitAttack copy() {
-		return new CUnitAttackMissile(this.getAnimationBackswingPoint(), getAnimationDamagePoint(), getAttackType(),
-				getCooldownTime(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
+		return new CUnitAttackMissile(this.getAnimationBackswingPointBase(), getAnimationDamagePointBase(), getAttackType(),
+				getCooldownTimeBase(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
 				getRange(), getRangeMotionBuffer(), isShowUI(), getTargetsAllowed(), getWeaponSound(), getWeaponType(),
 				getAnimationTag(), this.projectileArc, this.projectileArt, this.projectileHomingEnabled,
 				this.projectileSpeed);

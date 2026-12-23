@@ -8,6 +8,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 public interface CSound {
 	void start(int gameTurnTick);
 
+	/** A start that scripts see as any other and nobody hears; {@link #resumeAfterLoad} makes the sound heard later. */
+	default void startUnheard(final int gameTurnTick) {
+		start(gameTurnTick);
+	}
+
 	void stop();
 
 	/** In seconds: the SetSoundDuration value, else the length of the file. */
@@ -67,8 +72,9 @@ public interface CSound {
 	boolean isPlaying(int gameTurnTick);
 
 	/**
-	 * A load starts what was heard when the game was saved. The platform cannot start a sound part way in, so only a
-	 * loop is taken up again; a sound that plays once keeps its script timing and is silent for the rest of its length.
+	 * A load starts what was heard when the game was saved: a loop from its start, a sound that plays once from where
+	 * it is by its script timing. Where the platform cannot start it part way in, it keeps that timing and is silent
+	 * for the rest of its length.
 	 */
 	default void resumeAfterLoad(final int gameTurnTick) {
 	}

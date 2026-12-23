@@ -1,11 +1,12 @@
 package com.etheller.warsmash.parsers.w3x.wpm;
 
 import java.io.IOException;
+import java.io.InputStream;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class War3MapWpm {
@@ -14,23 +15,35 @@ public class War3MapWpm {
 	private final int[] size = new int[2];
 	private short[] pathing;
 
-	public War3MapWpm(final LittleEndianDataInputStream stream) throws IOException {
+	public War3MapWpm(final int columns, final int rows, final short[] pathing) {
+		this.size[0] = columns;
+		this.size[1] = rows;
+		this.pathing = pathing;
+	}
+
+	public War3MapWpm(final InputStream stream) throws IOException {
 		if (stream != null) {
-			this.load(stream);
+			load(new MapFileInput("war3map.wpm", stream));
 		}
 	}
 
-	private boolean load(final LittleEndianDataInputStream stream) throws IOException {
-		final War3ID firstId = ParseUtils.readWar3ID(stream);
+	private void load(final MapFileInput stream) throws IOException {
+		final War3ID firstId = stream.readId();
 		if (!MAGIC_NUMBER.equals(firstId)) {
-			return false;
+			throw new IOException("war3map.wpm is not a pathing file (it starts with " + firstId + ")");
 		}
 
-		this.version = stream.readInt();
-		ParseUtils.readInt32Array(stream, this.size);
-		this.pathing = ParseUtils.readUInt8Array(stream, this.size[0] * this.size[1]);
-
-		return true;
+		this.version = stream.readVersion();
+		stream.readInts(this.size);
+		final int columns = this.size[0];
+		final int rows = this.size[1];
+		if ((columns <= 0) || (rows <= 0) || (((long) columns * rows) > Integer.MAX_VALUE)) {
+			throw stream.damaged("a pathing map of " + columns + "x" + rows + " cells");
+		}
+		stream.at("the pathing map of " + columns + "x" + rows + " cells", -1);
+		stream.need((long) columns * rows);
+		this.pathing = new short[columns * rows];
+		stream.readUInt8s(this.pathing);
 	}
 
 	public void save(final LittleEndianDataOutputStream stream, final War3MapW3i mapInformation) throws IOException {

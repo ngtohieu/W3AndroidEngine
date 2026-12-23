@@ -94,22 +94,29 @@ public class Flac {
 		}
 	}
 
+	private static final int USUAL_PCM_BYTES = 1 << 24;
+
 	static OggPcm decode(final byte[] fileBytes) throws IOException {
 		final AudioContent content = AudioContent.of(fileBytes);
 		if ((content != null) && (content != AudioContent.FLAC)) {
 			return AudioContent.decode(content, fileBytes);
 		}
 		try (PcmStream input = new PcmStream(fileBytes)) {
-			final byte[] pcm = new byte[(int) input.dataLength];
+			// A damaged header can claim gigabytes: past what a file of this size usually holds, the samples have to come.
+			final int length = (int) Math.min(input.dataLength, Integer.MAX_VALUE - 8);
+			byte[] pcm = new byte[(int) Math.min(length, Math.max(USUAL_PCM_BYTES, 8L * fileBytes.length))];
 			int total = 0;
-			while (total < pcm.length) {
+			while (total < length) {
+				if (total == pcm.length) {
+					pcm = Arrays.copyOf(pcm, (int) Math.min(length, 2L * total));
+				}
 				final int count = input.read(pcm, total, pcm.length - total);
 				if (count < 0) {
 					break;
 				}
 				total += count;
 			}
-			if (total == pcm.length) {
+			if (total == length) {
 				input.read(new byte[1], 0, 1);
 			}
 			return new OggPcm(total == pcm.length ? pcm : Arrays.copyOf(pcm, total), input.channels,

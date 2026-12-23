@@ -6,9 +6,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -16,9 +17,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Pattern;
+import java.util.function.Function;
 
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSettings;
@@ -27,6 +27,7 @@ import com.etheller.warsmash.parsers.w3x.unitsdoo.War3MapUnitsDoo;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
@@ -34,7 +35,6 @@ import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.handlers.blp.TextureTranscoder;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.LoadMapTask;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.MapLoader;
-import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItemTypeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
@@ -42,6 +42,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataU
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManagerEntry;
@@ -52,40 +54,54 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundFromLab
  * loader. Left to the first frames of the game, they were all loaded in one frame that showed nothing new.
  */
 final class MapViewerPrewarm {
-	static final Pattern SCRIPT_LABEL_SOUND = Pattern
-			.compile("(?:SetAmbientDaySound|SetAmbientNightSound|CreateMIDISound)\\s*\\(\\s*\"([^\"]+)\"");
+	static final ScriptCallPattern SCRIPT_LABEL_SOUND = new ScriptCallPattern(
+			"(?:SetAmbientDaySound|SetAmbientNightSound|CreateMIDISound)\\s*\\(\\s*\"([^\"]+)\"",
+			"SetAmbientDaySound", "SetAmbientNightSound", "CreateMIDISound");
 	private static final int MAX_PREFETCHED_FILES = 4;
-	static final Pattern SCRIPT_FILE_SOUND = Pattern
-			.compile("\\b(?:CreateSound|CreateSoundFilenameWithLabel)\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"");
-	private static final Pattern SCRIPT_PRELOAD = Pattern
-			.compile("\\bPreload\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"");
-	static final Pattern SCRIPT_PRELOADER = Pattern
-			.compile("\\bPreloader\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"");
-	static final Pattern SCRIPT_SKY_MODEL = Pattern
-			.compile("\\bSetSkyModel\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"");
+	static final ScriptCallPattern SCRIPT_FILE_SOUND = new ScriptCallPattern(
+			"\\b(?:CreateSound|CreateSoundFilenameWithLabel)\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"",
+			"CreateSound");
+	private static final ScriptCallPattern SCRIPT_PRELOAD = new ScriptCallPattern(
+			"\\bPreload\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"",
+			"Preload");
+	static final ScriptCallPattern SCRIPT_PRELOADER = new ScriptCallPattern(
+			"\\bPreloader\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"",
+			"Preloader");
+	static final ScriptCallPattern SCRIPT_SKY_MODEL = new ScriptCallPattern(
+			"\\bSetSkyModel\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"",
+			"SetSkyModel");
 	// The model is the last argument of the BJ forms, so any model path on the line is taken. The string patterns
 	// here are possessive: a repeated alternative is matched recursively, and a long string overflowed the stack.
-	static final Pattern SCRIPT_EFFECT_MODEL = Pattern.compile(
-			"\\bAddSpecialEffect\\w*\\s*\\([^\\r\\n]*?\"((?:[^\"\\\\\\r\\n]++|\\\\.)*+)(?<=\\.[mM][dD][lLxX])\"");
-	static final Pattern SCRIPT_LABEL_PARAMETERS = Pattern
-			.compile("\\bSetSoundParamsFromLabel\\s*\\([^,()]+,\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"");
-	static final Pattern SCRIPT_LABEL_CREATE = Pattern
-			.compile("\\bCreateSoundFromLabel\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"");
+	static final ScriptCallPattern SCRIPT_EFFECT_MODEL = new ScriptCallPattern(
+			"\\bAddSpecialEffect\\w*\\s*\\([^\\r\\n]*?\"((?:[^\"\\\\\\r\\n]++|\\\\.)*+)(?<=\\.[mM][dD][lLxX])\"",
+			"AddSpecialEffect");
+	static final ScriptCallPattern SCRIPT_LABEL_PARAMETERS = new ScriptCallPattern(
+			"\\bSetSoundParamsFromLabel\\s*\\([^,()]+,\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"",
+			"SetSoundParamsFromLabel");
+	static final ScriptCallPattern SCRIPT_LABEL_CREATE = new ScriptCallPattern(
+			"\\bCreateSoundFromLabel\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"",
+			"CreateSoundFromLabel");
 	private static final long PRELOAD_BATCH_NANOS = 8_000_000L;
-	static final Pattern SCRIPT_UNIT_CREATION = Pattern.compile(
-			"\\b(?:CreateUnit\\w*|CreateNUnits\\w*|BlzCreateUnit\\w*|UnitPoolAddUnitType|ReplaceUnit\\w*|CreateCorpse)\\s*\\(");
-	static final Pattern SCRIPT_ITEM_CREATION = Pattern
-			.compile("\\b(?:CreateItem\\w*|BlzCreateItem\\w*)\\s*\\(");
-	static final Pattern SCRIPT_DESTRUCTABLE_CREATION = Pattern.compile(
-			"\\b(?:CreateDestructable\\w*|CreateDeadDestructable\\w*|BlzCreateDestructable\\w*)\\s*\\(");
-	private static final Pattern SCRIPT_DESTRUCTABLE_CALL = Pattern
-			.compile("\\b((?:CreateDestructable|CreateDeadDestructable|BlzCreateDestructable)\\w*)\\s*\\(");
+	static final ScriptCallPattern SCRIPT_UNIT_CREATION = new ScriptCallPattern(
+			"\\b(?:CreateUnit\\w*|CreateNUnits\\w*|BlzCreateUnit\\w*|UnitPoolAddUnitType|ReplaceUnit\\w*|CreateCorpse)\\s*\\(",
+			"CreateUnit", "CreateNUnits", "BlzCreateUnit", "UnitPoolAddUnitType", "ReplaceUnit", "CreateCorpse");
+	static final ScriptCallPattern SCRIPT_ITEM_CREATION = new ScriptCallPattern(
+			"\\b(?:CreateItem\\w*|BlzCreateItem\\w*)\\s*\\(",
+			"CreateItem", "BlzCreateItem");
+	static final ScriptCallPattern SCRIPT_DESTRUCTABLE_CREATION = new ScriptCallPattern(
+			"\\b(?:CreateDestructable\\w*|CreateDeadDestructable\\w*|BlzCreateDestructable\\w*)\\s*\\(",
+			"CreateDestructable", "CreateDeadDestructable", "BlzCreateDestructable");
+	private static final ScriptCallPattern SCRIPT_DESTRUCTABLE_CALL = new ScriptCallPattern(
+			"\\b((?:CreateDestructable|CreateDeadDestructable|BlzCreateDestructable)\\w*)\\s*\\(",
+			"CreateDestructable", "CreateDeadDestructable", "BlzCreateDestructable");
 	/** What a model's vertices, sequences and bookkeeping hold on the heap beside its textures, on average. */
 	private static final long MODEL_HEAP_BYTES = 1_500_000L;
 	/** Sizes within a megabyte of each other count as the same size. */
 	private static final int COST_BUCKET_SHIFT = 20;
 	private static final String TYPE_COSTS_FILE = "script-type-costs.lst";
 	private static final int MAX_TYPE_COSTS = 2000;
+	/** Kinds of ground unit whose path search data is made ahead: each holds memory for the whole map. */
+	private static final int MAX_WALKERS = 4;
 	private static final String BLIZZARD_SCRIPT = "Scripts\\Blizzard.j";
 
 	private MapViewerPrewarm() {
@@ -214,41 +230,73 @@ final class MapViewerPrewarm {
 	/**
 	 * The path search data of the walking sizes among the types, one size at a time, as the first orders need it. A
 	 * script that makes its units through variables (a map's own creep tables) names no type in a creation call, so the
-	 * types it has as raw codes anywhere follow the ones it makes plainly: otherwise the first search of each size
-	 * finds the parts of the whole map in the step that orders it.
+	 * types it has as raw codes anywhere follow the ones it makes plainly and what those train: otherwise the first
+	 * search of each size finds the parts of the whole map in the step that orders it.
 	 */
 	private static void queuePathingData(final War3MapViewer viewer, final Set<War3ID> typeIds,
 			final MapScriptScans scans, final MapLoader loader) throws IOException {
-		final Set<String> sizes = new LinkedHashSet<>();
-		final List<CUnitType> walkers = new ArrayList<>();
-		for (final War3ID typeId : typeIds) {
-			final CUnitType type = viewer.simulation.getUnitData().getUnitType(typeId);
-			if ((type != null) && (type.getSpeed() > 0) && !type.isBuilding()
-					&& sizes.add(type.getMovementType() + ":" + type.getCollisionSize()) && (walkers.size() < 4)) {
-				walkers.add(type);
+		final CUnitData unitData = viewer.simulation.getUnitData();
+		final List<CUnitType> walkers = walkers(typeIds, scans.rawCodes.join(), unitData::getUnitType,
+				unitData::getUnitTypeLightweight);
+		if (viewer.playsOpeningSteps()) {
+			viewer.deferPathingParts(walkers);
+		}
+		else if (viewer.getSavedGameToLoad() != null) {
+			// the save brings a graph of its own, without what is made here
+			viewer.simulation.deferPathingParts();
+		}
+		loader.addSlices(walkers, viewer.simulation::prewarmPathing, () -> {
+		});
+	}
+
+	/**
+	 * One type of each kind of ground the first orders ask about, the ones on the map before the ones those train and
+	 * build, and those before the ones the script only names.
+	 */
+	static List<CUnitType> walkers(final Collection<War3ID> onMap, final Collection<War3ID> named,
+			final Function<War3ID, CUnitType> types, final Function<War3ID, CUnitType> typesToCome) {
+		final Map<Integer, CUnitType> walkers = new LinkedHashMap<>();
+		final Set<War3ID> seen = new LinkedHashSet<>(onMap);
+		final ArrayDeque<CUnitType> makers = new ArrayDeque<>();
+		for (final War3ID typeId : onMap) {
+			final CUnitType type = types.apply(typeId);
+			if (type != null) {
+				addWalker(walkers, type);
+				makers.add(type);
 			}
 		}
-		if (walkers.size() < 4) {
-			for (final War3ID typeId : scans.rawCodes.join()) {
-				if (typeIds.contains(typeId)) {
-					continue;
-				}
-				final CUnitType type = viewer.simulation.getUnitData().getUnitTypeLightweight(typeId);
-				if ((type != null) && (type.getSpeed() > 0) && !type.isBuilding()
-						&& (type.getMovementType() != PathingGrid.MovementType.FLY)
-						&& sizes.add(type.getMovementType() + ":" + type.getCollisionSize())) {
-					walkers.add(type);
-					if (walkers.size() >= 4) {
-						break;
+		while (!makers.isEmpty() && (walkers.size() < MAX_WALKERS)) {
+			final CUnitType maker = makers.poll();
+			for (final List<War3ID> made : Arrays.asList(maker.getUnitsTrained(), maker.getStructuresBuilt(),
+					maker.getUpgradesTo())) {
+				for (final War3ID typeId : made) {
+					final CUnitType type = seen.add(typeId) ? typesToCome.apply(typeId) : null;
+					if (type != null) {
+						addWalker(walkers, type);
+						makers.add(type);
 					}
 				}
 			}
 		}
-		if (viewer.playsOpeningSteps()) {
-			viewer.deferPathingParts(walkers);
+		for (final War3ID typeId : named) {
+			if (walkers.size() >= MAX_WALKERS) {
+				break;
+			}
+			final CUnitType type = seen.add(typeId) ? typesToCome.apply(typeId) : null;
+			if (type != null) {
+				addWalker(walkers, type);
+			}
 		}
-		loader.addSlices(walkers, viewer.simulation::prewarmPathing, () -> {
-		});
+		return new ArrayList<>(walkers.values());
+	}
+
+	private static void addWalker(final Map<Integer, CUnitType> walkers, final CUnitType type) {
+		if ((type.getSpeed() > 0) && !type.isBuilding() && (walkers.size() < MAX_WALKERS)) {
+			final int kind = CPathfindingProcessor.groundKind(type.getMovementType(), type.getCollisionSize());
+			if (kind >= 0) {
+				walkers.putIfAbsent(kind, type);
+			}
+		}
 	}
 
 	private static final char QUOTE = '\'';
@@ -263,8 +311,8 @@ final class MapViewerPrewarm {
 
 	private static void scanQuotedCodes(final String script, final Map<War3ID, int[]> counts) {
 		final int length = script.length();
-		for (int i = 0; (i + 5) < length; i++) {
-			if ((script.charAt(i) == QUOTE) && (script.charAt(i + 5) == QUOTE)) {
+		for (int i = script.indexOf(QUOTE); (i >= 0) && ((i + 5) < length); i = script.indexOf(QUOTE, i + 1)) {
+			if (script.charAt(i + 5) == QUOTE) {
 				boolean word = true;
 				for (int j = i + 1; j < (i + 5); j++) {
 					word &= isWordChar(script.charAt(j));
@@ -283,29 +331,28 @@ final class MapViewerPrewarm {
 	 */
 	private static void scanIntegerCodes(final String script, final Map<War3ID, int[]> counts) {
 		final int length = script.length();
-		int i = 0;
-		while (i < length) {
-			if (!isDigit(script.charAt(i))) {
-				i++;
+		// A row of nine digits has one at every ninth place of the script.
+		for (int at = 8; at < length; at += 9) {
+			if (!isDigit(script.charAt(at))) {
 				continue;
 			}
-			final int start = i;
-			long value = 0;
-			while ((i < length) && isDigit(script.charAt(i))) {
-				value = (value * 10) + (script.charAt(i) - '0');
-				i++;
-				if (value > 0xFFFFFFFFL) {
-					break;
-				}
+			int start = at;
+			while ((start > 0) && isDigit(script.charAt(start - 1))) {
+				start--;
 			}
-			final int digits = i - start;
-			final boolean standalone = (start == 0) || (!isWordChar(script.charAt(start - 1))
-					&& (script.charAt(start - 1) != '.'));
-			if ((digits < 9) || (digits > 10) || (value > 0x7A7A7A7AL) || !standalone
-					|| ((i < length) && (isWordChar(script.charAt(i)) || (script.charAt(i) == '.')))) {
-				while ((i < length) && isWordChar(script.charAt(i))) {
-					i++;
-				}
+			while ((at < length) && isDigit(script.charAt(at))) {
+				at++;
+			}
+			final int digits = at - start;
+			if ((digits < 9) || (digits > 10) || ((start > 0) && belongsToNumber(script.charAt(start - 1)))
+					|| ((at < length) && belongsToNumber(script.charAt(at)))) {
+				continue;
+			}
+			long value = 0;
+			for (int i = start; i < at; i++) {
+				value = (value * 10) + (script.charAt(i) - '0');
+			}
+			if (value > 0x7A7A7A7AL) {
 				continue;
 			}
 			final char[] code = new char[4];
@@ -319,6 +366,11 @@ final class MapViewerPrewarm {
 				counts.computeIfAbsent(War3ID.fromString(new String(code)), id -> new int[1])[0]++;
 			}
 		}
+	}
+
+	/** Whether the character makes the digits beside it part of a name, of another kind of number or of a real. */
+	private static boolean belongsToNumber(final char c) {
+		return isWordChar(c) || (c == '.');
 	}
 
 	private static boolean isDigit(final char c) {
@@ -391,12 +443,10 @@ final class MapViewerPrewarm {
 	}
 
 	/** The raw codes a script hands to the calls that make something, most often named first. */
-	static List<War3ID> createdTypes(final Pattern call, final String script) {
+	static List<War3ID> createdTypes(final ScriptCallPattern call, final String script) {
 		final Map<War3ID, int[]> counts = new LinkedHashMap<>();
-		final Matcher matcher = call.matcher(script);
+		final ScriptCallPattern.Matches matcher = call.matcher(script);
 		while (matcher.find()) {
-			// Not a region of the whole script: on Android each matcher keeps a native copy of its input until the
-			// collector frees it, and there is one for every call in the script.
 			final War3ID typeId = firstRawCode(script.substring(matcher.end(), lineEnd(script, matcher.end())));
 			if (typeId != null) {
 				counts.computeIfAbsent(typeId, id -> new int[1])[0]++;
@@ -432,7 +482,7 @@ final class MapViewerPrewarm {
 	 */
 	static Map<War3ID, Set<Integer>> createdDestructableVariations(final String script) {
 		final Map<War3ID, Set<Integer>> variations = new LinkedHashMap<>();
-		final Matcher matcher = SCRIPT_DESTRUCTABLE_CALL.matcher(script);
+		final ScriptCallPattern.Matches matcher = SCRIPT_DESTRUCTABLE_CALL.matcher(script);
 		while (matcher.find()) {
 			final int lineEnd = lineEnd(script, matcher.end());
 			final List<String> arguments = splitArguments(script.substring(matcher.end(), lineEnd));
@@ -617,7 +667,7 @@ final class MapViewerPrewarm {
 	 * Whether the heap is less than seven tenths full. A map that fills most of it by itself (tens of thousands of
 	 * doodads) gets no types loaded ahead: they load when the script first makes one, as the budget leaves them to.
 	 */
-	private static boolean heapHasRoom() {
+	static boolean heapHasRoom() {
 		final Runtime runtime = Runtime.getRuntime();
 		return (runtime.totalMemory() - runtime.freeMemory()) < ((runtime.maxMemory() / 10) * 7);
 	}
@@ -687,9 +737,8 @@ final class MapViewerPrewarm {
 						text.append(cost.getKey()).append(' ').append(cost.getValue()).append('\n');
 					}
 				}
-				final File partial = new File(file.getParentFile(), TYPE_COSTS_FILE + ".tmp");
-				Files.write(partial.toPath(), text.toString().getBytes(StandardCharsets.UTF_8));
-				Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+				AtomicFileWrite.sweep(file, ".tmp");
+				AtomicFileWrite.write(file, text.toString().getBytes(StandardCharsets.UTF_8));
 			}
 		}
 		catch (final IOException | RuntimeException e) {
@@ -880,7 +929,7 @@ final class MapViewerPrewarm {
 	}
 
 	static void addPreloadedFiles(final Set<String> files, final String script) {
-		final Matcher matcher = SCRIPT_PRELOAD.matcher(script);
+		final ScriptCallPattern.Matches matcher = SCRIPT_PRELOAD.matcher(script);
 		while (matcher.find()) {
 			files.add(unescape(matcher.group(1)));
 		}
@@ -948,10 +997,9 @@ final class MapViewerPrewarm {
 	 */
 	private static void prefetchScriptSounds(final War3MapViewer viewer, final MapScriptScans scans,
 			final MapLoader loader) throws IOException {
-		// Each time a path is named, as two sounds of the same file each take a decoding.
 		final List<String> files = scans.soundFiles.join();
 		loader.addSlices(files,
-				file -> UnitSound.prefetchSound(viewer.mapMpq, viewer.getScriptSoundFile(file)), () -> {
+				file -> viewer.getScriptSoundFile(file).prefetch(), () -> {
 				});
 	}
 
@@ -976,8 +1024,8 @@ final class MapViewerPrewarm {
 		}
 	}
 
-	static void addMatches(final Set<String> found, final Pattern pattern, final String text) {
-		final Matcher matcher = pattern.matcher(text);
+	static void addMatches(final Set<String> found, final ScriptCallPattern pattern, final String text) {
+		final ScriptCallPattern.Matches matcher = pattern.matcher(text);
 		while (matcher.find()) {
 			found.add(unescape(matcher.group(1)));
 		}

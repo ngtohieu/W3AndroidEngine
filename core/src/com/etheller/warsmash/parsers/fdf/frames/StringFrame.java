@@ -11,12 +11,13 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer.ShapeType;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
-import com.etheller.warsmash.util.LineBreaks;
+import com.etheller.warsmash.util.TextLines;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
 public class StringFrame extends AbstractRenderableFrame {
@@ -29,6 +30,8 @@ public class StringFrame extends AbstractRenderableFrame {
 	private TextJustify lineJustifyH;
 	private TextJustify justifyV;
 	private BitmapFont frameFont;
+	/** The font the frame's definition or a script gives it, while a smaller one may be in use for a long text. */
+	private BitmapFont ownFont;
 	private Color fontShadowColor;
 	private float fontShadowOffsetX;
 	private float fontShadowOffsetY;
@@ -59,6 +62,9 @@ public class StringFrame extends AbstractRenderableFrame {
 	private TextJustify layoutLineJustifyH;
 	private TextJustify layoutJustifyV;
 	private Color layoutColor;
+	/** Where the frame was when its lines were last placed in it; none while new lines have no place yet. */
+	private final Rectangle placedBounds = new Rectangle();
+	private boolean linesPlaced;
 
 	public StringFrame(final String name, final UIFrame parent, final Color color, final TextJustify justifyH,
 			final TextJustify justifyV, final BitmapFont frameFont, final String text, final Color fontHighlightColor,
@@ -70,6 +76,7 @@ public class StringFrame extends AbstractRenderableFrame {
 		this.lineJustifyH = justifyH;
 		this.justifyV = justifyV;
 		this.frameFont = frameFont;
+		this.ownFont = frameFont;
 		this.text = text;
 		this.displayText = text;
 		this.fontHighlightColor = fontHighlightColor;
@@ -103,6 +110,7 @@ public class StringFrame extends AbstractRenderableFrame {
 			throw new IllegalArgumentException();
 		}
 		this.text = text;
+		notifyValues();
 		if (this.passwordField) {
 			final StringBuilder displayTextBuilder = new StringBuilder();
 			for (int i = 0; i < text.length(); i++) {
@@ -122,6 +130,10 @@ public class StringFrame extends AbstractRenderableFrame {
 			if (internalFrame.getColor() == this.color) {
 				internalFrame.setColor(color);
 			}
+		}
+		if (this.layoutColor == this.color) {
+			// The lines have the new color already and need no new layout for it.
+			this.layoutColor = color;
 		}
 		this.color = color;
 	}
@@ -204,7 +216,16 @@ public class StringFrame extends AbstractRenderableFrame {
 
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
+		// The same text is set again in every frame. The frame itself is placed each time, since what it hangs on may
+		// have moved, but its lines are not when it stayed where it was.
+		if (this.linesPlaced && (this.placedBounds.x == this.renderBounds.x)
+				&& (this.placedBounds.y == this.renderBounds.y) && (this.placedBounds.width == this.renderBounds.width)
+				&& (this.placedBounds.height == this.renderBounds.height)) {
+			return;
+		}
 		this.internalFramesContainer.positionBounds(gameUI, viewport);
+		this.placedBounds.set(this.renderBounds);
+		this.linesPlaced = true;
 	}
 
 	/**
@@ -226,8 +247,8 @@ public class StringFrame extends AbstractRenderableFrame {
 
 	/**
 	 * Splits the text into one frame per run of one color on one line. "|cAARRGGBB" starts a color, "|r" ends it and
-	 * "|n" breaks the line; spaces next to them are kept. Text wraps at spaces, and between full width characters,
-	 * when the frame has a width.
+	 * "|n" breaks the line, "||" is one bar; spaces next to them are kept. Text wraps at spaces, and between full width characters,
+	 * when the frame has a width; a color change alone is no place to wrap.
 	 */
 	private void createInternalFrames(final GlyphLayout glyphLayout, final float wrapWidth) {
 		// text layout shares libGDX state across all layouts (its run pool)
@@ -242,6 +263,7 @@ public class StringFrame extends AbstractRenderableFrame {
 				&& (this.layoutJustifyV == this.justifyV) && (this.layoutColor == this.color)) {
 			return;
 		}
+		this.linesPlaced = false;
 		this.layoutText = this.displayText;
 		this.layoutFont = this.frameFont;
 		this.layoutFontScale = fontScale;
@@ -256,7 +278,8 @@ public class StringFrame extends AbstractRenderableFrame {
 			this.internalFramesContainer.remove(internalFrame);
 		}
 		this.internalFrames.clear();
-		final LineBuilder line = new LineBuilder(glyphLayout, wrapWidth);
+		final FramePen pen = new FramePen(glyphLayout);
+		final TextLines line = new TextLines(wrapWidth, pen, this.color);
 		final String text = this.displayText;
 		final int length = text.length();
 		for (int i = 0; i < length; i++) {
@@ -282,6 +305,9 @@ public class StringFrame extends AbstractRenderableFrame {
 					continue;
 				}
 				line.appendChar(c);
+				if (escaped == '|') {
+					i++;
+				}
 			}
 			else if ((c == '\r') || (c == '\n')) {
 				if ((c == '\r') && ((i + 1) < length) && (text.charAt(i + 1) == '\n')) {
@@ -294,8 +320,8 @@ public class StringFrame extends AbstractRenderableFrame {
 			}
 		}
 		line.finish();
-		final float usedWidthMax = line.usedWidthMax;
-		final float usedHeight = line.lineTop + this.frameFont.getCapHeight();
+		final float usedWidthMax = pen.usedWidthMax;
+		final float usedHeight = pen.lineTop + this.frameFont.getCapHeight();
 
 		if (this.lineJustifyH == TextJustify.CENTER) {
 			centerLines(usedWidthMax);
@@ -358,98 +384,47 @@ public class StringFrame extends AbstractRenderableFrame {
 	}
 
 	/**
-	 * Lays out words and colored runs line by line. A run starts where its first glyph would be in the whole line,
-	 * spaces before it included.
+	 * Makes a frame of each run. A run starts where its first glyph would be in the whole line, spaces before it
+	 * included.
 	 */
-	private final class LineBuilder {
+	private final class FramePen implements TextLines.Pen {
 		private final GlyphLayout glyphLayout;
-		private final float wrapWidth;
-		private final StringBuilder word = new StringBuilder();
-		private final StringBuilder run = new StringBuilder();
 		private final TextPen pen = new TextPen(StringFrame.this.frameFont);
-		private Color runColor = StringFrame.this.color;
-		private Color color = StringFrame.this.color;
-		private float runX;
 		private float lineTop;
 		private float usedWidthMax;
-		private boolean lineEmpty = true;
 
-		private LineBuilder(final GlyphLayout glyphLayout, final float wrapWidth) {
+		private FramePen(final GlyphLayout glyphLayout) {
 			this.glyphLayout = glyphLayout;
-			this.wrapWidth = wrapWidth;
 		}
 
-		void appendChar(final char c) {
-			if ((this.word.length() > 0) && LineBreaks.canBreakBetween(this.word.charAt(this.word.length() - 1), c)) {
-				endWord();
-			}
-			this.word.append(c);
-			if (c == ' ') {
-				endWord();
-			}
+		@Override
+		public float width(final String text) {
+			this.glyphLayout.setText(StringFrame.this.frameFont, text);
+			return this.glyphLayout.width;
 		}
 
-		void setColor(final Color color) {
-			endWord();
-			endRun();
-			this.color = color;
+		@Override
+		public float nextX(final char c) {
+			return this.pen.nextX(c);
 		}
 
-		void breakLine() {
-			endWord();
-			endRun();
-			if (this.lineEmpty) {
-				addFrame("", 0);
-			}
-			newLine();
+		@Override
+		public void pass(final String text) {
+			this.pen.pass(text);
 		}
 
-		void finish() {
-			endWord();
-			endRun();
-			if (this.lineEmpty) {
-				addFrame("", 0);
-			}
-		}
-
-		private void endWord() {
-			if (this.word.length() == 0) {
-				return;
-			}
-			final String wordString = this.word.toString();
-			this.word.setLength(0);
-			if ((this.wrapWidth > 0) && this.pen.isLineStarted()
-					&& ((this.pen.nextX(wordString.charAt(0)) + measure(wordString)) >= this.wrapWidth)) {
-				endRun();
-				newLine();
-			}
-			final float wordX = this.pen.place(wordString);
-			if (this.run.length() == 0) {
-				this.runX = wordX;
-				this.runColor = this.color;
-			}
-			this.run.append(wordString);
-		}
-
-		private void endRun() {
-			if (this.run.length() == 0) {
-				return;
-			}
-			addFrame(this.run.toString(), this.runX);
-			this.run.setLength(0);
-		}
-
-		private void newLine() {
+		@Override
+		public void newLine() {
 			this.lineTop += getLineSpacing();
 			this.pen.newLine();
-			this.lineEmpty = true;
 		}
 
-		private void addFrame(final String text, final float x) {
-			final float width = measure(text);
+		@Override
+		public void addRun(final String text, final Color color, final float x) {
+			final float width = width(text);
 			this.usedWidthMax = Math.max(this.usedWidthMax, x + width);
 			final SingleStringFrame frame = new SingleStringFrame(text, StringFrame.this.internalFramesContainer,
-					this.runColor, TextJustify.LEFT, TextJustify.TOP, StringFrame.this.frameFont);
+					color, TextJustify.LEFT, TextJustify.TOP, StringFrame.this.frameFont);
 			frame.setHeight(getLineSpacing());
 			frame.setWidth(width);
 			frame.setAlpha(StringFrame.this.alpha);
@@ -458,13 +433,6 @@ public class StringFrame extends AbstractRenderableFrame {
 			frame.setFontShadowOffsetY(StringFrame.this.fontShadowOffsetY);
 			frame.addAnchor(new AnchorDefinition(FramePoint.TOPLEFT, x, -this.lineTop));
 			StringFrame.this.internalFrames.add(frame);
-			this.runColor = this.color;
-			this.lineEmpty = false;
-		}
-
-		private float measure(final String text) {
-			this.glyphLayout.setText(StringFrame.this.frameFont, text);
-			return this.glyphLayout.width;
 		}
 	}
 
@@ -495,6 +463,16 @@ public class StringFrame extends AbstractRenderableFrame {
 	/** A map script's font for the text; the lines are laid out again by the next setText or positionBounds. */
 	public void setFrameFont(final BitmapFont frameFont) {
 		this.frameFont = frameFont;
+		this.ownFont = frameFont;
+	}
+
+	public BitmapFont getOwnFont() {
+		return this.ownFont;
+	}
+
+	/** A font for the text that is set next, which is too long for its place in the frame's own. */
+	public void setSmallerFont(final BitmapFont smallerFont) {
+		this.frameFont = smallerFont;
 	}
 
 	public BitmapFont getFrameFont() {

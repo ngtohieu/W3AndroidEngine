@@ -28,8 +28,8 @@ public final class ABActionGuard {
 			return;
 		}
 		try {
-			for (final ABAction action : actions) {
-				action.runAction(game, caster, localStore, castId);
+			for (int i = 0; i < actions.size(); i++) {
+				actions.get(i).runAction(game, caster, localStore, castId);
 			}
 		}
 		catch (final RuntimeException exc) {

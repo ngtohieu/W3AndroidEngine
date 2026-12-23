@@ -119,6 +119,7 @@ public class CAbilityDiseaseCloud extends CAbilityPassiveSpellBase {
 		if (ward == null) {
 			return null;
 		}
+		ward.countInTechtree(game);
 		ward.add(game, new CBuffTimedLife(game.getHandleIdAllocator().createId(), TIMED_LIFE_BUFF_ID, duration,
 				false));
 		ward.addStateModBuff(new StateModBuff(StateModBuffType.INVULNERABLE, 1));

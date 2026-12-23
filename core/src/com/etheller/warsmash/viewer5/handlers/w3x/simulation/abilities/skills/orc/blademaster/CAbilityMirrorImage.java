@@ -64,7 +64,8 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
-		this.numberOfImages = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		this.numberOfImages = Math.max(0, Math.min(AbilityFields.MOST_AT_ONCE,
+				worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0)));
 		this.damageDealtFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.damageTakenFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0);
 		this.animationDelay = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
@@ -217,8 +218,9 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 		this.hiding = false;
 		if (caster.isHidden()) {
 			caster.setHidden(false);
-			caster.removeStateModBuff(HIDDEN_INVULNERABLE);
-			caster.computeUnitState(simulation, StateModBuffType.INVULNERABLE);
 		}
+		// Also when a script has shown him in the meantime.
+		caster.removeStateModBuff(HIDDEN_INVULNERABLE);
+		caster.computeUnitState(simulation, StateModBuffType.INVULNERABLE);
 	}
 }

@@ -14,6 +14,7 @@ import java.util.Set;
 
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
+import com.etheller.warsmash.util.SafeParse;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WorldEditStrings;
 
@@ -52,6 +53,10 @@ public class StandardObjectData {
 	private final GraphicsSet graphics;
 	/** The map's own files, or null when the data are not read for a map. */
 	private final DataSource mapFiles;
+	/** The tables whose version in the map was damaged. */
+	private final Set<String> leftOut = new HashSet<>();
+	/** The ability text files as read, until the second table made from them takes it. */
+	private DataTable abilityTexts;
 
 	public StandardObjectData(final DataSource dataSource) {
 		this(dataSource, GraphicsSet.CLASSIC);
@@ -69,6 +74,17 @@ public class StandardObjectData {
 		this.worldEditStrings = new WorldEditStrings(dataSource);
 		this.graphics = graphics;
 		this.mapFiles = mapFiles;
+	}
+
+	private void readTable(final DataTable table, final String path) throws IOException {
+		if (!table.readSLK(this.source, path)) {
+			this.leftOut.add(path);
+		}
+	}
+
+	/** Whether the map's own table of the path was damaged, so that the game's was read; known once it was read. */
+	public boolean isLeftOut(final String path) {
+		return this.leftOut.contains(path);
 	}
 
 	/**
@@ -105,7 +121,7 @@ public class StandardObjectData {
 		skin.applyQualitySuffixes(CLASSIC_QUALITIES, CLASSIC_FALLBACK_QUALITIES);
 		for (int i = 0; i < tables.length; i += 2) {
 			final String path = (String) tables[i];
-			if (!this.mapFiles.has(path)) {
+			if (!this.mapFiles.has(path) || this.leftOut.contains(path)) {
 				continue;
 			}
 			DataTable mapTable = (DataTable) tables[i + 1];
@@ -115,12 +131,13 @@ public class StandardObjectData {
 					mapTable.readTXT(this.source.getResourceAsStream(path), true);
 				}
 				else {
-					mapTable.readSLK(this.source.getResourceAsStream(path));
+					readTable(mapTable, path);
 				}
 			}
-			for (final String id : mapTable.keySet()) {
-				final Element skinEntry = skin.get(id);
-				final Element entry = target.get(id);
+			final Set<String> mapIds = mapTable.keySet();
+			for (final String id : mapIds) {
+				final Element skinEntry = ownRow(skin, id, mapIds);
+				final Element entry = ownRow(target, id, mapIds);
 				if ((skinEntry == null) || (entry == null)) {
 					continue;
 				}
@@ -133,6 +150,12 @@ public class StandardObjectData {
 				}
 			}
 		}
+	}
+
+	/** The row of an object, null where only one of another of the ids, differing in case, is there. */
+	private static Element ownRow(final DataTable table, final String id, final Set<String> ids) {
+		final Element row = table.get(id);
+		return (row != null) && !row.getId().equals(id) && ids.contains(row.getId()) ? null : row;
 	}
 
 	/** The text files read into a profile table, with no table of their own to pass on. */
@@ -177,7 +200,7 @@ public class StandardObjectData {
 						continue;
 					}
 					final Element from = foreign.get(id);
-					Element into = profile.get(id);
+					Element into = ownRow(profile, id, ids);
 					if (into == null) {
 						into = new LMUnit(id, profile);
 						profile.put(id, into);
@@ -232,15 +255,15 @@ public class StandardObjectData {
 				profile.readTXT(this.source.getResourceAsStream(path), true);
 			}
 
-			unitAbilities.readSLK(this.source.getResourceAsStream("Units\\UnitAbilities.slk"));
+			readTable(unitAbilities, "Units\\UnitAbilities.slk");
 
-			unitBalance.readSLK(this.source.getResourceAsStream("Units\\UnitBalance.slk"));
+			readTable(unitBalance, "Units\\UnitBalance.slk");
 
-			unitData.readSLK(this.source.getResourceAsStream("Units\\UnitData.slk"));
+			readTable(unitData, "Units\\UnitData.slk");
 
-			unitUI.readSLK(this.source.getResourceAsStream("Units\\UnitUI.slk"));
+			readTable(unitUI, "Units\\UnitUI.slk");
 
-			unitWeapons.readSLK(this.source.getResourceAsStream("Units\\UnitWeapons.slk"));
+			readTable(unitWeapons, "Units\\UnitWeapons.slk");
 			final InputStream unitSkin = this.source.getResourceAsStream("Units\\UnitSkin.txt");
 			if (unitSkin != null) {
 				profile.readTXT(unitSkin, true);
@@ -253,6 +276,7 @@ public class StandardObjectData {
 			if (unitWeaponsSkin != null) {
 				profile.readTXT(unitWeaponsSkin, true);
 			}
+			profile.joinTwins(unitData);
 			fillFromMapTextFiles(profile, unitData.keySet(), UNIT_TEXT_FILES);
 			applyQualities(profile);
 			keepMapCells(profile, new String[] { "Units\\UnitSkin.txt", "Units\\UnitWeaponsSkin.txt" },
@@ -283,11 +307,12 @@ public class StandardObjectData {
 		try {
 			profile.readTXT(this.source.getResourceAsStream("Units\\ItemFunc.txt"), true);
 			profile.readTXT(this.source.getResourceAsStream("Units\\ItemStrings.txt"), true);
-			itemData.readSLK(this.source.getResourceAsStream("Units\\ItemData.slk"));
+			readTable(itemData, "Units\\ItemData.slk");
 			final InputStream itemSkin = this.source.getResourceAsStream("Units\\ItemSkin.txt");
 			if (itemSkin != null) {
 				profile.readTXT(itemSkin, true);
 			}
+			profile.joinTwins(itemData);
 			fillFromMapTextFiles(profile, itemData.keySet(), ITEM_TEXT_FILES);
 			applyQualities(profile);
 			keepMapCells(profile, new String[] { "Units\\ItemSkin.txt" }, "Units\\ItemFunc.txt", null,
@@ -309,7 +334,7 @@ public class StandardObjectData {
 		final DataTable destructableData = new DataTable(this.worldEditStrings);
 
 		try {
-			destructableData.readSLK(this.source.getResourceAsStream("Units\\DestructableData.slk"));
+			readTable(destructableData, "Units\\DestructableData.slk");
 			final InputStream unitSkin = this.source.getResourceAsStream("Units\\DestructableSkin.txt");
 			if (unitSkin != null) {
 				destructableData.readTXT(unitSkin, true);
@@ -334,7 +359,7 @@ public class StandardObjectData {
 		final DataTable destructableData = new DataTable(this.worldEditStrings);
 
 		try {
-			destructableData.readSLK(this.source.getResourceAsStream("Doodads\\Doodads.slk"));
+			readTable(destructableData, "Doodads\\Doodads.slk");
 			final InputStream unitSkin = this.source.getResourceAsStream("Doodads\\DoodadSkins.txt");
 			if (unitSkin != null) {
 				destructableData.readTXT(unitSkin, true);
@@ -356,7 +381,7 @@ public class StandardObjectData {
 	public DataTable getStandardUnitMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Units\\UnitMetaData.slk"));
+			readTable(unitMetaData, "Units\\UnitMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -367,7 +392,7 @@ public class StandardObjectData {
 	public DataTable getStandardDestructableMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Units\\DestructableMetaData.slk"));
+			readTable(unitMetaData, "Units\\DestructableMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -378,7 +403,7 @@ public class StandardObjectData {
 	public DataTable getStandardDoodadMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Doodads\\DoodadMetaData.slk"));
+			readTable(unitMetaData, "Doodads\\DoodadMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -386,22 +411,39 @@ public class StandardObjectData {
 		return unitMetaData;
 	}
 
+	/**
+	 * The texts of abilities and of buffs are in the same files, which are read once for the two tables: the second to
+	 * ask is given the copy made for it.
+	 */
+	private DataTable readAbilityTexts() throws IOException {
+		final DataTable read = this.abilityTexts;
+		if (read != null) {
+			this.abilityTexts = null;
+			return read;
+		}
+		final DataTable texts = new DataTable(this.worldEditStrings);
+		for (final String path : ABILITY_TEXT_FILES) {
+			texts.readTXT(this.source.getResourceAsStream(path), true);
+		}
+		// Reforged keeps the art of buffs and effects (building fires) with that of abilities, in AbilitySkin.txt; its
+		// function files have the sections without the fields.
+		final InputStream abilitySkin = this.source.getResourceAsStream("Units\\AbilitySkin.txt");
+		if (abilitySkin != null) {
+			texts.readTXT(abilitySkin, true);
+		}
+		this.abilityTexts = texts.copy();
+		return texts;
+	}
+
 	public WarcraftData getStandardAbilities() {
 
-		final DataTable profile = new DataTable(this.worldEditStrings);
 		final DataTable abilityData = new DataTable(this.worldEditStrings);
+		final DataTable profile;
 
 		try {
-			for (final String path : ABILITY_TEXT_FILES) {
-				profile.readTXT(this.source.getResourceAsStream(path), true);
-			}
-
-			final InputStream unitSkin = this.source.getResourceAsStream("Units\\AbilitySkin.txt");
-			if (unitSkin != null) {
-				profile.readTXT(unitSkin, true);
-			}
-
-			abilityData.readSLK(this.source.getResourceAsStream("Units\\AbilityData.slk"));
+			profile = readAbilityTexts();
+			readTable(abilityData, "Units\\AbilityData.slk");
+			profile.joinTwins(abilityData);
 			fillFromMapTextFiles(profile, abilityData.keySet(), ABILITY_TEXT_FILES);
 			applyQualities(profile);
 			keepMapCells(profile, new String[] { "Units\\AbilitySkin.txt" },
@@ -420,26 +462,18 @@ public class StandardObjectData {
 	}
 
 	public WarcraftData getStandardAbilityBuffs() {
-		final DataTable profile = new DataTable(this.worldEditStrings);
 		final DataTable abilityData = new DataTable(this.worldEditStrings);
+		final DataTable profile;
 
 		try {
-			for (final String path : ABILITY_TEXT_FILES) {
-				profile.readTXT(this.source.getResourceAsStream(path), true);
-			}
-
-			// Reforged keeps the art of buffs and effects (building fires) with that of abilities, in AbilitySkin.txt;
-			// its function files have the sections without the fields.
-			final InputStream abilitySkin = this.source.getResourceAsStream("Units\\AbilitySkin.txt");
-			if (abilitySkin != null) {
-				profile.readTXT(abilitySkin, true);
-			}
+			profile = readAbilityTexts();
 			final InputStream buffSkin = this.source.getResourceAsStream("Units\\AbilityBuffSkin.txt");
 			if (buffSkin != null) {
 				profile.readTXT(buffSkin, true);
 			}
 
-			abilityData.readSLK(this.source.getResourceAsStream("Units\\AbilityBuffData.slk"));
+			readTable(abilityData, "Units\\AbilityBuffData.slk");
+			profile.joinTwins(abilityData);
 			fillFromMapTextFiles(profile, abilityData.keySet(), ABILITY_TEXT_FILES);
 			applyQualities(profile);
 			keepMapCells(profile, new String[] { "Units\\AbilitySkin.txt", "Units\\AbilityBuffSkin.txt" },
@@ -480,7 +514,8 @@ public class StandardObjectData {
 				profile.readTXT(upgradeSkin, true);
 			}
 
-			upgradeData.readSLK(this.source.getResourceAsStream("Units\\UpgradeData.slk"));
+			readTable(upgradeData, "Units\\UpgradeData.slk");
+			profile.joinTwins(upgradeData);
 			fillFromMapTextFiles(profile, upgradeData.keySet(), UPGRADE_TEXT_FILES);
 			applyQualities(profile);
 			keepMapCells(profile, new String[] { "Units\\UpgradeSkin.txt" },
@@ -501,7 +536,7 @@ public class StandardObjectData {
 	public DataTable getStandardUpgradeMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Units\\UpgradeMetaData.slk"));
+			readTable(unitMetaData, "Units\\UpgradeMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -512,7 +547,7 @@ public class StandardObjectData {
 	public DataTable getStandardUpgradeEffectMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Units\\UpgradeEffectMetaData.slk"));
+			readTable(unitMetaData, "Units\\UpgradeEffectMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -523,7 +558,7 @@ public class StandardObjectData {
 	public DataTable getStandardAbilityMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Units\\AbilityMetaData.slk"));
+			readTable(unitMetaData, "Units\\AbilityMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -534,7 +569,7 @@ public class StandardObjectData {
 	public DataTable getStandardAbilityBuffMeta() {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
-			unitMetaData.readSLK(this.source.getResourceAsStream("Units\\AbilityBuffMetaData.slk"));
+			readTable(unitMetaData, "Units\\AbilityBuffMetaData.slk");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -562,6 +597,8 @@ public class StandardObjectData {
 		List<DataTable> tables = new ArrayList<>();
 		Map<StringKey, DataTable> tableMap = new HashMap<>();
 		Map<StringKey, WarcraftObject> units = new HashMap<>();
+		/** The objects whose id differs only in case from one in the map above. */
+		private final Map<String, WarcraftObject> twins = new HashMap<>();
 
 		public WarcraftData(final WorldEditStrings worldEditStrings) {
 			this.worldEditStrings = worldEditStrings;
@@ -577,10 +614,37 @@ public class StandardObjectData {
 			this.tables.add(data);
 			if (canMake) {
 				for (final String id : data.keySet()) {
-					if (!this.units.containsKey(new StringKey(id))) {
-						this.units.put(new StringKey(id), new WarcraftObject(data.get(id).getId(), this));
+					final WarcraftObject known = object(id);
+					// Tables may write the id of one object in different cases; two rows of one table are two objects.
+					if ((known == null) || (!known.id.equals(id) && (data.getExact(known.id) != null))) {
+						put(new WarcraftObject(data.get(id).getId(), this));
 					}
 				}
+			}
+		}
+
+		private WarcraftObject object(final String id) {
+			final WarcraftObject object = this.units.get(new StringKey(id));
+			if ((object != null) && object.hasTwin && !object.id.equals(id)) {
+				final WarcraftObject twin = this.twins.get(id);
+				return twin == null ? object : twin;
+			}
+			return object;
+		}
+
+		private void put(final WarcraftObject object) {
+			final WarcraftObject known = this.units.putIfAbsent(object.key, object);
+			if (known == null) {
+				return;
+			}
+			if (known.id.equals(object.id)) {
+				object.hasTwin = known.hasTwin;
+				this.units.put(object.key, object);
+			}
+			else {
+				known.hasTwin = true;
+				object.hasTwin = true;
+				this.twins.put(object.id, object);
 			}
 		}
 
@@ -593,8 +657,9 @@ public class StandardObjectData {
 		 * hash slots a quarter to two thirds empty; a field set later makes its object's table a hash table again.
 		 */
 		public void compactFields() {
+			final Map<FieldMap.SameElements, FieldMap.SameElements> known = new HashMap<>();
 			for (final DataTable table : this.tables) {
-				table.compactFields();
+				table.compactFields(known);
 			}
 		}
 
@@ -619,7 +684,7 @@ public class StandardObjectData {
 
 		@Override
 		public GameObject get(final String id) {
-			return this.units.get(new StringKey(id));
+			return object(id);
 		}
 
 		@Override
@@ -633,38 +698,109 @@ public class StandardObjectData {
 			for (final StringKey key : this.units.keySet()) {
 				keySet.add(key.getString());
 			}
+			keySet.addAll(this.twins.keySet());
 			return keySet;
 		}
 
 		@Override
 		public void cloneUnit(final String parentId, final String cloneId) {
+			final WarcraftObject parent = object(parentId);
+			final WarcraftObject clone = new WarcraftObject(cloneId, this);
 			for (final DataTable table : this.tables) {
-				table.cloneUnit(parentId, cloneId);
+				table.cloneRow(parent == null ? table.get(parentId) : parent.row(table), clone.key);
 			}
+			put(clone);
 			// Measured: a custom unit's script name (UnitId2String) is not its parent's but custom_ and its own id.
 			final DataTable unitUi = this.tableMap.get(new StringKey("UnitUI"));
-			final Element unitUiClone = unitUi == null ? null : unitUi.get(cloneId);
+			final Element unitUiClone = unitUi == null ? null : clone.row(unitUi);
 			if (unitUiClone != null) {
 				unitUiClone.setField("name", "custom_" + cloneId);
 			}
-			this.units.put(new StringKey(cloneId), new WarcraftObject(cloneId, this));
 		}
 
 		@Override
 		public void inheritFrom(String childKey, String parentKey) {
-			for (final DataTable table : this.tables) {
-				table.inheritFrom(childKey, parentKey);
+			inherit(this.tables, childKey, parentKey);
+		}
+
+		/** Only the texts of the object, those of the Profile table. */
+		public void inheritTextsFrom(final String childKey, final String parentKey) {
+			inherit(Collections.singletonList(getTable("Profile")), childKey, parentKey);
+		}
+
+		private void inherit(final List<DataTable> from, final String childKey, final String parentKey) {
+			if (this.twins.isEmpty()) {
+				// every object has the row of its id then, whatever the case
+				final StringKey child = new StringKey(childKey);
+				final StringKey parent = new StringKey(parentKey);
+				for (final DataTable table : from) {
+					table.inheritRow(table.get(child), childKey, table.get(parent));
+				}
+				return;
 			}
+			final WarcraftObject child = object(childKey);
+			final WarcraftObject parent = object(parentKey);
+			for (final DataTable table : from) {
+				table.inheritRow(child == null ? table.get(childKey) : child.row(table), childKey,
+						parent == null ? table.get(parentKey) : parent.row(table));
+			}
+		}
+	}
+
+	/** Reads an object without what a graphics package changed in it. */
+	private static final class ClassicObject extends WarcraftObject {
+		private final WarcraftObject object;
+
+		private ClassicObject(final WarcraftObject object) {
+			super(object.id, object.dataSource);
+			this.object = object;
+		}
+
+		@Override
+		Element row(final DataTable table) {
+			return this.object.row(table);
+		}
+
+		@Override
+		FieldList fieldList(final String field) {
+			for (final DataTable table : this.dataSource.getTables()) {
+				final Element element = row(table);
+				final FieldList list = element == null ? null : element.classicList(field);
+				if (list != null) {
+					return list;
+				}
+			}
+			return null;
+		}
+
+		@Override
+		public GameObject getClassic() {
+			return this;
 		}
 	}
 
 	public static class WarcraftObject implements GameObject {
 		String id;
+		private final StringKey key;
 		WarcraftData dataSource;
+		/** Another object has the id in another case. */
+		private boolean hasTwin;
 
 		public WarcraftObject(final String id, final WarcraftData dataSource) {
 			this.id = id;
+			this.key = new StringKey(id);
+			// kept in the key, which every read of the object needs once for each table
+			this.key.hashCode();
 			this.dataSource = dataSource;
+		}
+
+		Element row(final DataTable table) {
+			final Element row = this.hasTwin ? table.get(this.id) : table.get(this.key);
+			if (this.hasTwin && (row != null) && !row.getId().equals(this.id)
+					&& this.dataSource.object(row.getId()).id.equals(row.getId())) {
+				return null;
+			}
+			return row;
 		}
 
 		public void setField(final String field, final String value, final int index) {
@@ -673,7 +809,7 @@ public class StandardObjectData {
 				return;
 			}
 			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
+				final Element element = row(table);
 				if ((element != null) && element.hasField(field)) {
 					element.setField(field, value, index);
 					return;
@@ -692,7 +828,7 @@ public class StandardObjectData {
 				this.dataSource.add(new DataTable(StringBundle.EMPTY), slk, false);
 				slkTable = this.dataSource.getTable(slk);
 			}
-			Element element = slkTable.get(this.id);
+			Element element = row(slkTable);
 			if (element == null) {
 				element = new LMUnit(this.id, slkTable);
 				slkTable.put(this.id, element);
@@ -710,7 +846,7 @@ public class StandardObjectData {
 				this.dataSource.add(new DataTable(StringBundle.EMPTY), slk, false);
 				slkTable = this.dataSource.getTable(slk);
 			}
-			Element element = slkTable.get(this.id);
+			Element element = row(slkTable);
 			if (element == null) {
 				element = new LMUnit(this.id, slkTable);
 				slkTable.put(this.id, element);
@@ -718,6 +854,92 @@ public class StandardObjectData {
 			element.clearFieldList(slk, field);
 			for (final Element shadowing : shadowing(slkTable, field)) {
 				shadowing.clearFieldList(slk, field);
+			}
+		}
+
+		/** The rows are looked up once: a map's abilities have up to a few million levels of fields. */
+		@Override
+		public void carryLastLevel(final String slk, final LevelFieldNames fields, final int levels,
+				final int highest) {
+			final List<Element> rows = new ArrayList<>(2);
+			for (final DataTable table : this.dataSource.getTables()) {
+				final Element row = row(table);
+				if (row != null) {
+					rows.add(row);
+				}
+			}
+			int last = Math.min(levels, highest) + 1;
+			FieldList values = null;
+			while ((values == null) && (last > 1)) {
+				last--;
+				final int hash = fields.hash(last);
+				for (final Element row : rows) {
+					final FieldList found = row.fields.hasHash(hash) ? row.fields.get(fields.get(last), hash) : null;
+					if (found != null) {
+						values = HashedGameObject.text(found).isEmpty() ? null : found;
+						break;
+					}
+				}
+			}
+			if ((values == null) || (last == levels)) {
+				return;
+			}
+			DataTable slkTable = this.dataSource.getTable(slk);
+			if (slkTable == null) {
+				this.dataSource.add(new DataTable(StringBundle.EMPTY), slk, false);
+				slkTable = this.dataSource.getTable(slk);
+			}
+			Element target = row(slkTable);
+			if (target == null) {
+				target = new LMUnit(this.id, slkTable);
+				slkTable.put(this.id, target);
+			}
+			rows.clear();
+			for (final DataTable table : this.dataSource.getTables()) {
+				if (table == slkTable) {
+					break;
+				}
+				final Element row = row(table);
+				if (row != null) {
+					rows.add(row);
+				}
+			}
+			for (int level = last + 1; level <= levels; level++) {
+				final String field = fields.get(level);
+				target.setField(field, values);
+				// those that hide the field, as in setField
+				for (final Element row : rows) {
+					if (row.hasField(field)) {
+						row.setField(field, values);
+					}
+				}
+			}
+		}
+
+		@Override
+		public int getHighestNamedLevel() {
+			int highest = 0;
+			for (final DataTable table : this.dataSource.getTables()) {
+				final Element row = row(table);
+				if (row != null) {
+					highest = Math.max(highest, row.fields.highestNumberedName());
+				}
+			}
+			return highest;
+		}
+
+		@Override
+		public void setFieldRange(final String slk, final String field, final String value, final int from,
+				final int to) {
+			if (from >= to) {
+				return;
+			}
+			// the first one makes the table and the row where they are missing
+			setField(slk, field, value, from);
+			final DataTable slkTable = this.dataSource.getTable(slk);
+			row(slkTable).setFieldRange(field, value, from, to);
+			for (final Element shadowing : shadowing(slkTable, field)) {
+				shadowing.setFieldRange(field, value, from, to);
 			}
 		}
 
@@ -732,7 +954,7 @@ public class StandardObjectData {
 				if (table == slkTable) {
 					break;
 				}
-				final Element element = table.get(this.id);
+				final Element element = row(table);
 				if ((element != null) && element.hasField(field)) {
 					if (found.isEmpty()) {
 						found = new ArrayList<>(1);
@@ -743,49 +965,60 @@ public class StandardObjectData {
 			return found;
 		}
 
-		@Override
-		public String getField(final String field, final int index) {
+		/** The values of the field in the first table that has it, null without one. */
+		FieldList fieldList(final String field) {
+			final int hash = StringKey.hashOf(field);
 			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getField(field, index);
+				final Element element = row(table);
+				if (element != null) {
+					final FieldList list = element.fields.get(field, hash);
+					if (list != null) {
+						return list;
+					}
 				}
 			}
-			return "";
+			return null;
+		}
+
+		@Override
+		public GameObject getClassic() {
+			for (final DataTable table : this.dataSource.getTables()) {
+				final Element element = row(table);
+				if ((element != null) && element.hasClassicValues()) {
+					return new ClassicObject(this);
+				}
+			}
+			return this;
+		}
+
+		@Override
+		public String getField(final String field, final int index) {
+			final FieldList list = fieldList(field);
+			return list == null ? "" : HashedGameObject.textAt(list, index);
 		}
 
 		@Override
 		public List<String> getFieldAsList(final String field) {
-			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getFieldAsList(field);
-				}
-			}
-			return Collections.emptyList();
+			final FieldList list = fieldList(field);
+			return list == null ? Collections.emptyList() : list;
 		}
 
 		@Override
 		public int getFieldValue(final String field, final int index) {
-			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getFieldValue(field, index);
-				}
-			}
-			return 0;
+			final FieldList list = fieldList(field);
+			return list == null ? 0 : HashedGameObject.intAt(list, index, 0);
 		}
 
 		@Override
 		public void setField(final String field, final String value) {
 			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
+				final Element element = row(table);
 				if ((element != null) && element.hasField(field)) {
 					element.setField(field, value);
 					return;
 				}
 			}
-			final Element element = this.dataSource.tables.get(0).get(this.id);
+			final Element element = row(this.dataSource.tables.get(0));
 			element.setField(field, value);
 		}
 
@@ -796,7 +1029,7 @@ public class StandardObjectData {
 				this.dataSource.add(new DataTable(StringBundle.EMPTY), slk, false);
 				slkTable = this.dataSource.getTable(slk);
 			}
-			Element element = slkTable.get(this.id);
+			Element element = row(slkTable);
 			if (element == null) {
 				element = new LMUnit(this.id, slkTable);
 				slkTable.put(this.id, element);
@@ -809,46 +1042,26 @@ public class StandardObjectData {
 
 		@Override
 		public String getField(final String field) {
-			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getField(field);
-				}
-			}
-			return "";
+			final FieldList list = fieldList(field);
+			return list == null ? "" : HashedGameObject.text(list);
 		}
 
 		@Override
 		public int getFieldValue(final String field) {
-			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getFieldValue(field);
-				}
-			}
-			return 0;
+			final FieldList list = fieldList(field);
+			return list == null ? 0 : SafeParse.parseInt(HashedGameObject.text(list));
 		}
 
 		@Override
 		public float getFieldFloatValue(final String field) {
-			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getFieldFloatValue(field);
-				}
-			}
-			return 0f;
+			final FieldList list = fieldList(field);
+			return list == null ? 0f : SafeParse.parseFloat(HashedGameObject.text(list));
 		}
 
 		@Override
 		public float getFieldFloatValue(final String field, final int index) {
-			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
-				if ((element != null) && element.hasField(field)) {
-					return element.getFieldFloatValue(field, index);
-				}
-			}
-			return 0f;
+			final FieldList list = fieldList(field);
+			return list == null ? 0f : HashedGameObject.floatAt(list, index, 0f);
 		}
 
 		/*
@@ -859,7 +1072,7 @@ public class StandardObjectData {
 		@Override
 		public List<? extends GameObject> getFieldAsList(final String field, final ObjectData objectData) {
 			for (final DataTable table : this.dataSource.getTables()) {
-				final Element element = table.get(this.id);
+				final Element element = row(table);
 				if ((element != null) && element.hasField(field)) {
 					return element.getFieldAsList(field, objectData);
 				}
@@ -877,11 +1090,19 @@ public class StandardObjectData {
 			return this.dataSource;
 		}
 
+		/** Not the column of the same name in UnitUI.slk: that is the legacy name. */
+		@Override
+		public String getTextFileName() {
+			final DataTable profile = this.dataSource.getTable("Profile");
+			final Element element = profile == null ? null : row(profile);
+			return (element != null) && element.hasField("Name") ? element.getField("Name", 0) : null;
+		}
+
 		@Override
 		public String getLegacyName() {
 			final DataTable dataTable = this.dataSource.tableMap.get(new StringKey("UnitUI"));
 			if (dataTable != null) {
-				final Element element = dataTable.get(this.id);
+				final Element element = row(dataTable);
 				if (element != null) {
 					return element.getField("name");
 				}
@@ -892,16 +1113,44 @@ public class StandardObjectData {
 			return null;
 		}
 
+		/** The object an object without a name of its own is named by, or null. */
+		private WarcraftObject namedBy() {
+			if (getField("Name").length() >= 1) {
+				return null;
+			}
+			final String code = getField("code");
+			return code.equals(this.id) || (code.length() < 4) ? null
+					: (WarcraftObject) this.dataSource.get(code.substring(0, 4));
+		}
+
+		/** Whether the objects this one is named by lead back to it. */
+		private boolean isNamedByItself() {
+			// the second walker, at half the speed, meets the first in a circle that this object only leads into
+			WarcraftObject slow = this;
+			boolean step = false;
+			for (WarcraftObject at = namedBy(); at != null; at = at.namedBy()) {
+				if (at == this) {
+					return true;
+				}
+				if (at == slow) {
+					return false;
+				}
+				if (step) {
+					slow = slow.namedBy();
+				}
+				step = !step;
+			}
+			return false;
+		}
+
 		@Override
 		public String getName() {
 			String name = getField("Name");
 			boolean nameKnown = name.length() >= 1;
-			if (!nameKnown && !getField("code").equals(this.id) && (getField("code").length() >= 4)) {
-				final WarcraftObject other = (WarcraftObject) this.dataSource.get(getField("code").substring(0, 4));
-				if (other != null) {
-					name = other.getName();
-					nameKnown = true;
-				}
+			final WarcraftObject other = namedBy();
+			if ((other != null) && !isNamedByItself()) {
+				name = other.getName();
+				nameKnown = true;
 			}
 			if (!nameKnown && (getField("EditorName").length() > 1)) {
 				name = getField("EditorName");
@@ -969,7 +1218,7 @@ public class StandardObjectData {
 		public Set<String> keySet() {
 			final Set<String> keySet = new HashSet<>();
 			for (final DataTable table : this.dataSource.tables) {
-				final Element element = table.get(this.id);
+				final Element element = row(table);
 				if (element != null) {
 					keySet.addAll(element.keySet());
 				}

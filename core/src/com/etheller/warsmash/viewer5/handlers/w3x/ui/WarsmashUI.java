@@ -137,6 +137,9 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	boolean isOverInterface(int screenX, int screenY);
 
+	/** The button under the point, or null when there is none. */
+	Object touchedButtonAt(int screenX, int screenY);
+
 	boolean hasActiveCommand();
 
 	boolean isPlacingBuilding();
@@ -264,6 +267,9 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	void pingMinimap(float x, float y, float duration, int red, int green, int blue, boolean extraEffects);
 
 	void setLeaderboard(CLeaderboard leaderboard);
+
+	/** Takes the leaderboard off the screen, unless another one is shown there. */
+	void hideLeaderboard(CLeaderboard leaderboard);
 
 	void removeTimerDialog(CTimerDialog dialog);
 

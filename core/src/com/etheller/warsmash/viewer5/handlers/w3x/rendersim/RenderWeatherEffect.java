@@ -1,12 +1,17 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.badlogic.gdx.math.Quaternion;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.AudioContext;
-import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
+import com.etheller.warsmash.viewer5.handlers.mdx.ParticleEmitter2;
 import com.etheller.warsmash.viewer5.handlers.mdx.ParticleEmitter2Object;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
@@ -14,15 +19,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentWeather;
 
 /**
- * A weather effect over a rect. The emitter only covers the part of the rect around the camera, so a weather over
- * the whole map costs no more than one over the screen.
+ * A weather effect over the squares of the map its rect touches, see {@link WeatherSquares}. One emitter draws the
+ * particles of all its squares in view.
  */
 public final class RenderWeatherEffect implements SimulationRenderComponentWeather {
-	// Calibration: the table's emission rate counts per square of this side, fitted to the original's rain density.
-	private static final float RATE_AREA_SIDE = 300;
-	// Calibration: how far around the camera target weather is emitted.
-	private static final float VIEW_HALF_SIZE = 1536;
-	private static final Vector3 rayHeap = new Vector3();
 	private static final Quaternion tiltHeap = new Quaternion();
 	private static final Quaternion tiltHeap2 = new Quaternion();
 
@@ -32,8 +32,16 @@ public final class RenderWeatherEffect implements SimulationRenderComponentWeath
 	private final float minY;
 	private final float maxX;
 	private final float maxY;
+	private final int[] squares = new int[4];
+	/** The area of the squares. */
+	private final float left;
+	private final float bottom;
+	private final float right;
+	private final float top;
 	private final MdxComplexInstance instance;
-	private final ParticleEmitter2Object emitter;
+	private final WeatherEmission emission = new WeatherEmission();
+	private boolean emissionConnected;
+	private boolean emitting;
 	private UnitSound ambientSound;
 	private long ambientSoundId = -1;
 	private boolean ambientSoundTried;
@@ -49,8 +57,17 @@ public final class RenderWeatherEffect implements SimulationRenderComponentWeath
 		this.minY = Math.min(minY, maxY);
 		this.maxX = Math.max(minX, maxX);
 		this.maxY = Math.max(minY, maxY);
-		this.emitter = model.particleEmitters2.get(0);
-		this.emitter.emissionRate = 0;
+		final Rectangle map = viewer.terrain.getEntireMap();
+		WeatherSquares.touched(map, this.minX, this.minY, this.maxX, this.maxY, this.squares);
+		this.left = map.x + (this.squares[0] * WeatherSquares.SIDE);
+		this.bottom = map.y + (this.squares[1] * WeatherSquares.SIDE);
+		this.right = map.x + ((this.squares[2] + 1) * WeatherSquares.SIDE);
+		this.top = map.y + ((this.squares[3] + 1) * WeatherSquares.SIDE);
+		final ParticleEmitter2Object emitter = model.particleEmitters2.get(0);
+		// The births come from the emission instead, see connectEmission().
+		emitter.emissionRate = 0;
+		emitter.width = WeatherSquares.SIDE;
+		emitter.length = WeatherSquares.SIDE;
 		this.instance = (MdxComplexInstance) model.addInstance();
 		tiltHeap.setFromAxis(1, 0, 0, type.getTiltX());
 		tiltHeap2.setFromAxis(0, 1, 0, type.getTiltY());
@@ -60,29 +77,39 @@ public final class RenderWeatherEffect implements SimulationRenderComponentWeath
 		this.instance.setScene(viewer.worldScene);
 	}
 
-	public void update(final War3MapViewer viewer) {
-		if (this.removed) {
-			return;
+	/** Whether this weather is on in a square of the view, given as {@link WeatherSquares#touched} does. */
+	boolean isIn(final int[] view) {
+		return !this.removed && this.enabled && (Math.max(this.squares[0], view[0]) <= Math.min(this.squares[2], view[2]))
+				&& (Math.max(this.squares[1], view[1]) <= Math.min(this.squares[3], view[3]));
+	}
+
+	boolean covers(final int column, final int row) {
+		return (column >= this.squares[0]) && (column <= this.squares[2]) && (row >= this.squares[1])
+				&& (row <= this.squares[3]);
+	}
+
+	float getHeight() {
+		return this.type.getHeight();
+	}
+
+	void setSquares(final List<WeatherEmission.Square> inView) {
+		this.emission.set(inView);
+		this.emitting = true;
+	}
+
+	/** Off, or out of the view. */
+	void stop() {
+		if (this.emitting) {
+			this.emission.set(new ArrayList<>());
+			this.emitting = false;
 		}
-		final Camera camera = viewer.worldScene.camera;
-		float targetX = camera.location.x;
-		float targetY = camera.location.y;
-		final Vector3 forward = rayHeap.set(camera.directionZ).scl(-1);
-		if (forward.z < -0.01f) {
-			final float ground = viewer.terrain.getGroundHeight(targetX, targetY);
-			final float distance = (ground - camera.location.z) / forward.z;
-			targetX += forward.x * distance;
-			targetY += forward.y * distance;
-		}
-		final float left = Math.max(this.minX, targetX - VIEW_HALF_SIZE);
-		final float right = Math.min(this.maxX, targetX + VIEW_HALF_SIZE);
-		final float bottom = Math.max(this.minY, targetY - VIEW_HALF_SIZE);
-		final float top = Math.min(this.maxY, targetY + VIEW_HALF_SIZE);
-		if (!this.enabled || (left >= right) || (bottom >= top)) {
-			this.emitter.emissionRate = 0;
-			stopAmbientSound();
-			return;
-		}
+		stopAmbientSound();
+	}
+
+	/** Every frame with this weather in view; the particles come from the squares, see connectEmission(). */
+	void show(final War3MapViewer viewer, final float targetX, final float targetY, final float viewMinX,
+			final float viewMinY, final float viewMaxX, final float viewMaxY) {
+		connectEmission();
 		if ((this.ambientSoundId == -1) && !this.ambientSoundTried && (this.type.getAmbientSound() != null)) {
 			// Weather ambience is heard over the whole view rather than from a point, and one try per time in view is
 			// enough: a sound that cannot play now has no better chance on the next frame.
@@ -95,16 +122,34 @@ public final class RenderWeatherEffect implements SimulationRenderComponentWeath
 						viewer.terrain.getGroundHeight(targetX, targetY), true);
 			}
 		}
-		final float width = right - left;
-		final float length = top - bottom;
-		this.emitter.width = width;
-		this.emitter.length = length;
-		final float areaRate = (this.type.getEmissionRate() * width * length) / (RATE_AREA_SIDE * RATE_AREA_SIDE);
-		this.emitter.emissionRate = Math.min(areaRate, this.type.getMaxEmissionRate());
-		final float centerX = (left + right) / 2;
-		final float centerY = (bottom + top) / 2;
+		// Only the order in which see-through things are drawn depends on this place.
+		final float centerX = (Math.max(this.left, viewMinX) + Math.min(this.right, viewMaxX)) / 2;
+		final float centerY = (Math.max(this.bottom, viewMinY) + Math.min(this.top, viewMaxY)) / 2;
 		this.instance.setLocation(centerX, centerY,
 				viewer.terrain.getGroundHeight(centerX, centerY) + this.type.getHeight());
+	}
+
+	/** The instance makes its emitters only when the scene first updates it. */
+	private void connectEmission() {
+		if (!this.emissionConnected && !this.instance.particleEmitters2.isEmpty()) {
+			this.instance.particleEmitters2.get(0).setBirthSource(new ParticleEmitter2.BirthSource() {
+				@Override
+				public int births(final float dt) {
+					final WeatherType type = RenderWeatherEffect.this.type;
+					// The table's count is the most one square has alive. As a limit of the rate it keeps the weather
+					// even: births that stopped at the count would come in waves.
+					return RenderWeatherEffect.this.emission.births(dt,
+							type.getEmissionRate() * WarsmashConstants.MODEL_DETAIL_PARTICLE_FACTOR,
+							type.getMaxEmissionRate());
+				}
+
+				@Override
+				public void place(final Vector3 out) {
+					RenderWeatherEffect.this.emission.place(out);
+				}
+			});
+			this.emissionConnected = true;
+		}
 	}
 
 	private void stopAmbientSound() {
@@ -128,8 +173,7 @@ public final class RenderWeatherEffect implements SimulationRenderComponentWeath
 	public void remove() {
 		if (!this.removed) {
 			this.removed = true;
-			this.emitter.emissionRate = 0;
-			stopAmbientSound();
+			stop();
 			this.instance.detach();
 		}
 	}

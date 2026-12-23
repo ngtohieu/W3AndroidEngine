@@ -24,8 +24,6 @@ typedef struct wc_ctx {
   /* os.time() / os.clock() */
   LUA_INTEGER time_seconds;
   double clock_seconds;
-  /* last id given to a printed table, function or userdata */
-  LUA_INTEGER next_objid;
   /* how far the local time of os.date and os.time{...} is ahead of UTC: the game's, not the machine's */
   LUA_INTEGER zone_offset_seconds;
 } wc_ctx;
@@ -64,6 +62,14 @@ void wc_populateperms(struct lua_State *L, int forUnpersist);
 void wc_permbaselib(struct lua_State *L, int forUnpersist);
 void wc_permcorolib(struct lua_State *L, int forUnpersist);
 void wc_permstrlib(struct lua_State *L, int forUnpersist);
+void wc_permutf8lib(struct lua_State *L, int forUnpersist);
+/* how many objects got a number as the key of a table; to forget those numbered since; which of them a save keeps */
+unsigned int wc_objects(struct lua_State *L);
+void wc_forgetobjects(struct lua_State *L, unsigned int count);
+void wc_saveobjects(struct lua_State *L, unsigned int count);
+/* pushes a table with the content, layout and metatable of the one at idx; exchanges the content of two tables */
+void wc_copytable(struct lua_State *L, int idx);
+void wc_exchangetables(struct lua_State *L, int a, int b);
 
 /* print writes through the context (lauxlib.h only defines these when they are missing) */
 #define lua_writestring(s,l) (wc_getctx(L)->print(L, (s), (l)))

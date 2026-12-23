@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +37,7 @@ import com.badlogic.gdx.graphics.Texture.TextureFilter;
 import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.IndependentStream;
 import com.etheller.warsmash.viewer5.handlers.blp.BlpDecoder;
 import com.etheller.warsmash.viewer5.handlers.blp.DdsDecoder;
 import com.etheller.warsmash.viewer5.handlers.tga.TgaFile;
@@ -70,7 +72,7 @@ public final class ImageUtils {
 		final Prefetch prefetched = takePrefetched(dataSource, path);
 		if (prefetched != null) {
 			try {
-				final RgbaImage ready = prefetched.decoded;
+				final RgbaImage ready = prefetched.take();
 				cleanConsoleTileEdges(path, ready.getWidth(), ready.getHeight(), ready.getPixels());
 				return getTexture(ready.getWidth(), ready.getHeight(), ready.getPixels());
 			}
@@ -79,34 +81,37 @@ public final class ImageUtils {
 			}
 		}
 		try {
-			final DdsDecoder ddsImage = findDdsInsteadOfBlp(dataSource, path);
+			final String file = findPicture(dataSource, path);
+			final DdsDecoder ddsImage = readDds(dataSource, file, 0);
 			if (ddsImage != null) {
 				cleanConsoleTileEdges(path, ddsImage.getWidth(), ddsImage.getHeight(), ddsImage.getRgba());
 				return getTexture(ddsImage.getWidth(), ddsImage.getHeight(), ddsImage.getRgba());
 			}
-			final BlpDecoder blpImage = findDecodableBlp(dataSource, path);
+			final BlpDecoder blpImage = readBlp(dataSource, file, 0);
 			if (blpImage != null) {
 				// Raw palette colors in a plain texture match the ImageIO path, which reads
 				// them as linear and then uploads with an sRGB format.
 				cleanConsoleTileEdges(path, blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba());
 				return getTexture(blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba());
 			}
-			final ArgbImage tgaImage = findTgaInsteadOfBlp(dataSource, path);
+			final ArgbImage tgaImage = readTga(dataSource, file);
 			if (tgaImage != null) {
 				return getTextureNoColorCorrection(tgaImage);
 			}
-			if (!IMAGE_IO_AVAILABLE && path.toLowerCase(Locale.ROOT).endsWith(".blp") && dataSource.has(path)) {
+			if (!IMAGE_IO_AVAILABLE && hasExtension(file, ".blp") && dataSource.has(file)) {
 				Log.warn("No decoder for " + path + " on this platform");
 				return null;
 			}
-			final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource, path, "texture");
+			final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource,
+					hasExtension(file, ".blp") ? file : path, "texture");
 			image = imageInfo.getImageData();
 			if (image != null) {
 				return ImageUtils.getTexture(image, imageInfo.isNeedsSRGBFix());
 			}
+			Log.warn("The texture " + path + " does not read: it is no image");
 		}
 		catch (final IOException e) {
-			return null;
+			Log.warn("The texture " + path + " does not read: " + e);
 		}
 		return null;
 	}
@@ -149,6 +154,8 @@ public final class ImageUtils {
 		private RgbaImage decoded;
 		private OffHeapBlock pixels;
 		private boolean released;
+		/** The thread that uploads the pixels has them, and lets go of them itself. */
+		private boolean taken;
 
 		private Prefetch(final DataSource dataSource) {
 			this.dataSource = dataSource;
@@ -177,6 +184,24 @@ public final class ImageUtils {
 			}
 			catch (final Exception e) {
 				return false;
+			}
+		}
+
+		private synchronized boolean isDecoded() {
+			return this.decoded != null;
+		}
+
+		/** The decoded image, which stays until the {@link #release}; null when there is none or it is let go. */
+		private synchronized RgbaImage take() {
+			this.taken = this.decoded != null;
+			return this.decoded;
+		}
+
+		/** Lets go of an image nobody has taken, from any thread. */
+		private synchronized void drop() {
+			this.future.cancel(false);
+			if (!this.taken) {
+				release();
 			}
 		}
 
@@ -248,8 +273,8 @@ public final class ImageUtils {
 	}
 
 	/**
-	 * Reads the file on the calling thread, as data sources are not for other threads, and decodes it on another one
-	 * so that the getAnyExtensionTexture of the same path only has to upload it. Takes the same file the lookup there
+	 * Has the file read and decoded on another thread, where the data source cannot be read there only decoded, so
+	 * that the getAnyExtensionTexture of the same path only has to upload it. Takes the same file the lookup there
 	 * does, and leaves paths that need ImageIO to it.
 	 */
 	public static void prefetchTexture(final DataSource dataSource, final String path) {
@@ -266,6 +291,11 @@ public final class ImageUtils {
 			final String found = dataSource.findFirst(path, basePath + ".tga", ddsPath);
 			final boolean dds = ddsPath.equals(found);
 			if (!dds && !path.equals(found)) {
+				return;
+			}
+			final IndependentStream.Opener opener = dataSource.opener(found);
+			if (opener != null) {
+				prefetchFrom(dataSource, path, opener, dds);
 				return;
 			}
 			final ByteBuffer read = readFully(dataSource, dds ? ddsPath : path);
@@ -285,19 +315,64 @@ public final class ImageUtils {
 				finally {
 					file.free();
 				}
-				if (dds) {
-					final DdsDecoder image = DdsDecoder.decode(data, 0, false);
-					return image == null ? null
-							: prefetch.keep(new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false));
-				}
-				final BlpDecoder image = BlpDecoder.decode(data, 0, false);
-				return prefetch.keep(new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false));
+				return decodeInto(prefetch, data, dds);
 			});
 			PREFETCHED.put(path, prefetch);
 		}
 		catch (final IOException | RuntimeException e) {
 			// Left to getAnyExtensionTexture, which reports it.
 		}
+	}
+
+	/** Whether {@link #prefetchTexture} read the file and nobody has asked for the texture since. */
+	public static boolean isPrefetched(final DataSource dataSource, final String path) {
+		final Prefetch prefetch = PREFETCHED.get(path);
+		return (prefetch != null) && (prefetch.dataSource == dataSource);
+	}
+
+	/** Whether the other thread still works on it, so that asking for the texture now would wait. */
+	public static boolean isDecoding(final String path) {
+		final Prefetch prefetch = PREFETCHED.get(path);
+		return (prefetch != null) && !prefetch.future.isDone();
+	}
+
+	private static void prefetchFrom(final DataSource dataSource, final String path,
+			final IndependentStream.Opener opener, final boolean dds) {
+		final Prefetch prefetch = new Prefetch(dataSource);
+		prefetch.future = prefetchExecutor().submit(() -> {
+			final InputStream opened = opener.open();
+			if (opened == null) {
+				return null;
+			}
+			try (InputStream stream = opened) {
+				final ByteBuffer data = ByteBuffer.wrap(StreamBytes.readAll(stream));
+				return !dds && !BlpDecoder.isBlp(data) ? null : decodeInto(prefetch, data, dds);
+			}
+		});
+		PREFETCHED.put(path, prefetch);
+	}
+
+	private static RgbaImage decodeInto(final Prefetch prefetch, final ByteBuffer data, final boolean dds)
+			throws IOException {
+		if (dds) {
+			final DdsDecoder image = DdsDecoder.decode(data, 0, false);
+			return image == null ? null
+					: prefetch.keep(new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false));
+		}
+		final BlpDecoder image = BlpDecoder.decode(data, 0, false);
+		return prefetch.keep(new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false));
+	}
+
+	/** Whether the file of a {@link #prefetchTexture} is still being read or decoded. */
+	public static boolean isPrefetchRunning(final DataSource dataSource, final String path) {
+		final Prefetch prefetch = PREFETCHED.get(path);
+		return (prefetch != null) && (prefetch.dataSource == dataSource) && !prefetch.future.isDone();
+	}
+
+	/** Whether getAnyExtensionTexture of the path only has to upload it. */
+	public static boolean isDecodedAhead(final DataSource dataSource, final String path) {
+		final Prefetch prefetch = PREFETCHED.get(path);
+		return (prefetch != null) && (prefetch.dataSource == dataSource) && prefetch.isDecoded();
 	}
 
 	private static synchronized ExecutorService prefetchExecutor() {
@@ -321,7 +396,7 @@ public final class ImageUtils {
 			return null;
 		}
 		PREFETCHED.remove(path);
-		if (!prefetch.await()) {
+		if (!prefetch.await() || (prefetch.take() == null)) {
 			prefetch.release();
 			return null;
 		}
@@ -330,11 +405,21 @@ public final class ImageUtils {
 
 	/** Lets go of what was decoded ahead and never asked for. */
 	public static void dropPrefetched() {
-		for (final Prefetch prefetch : PREFETCHED.values()) {
-			prefetch.future.cancel(false);
-			prefetch.release();
+		for (final Map.Entry<String, Prefetch> entry : PREFETCHED.entrySet()) {
+			if (PREFETCHED.remove(entry.getKey(), entry.getValue())) {
+				entry.getValue().drop();
+			}
 		}
-		PREFETCHED.clear();
+	}
+
+	/** Lets go of what was decoded ahead from a data source that is no longer used. */
+	public static void dropPrefetched(final DataSource dataSource) {
+		for (final Map.Entry<String, Prefetch> entry : PREFETCHED.entrySet()) {
+			final Prefetch prefetch = entry.getValue();
+			if ((prefetch.dataSource == dataSource) && PREFETCHED.remove(entry.getKey(), prefetch)) {
+				prefetch.drop();
+			}
+		}
 	}
 
 	public static AnyExtensionImage getAnyExtensionImageFixRGB(final DataSource dataSource, final String path,
@@ -374,55 +459,47 @@ public final class ImageUtils {
 	}
 
 	/**
-	 * The TGA a BLP path resolves to, decoded without java.awt (a map's preview picture is often a TGA, and Android
-	 * has no BufferedImage); null when the path resolves to something else.
+	 * The file the path of a picture stands for, null when there is none. For a BLP path that is the BLP, then the TGA,
+	 * then the DDS of one data source, and a later source (an override folder) wins with any of the three. A picture
+	 * that is none of them is what {@link AssetPathFallback} finds: Reforged data has some textures only as the new
+	 * material (TerrainArt\Misc\Alpha_Cliff0 is alpha_cliff0_diffuse.dds alone).
 	 */
-	private static ArgbImage findTgaInsteadOfBlp(final DataSource dataSource, final String path) throws IOException {
-		if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
-			return null;
-		}
-		final String tgaPath = path.substring(0, path.length() - 4) + ".tga";
-		if (!tgaPath.equals(dataSource.findFirst(path, tgaPath))) {
-			return null;
-		}
-		try (InputStream stream = dataSource.getResourceAsStream(tgaPath)) {
-			return stream == null ? null : TgaFile.readTGAPixels(tgaPath, stream);
-		}
-	}
-
-	/**
-	 * Follows the lookup order of getAnyExtensionImageFixRGB (BLP, then TGA, then
-	 * DDS) and decodes the DDS without java.awt when that is what the path resolves
-	 * to.
-	 */
-	private static DdsDecoder findDdsInsteadOfBlp(final DataSource dataSource, final String path)
-			throws IOException {
-		return findDdsInsteadOfBlp(dataSource, path, 0);
-	}
-
-	private static DdsDecoder findDdsInsteadOfBlp(final DataSource dataSource, final String path, final int maxSize)
-			throws IOException {
-		if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
-			return null;
-		}
-		final String basePath = path.substring(0, path.length() - 4);
-		final String ddsPath = basePath + ".dds";
-		// In one data source the order above holds; a later source (an override folder) wins with any of the three.
-		final String found = dataSource.findFirst(path, basePath + ".tga", ddsPath);
-		if ((found != null) && !found.equals(ddsPath)) {
-			return null;
-		}
-		String readPath = ddsPath;
-		if (found == null) {
-			// Reforged data has some textures only as the new material (TerrainArt\Misc\Alpha_Cliff0 is
-			// alpha_cliff0_diffuse.dds alone), the only picture of it there is.
-			final String fallback = AssetPathFallback.find(dataSource, path);
-			if ((fallback == null) || !fallback.toLowerCase(Locale.ROOT).endsWith(".dds")) {
-				return null;
+	public static String findPicture(final DataSource dataSource, final String path) {
+		if (hasExtension(path, ".blp")) {
+			final String basePath = path.substring(0, path.length() - 4);
+			final String found = dataSource.findFirst(path, basePath + ".tga", basePath + ".dds");
+			if (found != null) {
+				return hasExtension(found, ".tga") && dataSource.has(path) ? path : found;
 			}
-			readPath = fallback;
 		}
-		final ByteBuffer ddsData = readFully(dataSource, readPath);
+		else if (AssetPathFallback.isTexturePath(path) && dataSource.has(path)) {
+			return path;
+		}
+		final String fallback = AssetPathFallback.find(dataSource, path);
+		return (fallback != null) && AssetPathFallback.isTexturePath(fallback) ? fallback : null;
+	}
+
+	private static boolean hasExtension(final String path, final String extension) {
+		return (path != null) && path.regionMatches(true, path.length() - extension.length(), extension, 0,
+				extension.length());
+	}
+
+	/** The TGA, decoded without java.awt, which Android does not have; null when the file is no TGA. */
+	private static ArgbImage readTga(final DataSource dataSource, final String file) throws IOException {
+		if (!hasExtension(file, ".tga")) {
+			return null;
+		}
+		try (InputStream stream = dataSource.getResourceAsStream(file)) {
+			return stream == null ? null : TgaFile.readTGAPixels(file, stream);
+		}
+	}
+
+	private static DdsDecoder readDds(final DataSource dataSource, final String file, final int maxSize)
+			throws IOException {
+		if (!hasExtension(file, ".dds")) {
+			return null;
+		}
+		final ByteBuffer ddsData = readFully(dataSource, file);
 		return ddsData == null ? null : DdsDecoder.decode(ddsData, maxSize, false);
 	}
 
@@ -446,16 +523,12 @@ public final class ImageUtils {
 		}
 	}
 
-	private static BlpDecoder findDecodableBlp(final DataSource dataSource, final String path) throws IOException {
-		return findDecodableBlp(dataSource, path, 0);
-	}
-
-	private static BlpDecoder findDecodableBlp(final DataSource dataSource, final String path, final int maxSize)
+	private static BlpDecoder readBlp(final DataSource dataSource, final String file, final int maxSize)
 			throws IOException {
-		if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
+		if (!hasExtension(file, ".blp")) {
 			return null;
 		}
-		final ByteBuffer blpData = readFully(dataSource, path);
+		final ByteBuffer blpData = readFully(dataSource, file);
 		if (blpData == null) {
 			return null;
 		}
@@ -479,6 +552,54 @@ public final class ImageUtils {
 	}
 
 	/**
+	 * The reading and decoding {@link #getAnyExtensionRgbaImage(DataSource, String, String, boolean, int)} does, for a
+	 * helper thread; the file is looked up now. It gives null for a file that only that method can read.
+	 *
+	 * @return null when the data source reads the file only on the thread that uses it, or there is no BLP or DDS
+	 */
+	public static Callable<RgbaImage> rgbaImageDecoder(final DataSource dataSource, final String path,
+			final int maxSize) {
+		if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
+			return null;
+		}
+		final String basePath = path.substring(0, path.length() - 4);
+		final String ddsPath = basePath + ".dds";
+		String found = dataSource.findFirst(path, basePath + ".tga", ddsPath);
+		if (found == null) {
+			found = AssetPathFallback.find(dataSource, path);
+			if ((found == null) || !found.toLowerCase(Locale.ROOT).endsWith(".dds")) {
+				return null;
+			}
+		}
+		final boolean blp = found.equals(path);
+		if (!blp && found.equals(basePath + ".tga")) {
+			return null;
+		}
+		final IndependentStream.Opener opener = dataSource.opener(found);
+		if (opener == null) {
+			return null;
+		}
+		return () -> {
+			final ByteBuffer data;
+			try (InputStream stream = opener.open()) {
+				if (stream == null) {
+					return null;
+				}
+				data = ByteBuffer.wrap(StreamBytes.readAll(stream));
+			}
+			if (blp) {
+				if (!BlpDecoder.isBlp(data)) {
+					return null;
+				}
+				final BlpDecoder image = BlpDecoder.decode(data, maxSize, false);
+				return new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false);
+			}
+			final DdsDecoder image = DdsDecoder.decode(data, maxSize, false);
+			return image == null ? null : new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false);
+		};
+	}
+
+	/**
 	 * Like getAnyExtensionImageFixRGB, but returns RGBA bytes and decodes DDS and BLP without
 	 * java.awt.
 	 *
@@ -496,17 +617,33 @@ public final class ImageUtils {
 	 */
 	public static RgbaImage getAnyExtensionRgbaImage(final DataSource dataSource, final String path,
 			final String errorType, final boolean sRGBCorrect, final int maxSize) throws IOException {
-		final DdsDecoder ddsImage = findDdsInsteadOfBlp(dataSource, path, maxSize);
+		final String file = findPicture(dataSource, path);
+		final DdsDecoder ddsImage = readDds(dataSource, file, maxSize);
 		if (ddsImage != null) {
 			return new RgbaImage(ddsImage.getWidth(), ddsImage.getHeight(), ddsImage.getRgba(), false);
 		}
-		final BlpDecoder blpImage = findDecodableBlp(dataSource, path, maxSize);
+		final BlpDecoder blpImage = readBlp(dataSource, file, maxSize);
 		if (blpImage != null) {
 			// The raw colors in a plain RGBA texture match both ImageIO variants: the
 			// sRGB corrected one keeps them, the other is uploaded with an sRGB format.
 			return new RgbaImage(blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba(), false);
 		}
-		final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource, path, errorType);
+		final ArgbImage tgaImage = readTga(dataSource, file);
+		if (tgaImage != null) {
+			final ByteBuffer pixels = ByteBuffer
+					.allocateDirect(tgaImage.getWidth() * tgaImage.getHeight() * BYTES_PER_PIXEL)
+					.order(ByteOrder.nativeOrder());
+			for (int y = 0; y < tgaImage.getHeight(); y++) {
+				for (int x = 0; x < tgaImage.getWidth(); x++) {
+					final int pixel = tgaImage.getRGB(x, y);
+					pixels.put((byte) (pixel >> 16)).put((byte) (pixel >> 8)).put((byte) pixel).put((byte) (pixel >>> 24));
+				}
+			}
+			pixels.flip();
+			return new RgbaImage(tgaImage.getWidth(), tgaImage.getHeight(), pixels, false);
+		}
+		final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource,
+				hasExtension(file, ".blp") ? file : path, errorType);
 		if (imageInfo.getImageData() == null) {
 			throw new IOException("The " + errorType + " " + path + " is no image");
 		}
@@ -639,8 +776,8 @@ public final class ImageUtils {
 	}
 
 	/**
-	 * Reads a data image such as a pathing map. A BLP gives its stored values, as a TGA does; other formats need
-	 * javax.imageio.
+	 * Reads a data image such as a pathing map. A BLP gives its stored values, as a TGA does; other formats are
+	 * refused.
 	 */
 	public static ArgbImage getArgbImage(final InputStream stream, final String path) throws IOException {
 		if (stream == null) {
@@ -658,13 +795,8 @@ public final class ImageUtils {
 			}
 			return new ArgbImage(blp.getWidth(), blp.getHeight(), pixels);
 		}
-		if (!IMAGE_IO_AVAILABLE) {
-			throw new IllegalStateException("No decoder for " + path + " on this platform");
-		}
-		final BufferedImage image = ImageIO.read(new ByteArrayInputStream(data.array()));
-		final int[] pixels = new int[image.getWidth() * image.getHeight()];
-		image.getRGB(0, 0, image.getWidth(), image.getHeight(), pixels, 0, image.getWidth());
-		return new ArgbImage(image.getWidth(), image.getHeight(), pixels);
+		// Other kinds have a decoder on some platforms alone, and the machines of one game have to agree.
+		throw new IOException(path + " is no BLP file");
 	}
 
 	public static Texture getTextureNoColorCorrection(final ArgbImage image) {

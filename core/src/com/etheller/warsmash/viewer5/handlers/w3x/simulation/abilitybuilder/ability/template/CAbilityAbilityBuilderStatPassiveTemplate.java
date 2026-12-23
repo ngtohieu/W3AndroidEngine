@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
@@ -16,7 +17,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.type
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
 
-public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSingleIconPassiveAbility {
+public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSingleIconPassiveAbility
+		implements AbilityTemplate {
 
 	private List<CAbilityTypeAbilityBuilderLevelData> levelData;
 	private Map<String, Object> localStore;
@@ -54,8 +56,29 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 		}
 	}
 
+	/** Whether the constants let the unit have this bonus: an illusion may get no speed of boots, no regeneration. */
+	private static boolean gets(CSimulation game, CUnit unit, NonStackingStatBuff buff) {
+		if ((buff.getBuffType() == NonStackingStatBuffType.MVSPD)
+				|| (buff.getBuffType() == NonStackingStatBuffType.MVSPDPCT)) {
+			return CIllusionRules.getsMoveSpeed(game, unit);
+		}
+		return CIllusionRules.getsStat(game, unit, buff.getBuffType());
+	}
+
+	/** Before the buff is added: the unit holds it under its key until it is taken away again. */
+	private static void stackByConstants(CSimulation game, NonStackingStatBuff buff) {
+		if ((buff.getBuffType() == NonStackingStatBuffType.MVSPD)
+				&& game.getGameplayConstants().isMoveSpeedBonusesStack()) {
+			buff.setStackingKey(NonStackingStatBuff.ALLOW_STACKING_KEY);
+		}
+	}
+
 	private void removeExistingBuffs(CSimulation game, StatBuffFromDataField statBuff) {
 		if (statBuff.getBuff() == null) {
+			return;
+		}
+		if (!gets(game, this.caster, statBuff.getBuff())) {
+			CIllusionRules.removeIfGiven(game, this.caster, statBuff.getBuff());
 			return;
 		}
 		this.caster.removeNonStackingStatBuff(game, statBuff.getBuff());
@@ -72,9 +95,10 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 		}
 		removeExistingBuffs(game, statBuff);
 		createNewBuffs(statBuff);
-		if (statBuff.getBuff() == null) {
+		if ((statBuff.getBuff() == null) || !gets(game, this.caster, statBuff.getBuff())) {
 			return;
 		}
+		stackByConstants(game, statBuff.getBuff());
 		this.caster.addNonStackingStatBuff(game, statBuff.getBuff());
 		if (statBuff.getSecondAtkBuff() != null) {
 			this.caster.addNonStackingStatBuff(game, statBuff.getSecondAtkBuff());
@@ -126,53 +150,53 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 		}
 	}
 
+	/** The type of the first of the buffs made for a type: a bonus for both kinds of attack is one for each of them. */
+	private static NonStackingStatBuffType firstHalf(final NonStackingStatBuffType type) {
+		switch (type) {
+		case ALLATK:
+			return NonStackingStatBuffType.MELEEATK;
+		case ALLATKPCT:
+			return NonStackingStatBuffType.MELEEATKPCT;
+		default:
+			return type;
+		}
+	}
+
+	private void updateBuff(final CSimulation game, final StatBuffFromDataField statBuff,
+			final NonStackingStatBuff buff) {
+		buff.setValue(ABDataText
+				.parseFloat(levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
+		if (this.caster == null) {
+			return;
+		}
+		if (buff.getBuffType().isHeroStat()) {
+			this.caster.computeDerivedHeroFields(game, buff.getBuffType());
+		} else {
+			this.caster.computeDerivedFields(buff.getBuffType());
+		}
+	}
+
+	@Override
+	public void setLevelData(final List<CAbilityTypeAbilityBuilderLevelData> levelData) {
+		this.levelData = levelData;
+		this.localStore.put(ABLocalStoreKeys.LEVELDATA, levelData);
+	}
+
 	@Override
 	public void setLevel(CSimulation game, CUnit unit, int level) {
 		super.setLevel(game, unit, level);
 		localStore.put(ABLocalStoreKeys.CURRENTLEVEL, level);
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
 			NonStackingStatBuffType type = statBuff.convertToNonStackingType(levelData.get(getLevel() - 1));
-			if (type == null) {
+			final boolean both = (type == NonStackingStatBuffType.ALLATK) || (type == NonStackingStatBuffType.ALLATKPCT);
+			if ((type == null) || (statBuff.getBuff() == null) || (both != (statBuff.getSecondAtkBuff() != null))
+					|| (statBuff.getBuff().getBuffType() != firstHalf(type))) {
+				replaceBuffs(game, statBuff);
 				continue;
 			}
-			switch (type) {
-			case ALLATK:
-				if (statBuff.getSecondAtkBuff() == null) {
-					replaceBuffs(game, statBuff);
-				} else if (statBuff.getBuff().getBuffType() != NonStackingStatBuffType.MELEEATK) {
-					replaceBuffs(game, statBuff);
-				} else {
-					statBuff.getBuff().setValue(ABDataText.parseFloat(
-							levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
-				}
-				break;
-			case ALLATKPCT:
-				if (statBuff.getSecondAtkBuff() == null) {
-					replaceBuffs(game, statBuff);
-				} else if (statBuff.getBuff().getBuffType() != NonStackingStatBuffType.MELEEATKPCT) {
-					replaceBuffs(game, statBuff);
-				} else {
-					statBuff.getBuff().setValue(ABDataText.parseFloat(
-							levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
-				}
-				break;
-			default:
-				if (statBuff.getSecondAtkBuff() != null) {
-					replaceBuffs(game, statBuff);
-				} else if (type != statBuff.getBuff().getBuffType()) {
-					replaceBuffs(game, statBuff);
-				} else {
-					statBuff.getBuff().setValue(ABDataText.parseFloat(
-							levelData.get(getLevel() - 1).getData().get(statBuff.getDataField().getIndex())));
-				}
-			}
-			if (caster == null) {
-				continue;
-			}
-			if (statBuff.getBuff().getBuffType().isHeroStat()) {
-				caster.computeDerivedHeroFields(game, statBuff.getBuff().getBuffType());
-			} else {
-				caster.computeDerivedFields(statBuff.getBuff().getBuffType());
+			updateBuff(game, statBuff, statBuff.getBuff());
+			if (both) {
+				updateBuff(game, statBuff, statBuff.getSecondAtkBuff());
 			}
 		}
 		if (this.buff != null) {
@@ -191,9 +215,10 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 		game.getAbilityData().createAbility(getAlias(), game.getHandleIdAllocator().createId());
 
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
-			if (statBuff.getBuff() == null) {
+			if ((statBuff.getBuff() == null) || !gets(game, unit, statBuff.getBuff())) {
 				continue;
 			}
+			stackByConstants(game, statBuff.getBuff());
 			unit.addNonStackingStatBuff(game, statBuff.getBuff());
 			if (statBuff.getSecondAtkBuff() != null) {
 				unit.addNonStackingStatBuff(game, statBuff.getSecondAtkBuff());
@@ -204,6 +229,8 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 	@Override
 	public void onRemove(CSimulation game, CUnit unit) {
 		removeBuffFromUnit(game, unit);
+		// A level set while the ability is off is not to give the unit anything.
+		this.caster = null;
 	}
 
 	@Override
@@ -216,6 +243,10 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 		}
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
 			if (statBuff.getBuff() == null) {
+				continue;
+			}
+			if (!gets(game, unit, statBuff.getBuff())) {
+				CIllusionRules.removeIfGiven(game, unit, statBuff.getBuff());
 				continue;
 			}
 			unit.removeNonStackingStatBuff(game, statBuff.getBuff());

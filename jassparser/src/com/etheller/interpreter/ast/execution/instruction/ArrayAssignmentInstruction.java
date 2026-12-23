@@ -3,6 +3,7 @@ package com.etheller.interpreter.ast.execution.instruction;
 import com.etheller.interpreter.ast.debug.JassException;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.value.ArrayJassValue;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.visitor.ArrayJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
@@ -20,6 +21,10 @@ public class ArrayAssignmentInstruction implements JassInstruction {
 		final JassValue index = thread.stackFrame.pop();
 		final JassValue array = thread.stackFrame.pop();
 
+		if ((array instanceof ArrayJassValue) && (index instanceof IntegerJassValue)) {
+			((ArrayJassValue) array).set(thread.globalScope, ((IntegerJassValue) index).getValue(), value);
+			return;
+		}
 		if (array == null) {
 			throw new JassException(thread.globalScope, "Unable to assign uninitialized array", null);
 		}

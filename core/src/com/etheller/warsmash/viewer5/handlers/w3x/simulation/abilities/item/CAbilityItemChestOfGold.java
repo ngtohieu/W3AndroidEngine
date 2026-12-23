@@ -36,16 +36,31 @@ public class CAbilityItemChestOfGold extends CAbilitySpellBase {
     @Override
     public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId, final boolean autoOrder, final AbilityTarget target) {
         if (orderId == OrderIds.itemgivegold) {
-            final CPlayer player = game.getPlayer(caster.getPlayerIndex());
-            game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
-            game.unitSoundEffectEvent(caster, getAlias());
-            player.addGold(this.goldToGain);
-            game.unitGainResourceEvent(caster, player.getId(), ResourceType.GOLD, this.goldToGain);
+            if (isCarried(caster)) {
+                AbstractCAbilityItemInstantUse.castCarried(game, caster, this, getManaCost(), getCooldownKey(),
+                        getCooldown(), () -> giveResource(game, caster));
+            }
+            else {
+                giveResource(game, caster);
+            }
             return false;
         }
         else {
             return true;
         }
+    }
+
+    private void giveResource(final CSimulation game, final CUnit caster) {
+        final CPlayer player = game.getPlayer(caster.getPlayerIndex());
+        game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
+        game.unitSoundEffectEvent(caster, getAlias());
+        player.addGold(this.goldToGain);
+        game.unitGainResourceEvent(caster, player.getId(), ResourceType.GOLD, this.goldToGain);
+    }
+
+    /** Whether the item lies in an inventory slot, as opposed to one used as it is picked up. */
+    public boolean isCarried(final CUnit caster) {
+        return AbstractCAbilityItemInstantUse.isHeld(caster, getItem());
     }
 
     @Override
@@ -104,7 +119,12 @@ public class CAbilityItemChestOfGold extends CAbilitySpellBase {
     @Override
     protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
                                     final AbilityActivationReceiver receiver) {
-        receiver.useOk();
+        if (isCarried(unit)) {
+            super.innerCheckCanUse(game, unit, playerIndex, orderId, receiver);
+        }
+        else {
+            receiver.useOk();
+        }
     }
 
     @Override

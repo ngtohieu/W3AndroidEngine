@@ -7,6 +7,8 @@ import java.nio.channels.NonWritableChannelException;
 import java.nio.channels.SeekableByteChannel;
 
 public class ArchivedFileStream implements SeekableByteChannel{
+	private static final int SMALL_BUFFER = 1 << 16;
+	
 	private boolean open;
 	private SeekableByteChannel from;
 	private ByteBuffer buffer;
@@ -23,11 +25,17 @@ public class ArchivedFileStream implements SeekableByteChannel{
 		this.extractor = extractor;
 		this.file = file;
 		blockSize = file.sectorSize();
-		// Map protectors set sectors of up to 16 MB, and a buffer that big for every small file filled the heap.
-		buffer = ByteBuffer.allocate(Math.max(0, Math.min(blockSize, file.fileSize)));
 		position = 0;
 		currentBlock = -1;
 		open = true;
+	}
+
+	private ByteBuffer newBuffer() throws IOException {
+		// Map protectors set sectors of up to 16 MB, and a buffer that big for every small file filled the heap.
+		int size = Math.max(0, Math.min(blockSize, file.fileSize));
+		// The block table of a cut or damaged archive decrypts to any sizes, up to 2 GB.
+		if( size > SMALL_BUFFER ) size = (int) Math.max(0, Math.min(size, from.size() - file.fileOffset));
+		return ByteBuffer.allocate(size);
 	}
 
 	@Override
@@ -57,7 +65,7 @@ public class ArchivedFileStream implements SeekableByteChannel{
 		position = newPosition;
 		// try and update the buffer position of loaded sectors
 		if( currentBlock != -1 ){		
-			if( currentBlock != newPosition / blockSize )
+			if( newPosition >= file.fileSize || currentBlock != newPosition / blockSize )
 				currentBlock = -1;
 			else
 				buffer.position((int) (newPosition % blockSize));
@@ -84,6 +92,7 @@ public class ArchivedFileStream implements SeekableByteChannel{
 		// load current block if no block is currently loaded
 		if( currentBlock == -1 ){
 			currentBlock = (int) (position / blockSize);
+			if( buffer == null ) buffer = newBuffer();
 			buffer.clear();
 			try {
 				buffer = extractor.readBlock(buffer, from, file, currentBlock, blockSize);

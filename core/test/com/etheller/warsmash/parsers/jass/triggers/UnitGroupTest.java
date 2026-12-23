@@ -12,13 +12,22 @@ import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 
 class UnitGroupTest {
 
 	private static CUnit unit(final int handleId) {
 		final CUnit unit = TestObjects.allocate(CUnit.class);
 		TestObjects.set(unit, "handleId", handleId);
+		// as for units made after the start: the newest has the lowest
+		unit.setSlot(-handleId);
 		return unit;
+	}
+
+	private static CUnitType type(final boolean hero) {
+		final CUnitType type = TestObjects.allocate(CUnitType.class);
+		TestObjects.set(type, "hero", hero);
+		return type;
 	}
 
 	private static List<Integer> handleIds(final Iterable<CUnit> units) {
@@ -41,24 +50,23 @@ class UnitGroupTest {
 
 	@Test
 	void unitsMadeBeforeTheStartComeAfterLaterOnesGroupedByType() {
-		final int[] typeA = { 5 };
-		final int[] typeB = { 3 };
-		final CUnit a1 = unit(10);
-		final CUnit b1 = unit(11);
-		final CUnit a2 = unit(12);
-		final CUnit b2 = unit(13);
-		final CUnit later = unit(20);
-		a1.setStartCreation(0, typeA);
-		b1.setStartCreation(1, typeB);
-		a2.setStartCreation(2, typeA);
-		b2.setStartCreation(3, typeB);
-		typeA[0] = 4;
-		typeB[0] = 3;
-		final UnitGroup group = new UnitGroup(1);
-		for (final CUnit unit : new CUnit[] { b2, a2, later, b1, a1 }) {
-			group.add(unit);
+		final CUnitType typeA = type(false);
+		final CUnitType typeB = type(false);
+		final List<CUnit> made = new ArrayList<>();
+		for (final CUnitType type : new CUnitType[] { typeA, typeB, typeA, typeB, typeA }) {
+			final CUnit unit = unit(10 + made.size());
+			unit.setSlot(1 + made.size());
+			TestObjects.set(unit, "unitType", type);
+			made.add(unit);
 		}
-		assertEquals(Arrays.asList(20, 10, 12, 11, 13), handleIds(group));
+		made.add(unit(20));
+		TestObjects.set(made.get(5), "unitType", typeA);
+		// a search of the whole game offers the newest first
+		final UnitGroup group = new UnitGroup(1);
+		for (int i = made.size() - 1; i >= 0; i--) {
+			group.add(made.get(i));
+		}
+		assertEquals(Arrays.asList(20, 10, 12, 14, 11, 13), handleIds(group));
 	}
 
 	@Test
@@ -104,14 +112,94 @@ class UnitGroupTest {
 		assertTrue(group.isEmpty());
 	}
 
+	@Test
+	void aUnitThatIsInTheGroupStaysOnceWhereItIs() {
+		for (final int size : new int[] { 3, 200 }) {
+			final UnitGroup group = new UnitGroup(1);
+			final CUnit[] units = new CUnit[size];
+			for (int i = 0; i < size; i++) {
+				units[i] = unit(100 + i);
+				group.add(units[i]);
+			}
+			final List<Integer> before = handleIds(group);
+			assertEquals(size, before.size());
+			for (final CUnit unit : units) {
+				group.add(unit);
+			}
+			assertEquals(size, group.size());
+			assertEquals(before, handleIds(group));
+		}
+	}
+
+	@Test
+	void manyUnitsStandWhereAWalkOverTheGroupWouldPutThem() {
+		final java.util.Random random = new java.util.Random(19);
+		for (int round = 0; round < 3000; round++) {
+			final CUnitType[] types = new CUnitType[1 + random.nextInt(6)];
+			for (int i = 0; i < types.length; i++) {
+				types[i] = type(random.nextInt(4) == 0);
+			}
+			final UnitGroup group = new UnitGroup(1);
+			final ListGroup old = new ListGroup();
+			final int size = 1 + random.nextInt(60);
+			for (int i = 0; i < size; i++) {
+				if (!old.isEmpty() && (random.nextInt(12) == 0)) {
+					group.add(old.get(random.nextInt(old.size())));
+					continue;
+				}
+				final CUnit unit = unit(1 + i);
+				unit.setSlot(((i * 37) % 61) - 30);
+				TestObjects.set(unit, "unitType", types[random.nextInt(types.length)]);
+				group.add(unit);
+				old.add(unit);
+				if (random.nextInt(25) == 0) {
+					assertEquals(handleIds(old), handleIds(group));
+				}
+				if (random.nextInt(40) == 0) {
+					final CUnit removed = old.get(random.nextInt(old.size()));
+					old.remove(removed);
+					group.remove(removed);
+				}
+			}
+			assertEquals(handleIds(old), handleIds(group));
+		}
+	}
+
+	/** A save or the interface may read a group at any time, on one computer only. */
+	@Test
+	void theOrderDoesNotDependOnWhenTheGroupIsRead() {
+		final CUnitType typeA = type(false);
+		final CUnitType typeB = type(false);
+		final List<List<Integer>> orders = new ArrayList<>();
+		for (final boolean read : new boolean[] { true, false }) {
+			final CUnit[] units = { unit(1), unit(2), unit(3) };
+			for (final CUnit unit : units) {
+				TestObjects.set(unit, "unitType", typeA);
+			}
+			TestObjects.set(units[2], "unitType", typeB);
+			final UnitGroup group = new UnitGroup(1);
+			group.add(units[0]);
+			group.add(units[2]);
+			group.add(units[1]);
+			if (read) {
+				assertEquals(3, group.size());
+			}
+			TestObjects.set(units[1], "unitType", typeB);
+			UnitGroup.unitTypeChanged();
+			orders.add(handleIds(group));
+		}
+		assertEquals(Arrays.asList(2, 1, 3), orders.get(0));
+		assertEquals(orders.get(0), orders.get(1));
+	}
+
 	/** The group as it was before the membership index: a plain list with linear scans and a prune on every read. */
 	private static final class ListGroup extends ArrayList<CUnit> {
 		@Override
 		public boolean add(final CUnit unit) {
-			int index = super.size();
+			int index = unit.getUnitType().isHero() ? 0 : super.size();
 			for (int i = 0; i < super.size(); i++) {
 				final CUnit other = super.get(i);
-				if ((other == null) || UnitGroup.precedes(unit, other)) {
+				if ((other.getUnitType() == unit.getUnitType()) && (other.getSlot() > unit.getSlot())) {
 					index = i;
 					break;
 				}
@@ -128,22 +216,24 @@ class UnitGroupTest {
 	@Test
 	void membershipIndexMatchesTheListUnderRandomOperations() {
 		final java.util.Random random = new java.util.Random(7);
-		final CUnit[] pool = new CUnit[40];
-		final int[] typeLast = { 9 };
+		final CUnit[] pool = new CUnit[120];
+		final CUnitType[] types = { type(false), type(false), type(true), type(false), type(true) };
 		for (int i = 0; i < pool.length; i++) {
-			pool[i] = unit(100 + random.nextInt(1000) * 2 + i * 2001);
-			if (i % 5 == 0) {
-				pool[i].setStartCreation(i, typeLast);
-			}
+			pool[i] = unit(100 + i);
+			pool[i].setSlot(((i * 77) % 241) - 100);
+			TestObjects.set(pool[i], "unitType", types[random.nextInt(types.length)]);
 		}
 		final UnitGroup group = new UnitGroup(1);
 		final ListGroup old = new ListGroup();
-		for (int step = 0; step < 5000; step++) {
+		for (int step = 0; step < 8000; step++) {
 			final CUnit unit = pool[random.nextInt(pool.length)];
-			switch (random.nextInt(9)) {
+			switch (random.nextInt(12)) {
 			case 0:
 			case 1:
 			case 2:
+			case 9:
+			case 10:
+			case 11:
 				if (!group.contains(unit)) {
 					group.add(unit);
 				}
@@ -177,10 +267,14 @@ class UnitGroupTest {
 			}
 			case 7:
 				if (random.nextInt(8) == 0) {
+					TestObjects.set(unit, "unitType", types[random.nextInt(types.length)]);
+					UnitGroup.unitTypeChanged();
+				}
+				else if (random.nextInt(25) == 0) {
 					old.clear();
 					group.clear();
 				}
-				else if (!unit.isRemovedFromGame() && (random.nextInt(6) == 0)) {
+				else if (!unit.isRemovedFromGame() && (random.nextInt(12) == 0)) {
 					TestObjects.set(unit, "removedFromGame", true);
 					UnitGroup.unitRemoved();
 					old.prune();

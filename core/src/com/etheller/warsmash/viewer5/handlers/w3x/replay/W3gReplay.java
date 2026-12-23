@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.replay;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -19,6 +20,8 @@ import java.util.zip.Inflater;
  */
 public final class W3gReplay {
 	public static final String EXTENSION = ".w3g";
+	private static final int SUB_HEADER_SIZE = 12;
+	private static final int EXPANSION_SUB_HEADER_SIZE = 16;
 	private static final byte[] MAGIC = "Warcraft III recorded game\u001a\0".getBytes(StandardCharsets.ISO_8859_1);
 	/** From this version on (Reforged) the blocks have 4-byte sizes. */
 	private static final int REFORGED_BLOCKS = 10032;
@@ -68,6 +71,46 @@ public final class W3gReplay {
 		this.players = players;
 	}
 
+	/** To be kept beside a list; {@link #ofBytes} reads it again. */
+	public byte[] toBytes() throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final DataOutputStream out = new DataOutputStream(bytes);
+		out.writeUTF(this.version);
+		out.writeLong(this.lengthMillis);
+		out.writeBoolean(this.multiplayer);
+		out.writeUTF(this.gameName);
+		out.writeUTF(this.mapPath);
+		out.writeInt(this.players.size());
+		for (final Player player : this.players) {
+			out.writeInt(player.id);
+			out.writeUTF(player.name == null ? "" : player.name);
+			out.writeBoolean(player.name != null);
+			out.writeBoolean(player.computer);
+			out.writeInt(player.team);
+			out.writeInt(player.color);
+			out.writeInt(player.race);
+			out.writeBoolean(player.observer);
+		}
+		return bytes.toByteArray();
+	}
+
+	public static W3gReplay ofBytes(final DataInputStream in) throws IOException {
+		final String version = in.readUTF();
+		final long lengthMillis = in.readLong();
+		final boolean multiplayer = in.readBoolean();
+		final String gameName = in.readUTF();
+		final String mapPath = in.readUTF();
+		final List<Player> players = new ArrayList<>();
+		final int count = in.readInt();
+		for (int i = 0; i < count; i++) {
+			final int id = in.readInt();
+			final String name = in.readUTF();
+			players.add(new Player(id, in.readBoolean() ? name : null, in.readBoolean(), in.readInt(), in.readInt(),
+					in.readInt(), in.readBoolean()));
+		}
+		return new W3gReplay(version, lengthMillis, multiplayer, gameName, mapPath, players);
+	}
+
 	public static W3gReplay read(final InputStream input) throws IOException {
 		final DataInputStream in = new DataInputStream(input);
 		final byte[] magic = new byte[MAGIC.length];
@@ -82,6 +125,9 @@ public final class W3gReplay {
 		head.getInt();
 		final int blocks = head.getInt();
 		final int read = MAGIC.length + 20;
+		if (headerSize < (read + (headerVersion == 0 ? SUB_HEADER_SIZE : EXPANSION_SUB_HEADER_SIZE))) {
+			throw new IOException("damaged replay");
+		}
 		final ByteBuffer subHeader = ByteBuffer.wrap(readBytes(in, headerSize - read))
 				.order(ByteOrder.LITTLE_ENDIAN);
 		final int version;
@@ -187,6 +233,9 @@ public final class W3gReplay {
 			while (((data.get(data.position()) & 0xFF) == 0x38) || ((data.get(data.position()) & 0xFF) == 0x39)) {
 				data.position(data.position() + 2);
 				final int size = data.getInt();
+				if (size < 0) {
+					throw new IOException("damaged replay");
+				}
 				data.position(data.position() + size);
 			}
 			if ((data.get() & 0xFF) != RECORD_GAME_START) {

@@ -6,4 +6,7 @@ package com.etheller.warsmash.parsers.fdf.frames;
  */
 public interface FrameWatcher {
 	void changed(UIFrame frame);
+
+	/** The text, the value, the opacity of the frame or whether it is enabled is not what it was. */
+	void valuesChanged(UIFrame frame);
 }

@@ -118,6 +118,7 @@ public final class UnitDetailsModel {
 	public final int[] itemPawnLumber = new int[INVENTORY_SLOTS];
 	public int cargoCapacity;
 	public int cargoCount;
+	public final int[] cargoHandles = new int[MAX_CARGO];
 	public final String[] cargoIconPaths = new String[MAX_CARGO];
 	public final String[] cargoTips = new String[MAX_CARGO];
 	public final String[] cargoUberTips = new String[MAX_CARGO];
@@ -315,6 +316,7 @@ public final class UnitDetailsModel {
 		System.arraycopy(other.itemPawnLumber, 0, itemPawnLumber, 0, INVENTORY_SLOTS);
 		cargoCapacity = other.cargoCapacity;
 		cargoCount = other.cargoCount;
+		System.arraycopy(other.cargoHandles, 0, cargoHandles, 0, MAX_CARGO);
 		System.arraycopy(other.cargoIconPaths, 0, cargoIconPaths, 0, MAX_CARGO);
 		System.arraycopy(other.cargoTips, 0, cargoTips, 0, MAX_CARGO);
 		System.arraycopy(other.cargoUberTips, 0, cargoUberTips, 0, MAX_CARGO);

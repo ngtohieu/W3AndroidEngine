@@ -18,6 +18,8 @@ import android.util.Log;
 
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LaunchRequest;
+import com.etheller.warsmash.launcher.UnloggedGames;
+import com.etheller.warsmash.util.AtomicFileWrite;
 
 /**
  * What the launcher and the engine tell each other: the Intent extras that start a game without the engine's menu,
@@ -167,7 +169,9 @@ final class LaunchContract {
 
 	static void writeResult(final Context context, final GameResult result) {
 		try {
-			writeAtomically(new File(context.getFilesDir(), RESULT_FILE), result.toJson());
+			// On the disk before the game's activity is gone: the match log has the game from here.
+			AtomicFileWrite.writeSynced(new File(context.getFilesDir(), RESULT_FILE),
+					result.toJson().getBytes(StandardCharsets.UTF_8));
 		}
 		catch (final IOException e) {
 			Log.e(TAG, "Unable to write the game result", e);
@@ -178,22 +182,19 @@ final class LaunchContract {
 		return new File(context.getFilesDir(), RESULT_FILE).isFile();
 	}
 
-	/** Reads and removes the result file; null when there is none or it cannot be read. */
+	/** Reads the result file and puts it with the {@link #unlogged} ones; null when there is none or it cannot be read. */
 	static GameResult takeResult(final Context context) {
-		final File file = new File(context.getFilesDir(), RESULT_FILE);
-		if (!file.isFile()) {
-			return null;
-		}
-		try {
-			return GameResult.fromJson(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-		}
-		catch (final IOException | IllegalArgumentException e) {
-			Log.w(TAG, "Unable to read the game result", e);
-			return null;
-		}
-		finally {
-			file.delete();
-		}
+		return unlogged(context).take(new File(context.getFilesDir(), RESULT_FILE));
+	}
+
+	/** Removes a result that is not of a game started from here. */
+	static void dropResult(final Context context) {
+		new File(context.getFilesDir(), RESULT_FILE).delete();
+	}
+
+	/** The games whose result was taken and that are not in the match log yet. */
+	static UnloggedGames unlogged(final Context context) {
+		return new UnloggedGames(context.getFilesDir());
 	}
 
 	/**
@@ -231,9 +232,17 @@ final class LaunchContract {
 	}
 
 	private static void writeAtomically(final File file, final String text) throws IOException {
-		final File partial = new File(file.getParentFile(), file.getName() + ".part");
-		Files.write(partial.toPath(), text.getBytes(StandardCharsets.UTF_8));
+		AtomicFileWrite.sweep(file, ".part");
+		final File partial = AtomicFileWrite.temporary(file, ".part");
+		try {
+			Files.write(partial.toPath(), text.getBytes(StandardCharsets.UTF_8));
+		}
+		catch (final IOException e) {
+			partial.delete();
+			throw e;
+		}
 		if (!partial.renameTo(file)) {
+			partial.delete();
 			throw new IOException("Unable to store " + file);
 		}
 	}

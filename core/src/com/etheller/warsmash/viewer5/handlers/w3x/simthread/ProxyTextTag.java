@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.viewer5.handlers.w3x.DrawnHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 
 /**
@@ -26,6 +27,8 @@ public final class ProxyTextTag extends TextTag {
 	public static final int FIELD_LIFETIME_DURATION = 12;
 	public static final int FIELD_SUSPENDED = 13;
 	public static final int FIELD_HANDLE_ID = 14;
+	/** o0 = the {@link DrawnHeight}. */
+	public static final int FIELD_POSITION_DRAWN_HEIGHT = 15;
 
 	private final BufferingRenderController controller;
 	private final int proxyId;
@@ -125,6 +128,16 @@ public final class ProxyTextTag extends TextTag {
 			event.f2 = z;
 			this.controller.emitPending();
 		}
+	}
+
+	@Override
+	public void setPosition(final float x, final float y, final DrawnHeight height) {
+		keepPosition(x, y, height);
+		final RenderEvent event = set(FIELD_POSITION_DRAWN_HEIGHT);
+		event.f0 = x;
+		event.f1 = y;
+		event.o0 = height;
+		this.controller.emitPending();
 	}
 
 	@Override

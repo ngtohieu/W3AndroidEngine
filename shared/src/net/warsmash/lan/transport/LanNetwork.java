@@ -1,6 +1,8 @@
 package net.warsmash.lan.transport;
 
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.util.Collections;
 import java.util.List;
 
 /** What the platform contributes to LAN play: addresses, reachability and the power/radio locks that keep a session alive. */
@@ -19,6 +21,14 @@ public interface LanNetwork {
 	 */
 	default int networkRevision() {
 		return 0;
+	}
+
+	/**
+	 * Where a router of the network this machine is on answers, if only by refusing: from an answer a machine that hears
+	 * nobody else knows that its own link works. Empty where the platform does not tell the router.
+	 */
+	default List<InetSocketAddress> routers() {
+		return Collections.emptyList();
 	}
 
 	/** Held while searching or announcing (Android MulticastLock). */

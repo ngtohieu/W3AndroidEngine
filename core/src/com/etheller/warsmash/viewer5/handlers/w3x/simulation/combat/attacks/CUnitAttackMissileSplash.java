@@ -60,8 +60,8 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 
 	@Override
 	public CUnitAttack copy() {
-		return new CUnitAttackMissileSplash(getAnimationBackswingPoint(), getAnimationDamagePoint(), getAttackType(),
-				getCooldownTime(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
+		return new CUnitAttackMissileSplash(getAnimationBackswingPointBase(), getAnimationDamagePointBase(), getAttackType(),
+				getCooldownTimeBase(), getDamageBase(), getDamageDice(), getDamageSidesPerDie(), getDamageUpgradeAmount(),
 				getRange(), getRangeMotionBuffer(), isShowUI(), getTargetsAllowed(), getWeaponSound(), getWeaponType(),
 				getAnimationTag(), getProjectileArc(), getProjectileArt(), isProjectileHomingEnabled(), getProjectileSpeed(),
 				this.areaOfEffectFullDamage, this.areaOfEffectMediumDamage, this.areaOfEffectSmallDamage,
@@ -196,28 +196,56 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 
 		@Override
 		public boolean call(final CUnit enumUnit) {
-			if (enumUnit != this.source
+			if (!isSpared(enumUnit)
 					&& enumUnit.canBeAreaTargetedBy(this.simulation, this.source, CAreaTargetVisibility.ANY,
 							this.attack.areaOfEffectTargets)) {
-				float damageDealt = damageTarget(enumUnit);
+				final boolean reachedTarget = (enumUnit == this.target) && isReached(enumUnit);
+				final float damageDealt = damageTarget(enumUnit);
 				if (enumUnit == this.target) {
 					this.hitTarget = true;
-					this.attack.runPostDamageListeners(simulation, this.source, target, damageDealt, settings);
+					if (reachedTarget) {
+						this.attack.runPostDamageListeners(simulation, this.source, target, damageDealt, settings);
+					}
 				}
 			}
 			return false;
 		}
 
+		/**
+		 * Measured on 1.29: the splash of a missile whose area target field is empty hits the attacker in reach as well,
+		 * but none of its owner's other units beside the target.
+		 */
+		private boolean isSpared(final CUnit enumUnit) {
+			final boolean emptyField = (this.attack.getWeaponType() == CWeaponType.MSPLASH)
+					&& this.attack.areaOfEffectTargets.isEmpty();
+			if (enumUnit == this.source) {
+				return !emptyField;
+			}
+			return emptyField && (enumUnit != this.target)
+					&& (enumUnit.getPlayerIndex() == this.source.getPlayerIndex());
+		}
+
 		@Override
 		public boolean call(final CDestructable enumDestructable) {
 			if (enumDestructable.canBeTargetedBy(this.simulation, this.source, this.attack.areaOfEffectTargets)) {
+				final boolean reachedTarget = (enumDestructable == this.target) && isReached(enumDestructable);
 				final float damageDealt = damageTarget(enumDestructable);
 				if (enumDestructable == this.target) {
 					this.hitTarget = true;
-					this.attack.runPostDamageListeners(simulation, this.source, target, damageDealt, settings);
+					if (reachedTarget) {
+						this.attack.runPostDamageListeners(simulation, this.source, target, damageDealt, settings);
+					}
 				}
 			}
 			return false;
+		}
+
+		/** The units come from a square, whose corners are out of the blast. */
+		private boolean isReached(final CWidget widget) {
+			final double distance = widget.distance(this.x, this.y);
+			return (distance <= this.settings.getAreaOfEffectFullDamage())
+					|| (distance <= this.settings.getAreaOfEffectMediumDamage())
+					|| (distance <= this.settings.getAreaOfEffectSmallDamage());
 		}
 
 		public float damageTarget(final CWidget enumUnit) {

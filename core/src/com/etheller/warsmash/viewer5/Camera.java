@@ -63,6 +63,8 @@ public class Camera {
 
 	public final Vector4[] planes;
 	private boolean dirty;
+	/** A new object each time the camera turned, see {@link #getOrientation()}. */
+	private Object orientation = new Object();
 
 	public Camera() {
 		// rencered viewport
@@ -243,7 +245,15 @@ public class Camera {
 
 			rotation.toMatrix(viewMatrix.val);
 			viewMatrix.translate(vectorHeap.set(location).scl(-1));
+			final float oldX = inverseRotation.x;
+			final float oldY = inverseRotation.y;
+			final float oldZ = inverseRotation.z;
+			final float oldW = inverseRotation.w;
 			inverseRotation.set(rotation).conjugate();
+			if ((inverseRotation.x != oldX) || (inverseRotation.y != oldY) || (inverseRotation.z != oldZ)
+					|| (inverseRotation.w != oldW)) {
+				this.orientation = new Object();
+			}
 
 			// World projection matrix
 			// World space -> NDC space
@@ -276,6 +286,11 @@ public class Camera {
 		}
 	}
 
+	/** Stays the same object as long as the camera looks in the same direction, wherever it moves. */
+	public Object getOrientation() {
+		return this.orientation;
+	}
+
 	public boolean testSphere(final Vector3 center, final float radius) {
 		for (final Vector4 plane : this.planes) {
 			if (RenderMathUtils.distanceToPlane(plane, center) <= -radius) {
@@ -295,7 +310,7 @@ public class Camera {
 		vectorHeap.set(v);
 		vectorHeap.prj(this.viewProjectionMatrix);
 
-		out.x = Math.round(((vectorHeap.x + 1) / 2) * viewport.width);
+		out.x = viewport.x + Math.round(((vectorHeap.x + 1) / 2) * viewport.width);
 		out.y = ((Gdx.graphics.getHeight() - viewport.y - viewport.height) + (viewport.height))
 				- Math.round(((vectorHeap.y + 1) / 2) * viewport.height);
 

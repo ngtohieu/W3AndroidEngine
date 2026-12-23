@@ -25,7 +25,7 @@
 						"type": "getProjectileHitUnit"
 					},
 					"projectile": {
-						"type": "getReactionAbilityProjectile"
+						"type": "getThisProjectile"
 					},
 					"onHitActions": [{
 						"type": "checkAbilityEffectReaction",
@@ -302,6 +302,10 @@
 									"type": "rawBoolean",
 									"value": "false"
 								},
+								"stacks": {
+									"type": "rawBoolean",
+									"value": "true"
+								},
 								"statBuffs": [{
 										"type": "getStoredNonStackingStatBuffByKey",
 										"key": {
@@ -422,6 +426,37 @@
 											"type": "rawString",
 											"value": "slow"
 										}
+								}],
+								"onRemoveActions": [{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "atkSpdAmt"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "atkSpdBuff"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "moveAmt"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "moveBuff"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "slowDur"
+										}
 								}]
 							},{
 								"type": "addBuff",
@@ -430,7 +465,38 @@
 								},
 								"buff": {
 									"type": "getLastCreatedBuff"
-								}
+								},
+								"onNotAdded": [{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "atkSpdAmt"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "atkSpdBuff"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "moveAmt"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "moveBuff"
+										}
+									},{
+										"type": "deleteStoredValue",
+										"key": {
+											"type": "rawString",
+											"value": "slowDur"
+										}
+								}]
 						}]
 				}]
 			}]

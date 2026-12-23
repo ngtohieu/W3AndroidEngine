@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import com.etheller.interpreter.ast.util.AllocatedHandle;
@@ -27,13 +28,22 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	private int sizeByItemCount;
 	private volatile int version;
 
-	/** Goes up with every change; the interface, which draws on its own thread, lays the board out again when it moves. */
+	/**
+	 * Goes up with every change; the interface, which draws on its own thread, lays the board out again when it moves. A
+	 * script that writes what the board holds already, as maps do many times a second, changes nothing.
+	 */
 	public int getVersion() {
 		return this.version;
 	}
 
 	private void changed() {
 		this.version++;
+	}
+
+	private void changedIf(final boolean changed) {
+		if (changed) {
+			changed();
+		}
 	}
 
 	public List<Item> getItems() {
@@ -47,9 +57,8 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	public void addItem(final String label, final int value, final int playerIndex) {
 		final int existing = getPlayerIndex(playerIndex);
 		if (existing != -1) {
-			final Item item = this.items.get(existing);
-			item.label = label;
-			item.value = value;
+			setItemLabel(existing, label);
+			setItemValue(existing, value);
 		}
 		else {
 			final Item item = new Item();
@@ -57,8 +66,8 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 			item.value = value;
 			item.playerIndex = playerIndex;
 			this.items.add(item);
+			changed();
 		}
-		changed();
 	}
 
 	public void removeItem(final int index) {
@@ -73,8 +82,9 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	public void clear() {
+		final boolean changed = !this.items.isEmpty();
 		this.items.clear();
-		changed();
+		changedIf(changed);
 	}
 
 	public boolean hasPlayerItem(final int playerIndex) {
@@ -103,21 +113,37 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	private void sort(final Comparator<Item> comparator, final boolean ascending) {
-		this.items.sort(ascending ? comparator : comparator.reversed());
-		changed();
+		final Comparator<Item> order = ascending ? comparator : comparator.reversed();
+		if (!isSorted(order)) {
+			this.items.sort(order);
+			changed();
+		}
+	}
+
+	private boolean isSorted(final Comparator<Item> order) {
+		for (int i = 1; i < this.items.size(); i++) {
+			if (order.compare(this.items.get(i - 1), this.items.get(i)) > 0) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public void setItemValue(final int index, final int value) {
 		if ((index >= 0) && (index < this.items.size())) {
-			this.items.get(index).value = value;
-			changed();
+			final Item item = this.items.get(index);
+			final boolean changed = item.value != value;
+			item.value = value;
+			changedIf(changed);
 		}
 	}
 
 	public void setItemLabel(final int index, final String label) {
 		if ((index >= 0) && (index < this.items.size())) {
-			this.items.get(index).label = label;
-			changed();
+			final Item item = this.items.get(index);
+			final boolean changed = !Objects.equals(item.label, label);
+			item.label = label;
+			changedIf(changed);
 		}
 	}
 
@@ -125,26 +151,32 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 			final boolean showIcon) {
 		if ((index >= 0) && (index < this.items.size())) {
 			final Item item = this.items.get(index);
+			final boolean changed = (item.showLabel != showLabel) || (item.showValue != showValue)
+					|| (item.showIcon != showIcon);
 			item.showLabel = showLabel;
 			item.showValue = showValue;
 			item.showIcon = showIcon;
-			changed();
+			changedIf(changed);
 		}
 	}
 
 	public void setItemLabelColor(final int index, final int color) {
 		if ((index >= 0) && (index < this.items.size())) {
-			this.items.get(index).labelColor = color;
-			this.items.get(index).labelColorSet = true;
-			changed();
+			final Item item = this.items.get(index);
+			final boolean changed = !item.labelColorSet || (item.labelColor != color);
+			item.labelColor = color;
+			item.labelColorSet = true;
+			changedIf(changed);
 		}
 	}
 
 	public void setItemValueColor(final int index, final int color) {
 		if ((index >= 0) && (index < this.items.size())) {
-			this.items.get(index).valueColor = color;
-			this.items.get(index).valueColorSet = true;
-			changed();
+			final Item item = this.items.get(index);
+			final boolean changed = !item.valueColorSet || (item.valueColor != color);
+			item.valueColor = color;
+			item.valueColorSet = true;
+			changedIf(changed);
 		}
 	}
 
@@ -153,8 +185,10 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	public void setLabel(final String label) {
-		this.label = label == null ? "" : label;
-		changed();
+		final String newLabel = label == null ? "" : label;
+		final boolean changed = !newLabel.equals(this.label);
+		this.label = newLabel;
+		changedIf(changed);
 	}
 
 	public boolean isDisplayed() {
@@ -162,17 +196,20 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	public void setDisplayed(final boolean displayed) {
+		final boolean changed = this.displayed != displayed;
 		this.displayed = displayed;
-		changed();
+		changedIf(changed);
 	}
 
 	public void setStyle(final boolean showLabel, final boolean showNames, final boolean showValues,
 			final boolean showIcons) {
+		final boolean changed = (this.showLabel != showLabel) || (this.showNames != showNames)
+				|| (this.showValues != showValues) || (this.showIcons != showIcons);
 		this.showLabel = showLabel;
 		this.showNames = showNames;
 		this.showValues = showValues;
 		this.showIcons = showIcons;
-		changed();
+		changedIf(changed);
 	}
 
 	public boolean isShowLabel() {
@@ -188,9 +225,10 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	public void setLabelColor(final int color) {
+		final boolean changed = !this.labelColorSet || (this.labelColor != color);
 		this.labelColor = color;
 		this.labelColorSet = true;
-		changed();
+		changedIf(changed);
 	}
 
 	public int getLabelColor() {
@@ -202,9 +240,10 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	public void setValueColor(final int color) {
+		final boolean changed = !this.valueColorSet || (this.valueColor != color);
 		this.valueColor = color;
 		this.valueColorSet = true;
-		changed();
+		changedIf(changed);
 	}
 
 	public int getValueColor() {
@@ -216,8 +255,9 @@ public final class CLeaderboard extends AllocatedHandle implements SavedAddedFie
 	}
 
 	public void setSizeByItemCount(final int count) {
+		final boolean changed = this.sizeByItemCount != count;
 		this.sizeByItemCount = count;
-		changed();
+		changedIf(changed);
 	}
 
 	public int getSizeByItemCount() {

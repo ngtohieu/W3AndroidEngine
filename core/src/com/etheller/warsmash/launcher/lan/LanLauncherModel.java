@@ -34,6 +34,7 @@ import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanTimings;
+import net.warsmash.lan.transport.LanLoop;
 import net.warsmash.lan.transport.LanDiscovery;
 import net.warsmash.lan.transport.LanNetwork;
 
@@ -102,6 +103,22 @@ public final class LanLauncherModel {
 		 */
 		default void mapIssue(final File map, final java.util.function.Consumer<MapIssue> done) {
 			done.accept(MapIssue.NONE);
+		}
+
+		/**
+		 * Tells what the map file says of its seats through {@code done}, on the thread of {@link #ui}; null when that
+		 * cannot be told.
+		 */
+		default void mapSeats(final File map, final java.util.function.Consumer<net.warsmash.lan.maps.MapSeats> done) {
+			done.accept(null);
+		}
+
+		/**
+		 * Reads the map file of the game this device hosts again and tells through {@code done}, on the thread of
+		 * {@link #ui}, what {@link LanLauncherModel#changeMap} needs of it; null when it cannot be hosted.
+		 */
+		default void hostedMap(final File map, final java.util.function.Consumer<CreateSettings> done) {
+			done.accept(null);
 		}
 
 		/** Whether a map of that name is among this device's maps (a game on another map says "map from host"). */
@@ -232,6 +249,10 @@ public final class LanLauncherModel {
 	/** What the engine cannot play of the received map; null while that is being found out. */
 	private MapIssue mapIssue;
 	private int mapIssueCheck;
+	/** What the joined session hosts with if it takes the game over; null while hosting a game made here. */
+	private LanHost.Config template;
+	/** The map whose seats the template has, or waits for. */
+	private LanData.MapInfo seatsMap;
 	private int rejoinPercent;
 	private long lastProbe;
 	private final java.util.Set<Long> seenGames = new java.util.HashSet<>();
@@ -387,7 +408,7 @@ public final class LanLauncherModel {
 	/** Whether the host's lobby has gone a while unnoticed: the tip about the firewall. */
 	public boolean showHostTip() {
 		return this.hosting && (this.mode == Mode.LOBBY) && (this.lobby != null) && (this.lobby.humans <= 1)
-				&& ((System.currentTimeMillis() - this.hostingSince) > HOST_TIP_MS);
+				&& ((LanLoop.nowMs() - this.hostingSince) > HOST_TIP_MS);
 	}
 
 	/** Ready can be pressed: this player plays, has the map, and is in a lobby. */
@@ -449,7 +470,7 @@ public final class LanLauncherModel {
 			this.browser = b;
 			this.browseError = null;
 			this.lastProbe = 0;
-			probeRejoinHosts(System.currentTimeMillis());
+			probeRejoinHosts(LanLoop.nowMs());
 		}
 		catch (final IOException | RuntimeException e) {
 			LauncherLog.w("The search for LAN games cannot run", e);
@@ -503,7 +524,7 @@ public final class LanLauncherModel {
 			}
 		}
 		if (this.browser != null) {
-			final long now = System.currentTimeMillis();
+			final long now = LanLoop.nowMs();
 			this.browser.poll(now);
 			probeRejoinHosts(now);
 			if ((now - this.lastRefresh) >= LIST_REFRESH_MS) {
@@ -676,7 +697,8 @@ public final class LanLauncherModel {
 		stopBrowsing();
 		try {
 			final LanSession s = newSession();
-			s.setHostTemplate(hostTemplate());
+			this.template = hostTemplate();
+			s.setHostTemplate(this.template);
 			this.connecting = true;
 			this.hosting = false;
 			final LanClient.Config config = clientConfig();
@@ -697,6 +719,8 @@ public final class LanLauncherModel {
 	private LanSession newSession() {
 		final LanSession s = new LanSession(new LanTimings(), this.env.network());
 		this.session = s;
+		this.template = null;
+		this.seatsMap = null;
 		this.welcomed = false;
 		this.launched = false;
 		this.lobbyState = null;
@@ -808,7 +832,7 @@ public final class LanLauncherModel {
 			catch (final IOException e) {
 				LauncherLog.w("The game cannot be announced on the network", e);
 			}
-			this.hostingSince = System.currentTimeMillis();
+			this.hostingSince = LanLoop.nowMs();
 			this.askedByIp = false;
 			s.connect(clientConfig(), new InetSocketAddress("127.0.0.1", port));
 			return null;
@@ -847,6 +871,39 @@ public final class LanLauncherModel {
 					});
 				}
 			}
+
+			/** Set while the changed file is read; the loop and the pages' thread both ask. */
+			private final java.util.concurrent.atomic.AtomicBoolean reading = new java.util.concurrent.atomic.AtomicBoolean();
+
+			@Override
+			public boolean onMapFileChanged(final File file) {
+				if (this.reading.compareAndSet(false, true)) {
+					LanLauncherModel.this.env.ui().execute(() -> read(file));
+				}
+				return true;
+			}
+
+			private void read(final File file) {
+				final long size = file.length();
+				final long modified = file.lastModified();
+				LanLauncherModel.this.env.hostedMap(file, map -> {
+					final LanSession s = LanLauncherModel.this.session;
+					final boolean lobby = (s != null) && (s.host() == host) && (LanLauncherModel.this.mode == Mode.LOBBY);
+					if (lobby && ((file.length() != size) || (file.lastModified() != modified))) {
+						// it is still being written: what was read may be a part of it
+						LanLauncherModel.this.env.ui().execute(() -> read(file));
+						return;
+					}
+					this.reading.set(false);
+					if (!lobby) {
+						return;
+					}
+					final String problem = map == null ? LanText.mapChangeFailed() : changeMap(map);
+					if (problem != null) {
+						addSystem(problem);
+					}
+				});
+			}
 		});
 	}
 
@@ -880,11 +937,19 @@ public final class LanLauncherModel {
 		}
 	}
 
-	/** Moves this player to a free slot, keeping its choices. */
+	/** Moves this player to a free slot, whose team and color it takes; its race and handicap stay. */
 	public void takeSlot(final int slot) {
 		final LanLobbyView.Row mine = this.lobby == null ? null : this.lobby.mine;
-		slotRequest(slot, mine == null ? 0 : mine.race, mine == null ? slot : mine.team,
-				mine == null ? slot : mine.color, mine == null ? 100 : mine.handicap);
+		LanLobbyView.Row seat = mine;
+		if (this.lobby != null) {
+			for (final LanLobbyView.Row row : this.lobby.rows) {
+				if (row.takeable && (row.slot == slot)) {
+					seat = row;
+				}
+			}
+		}
+		slotRequest(slot, mine == null ? 0 : mine.race, seat == null ? slot : seat.team,
+				seat == null ? slot : seat.color, mine == null ? 100 : mine.handicap);
 	}
 
 	public void watch(final boolean referee) {
@@ -898,6 +963,19 @@ public final class LanLauncherModel {
 		final LanClient client = client();
 		if (client != null) {
 			client.hostSlot(slot, action, level);
+		}
+	}
+
+	/** The host removes another player from the lobby; nothing happens when that player has left meanwhile. */
+	public void kickPlayer(final int participantId) {
+		if (this.lobby == null) {
+			return;
+		}
+		for (final LanLobbyView.Row row : this.lobby.rows) {
+			if (row.kickable && (row.participantId == participantId)) {
+				hostSlot(row.slot, LanProtocol.ACTION_KICK, 0);
+				return;
+			}
 		}
 	}
 
@@ -984,6 +1062,14 @@ public final class LanLauncherModel {
 		startBrowsing();
 	}
 
+	/** The player left the launcher: a lobby still open ends with it, and nothing is searched for any more. */
+	public void launcherClosed() {
+		if (inSession()) {
+			leave();
+		}
+		pageHidden();
+	}
+
 	/** The game ended and the launcher is back: the session closes and the Join Game page shows. */
 	public void gameEnded() {
 		endSession();
@@ -1008,6 +1094,7 @@ public final class LanLauncherModel {
 		touch();
 		final LanSession s = this.session;
 		this.session = null;
+		this.template = null;
 		this.hosting = false;
 		this.connecting = false;
 		this.welcomed = false;
@@ -1140,7 +1227,7 @@ public final class LanLauncherModel {
 			setMode(welcome.gameState == LanProtocol.STATE_LOBBY ? Mode.LOBBY : Mode.REJOIN);
 			LanLauncherModel.this.ipError = null;
 			if (!LanLauncherModel.this.hosting) {
-				LanLauncherModel.this.hostingSince = System.currentTimeMillis();
+				LanLauncherModel.this.hostingSince = LanLoop.nowMs();
 			}
 		}
 
@@ -1156,9 +1243,19 @@ public final class LanLauncherModel {
 				return;
 			}
 			LanLauncherModel.this.hosting = true;
-			LanLauncherModel.this.hostingSince = System.currentTimeMillis();
+			LanLauncherModel.this.hostingSince = LanLoop.nowMs();
 			watchMapSending(host);
 			rebuildLobby();
+		}
+
+		@Override
+		public void onHostChanged(final int newHost, final int firstTurn) {
+			if (LanLauncherModel.this.hosting && (newHost != myId())) {
+				// The network had fallen into two, and the lobby of the other part is the one that goes on.
+				LanLauncherModel.this.hosting = false;
+				LanLauncherModel.this.sending.clear();
+				rebuildLobby();
+			}
 		}
 
 		@Override
@@ -1280,6 +1377,7 @@ public final class LanLauncherModel {
 				LanLauncherModel.this.mapFailedText = LanText.mapFailed(failure);
 				LanLauncherModel.this.attention.onEvent(LanAttention.Event.MAP_FAILED);
 			}
+			learnMapSeats(state == LanClient.MAP_READY ? file : null, map);
 			rebuildLobby();
 			}
 
@@ -1333,6 +1431,36 @@ public final class LanLauncherModel {
 				startGame(this.setup);
 			}
 			rebuildLobby();
+		});
+	}
+
+	private static boolean sameMap(final LanData.MapInfo a, final LanData.MapInfo b) {
+		return (a != null) && (b != null) && a.name.equals(b.name) && (a.size == b.size) && (a.crc32 == b.crc32)
+				&& java.util.Arrays.equals(a.sha256, b.sha256);
+	}
+
+	/**
+	 * The next host of the lobby must know the map's forces: a player who moves takes the team of the new seat. The
+	 * map is read once; the client looks for its file again after every reconnection, a new host's included.
+	 */
+	private void learnMapSeats(final File file, final LanData.MapInfo map) {
+		final LanHost.Config next = this.template;
+		if (next == null) {
+			return;
+		}
+		if (!sameMap(this.seatsMap, map)) {
+			this.seatsMap = null;
+			next.seats = null;
+		}
+		if ((file == null) || (map == null) || (this.seatsMap != null)) {
+			return;
+		}
+		this.seatsMap = map;
+		this.env.mapSeats(file, seats -> {
+			// Without forces the map says nothing the lobby does not show, and a freed seat keeps the team it has.
+			if ((next == this.template) && (map == this.seatsMap) && (seats != null) && seats.customForces) {
+				next.seats = seats;
+			}
 		});
 	}
 

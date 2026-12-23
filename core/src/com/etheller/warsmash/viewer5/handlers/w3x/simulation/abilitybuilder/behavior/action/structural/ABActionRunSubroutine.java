@@ -17,19 +17,21 @@ public class ABActionRunSubroutine implements ABSingleAction {
 	private ABStringCallback name;
 	private ABBooleanCallback instanceValue;
 
-	@Override
+	/** What the subroutine of this name does now, null when there is none. */
 	@SuppressWarnings("unchecked")
+	public List<ABAction> getActions(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId) {
+		final String key = this.name.callback(game, caster, localStore, castId);
+		if ((this.instanceValue == null) || this.instanceValue.callback(game, caster, localStore, castId)) {
+			return (List<ABAction>) localStore.get(ABLocalStoreKeys.combineSubroutineInstanceKey(key, castId));
+		}
+		return (List<ABAction>) localStore.get(ABLocalStoreKeys.combineSubroutineKey(key, castId));
+	}
+
+	@Override
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
-		List<ABAction> actions;
-		if ((this.instanceValue == null) || this.instanceValue.callback(game, caster, localStore, castId)) {
-			actions = (List<ABAction>) localStore.get(ABLocalStoreKeys
-					.combineSubroutineInstanceKey(this.name.callback(game, caster, localStore, castId), castId));
-		}
-		else {
-			actions = (List<ABAction>) localStore.get(
-					ABLocalStoreKeys.combineSubroutineKey(this.name.callback(game, caster, localStore, castId), castId));
-		}
+		final List<ABAction> actions = getActions(game, caster, localStore, castId);
 		if (actions != null) {
 			for (final ABAction action : actions) {
 				action.runAction(game, caster, localStore, castId);

@@ -59,8 +59,8 @@ public final class PickCache {
 		this.results[slot] = result;
 	}
 
-	private static boolean sameKey(final float[] a, final float[] b) {
-		for (int i = 0; i < KEY_LENGTH; i++) {
+	static boolean sameKey(final float[] a, final float[] b) {
+		for (int i = 0; i < a.length; i++) {
 			if (Float.floatToIntBits(a[i]) != Float.floatToIntBits(b[i])) {
 				return false;
 			}

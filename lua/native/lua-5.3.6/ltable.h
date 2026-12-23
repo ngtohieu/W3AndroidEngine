@@ -53,6 +53,14 @@ LUAI_FUNC void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
                                                     unsigned int nhsize);
 LUAI_FUNC void luaH_resizearray (lua_State *L, Table *t, unsigned int nasize);
 LUAI_FUNC void luaH_free (lua_State *L, Table *t);
+/* WC-PERSIST: a table made again node by node, and the exchange and the copy of all a table holds */
+LUAI_FUNC void luaH_setlayout (lua_State *L, Table *t, unsigned int nasize,
+                                              int lsizenode, int lastfree);
+LUAI_FUNC void luaH_setnode (lua_State *L, Table *t, int i, const TValue *key,
+                                              const TValue *value, int next);
+LUAI_FUNC void luaH_checklayout (lua_State *L, Table *t);
+LUAI_FUNC void luaH_copyinto (lua_State *L, Table *to, const Table *from);
+LUAI_FUNC void luaH_exchange (lua_State *L, Table *a, Table *b);
 LUAI_FUNC int luaH_next (lua_State *L, Table *t, StkId key);
 LUAI_FUNC lua_Unsigned luaH_getn (Table *t);
 

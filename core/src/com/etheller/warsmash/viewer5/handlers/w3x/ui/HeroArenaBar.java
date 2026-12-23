@@ -19,7 +19,7 @@ import com.etheller.warsmash.util.War3ID;
 
 /**
  * The heroes of both teams along the top of the screen in the Hero Arena scheme: the left team to the left of the
- * clock, the right team to the right. It only shows, and a finger
+ * clock, the right team to the right, and the heroes each team killed under the clock. It only shows, and a finger
  * on a hero shows its tip, so it has no control of its own. A dead hero is grey with the seconds to its revival when
  * the game tells them (with a tilde when they are a guess), and an enemy not seen yet is a question mark.
  */
@@ -51,6 +51,10 @@ final class HeroArenaBar implements Disposable {
 	private static final float BELOW_BAR_FRAME = 0.003f;
 	private static final float CLOCK_HALF = 0.036f;
 	private static final float EDGE = 0.01f;
+	/** The line of the score under the clock, how far each number stays from the middle, and the room each has. */
+	private static final float SCORE_HEIGHT = 0.011f;
+	private static final float SCORE_GAP = 0.005f;
+	private static final float SCORE_WIDTH = CLOCK_HALF - SCORE_GAP - 0.003f;
 	private static final float LIFE_HEIGHT = 0.004f;
 	private static final float MIN_ICON_MM = 7f;
 	private static final int TIME_CACHE = 3600;
@@ -66,12 +70,16 @@ final class HeroArenaBar implements Disposable {
 	private final Texture white;
 	private final GlyphLayout glyphLayout = new GlyphLayout();
 	private final Vector2 temp = new Vector2();
-	private final float[] screen = new float[5];
+	private final float[] screen = new float[HudScreen.SIZE];
 	private final Color color = new Color();
 	private final String[] timeTexts = new String[TIME_CACHE];
 	private final String[] approximateTexts = new String[TIME_CACHE];
 	private final String[] pointTexts = new String[HeroArenaRoster.MAX_LEVEL + 1];
 	private final String[] levelTexts = new String[HeroArenaRoster.MAX_LEVEL + 1];
+	private int allyScore;
+	private int enemyScore;
+	private String allyScoreText = "0";
+	private String enemyScoreText = "0";
 	// What the last measure() gave, in the units of the viewport.
 	private float icon;
 	private float centerX;
@@ -79,6 +87,8 @@ final class HeroArenaBar implements Disposable {
 	private float allyLeft;
 	private float enemyLeft;
 	private float wingHeight;
+	private float scoreTop;
+	private float scoreHeight;
 	private int allyCount;
 	private int enemyCount;
 
@@ -121,7 +131,7 @@ final class HeroArenaBar implements Disposable {
 		this.centerX = wide(middle);
 		this.topY = topEdge(high(this.screen[4]) - high(BELOW_TOP_BAR), (float) this.topBarBottom.getAsDouble(),
 				high(BELOW_BAR_FRAME));
-		final float room = wide(((this.screen[1] - this.screen[0]) / 2) - CLOCK_HALF - EDGE);
+		final float room = wide(((this.screen[8] - this.screen[7]) / 2) - CLOCK_HALF - EDGE);
 		final int most = Math.max(1, Math.max(this.allyCount, this.enemyCount));
 		float size = wide(ICON);
 		size = Math.min(size, (room / most) - wide(GAP));
@@ -133,6 +143,17 @@ final class HeroArenaBar implements Disposable {
 		final float clockHalf = wide(CLOCK_HALF);
 		this.allyLeft = this.centerX - clockHalf - wingWidth(this.allyCount);
 		this.enemyLeft = this.centerX + clockHalf;
+		this.scoreTop = Math.min(this.topY, high(this.screen[2] - MeleeUI.CLOCK_HEIGHT - BELOW_BAR_FRAME));
+		this.scoreHeight = high(SCORE_HEIGHT) * scoreScale();
+	}
+
+	/** The score is as large as the other texts of the bar, but not smaller where many heroes have little room. */
+	private float scoreScale() {
+		return Math.max(1, this.icon / wide(ICON));
+	}
+
+	private float bottomEdge() {
+		return Math.min(this.topY - this.wingHeight, this.scoreTop - this.scoreHeight);
 	}
 
 	/**
@@ -156,11 +177,10 @@ final class HeroArenaBar implements Disposable {
 		return this.topY - this.wingHeight + high(PAD) + high(LIFE_HEIGHT) + high(GAP);
 	}
 
-	/** @return where the screen point lies: a place of the bar as side * SIDE_STRIDE + index, -1 for none */
-	/** The bottom of the wings in the viewport's units: what hangs under them at the top right goes lower. */
+	/** The bottom of the bar in the viewport's units: what hangs under it at the top right goes lower. */
 	float bottom(final HeroArenaRoster roster) {
 		measure(roster);
-		return this.topY - this.wingHeight;
+		return bottomEdge();
 	}
 
 	/** The top of the wings in the viewport's units. */
@@ -175,6 +195,7 @@ final class HeroArenaBar implements Disposable {
 		return this.enemyLeft + wingWidth(this.enemyCount);
 	}
 
+	/** @return where the screen point lies: a place of the bar as side * SIDE_STRIDE + index, -1 for none */
 	int slotAt(final HeroArenaRoster roster, final int screenX, final int screenY) {
 		measure(roster);
 		this.temp.set(screenX, screenY);
@@ -224,6 +245,9 @@ final class HeroArenaBar implements Disposable {
 		try {
 			renderWing(batch, roster, false, icons, nowMs);
 			renderWing(batch, roster, true, icons, nowMs);
+			this.font.getData().setScale(fontX * scoreScale(), fontY * scoreScale());
+			renderScore(batch, roster);
+			this.font.getData().setScale(fontX * textScale, fontY * textScale);
 			if (heldSlot >= 0) {
 				renderTip(batch, roster, heldSlot, nowMs);
 			}
@@ -247,6 +271,39 @@ final class HeroArenaBar implements Disposable {
 			final HeroArenaRoster.Slot slot = enemy ? roster.enemy(i) : roster.ally(i);
 			renderSlot(batch, slot, icons, slotX(enemy, i), y, nowMs);
 		}
+	}
+
+	/** The heroes killed by the team on the left and by the one on the right; nothing before the first of them. */
+	private void renderScore(final SpriteBatch batch, final HeroArenaRoster roster) {
+		if (!roster.isArena() || ((roster.allyKills() == 0) && (roster.enemyKills() == 0))) {
+			return;
+		}
+		if (this.allyScore != roster.allyKills()) {
+			this.allyScore = roster.allyKills();
+			this.allyScoreText = Integer.toString(this.allyScore);
+		}
+		if (this.enemyScore != roster.enemyKills()) {
+			this.enemyScore = roster.enemyKills();
+			this.enemyScoreText = Integer.toString(this.enemyScore);
+		}
+		final BitmapFont.BitmapFontData data = this.font.getData();
+		this.glyphLayout.setText(this.font, this.allyScoreText);
+		float allyWidth = this.glyphLayout.width;
+		this.glyphLayout.setText(this.font, this.enemyScoreText);
+		final float widest = Math.max(allyWidth, this.glyphLayout.width);
+		final float room = wide(SCORE_WIDTH);
+		if (widest > room) {
+			final float fit = room / widest;
+			data.setScale(data.scaleX * fit, data.scaleY * fit);
+			allyWidth *= fit;
+			this.glyphLayout.setText(this.font, this.enemyScoreText);
+		}
+		final float y = this.scoreTop - ((this.scoreHeight - this.glyphLayout.height) / 2);
+		// the colours of a full and of a low life
+		drawShadowed(batch, this.allyScoreText, this.centerX - wide(SCORE_GAP) - allyWidth, y,
+				this.color.set(0.2f, 0.85f, 0.15f, 1f));
+		drawShadowed(batch, this.enemyScoreText, this.centerX + wide(SCORE_GAP), y,
+				this.color.set(0.95f, 0.2f, 0.15f, 1f));
 	}
 
 	private void renderSlot(final SpriteBatch batch, final HeroArenaRoster.Slot slot,
@@ -333,9 +390,9 @@ final class HeroArenaBar implements Disposable {
 		final float boxWidth = width + (2 * pad);
 		final float boxHeight = height + (2 * pad);
 		float boxX = slotX(enemy, index) + (this.icon / 2) - (boxWidth / 2);
-		final float limit = this.centerX + wide(this.screen[1] - this.screen[0]) / 2 - boxWidth;
-		boxX = Math.max(this.centerX - (wide(this.screen[1] - this.screen[0]) / 2), Math.min(boxX, limit));
-		final float boxY = this.topY - this.wingHeight - boxHeight - high(0.004f);
+		final float limit = this.centerX + wide(this.screen[8] - this.screen[7]) / 2 - boxWidth;
+		boxX = Math.max(this.centerX - (wide(this.screen[8] - this.screen[7]) / 2), Math.min(boxX, limit));
+		final float boxY = bottomEdge() - boxHeight - high(0.004f);
 		fill(batch, this.color.set(0.02f, 0.03f, 0.02f, 0.92f), boxX, boxY, boxWidth, boxHeight);
 		outline(batch, GOLD, boxX, boxY, boxWidth, boxHeight, 1f);
 		float textY = boxY + boxHeight - pad;

@@ -16,6 +16,9 @@ public class MdlxTexture implements MdlxBlock {
 		private static final WrapMode[] VALUES = values();
 
 		public static WrapMode fromId(final int id) {
+			if ((id < 0) || (id >= VALUES.length)) {
+				throw new IllegalStateException("The model gives a texture the wrap mode " + id);
+			}
 			return VALUES[id];
 		}
 

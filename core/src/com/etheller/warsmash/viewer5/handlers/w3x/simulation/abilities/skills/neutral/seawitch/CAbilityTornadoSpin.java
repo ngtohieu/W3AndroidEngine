@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch;
 
+import java.util.List;
+
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -93,7 +95,9 @@ public class CAbilityTornadoSpin extends CAbilityPassiveSpellBase {
 
 	/** Whether a Tornado Spin of the source holds the unit now. */
 	public static boolean isSpinning(final CUnit source, final CUnit unit) {
-		for (final CAbility ability : source.getAbilities()) {
+		final List<CAbility> abilities = source.getAbilities();
+		for (int i = 0; i < abilities.size(); i++) {
+			final CAbility ability = abilities.get(i);
 			if ((ability instanceof CAbilityTornadoSpin) && hasBuff(unit, ((CAbilityTornadoSpin) ability).spinBuffId)) {
 				return true;
 			}

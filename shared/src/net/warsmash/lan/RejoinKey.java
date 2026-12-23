@@ -6,6 +6,7 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
+import java.util.UUID;
 
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
@@ -137,9 +138,19 @@ public final class RejoinKey {
 
 	/** Writes through a temporary file so a crash never leaves a half-written key. */
 	public void save(final File file) throws IOException {
-		final File tmp = new File(file.getPath() + ".tmp");
-		Files.write(tmp.toPath(), serialize().getBytes(UTF8));
-		Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+		// Two processes can store the same key, so the name is not shared.
+		final File tmp = new File(file.getPath() + "." + UUID.randomUUID() + ".tmp");
+		boolean moved = false;
+		try {
+			Files.write(tmp.toPath(), serialize().getBytes(UTF8));
+			Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			moved = true;
+		}
+		finally {
+			if (!moved) {
+				tmp.delete();
+			}
+		}
 	}
 
 	/** Returns null when the file is missing or damaged. */

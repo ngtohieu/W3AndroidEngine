@@ -1,8 +1,6 @@
 package com.etheller.warsmash.parsers.w3x.objectdata;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -17,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
 import com.etheller.warsmash.units.custom.Change;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.War3ID;
 
 /** The object editor files of a map, also when a map protector left a table that does not read. */
@@ -36,16 +35,23 @@ class MapObjectChangesetsTest {
 	}
 
 	@Test
-	void unreadableDoodadTableIsLeftOut(@TempDir final Path folder) throws IOException {
+	void theObjectBeforeTheScrambledPlaceIsKept(@TempDir final Path folder) throws IOException {
 		Files.write(folder.resolve("war3map.w3d"), scrambledTable());
+		Files.write(folder.resolve("war3map.w3u"), scrambledTable());
 		final MapObjectChangesets changesets = read(folder);
-		assertFalse(changesets.doodads.getCustom().iterator().hasNext());
+		assertEquals("[D000]", changesets.doodads.getCustom().keySet().toString());
+		assertEquals("[D000]", changesets.units.getCustom().keySet().toString());
 	}
 
 	@Test
-	void unreadableUnitTableStopsTheLoad(@TempDir final Path folder) throws IOException {
+	void theTablesAfterADamagedOneAreRead(@TempDir final Path folder) throws IOException {
 		Files.write(folder.resolve("war3map.w3u"), scrambledTable());
-		assertThrows(IOException.class, () -> read(folder));
+		Files.write(folder.resolve("war3map.w3a"), scrambledTable());
+		Files.write(folder.resolve("war3mapSkin.w3u"), modelOf("hfoo", "war3mapImported\\Mission.mdl"));
+		final MapObjectChangesets changesets = read(folder);
+		assertEquals("[D000]", changesets.units.getCustom().keySet().toString());
+		assertEquals("[D000]", changesets.abilities.getCustom().keySet().toString());
+		assertEquals("war3mapImported\\Mission.mdl", modelChange(changesets, "hfoo"));
 	}
 
 	/** A unit table that changes the model of a standard unit, as the object editor writes it. */
@@ -96,6 +102,30 @@ class MapObjectChangesetsTest {
 		assertEquals("war3mapImported\\Mission.mdl", modelChange(changesets, "hrif"));
 	}
 
+	/** The same number is another text in each table: a campaign's file is read with the campaign's, a map's with the map's. */
+	@Test
+	void eachFileIsReadWithTheStringsOfItsOwn(@TempDir final Path folder) throws IOException {
+		Files.write(folder.resolve("war3campaign.wts"), strings("STRING 5\n{\ncampaign.mdl\n}\nSTRING 6\n{\nonly.mdl\n}\n"));
+		Files.write(folder.resolve("war3map.wts"), strings("STRING 5\n{\nmap.mdl\n}\n"));
+		Files.write(folder.resolve("war3campaign.w3u"), modelOf("hfoo", "TRIGSTR_005"));
+		Files.write(folder.resolve("war3map.w3u"), modelOf("hrif", "TRIGSTR_005"));
+		assertEquals("campaign.mdl", modelInGame(folder, "hfoo"));
+		assertEquals("map.mdl", modelInGame(folder, "hrif"));
+		// a number the map's table does not have is not looked up in the campaign's
+		Files.write(folder.resolve("war3map.w3u"), modelOf("hrif", "TRIGSTR_006"));
+		assertEquals("", modelInGame(folder, "hrif"));
+	}
+
+	private static byte[] strings(final String table) {
+		return table.getBytes(StandardCharsets.UTF_8);
+	}
+
+	private static String modelInGame(final Path folder, final String unitId) throws IOException {
+		final FolderDataSource source = new FolderDataSource(folder);
+		return modelChange(MapObjectChangesets.read(source, true, Warcraft3MapObjectData.loadWTS(source),
+				Warcraft3MapObjectData.loadCampaignWTS(source), new WarcraftData(null), new WarcraftData(null)), unitId);
+	}
+
 	/** A custom unit table with one entry on the given base unit and one model change. */
 	private static byte[] customOn(final String baseId, final String customId, final String model) {
 		final ByteBuffer buffer = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN);
@@ -114,5 +144,17 @@ class MapObjectChangesetsTest {
 		Files.write(folder.resolve("war3map.w3u"), customOn("hkni", "u000", "b.mdl"));
 		final MapObjectChangesets changesets = read(folder);
 		assertEquals("hkni", changesets.units.getCustom().get(War3ID.fromString("u000")).getOldId().toString());
+	}
+
+	/** The log names the file, the byte in it, and the object once. */
+	@Test
+	void theLogNamesThePlaceAndTheObject(@TempDir final Path folder) throws IOException {
+		final byte[] table = customOn("hfoo", "u000", "a.mdl");
+		Files.write(folder.resolve("war3map.w3u"), java.util.Arrays.copyOf(table, table.length - 2));
+		DataErrors.clear();
+		read(folder);
+		assertEquals("[bad data entry: war3map.w3u: what follows byte " + (table.length - 2)
+				+ ", in object u000 is not read: the file ends here]", DataErrors.entries().toString());
+		DataErrors.clear();
 	}
 }

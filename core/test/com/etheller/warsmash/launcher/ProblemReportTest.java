@@ -29,7 +29,12 @@ import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameMarks;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
@@ -266,5 +271,150 @@ class ProblemReportTest {
 		assertTrue(result.issueText.startsWith("**Version:** 0.4.300 (abc1234)\n**Device:** Samsung SM-X906B\n"
 				+ "**Map:** (2)EchoIsles.w3x\n**Report:** bug-report-20231114-221324.zip ("), result.issueText);
 		assertTrue(result.issueText.contains("**What happened:**"), result.issueText);
+	}
+
+	/** The start of a save of the oldest format still read: what a list reads of it. */
+	private File save(final String name, final String map, final long modified) throws IOException {
+		final File file = this.folder.resolve("Save/Player").resolve(name).toFile();
+		file.getParentFile().mkdirs();
+		try (java.io.DataOutputStream out = new java.io.DataOutputStream(new FileOutputStream(file))) {
+			out.writeInt(0x57534D53);
+			out.writeInt(2);
+			out.writeUTF(map);
+			out.writeInt(0);
+			out.writeFloat(12);
+			for (int i = 0; i < 4; i++) {
+				out.writeInt(0);
+			}
+		}
+		assertTrue(file.setLastModified(modified));
+		return file;
+	}
+
+	/** The names of the saves in the report the launcher makes. */
+	private List<String> reportedSaves(final File chosenReplay) throws Exception {
+		final File data = this.folder.resolve("data").toFile();
+		data.mkdirs();
+		final DataTable ini = new DataTable(StringBundle.EMPTY);
+		ini.readTXT(new ByteArrayInputStream(("[DataSources]\nType00=Folder\nPath00=" + data.getPath() + "\n")
+				.getBytes(StandardCharsets.UTF_8)), true);
+		final GameCatalog catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), this.folder.resolve("Save").toFile(),
+				() -> "Player", null, Runnable::run, new FolderDataSource(data.toPath()));
+		final java.util.concurrent.CompletableFuture<ProblemReport.Result> made = new java.util.concurrent.CompletableFuture<>();
+		try {
+			final ProblemReport.Request request = request();
+			request.replay = chosenReplay;
+			catalog.problemReport(request, this.folder.resolve("Reports").toFile(), UTC, made::complete);
+			final List<String> saves = new java.util.ArrayList<>();
+			for (final String name : unzip(Files.readAllBytes(
+					made.get(20, java.util.concurrent.TimeUnit.SECONDS).file.toPath())).keySet()) {
+				if (name.startsWith(ProblemReport.SAVE_FOLDER)) {
+					saves.add(name.substring(ProblemReport.SAVE_FOLDER.length()));
+				}
+			}
+			return saves;
+		}
+		finally {
+			catalog.close();
+		}
+	}
+
+	private File inReplayFolder(final File file) throws IOException {
+		final Path target = this.folder.resolve(GameReplays.FOLDER).resolve(file.getName());
+		Files.createDirectories(target.getParent());
+		return Files.move(file.toPath(), target).toFile();
+	}
+
+	@Test
+	void theSaveOfAChosenGameIsTheNewestOfItsMap() throws Exception {
+		save("older.w3z", "Maps\\FrozenThrone\\(2)EchoIsles.w3x", 1_000_000);
+		save("zones/right.w3z", "maps/frozenthrone/(2)echoisles.w3x", 2_000_000);
+		save("other.w3z", "Maps\\Custom\\Other.w3x", 3_000_000);
+		final File damaged = new File(this.folder.toFile(), "Save/Player/damaged.w3z");
+		Files.write(damaged.toPath(), new byte[] { 1, 2, 3 });
+		assertTrue(damaged.setLastModified(4_000_000));
+
+		final File replay = replay("Maps/FrozenThrone/(2)EchoIsles.w3x");
+		assertEquals(Arrays.asList("right.w3z"), reportedSaves(replay));
+	}
+
+	@Test
+	void aChosenGameWithoutASaveBringsNoneOfAnotherMap() throws Exception {
+		save("other.w3z", "Maps\\Custom\\Other.w3x", 3_000_000);
+		assertTrue(reportedSaves(replay("Maps/FrozenThrone/(2)EchoIsles.w3x")).isEmpty());
+	}
+
+	@Test
+	void aMarkedLatestGameIsChosenAndAnUnmarkedOneIsNot() throws Exception {
+		save("right.w3z", "Maps\\FrozenThrone\\(2)EchoIsles.w3x", 1_000_000);
+		save("other.w3z", "Maps\\Custom\\Other.w3x", 3_000_000);
+		inReplayFolder(replay("Maps/FrozenThrone/(2)EchoIsles.w3x"));
+		assertEquals(Arrays.asList("other.w3z"), reportedSaves(null));
+
+		inReplayFolder(file(GameReplays.LAST_REPLAY + GameMarks.EXTENSION,
+				"mark 1 tick=31 time=1.55 camera=0.0,0.0\n".getBytes(StandardCharsets.UTF_8)));
+		assertEquals(Arrays.asList("right.w3z"), reportedSaves(null));
+	}
+
+	@Test
+	void aLanGameWithoutItsMapDoesNotSendThePlayerToTheGameFolder() {
+		final GameResult failed = new GameResult();
+		failed.result = "error";
+		failed.map = "/storage/emulated/0/Warsmash/Maps/Custom/Arena.w3x";
+		failed.issue = MapIssue.MISSING;
+		failed.reason = "Map not in the game data (" + failed.map + ")";
+		assertTrue(failed.dataFilesProblem());
+
+		failed.source = LaunchRequest.SOURCE_LAN;
+		assertFalse(GameResult.fromJson(failed.toJson()).dataFilesProblem());
+		failed.issue = MapIssue.NONE;
+		failed.reason = "IllegalArgumentException: No such map file: " + failed.map;
+		assertFalse(failed.dataFilesProblem());
+		failed.reason = "FileNotFoundException: " + failed.map + " (Permission denied)";
+		assertFalse(failed.dataFilesProblem());
+
+		// A file of the game data is missed in a LAN game as in any other.
+		failed.reason = "FileNotFoundException: data.003 (No such file)";
+		assertTrue(failed.dataFilesProblem());
+	}
+
+	private List<String> leftOutMaps(final File content, final String map) throws Exception {
+		final File data = this.folder.resolve("data").toFile();
+		data.mkdirs();
+		final DataTable ini = new DataTable(StringBundle.EMPTY);
+		ini.readTXT(new ByteArrayInputStream(("[DataSources]\nType00=Folder\nPath00=" + data.getPath()
+				+ "\n[CustomContent]\nFolder=" + content.getPath() + "\n").getBytes(StandardCharsets.UTF_8)), true);
+		final GameCatalog catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), this.folder.resolve("Save").toFile(),
+				() -> "Player", null, Runnable::run, new FolderDataSource(data.toPath()));
+		final java.util.concurrent.CompletableFuture<ProblemReport.Result> made = new java.util.concurrent.CompletableFuture<>();
+		try {
+			final ProblemReport.Request request = request();
+			request.replay = replay(map);
+			catalog.problemReport(request, this.folder.resolve("Reports").toFile(), UTC, made::complete);
+			final List<String> lines = new java.util.ArrayList<>();
+			for (final String line : made.get(20, java.util.concurrent.TimeUnit.SECONDS).leftOut) {
+				if (line.startsWith("Map: ")) {
+					lines.add(line);
+				}
+			}
+			return lines;
+		}
+		finally {
+			catalog.close();
+		}
+	}
+
+	@Test
+	void aMapOfTheGameDataIsNamedAsLeftOutAndAnOwnOneIsNot() throws Exception {
+		final File content = this.folder.resolve("content").toFile();
+		final File own = new File(content, "Maps/Custom/Own.w3x");
+		assertTrue(own.getParentFile().mkdirs());
+		Files.write(own.toPath(), new byte[] { 1 });
+		assertTrue(new File(content, "Maps/Custom/Folder.w3x").mkdirs());
+		assertEquals(Arrays.asList("Map: (2)EchoIsles.w3x is part of the game data, not included"),
+				leftOutMaps(content, "Maps\\FrozenThrone\\(2)EchoIsles.w3x"));
+		assertTrue(leftOutMaps(content, "Maps\\Custom\\Own.w3x").isEmpty());
+		assertTrue(leftOutMaps(content, "Maps\\Custom\\Folder.w3x").isEmpty());
+		assertTrue(leftOutMaps(content, "/gone/Elsewhere.w3x").isEmpty());
 	}
 }

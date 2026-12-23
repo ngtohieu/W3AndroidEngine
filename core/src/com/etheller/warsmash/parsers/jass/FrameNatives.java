@@ -8,10 +8,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.interpreter.ast.util.EventLists;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
@@ -19,6 +22,7 @@ import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerEventHandle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.interpreter.ast.util.JassProgram;
@@ -41,6 +45,7 @@ import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.BackdropFrame;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ControlFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.PopupMenuFrame;
@@ -52,6 +57,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleCheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StatusBarSpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame2;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
@@ -80,6 +86,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
  * only when they make them in the same order everywhere.
  */
 public final class FrameNatives implements FrameEventSink {
+	/** For a command to the whole interface, none of whose arguments is a frame. */
+	private static final int NO_FRAME = -1;
 	private static final int EVENT_CONTROL_CLICK = 1;
 	private static final int EVENT_MOUSE_ENTER = 2;
 	private static final int EVENT_MOUSE_LEAVE = 3;
@@ -95,6 +103,7 @@ public final class FrameNatives implements FrameEventSink {
 	private static final int EVENT_EDITBOX_ENTER = 16;
 	private static final int ORIGIN_GAME_UI = 0;
 	private static final int ORIGIN_WORLD_FRAME = 17;
+	private static final String FULL_SCREEN_FRAME = "FullScreenHelperFrame";
 	private static final int ORIGIN_SIMPLE_UI_PARENT = 18;
 	private static final int ORIGIN_MINIMAP = 8;
 	private static final int ORIGIN_CHAT_MSG = 13;
@@ -155,13 +164,17 @@ public final class FrameNatives implements FrameEventSink {
 		}
 	}
 
-	/** Takes the registrations a loaded game brought back; their frames are made again by the script, not by the save. */
+	/** Takes the registrations a loaded game brought back, whose frames {@link SavedFrames} made again. */
 	private void adopt(final List<Object> restored) {
 		for (final Object object : restored) {
 			final Registration registration = (Registration) object;
 			registration.owner = this;
 			this.keep.registrations.computeIfAbsent(registration.frameId, key -> new java.util.concurrent.CopyOnWriteArrayList<>())
 					.add(registration);
+			final UIFrame frame = this.keep.frameOf(registration.frameId);
+			if (frame != null) {
+				hook(frame, registration.frameId);
+			}
 		}
 	}
 
@@ -198,57 +211,98 @@ public final class FrameNatives implements FrameEventSink {
 		}
 		viewer.scriptUiState.setFrameFlush(natives::flushLayout);
 		viewer.scriptUiState.setFrameRegistrationRestore(natives::adopt);
+		viewer.scriptUiState.setFrameSaver(new SavedFrames(natives));
 	}
 
 	private void add(final String name, final JassFunction function) {
 		this.program.getJassNativeManager().createNative(name, function);
 	}
 
+	/** The native, also telling the journal of a saved game what it set. */
+	private JassFunction journaled(final String name, final JassFunction function) {
+		final FrameJournal.Setting setting = FrameJournal.Setting.of(name);
+		if (setting == null) {
+			return function;
+		}
+		final JassFunction journaled = (arguments, globalScope, triggerScope) -> {
+			function.call(arguments, globalScope, triggerScope);
+			final UIFrame frame = object(arguments, 0);
+			if ((frame != null) && (this.keep.knownId(frame) != null)) {
+				this.keep.journal.set(frame, setting, arguments);
+			}
+			return null;
+		};
+		this.keep.journal.setters.put(setting, journaled);
+		return journaled;
+	}
+
 	/** A native that changes a frame and returns nothing: it runs on the render side in the frame's order. */
 	private void addCommand(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> {
-			if (!this.commands.isQueued()) {
-				function.call(arguments, globalScope, triggerScope);
-				return null;
-			}
-			final List<JassValue> copy = new ArrayList<>(arguments);
-			this.commands.sendFrame(() -> function.call(copy, globalScope, triggerScope));
-			return null;
-		});
+		addCommand(name, 0, function);
+	}
+
+	/** @param otherFrame the argument that is a frame besides the first, or {@link #NO_FRAME} */
+	private void addCommand(final String name, final int otherFrame, final JassFunction function) {
+		addSent(name, otherFrame, journaled(name, function), this.commands::sendFrame);
 	}
 
 	/** A command that changes the visibility of frames and nothing else the copy of the frames keeps. */
 	private void addVisibility(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> {
-			if (!this.commands.isQueued()) {
-				function.call(arguments, globalScope, triggerScope);
-				return null;
-			}
-			final List<JassValue> copy = new ArrayList<>(arguments);
-			this.commands.sendVisibility(() -> function.call(copy, globalScope, triggerScope));
-			return null;
-		});
+		addSent(name, 0, function, this.commands::sendVisibility);
 	}
 
-	/** A command that cannot change a frame's visibility, parent, children or name. */
+	/** A command that changes the text, the value or the opacity of frames and nothing else the copy of the frames keeps. */
+	private void addValues(final String name, final JassFunction function) {
+		addSent(name, 0, journaled(name, function), this.commands::sendValues);
+	}
+
+	/** A command that cannot change a frame's visibility, parent, children or name, nor what a script reads of what it shows. */
 	private void addQuiet(final String name, final JassFunction function) {
+		addQuiet(name, 0, function);
+	}
+
+	/** @param otherFrame the argument that is a frame besides the first */
+	private void addQuiet(final String name, final int otherFrame, final JassFunction function) {
+		addSent(name, otherFrame, journaled(name, function), this.commands::send);
+	}
+
+	/**
+	 * The call of a native has looked at the number and the types of its arguments; what a framehandle holds shows only
+	 * here. One that holds something else fails before the command is sent, in the script as in a game of one thread,
+	 * and not where the command is played; none at all is nothing to change.
+	 */
+	private void addSent(final String name, final int otherFrame, final JassFunction function,
+			final Consumer<Runnable> sender) {
 		add(name, (arguments, globalScope, triggerScope) -> {
+			if (otherFrame != NO_FRAME) {
+				final UIFrame frame = UIFrame.class.cast(object(arguments, 0));
+				UIFrame.class.cast(object(arguments, otherFrame));
+				if ((frame == null) && (arguments.get(0) instanceof HandleJassValue)) {
+					return null;
+				}
+			}
 			if (!this.commands.isQueued()) {
 				function.call(arguments, globalScope, triggerScope);
 				return null;
 			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
-			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
+			triggerScope.keep();
+			sender.accept(() -> function.call(copy, globalScope, triggerScope));
 			return null;
 		});
 	}
 
 	/**
 	 * A native that reads the structure of a frame. {@code live} reads the frames themselves (the only thread, or the
-	 * render thread while the caller waits); {@code kept} answers on the simulation thread from {@link #stateOf}.
+	 * render thread while the caller waits); {@code kept} answers on the simulation thread from {@link #stateOf}
+	 * or from what an earlier lookup found.
 	 */
 	private void addRead(final String name, final JassFunction live, final JassFunction kept) {
-		add(name, (arguments, globalScope, triggerScope) -> {
+		add(name, read(name, live, kept));
+	}
+
+	private JassFunction read(final String name, final JassFunction live, final JassFunction kept) {
+		return (arguments, globalScope, triggerScope) -> {
 			if (!this.commands.isQueued()) {
 				return live.call(arguments, globalScope, triggerScope);
 			}
@@ -256,7 +310,7 @@ public final class FrameNatives implements FrameEventSink {
 				return this.commands.call(name, () -> live.call(arguments, globalScope, triggerScope));
 			}
 			return kept.call(arguments, globalScope, triggerScope);
-		});
+		};
 	}
 
 	/**
@@ -285,6 +339,97 @@ public final class FrameNatives implements FrameEventSink {
 		return captures.get(0).state();
 	}
 
+	/** A native that reads what a frame shows: its answer for no frame, and the one it takes out of what was read. */
+	private void addValueRead(final String name, final JassValue none,
+			final Function<FrameReadCache.Values, JassValue> answer) {
+		add(name, valueRead(name, none, answer));
+	}
+
+	private JassFunction valueRead(final String name, final JassValue none,
+			final Function<FrameReadCache.Values, JassValue> answer) {
+		return (arguments, globalScope, triggerScope) -> {
+			final UIFrame frame = object(arguments, 0);
+			return frame == null ? none : answer.apply(valuesOf(name, frame));
+		};
+	}
+
+	/** What the frame shows: read in place by the only thread, else from the copy or from one read on the render thread. */
+	private FrameReadCache.Values valuesOf(final String name, final UIFrame frame) {
+		if (!this.commands.isQueued()) {
+			return readValues(frame);
+		}
+		if (this.readsCached && !this.commands.hasPendingValues()) {
+			final FrameReadCache.Values kept = this.reads.lookupValues(frame);
+			if (kept != null) {
+				if (this.readsVerified) {
+					verifyValues(name, frame, kept);
+				}
+				else {
+					SimThreadGuard.count("kept", name);
+				}
+				return kept;
+			}
+		}
+		final FrameReadCache.ValuesCapture capture = this.commands.call(name,
+				() -> this.reads.captureValues(frame, readTextFrame(frame), readValues(frame)));
+		this.reads.install(capture);
+		return capture.values;
+	}
+
+	/** The frame whose text a script reads as this one's. */
+	private StringFrame readTextFrame(final UIFrame frame) {
+		return frame instanceof EditBoxFrame ? ((EditBoxFrame) frame).getEditTextFrame() : textFrame(frame);
+	}
+
+	private FrameReadCache.Values readValues(final UIFrame frame) {
+		final String text;
+		if (frame instanceof TextAreaFrame) {
+			text = ((TextAreaFrame) frame).getText();
+		}
+		else {
+			final StringFrame shown = readTextFrame(frame);
+			text = shown == null ? null : shown.getText();
+		}
+		final Integer limit = this.keep.textSizeLimits.get(frame);
+		return new FrameReadCache.Values(text == null ? "" : text, valueOf(frame),
+				frame instanceof AbstractRenderableFrame
+						? Math.round(((AbstractRenderableFrame) frame).getRenderAlpha() * 255f)
+						: 255,
+				limit == null ? 0 : limit, isEnabled(frame));
+	}
+
+	private boolean isEnabled(final UIFrame frame) {
+		if (frame instanceof GlueButtonFrame) {
+			return ((GlueButtonFrame) frame).isEnabled();
+		}
+		if (frame instanceof SimpleButtonFrame) {
+			return ((SimpleButtonFrame) frame).isEnabled();
+		}
+		if (frame instanceof SimpleCheckBoxFrame) {
+			return ((SimpleCheckBoxFrame) frame).isEnabled();
+		}
+		if (frame instanceof ScrollBarFrame) {
+			return ((ScrollBarFrame) frame).isEnabled();
+		}
+		if (frame instanceof EditBoxFrame) {
+			return ((EditBoxFrame) frame).isEnabled();
+		}
+		return !this.keep.disabled.contains(frame);
+	}
+
+	private void verifyValues(final String name, final UIFrame frame, final FrameReadCache.Values kept) {
+		final FrameReadCache.Values live = this.commands.call(name + " verify", () -> readValues(frame));
+		final int hits = this.readHits.incrementAndGet();
+		if (!kept.text.equals(live.text) || (kept.value != live.value) || (kept.alpha != live.alpha)
+				|| (kept.textSizeLimit != live.textSizeLimit) || (kept.enabled != live.enabled)) {
+			Log.error("frame read differs from the frame: " + name + " " + frame.getName() + " (mismatches "
+					+ this.readMismatches.incrementAndGet() + ")");
+		}
+		if ((hits % 500) == 0) {
+			Log.info("frame reads kept: " + hits + " answered, " + this.readMismatches.get() + " differed");
+		}
+	}
+
 	private void verifyNamed(final String name, final int createContext, final UIFrame kept) {
 		final UIFrame live = this.commands.call("BlzGetFrameByName verify", () -> {
 			UIFrame frame = gameUI().getFrameByNameInContext(name, createContext);
@@ -296,6 +441,18 @@ public final class FrameNatives implements FrameEventSink {
 		final int hits = this.readHits.incrementAndGet();
 		if (live != kept) {
 			Log.error("frame found by name differs from the frame: " + name + " (mismatches "
+					+ this.readMismatches.incrementAndGet() + ")");
+		}
+		if ((hits % 500) == 0) {
+			Log.info("frame reads kept: " + hits + " answered, " + this.readMismatches.get() + " differed");
+		}
+	}
+
+	private void verifyOrigin(final int type, final int index, final UIFrame kept) {
+		final UIFrame live = this.commands.call("BlzGetOriginFrame verify", () -> originFrame(type, index));
+		final int hits = this.readHits.incrementAndGet();
+		if (live != kept) {
+			Log.error("origin frame differs from the frame: " + type + " " + index + " (mismatches "
 					+ this.readMismatches.incrementAndGet() + ")");
 		}
 		if ((hits % 500) == 0) {
@@ -339,25 +496,57 @@ public final class FrameNatives implements FrameEventSink {
 
 	/** A native that makes or reads frames: the render thread runs it, after the commands sent before it. */
 	private void addCall(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> {
+		add(name, called(name, function));
+	}
+
+	private JassFunction called(final String name, final JassFunction function) {
+		return (arguments, globalScope, triggerScope) -> {
 			if (!this.commands.isQueued()) {
 				return function.call(arguments, globalScope, triggerScope);
 			}
 			return this.commands.call(name, () -> function.call(arguments, globalScope, triggerScope));
+		};
+	}
+
+	/**
+	 * For a text the player can change (typed into an edit box): a replay answers with the one the recording player had.
+	 */
+	private void addPlayersText(final String name, final JassFunction called) {
+		add(name, (arguments, globalScope, triggerScope) -> new StringJassValue(this.viewer.replayedLocalText(
+				called.call(arguments, globalScope, triggerScope).visit(StringJassValueVisitor.getInstance()))));
+	}
+
+	/** As {@link #addPlayersText}, a number the player or the shape of the screen changes. */
+	private void addPlayersReal(final String name, final JassFunction called) {
+		add(name, (arguments, globalScope, triggerScope) -> {
+			final double value = called.call(arguments, globalScope, triggerScope)
+					.visit(RealJassValueVisitor.getInstance());
+			return RealJassValue.of(Float.intBitsToFloat(
+					this.viewer.replayedLocalInt(Float.floatToRawIntBits((float) value))));
 		});
 	}
 
-	private GameUI gameUI() {
+	GameUI gameUI() {
 		return this.viewer.getGameUI();
 	}
 
 	/**
 	 * The children of a frame as scripts count them: a button's are the frames its definition gives it (its backdrops,
-	 * highlight and text), which the engine keeps apart from the frames laid out in it.
+	 * highlight and text), which the engine keeps apart from the frames laid out in it, and so are those of an edit
+	 * box, a scroll bar and a control (a list box and a text area among them).
 	 */
 	static List<UIFrame> scriptChildren(final UIFrame frame) {
 		if (frame instanceof GlueButtonFrame) {
 			return ((GlueButtonFrame) frame).getScriptChildren();
+		}
+		if (frame instanceof EditBoxFrame) {
+			return ((EditBoxFrame) frame).getScriptChildren();
+		}
+		if (frame instanceof ScrollBarFrame) {
+			return ((ScrollBarFrame) frame).getScriptChildren();
+		}
+		if (frame instanceof ControlFrame) {
+			return ((ControlFrame) frame).getScriptChildren();
 		}
 		if (frame instanceof AbstractUIFrame) {
 			return ((AbstractUIFrame) frame).getChildFrames();
@@ -411,7 +600,8 @@ public final class FrameNatives implements FrameEventSink {
 	}
 
 	/** The frame goes with every frame under it: nothing of them stays kept, and the models they showed are let go. */
-	private void destroyFrame(final UIFrame frame) {
+	void destroyFrame(final UIFrame frame) {
+		this.keep.journal.destroyed(frame);
 		final Set<UIFrame> gone = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
 		FrameKeep.collect(frame, gone);
 		for (final UIFrame held : gameUI().takeHeldUnder(frame)) {
@@ -427,6 +617,7 @@ public final class FrameNatives implements FrameEventSink {
 		}
 		for (final UIFrame destroyed : gone) {
 			gameUI().releaseSprite(destroyed);
+			gameUI().forgetName(destroyed);
 			this.reads.forget(destroyed);
 			if (destroyed == this.lastClicked) {
 				this.lastClicked = null;
@@ -447,6 +638,29 @@ public final class FrameNatives implements FrameEventSink {
 		return GameUI.convertX(this.uiViewport, x);
 	}
 
+	/**
+	 * The screen's place of a frame's point. The 0.8 of the design is the middle 4:3 of a wide screen, but for the
+	 * frames under the full screen one it is the whole width: what a campaign hangs beside it stays out of sight.
+	 */
+	private float screenX(final UIFrame frame, final float x) {
+		final float designX = frameX(x);
+		if (!(this.uiViewport instanceof ExtendViewport) || !isUnderFullScreenFrame(frame)) {
+			return designX;
+		}
+		final float designWidth = ((ExtendViewport) this.uiViewport).getMinWorldWidth();
+		final float width = Math.max(designWidth, this.uiViewport.getWorldWidth());
+		return ((designWidth - width) / 2) + ((designX * width) / designWidth);
+	}
+
+	private static boolean isUnderFullScreenFrame(final UIFrame frame) {
+		for (UIFrame owner = frame.getParent(); owner != null; owner = owner.getParent()) {
+			if (FULL_SCREEN_FRAME.equals(owner.getName())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private float frameY(final float y) {
 		return GameUI.convertY(this.uiViewport, y);
 	}
@@ -458,13 +672,21 @@ public final class FrameNatives implements FrameEventSink {
 	}
 
 	/** A frame the script made or changed is laid out again before the next draw. */
-	private void markDirty(final UIFrame frame) {
+	void markDirty(final UIFrame frame) {
 		if (frame != null) {
 			this.keep.layoutDirty.add(frame);
 		}
 	}
 
-	private void flushLayout() {
+	/** As {@link #markDirty}, for a frame whose points or size the script set. */
+	private void placed(final UIFrame frame) {
+		if (this.keep.knownId(frame) != null) {
+			this.keep.journal.settingsOf(frame).placed = true;
+		}
+		markDirty(frame);
+	}
+
+	void flushLayout() {
 		if (this.keep.layoutDirty.isEmpty()) {
 			return;
 		}
@@ -479,7 +701,7 @@ public final class FrameNatives implements FrameEventSink {
 	}
 
 	/** A frame the script made, or one inside such a frame; the others are the game's own. */
-	private boolean isScriptOwned(final UIFrame frame) {
+	boolean isScriptOwned(final UIFrame frame) {
 		for (UIFrame owner = frame; owner != null; owner = owner.getParent()) {
 			if (this.keep.scriptFrames.contains(owner)) {
 				return true;
@@ -488,12 +710,9 @@ public final class FrameNatives implements FrameEventSink {
 		return false;
 	}
 
-	/** Makes the frame, noting the names it gives, when the copy is kept. */
+	/** Makes the frame, noting the names it gives. */
 	private UIFrame making(final java.util.function.Supplier<UIFrame> make) {
 		this.madeNames = null;
-		if (!this.commands.isQueued() || !this.readsCached) {
-			return make.get();
-		}
 		gameUI().startNameLog();
 		try {
 			return make.get();
@@ -501,6 +720,39 @@ public final class FrameNatives implements FrameEventSink {
 		finally {
 			this.madeNames = gameUI().stopNameLog();
 		}
+	}
+
+	/** Makes a frame the way one of the three natives does; null when the data has no such template. */
+	UIFrame make(final int kind, final String type, final String name, final UIFrame owner, final String inherits,
+			final int createContext) {
+		final FrameJournal.Made made = new FrameJournal.Made(this.keep.journal.next(), kind, type, name, owner, inherits,
+				createContext);
+		final UIFrame frame = making(() -> {
+			switch (kind) {
+			case FrameJournal.Made.FRAME:
+				return gameUI().createScriptFrame(name, owner, 0, createContext);
+			case FrameJournal.Made.SIMPLE:
+				return gameUI().createSimpleFrame(name, owner, createContext);
+			default:
+				return gameUI().createScriptFrameByType(type, name, owner, inherits, createContext);
+			}
+		});
+		if (frame != null) {
+			made.parts = partsOf(frame);
+			this.keep.journal.made.put(frame, made);
+		}
+		created(frame, createContext);
+		return frame;
+	}
+
+	/** The frame just made and everything its template made with it. */
+	private UIFrame[] partsOf(final UIFrame frame) {
+		final Set<UIFrame> parts = new LinkedHashSet<>();
+		FrameKeep.collect(frame, parts);
+		for (final UIFrame named : this.madeNames.values()) {
+			FrameKeep.collect(named, parts);
+		}
+		return parts.toArray(new UIFrame[0]);
 	}
 
 	private void created(final UIFrame frame, final int createContext) {
@@ -567,10 +819,90 @@ public final class FrameNatives implements FrameEventSink {
 		return owner == null ? gameUI() : owner;
 	}
 
+	/** The interface and the world are one frame each, whatever index the script gives. */
+	private static int originIndex(final int type, final List<JassValue> arguments) {
+		return (type == ORIGIN_GAME_UI) || (type == ORIGIN_SIMPLE_UI_PARENT) || (type == ORIGIN_WORLD_FRAME) ? 0
+				: integer(arguments, 1);
+	}
+
+	/** The part of the game's interface with this ORIGIN_FRAME_* number; the render thread (or the only thread). */
+	UIFrame originFrame(final int type, final int index) {
+		final UIFrame frame = partOfInterface(type, index);
+		this.keep.journal.reached(frame, new FrameJournal.Route(type, index, null));
+		return frame;
+	}
+
+	/** The render thread (or the only thread). */
+	UIFrame namedFrame(final String name, final int createContext) {
+		UIFrame frame = gameUI().getFrameByNameInContext(name, createContext);
+		// The frames the game's own interface is made of carry the names of its data.
+		if ((frame == null) && (this.ui != null) && (name != null)) {
+			frame = this.ui.getNamedFrame(name);
+		}
+		if ((frame == null) && FULL_SCREEN_FRAME.equals(name)) {
+			frame = gameUI().createSimpleFrame(name, gameUI(), createContext);
+			frame.setSetAllPoints(true);
+			frame.setVisible(true);
+		}
+		this.keep.journal.reached(frame, new FrameJournal.Route(-1, createContext, name));
+		return frame;
+	}
+
+	private UIFrame partOfInterface(final int type, final int index) {
+		if ((type == ORIGIN_GAME_UI) || (type == ORIGIN_SIMPLE_UI_PARENT)) {
+			return gameUI();
+		}
+		if (type == ORIGIN_WORLD_FRAME) {
+			if (this.worldFrame == null) {
+				this.worldFrame = gameUI().createSimpleFrame("WorldFrame", gameUI(), 0);
+				this.worldFrame.setSetAllPoints(true);
+				this.worldFrame.setVisible(true);
+				this.viewer.scriptUiState.setWorldFrame(this.worldFrame);
+			}
+			return this.worldFrame;
+		}
+		return this.ui == null ? null : this.ui.getOriginFrame(type, index);
+	}
+
+	void loadToc(final String path) throws IOException {
+		gameUI().loadTOCFile(path);
+		this.keep.journal.loaded(path);
+	}
+
+	void hideOriginFrames(final boolean hide) {
+		this.viewer.scriptUiState.setOriginFramesHidden(hide);
+		this.keep.journal.originHidden(hide);
+		if (hide) {
+			// The minimap, the portrait and the message lines hide through place holder frames.
+			if (this.ui != null) {
+				for (final int type : new int[] { ORIGIN_MINIMAP, ORIGIN_CHAT_MSG, ORIGIN_UNIT_MSG, ORIGIN_PORTRAIT }) {
+					this.ui.getOriginFrame(type, 0);
+				}
+			}
+			for (final UIFrame child : new ArrayList<>(gameUI().getChildFrames())) {
+				if (!this.keep.scriptFrames.contains(child) && child.isVisible() && (child != this.worldFrame)) {
+					this.keep.hiddenByScript.add(child);
+					child.setVisible(false);
+				}
+			}
+		}
+		else {
+			for (final UIFrame child : this.keep.hiddenByScript) {
+				child.setVisible(true);
+			}
+			this.keep.hiddenByScript.clear();
+		}
+	}
+
+	void setUiAutoPosition(final boolean autoPosition) {
+		this.viewer.scriptUiState.setUiAutoPosition(autoPosition);
+		gameUI().setAutoPosition(autoPosition);
+	}
+
 	private void registerCreation() {
 		addCall("BlzLoadTOCFile", (arguments, globalScope, triggerScope) -> {
 			try {
-				gameUI().loadTOCFile(string(arguments, 0));
+				loadToc(string(arguments, 0));
 				return BooleanJassValue.TRUE;
 			}
 			catch (final IOException | RuntimeException exc) {
@@ -579,31 +911,17 @@ public final class FrameNatives implements FrameEventSink {
 			}
 		});
 		addCreate("BlzCreateFrame", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = making(() -> gameUI().createScriptFrame(string(arguments, 0),
-					ownerOrRoot(arguments, 1), integer(arguments, 2), integer(arguments, 3)));
-			created(frame, integer(arguments, 3));
-			return handle(globalScope, frame);
+			return handle(globalScope, make(FrameJournal.Made.FRAME, null, string(arguments, 0),
+					ownerOrRoot(arguments, 1), null, integer(arguments, 3)));
 		});
-		addCreate("BlzCreateSimpleFrame", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = making(() -> gameUI().createSimpleFrame(string(arguments, 0),
-					ownerOrRoot(arguments, 1), integer(arguments, 2)));
-			created(frame, integer(arguments, 2));
-			return handle(globalScope, frame);
-		});
-		addCreate("BlzCreateFrameByType", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = making(() -> gameUI().createScriptFrameByType(string(arguments, 0),
-					string(arguments, 1), ownerOrRoot(arguments, 2), string(arguments, 3), integer(arguments, 4)));
-			created(frame, integer(arguments, 4));
-			return handle(globalScope, frame);
-		});
+		addCreate("BlzCreateSimpleFrame", (arguments, globalScope, triggerScope) -> handle(globalScope,
+				make(FrameJournal.Made.SIMPLE, null, string(arguments, 0), ownerOrRoot(arguments, 1), null,
+						integer(arguments, 2))));
+		addCreate("BlzCreateFrameByType", (arguments, globalScope, triggerScope) -> handle(globalScope,
+				make(FrameJournal.Made.BY_TYPE, string(arguments, 0), string(arguments, 1), ownerOrRoot(arguments, 2),
+						string(arguments, 3), integer(arguments, 4))));
 		addRead("BlzGetFrameByName", (arguments, globalScope, triggerScope) -> {
-			final String name = string(arguments, 0);
-			UIFrame frame = gameUI().getFrameByNameInContext(name, integer(arguments, 1));
-			// The frames the game's own interface is made of carry the names of its data.
-			if ((frame == null) && (this.ui != null) && (name != null)) {
-				frame = this.ui.getNamedFrame(name);
-			}
-			return handle(globalScope, frame);
+			return handle(globalScope, namedFrame(string(arguments, 0), integer(arguments, 1)));
 		}, (arguments, globalScope, triggerScope) -> {
 			final String name = string(arguments, 0);
 			final int createContext = integer(arguments, 1);
@@ -623,12 +941,9 @@ public final class FrameNatives implements FrameEventSink {
 			// when the data's names answered, or when no name of the interface could.
 			final FrameReadCache.Named found = this.commands.call("BlzGetFrameByName", () -> {
 				final int stamp = gameUI().getNameStamp(name, createContext);
-				UIFrame frame = gameUI().getFrameByNameInContext(name, createContext);
-				final boolean keep = (frame != null) || ((name != null) && ((this.ui == null) || !this.ui.mayNameFrame(name)));
-				if ((frame == null) && (this.ui != null) && (name != null)) {
-					frame = this.ui.getNamedFrame(name);
-				}
-				return new FrameReadCache.Named(keep ? stamp : -1, frame);
+				final boolean keep = (gameUI().getFrameByNameInContext(name, createContext) != null)
+						|| ((name != null) && ((this.ui == null) || !this.ui.mayNameFrame(name)));
+				return new FrameReadCache.Named(keep ? stamp : -1, namedFrame(name, createContext));
 			});
 			if ((found.stamp >= 0) && (name != null)) {
 				this.reads.putNamed(name, createContext, found.stamp, found.frame);
@@ -649,58 +964,67 @@ public final class FrameNatives implements FrameEventSink {
 			}
 			return null;
 		});
-		addCall("BlzGetOriginFrame", (arguments, globalScope, triggerScope) -> {
+		addRead("BlzGetOriginFrame", (arguments, globalScope, triggerScope) -> {
 			final int type = constant(arguments, 0);
-			if ((type == ORIGIN_GAME_UI) || (type == ORIGIN_SIMPLE_UI_PARENT)) {
-				return handle(globalScope, gameUI());
-			}
-			if (type == ORIGIN_WORLD_FRAME) {
-				if (this.worldFrame == null) {
-					this.worldFrame = gameUI().createSimpleFrame("WorldFrame", gameUI(), 0);
-					this.worldFrame.setSetAllPoints(true);
-					this.worldFrame.setVisible(true);
-					this.viewer.scriptUiState.setWorldFrame(this.worldFrame);
+			return handle(globalScope, originFrame(type, originIndex(type, arguments)));
+		}, (arguments, globalScope, triggerScope) -> {
+			final int type = constant(arguments, 0);
+			final int index = originIndex(type, arguments);
+			if (!this.commands.hasPendingStructure()) {
+				final FrameReadCache.Named kept = this.reads.origin(type, index);
+				// some parts are found by their name in the data, which a frame of a script can take over
+				if ((kept != null) && (kept.stamp == gameUI().getNameStamp(kept.frame.getName(), 0))) {
+					if (this.readsVerified) {
+						verifyOrigin(type, index, kept.frame);
+					}
+					else {
+						SimThreadGuard.count("kept", "BlzGetOriginFrame");
+					}
+					// the lookup that found it gave it its number
+					return new HandleJassValue(globalScope.getHandleType("framehandle"), kept.frame);
 				}
-				return handle(globalScope, this.worldFrame);
 			}
-			return handle(globalScope, this.ui == null ? null : this.ui.getOriginFrame(type, integer(arguments, 1)));
+			final FrameReadCache.Named found = this.commands.call("BlzGetOriginFrame", () -> {
+				final UIFrame frame = originFrame(type, index);
+				if (frame == null) {
+					return new FrameReadCache.Named(0, null);
+				}
+				idOf(frame);
+				return new FrameReadCache.Named(gameUI().getNameStamp(frame.getName(), 0), frame);
+			});
+			this.reads.putOrigin(type, index, found);
+			return new HandleJassValue(globalScope.getHandleType("framehandle"), found.frame);
 		});
-		addCommand("BlzEnableUIAutoPosition", (arguments, globalScope, triggerScope) -> {
-			this.viewer.scriptUiState.setUiAutoPosition(bool(arguments, 0));
-			gameUI().setAutoPosition(bool(arguments, 0));
+		addCommand("BlzEnableUIAutoPosition", NO_FRAME, (arguments, globalScope, triggerScope) -> {
+			setUiAutoPosition(bool(arguments, 0));
 			return null;
 		});
 		// The interface of the game goes out of sight while the script's own frames stay; false brings it back.
-		addCommand("BlzHideOriginFrames", (arguments, globalScope, triggerScope) -> {
-			final boolean hide = bool(arguments, 0);
-			this.viewer.scriptUiState.setOriginFramesHidden(hide);
-			if (hide) {
-				// The minimap, the portrait and the message lines hide through place holder frames.
-				if (this.ui != null) {
-					for (final int type : new int[] { ORIGIN_MINIMAP, ORIGIN_CHAT_MSG, ORIGIN_UNIT_MSG,
-							ORIGIN_PORTRAIT }) {
-						this.ui.getOriginFrame(type, 0);
-					}
-				}
-				for (final UIFrame child : new ArrayList<>(gameUI().getChildFrames())) {
-					if (!this.keep.scriptFrames.contains(child) && child.isVisible() && (child != this.worldFrame)) {
-						this.keep.hiddenByScript.add(child);
-						child.setVisible(false);
-					}
-				}
-			}
-			else {
-				for (final UIFrame child : this.keep.hiddenByScript) {
-					child.setVisible(true);
-				}
-				this.keep.hiddenByScript.clear();
-			}
+		addCommand("BlzHideOriginFrames", NO_FRAME, (arguments, globalScope, triggerScope) -> {
+			hideOriginFrames(bool(arguments, 0));
 			return null;
 		});
 	}
 
+	/** A point on the screen, whose left end is not the interface's on a wide screen. */
+	static final class ScreenPoint extends SetPoint {
+		final float screenX;
+		final float screenY;
+
+		private ScreenPoint(final FramePoint point, final GameUI gameUI, final float x, final float y) {
+			super(point, gameUI, FramePoint.BOTTOMLEFT, x - gameUI.getFramePointX(FramePoint.LEFT),
+					y - gameUI.getFramePointY(FramePoint.BOTTOM));
+			this.screenX = x;
+			this.screenY = y;
+		}
+	}
+
+	ScreenPoint pointOfScreen(final FramePoint point, final float x, final float y) {
+		return new ScreenPoint(point, gameUI(), x, y);
+	}
+
 	private void registerLayout() {
-		addQuiet("BlzFrameSetPoint", (arguments, globalScope, triggerScope) -> {
+		addQuiet("BlzFrameSetPoint", 2, (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final FramePoint point = framePoint(arguments, 1);
 			final UIFrame relative = ownerOrRoot(arguments, 2);
@@ -708,8 +1032,8 @@ public final class FrameNatives implements FrameEventSink {
 			if ((frame != null) && (point != null) && (relativePoint != null)) {
 				frame.addSetPoint(new SetPoint(point, relative, relativePoint, frameX(real(arguments, 4)),
 						frameY(real(arguments, 5))));
-					anchorsDecideSize(frame);
-				markDirty(frame);
+				anchorsDecideSize(frame);
+				placed(frame);
 			}
 			return null;
 		});
@@ -718,11 +1042,9 @@ public final class FrameNatives implements FrameEventSink {
 			final FramePoint point = framePoint(arguments, 1);
 			if ((frame != null) && (point != null)) {
 				// Kept as a point of the screen's corner, so that laying the frame out again keeps it there.
-				frame.addSetPoint(new SetPoint(point, gameUI(), FramePoint.BOTTOMLEFT,
-						frameX(real(arguments, 2)) - gameUI().getFramePointX(FramePoint.LEFT),
-						frameY(real(arguments, 3)) - gameUI().getFramePointY(FramePoint.BOTTOM)));
-					anchorsDecideSize(frame);
-				markDirty(frame);
+				frame.addSetPoint(pointOfScreen(point, screenX(frame, real(arguments, 2)), frameY(real(arguments, 3))));
+				anchorsDecideSize(frame);
+				placed(frame);
 			}
 			return null;
 		});
@@ -731,11 +1053,11 @@ public final class FrameNatives implements FrameEventSink {
 			if (frame instanceof com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame) {
 				((com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame) frame)
 						.clearFramePointAssignments();
-				markDirty(frame);
+				placed(frame);
 			}
 			return null;
 		});
-		addQuiet("BlzFrameSetAllPoints", (arguments, globalScope, triggerScope) -> {
+		addQuiet("BlzFrameSetAllPoints", 1, (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final UIFrame relative = ownerOrRoot(arguments, 1);
 			// A missing frame to follow leaves the frame where it is instead of stretching it over the screen.
@@ -745,7 +1067,7 @@ public final class FrameNatives implements FrameEventSink {
 				// Opposite corners decide the size; a size set before them no longer applies.
 				frame.setWidth(0);
 				frame.setHeight(0);
-				markDirty(frame);
+				placed(frame);
 			}
 			return null;
 		});
@@ -754,19 +1076,19 @@ public final class FrameNatives implements FrameEventSink {
 			if (frame != null) {
 				frame.setWidth(frameX(real(arguments, 1)));
 				frame.setHeight(frameY(real(arguments, 2)));
-				markDirty(frame);
+				placed(frame);
 			}
 			return null;
 		});
-		addCall("BlzFrameGetWidth", (arguments, globalScope, triggerScope) -> {
+		addPlayersReal("BlzFrameGetWidth", called("BlzFrameGetWidth", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame == null) {
 				return RealJassValue.ZERO;
 			}
 			final float width = frame.getFramePointX(FramePoint.RIGHT) - frame.getFramePointX(FramePoint.LEFT);
 			return RealJassValue.of(GameUI.unconvertX(this.uiViewport, width != 0 ? width : frame.getAssignedWidth()));
-		});
-		addCall("BlzFrameGetHeight", (arguments, globalScope, triggerScope) -> {
+		}));
+		addPlayersReal("BlzFrameGetHeight", called("BlzFrameGetHeight", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame == null) {
 				return RealJassValue.ZERO;
@@ -774,8 +1096,8 @@ public final class FrameNatives implements FrameEventSink {
 			final float height = frame.getFramePointY(FramePoint.TOP) - frame.getFramePointY(FramePoint.BOTTOM);
 			return RealJassValue.of(
 					GameUI.unconvertY(this.uiViewport, height != 0 ? height : frame.getAssignedHeight()));
-		});
-		addCommand("BlzFrameSetParent", (arguments, globalScope, triggerScope) -> {
+		}));
+		addCommand("BlzFrameSetParent", 1, (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final UIFrame parent = ownerOrRoot(arguments, 1);
 			if ((frame != null) && (frame != parent)) {
@@ -785,6 +1107,7 @@ public final class FrameNatives implements FrameEventSink {
 					holder.remove(frame);
 				}
 				frame.setParent(parent);
+				this.reads.forgetOrigins();
 				if (parent instanceof AbstractUIFrame) {
 					((AbstractUIFrame) parent).add(frame);
 				}
@@ -843,7 +1166,7 @@ public final class FrameNatives implements FrameEventSink {
 	}
 
 	/** The text part of a frame: the frame itself, or its text child when it is a button, a box or a list. */
-	private StringFrame textFrame(final UIFrame frame) {
+	StringFrame textFrame(final UIFrame frame) {
 		if (frame instanceof StringFrame) {
 			return (StringFrame) frame;
 		}
@@ -893,7 +1216,7 @@ public final class FrameNatives implements FrameEventSink {
 	}
 
 	private void registerContent() {
-		addQuiet("BlzFrameSetText", (arguments, globalScope, triggerScope) -> {
+		addValues("BlzFrameSetText", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final String text = gameUI().getTrigStr(text(arguments, 1));
 			if (frame instanceof EditBoxFrame) {
@@ -910,18 +1233,8 @@ public final class FrameNatives implements FrameEventSink {
 			}
 			return null;
 		});
-		addCall("BlzFrameGetText", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = object(arguments, 0);
-			final String text;
-			if (frame instanceof EditBoxFrame) {
-				text = ((EditBoxFrame) frame).getText();
-			}
-			else {
-				final StringFrame target = textFrame(frame);
-				text = target == null ? "" : target.getText();
-			}
-			return new StringJassValue(text == null ? "" : text);
-		});
+		addPlayersText("BlzFrameGetText", valueRead("BlzFrameGetText", new StringJassValue(""),
+				values -> new StringJassValue(values.text)));
 		addCommand("BlzFrameAddText", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame instanceof TextAreaFrame) {
@@ -929,18 +1242,16 @@ public final class FrameNatives implements FrameEventSink {
 			}
 			return null;
 		});
-		addQuiet("BlzFrameSetTextSizeLimit", (arguments, globalScope, triggerScope) -> {
+		addValues("BlzFrameSetTextSizeLimit", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame != null) {
 				this.keep.textSizeLimits.put(frame, Math.max(0, integer(arguments, 1)));
+				this.reads.valuesChanged(frame);
 			}
 			return null;
 		});
-		addCall("BlzFrameGetTextSizeLimit", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = object(arguments, 0);
-			final Integer limit = frame == null ? null : this.keep.textSizeLimits.get(frame);
-			return IntegerJassValue.of(limit == null ? 0 : limit);
-		});
+		addValueRead("BlzFrameGetTextSizeLimit", IntegerJassValue.ZERO,
+				values -> IntegerJassValue.of(values.textSizeLimit));
 		addQuiet("BlzFrameSetTextColor", (arguments, globalScope, triggerScope) -> {
 			final StringFrame target = textFrame(object(arguments, 0));
 			if (target != null) {
@@ -953,6 +1264,10 @@ public final class FrameNatives implements FrameEventSink {
 			final Color color = argb(integer(arguments, 1));
 			if (frame instanceof SpriteFrame) {
 				((SpriteFrame) frame).setVertexColor(color);
+				return null;
+			}
+			if (frame instanceof SpriteFrame2) {
+				((SpriteFrame2) frame).setVertexColor(color);
 				return null;
 			}
 			final TextureFrame texture = textureOf(frame);
@@ -996,12 +1311,18 @@ public final class FrameNatives implements FrameEventSink {
 			if ((frame instanceof SpriteFrame) && (file != null)) {
 				gameUI().setSpriteFrameModel((SpriteFrame) frame, file);
 			}
+			else if ((frame instanceof SpriteFrame2) && (file != null)) {
+				gameUI().setSpriteFrameModel((SpriteFrame2) frame, file);
+			}
 			return null;
 		});
 		addCommand("BlzFrameSetSpriteAnimate", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame instanceof SpriteFrame) {
 				((SpriteFrame) frame).setSequence(Math.max(0, integer(arguments, 1)));
+			}
+			else if (frame instanceof SpriteFrame2) {
+				((SpriteFrame2) frame).setSequence(Math.max(0, integer(arguments, 1)));
 			}
 			return null;
 		});
@@ -1011,23 +1332,21 @@ public final class FrameNatives implements FrameEventSink {
 		addVisibility("BlzFrameSetVisible", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame != null) {
-				// The game keeps showing and hiding its own frames; the script's hiding is a layer over that.
-				if ((frame instanceof AbstractRenderableFrame) && !isScriptOwned(frame)) {
-					((AbstractRenderableFrame) frame).setScriptHidden(!bool(arguments, 1));
-				}
-				else {
-					frame.setVisible(bool(arguments, 1));
-				}
+				show(frame, bool(arguments, 1));
 			}
 			return null;
 		});
-		addRead("BlzFrameIsVisible", (arguments, globalScope, triggerScope) -> {
+		final JassFunction visible = read("BlzFrameIsVisible", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			return BooleanJassValue.of((frame != null) && frame.isVisible());
 		}, (arguments, globalScope, triggerScope) -> {
 			final FrameReadCache.State state = stateOf("BlzFrameIsVisible", object(arguments, 0), true);
 			return BooleanJassValue.of((state != null) && state.visible);
 		});
+		// The player opens and closes the game's own frames.
+		add("BlzFrameIsVisible", (arguments, globalScope, triggerScope) -> BooleanJassValue
+				.of(this.viewer.replayedLocalFlag(visible.call(arguments, globalScope, triggerScope)
+						.visit(BooleanJassValueVisitor.getInstance()))));
 		addCommand("BlzFrameSetEnable", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final boolean enabled = bool(arguments, 1);
@@ -1040,16 +1359,28 @@ public final class FrameNatives implements FrameEventSink {
 			else if (frame instanceof SimpleCheckBoxFrame) {
 				((SimpleCheckBoxFrame) frame).setEnabled(enabled);
 			}
+			else if (frame instanceof ScrollBarFrame) {
+				((ScrollBarFrame) frame).setEnabled(enabled);
+			}
+			else if (frame instanceof EditBoxFrame) {
+				((EditBoxFrame) frame).setEnabled(enabled);
+				if (!enabled && (this.ui != null)) {
+					this.ui.setScriptFocus(frame, false);
+				}
+			}
+			else if (enabled) {
+				this.keep.disabled.remove(frame);
+				this.reads.valuesChanged(frame);
+			}
+			else if (frame != null) {
+				this.keep.disabled.add(frame);
+				this.reads.valuesChanged(frame);
+			}
 			return null;
 		});
-		addCall("BlzFrameGetEnable", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = object(arguments, 0);
-			if (frame instanceof GlueButtonFrame) {
-				return BooleanJassValue.of(((GlueButtonFrame) frame).isEnabled());
-			}
-			return BooleanJassValue.of(frame != null);
-		});
-		addQuiet("BlzFrameSetAlpha", (arguments, globalScope, triggerScope) -> {
+		addValueRead("BlzFrameGetEnable", BooleanJassValue.FALSE,
+				values -> BooleanJassValue.of(values.enabled));
+		addValues("BlzFrameSetAlpha", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame instanceof com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame) {
 				((com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame) frame)
@@ -1057,35 +1388,30 @@ public final class FrameNatives implements FrameEventSink {
 			}
 			return null;
 		});
-		addCall("BlzFrameGetAlpha", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = object(arguments, 0);
-			return IntegerJassValue.of(frame instanceof com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame
-					? Math.round(((com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame) frame)
-							.getRenderAlpha() * 255f)
-					: 255);
-		});
+		addValueRead("BlzFrameGetAlpha", IntegerJassValue.of(255),
+				values -> IntegerJassValue.of(values.alpha));
 		addCommand("BlzFrameSetValue", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final float value = real(arguments, 1);
 			final float[] range = this.keep.ranges.get(frame);
-			if (frame instanceof SimpleStatusBarFrame) {
-				final float ratio = range == null ? value : (value - range[0]) / (range[1] - range[0]);
-				((SimpleStatusBarFrame) frame).setValue(Math.max(0, Math.min(1, ratio)));
-			}
-			else if (frame instanceof StatusBarSpriteFrame) {
-				((StatusBarSpriteFrame) frame)
-						.setValue(range == null ? value : (value - range[0]) / (range[1] - range[0]));
+			if (isStatusBar(frame)) {
+				fillBar(frame, value);
 			}
 			else if (frame instanceof ScrollBarFrame) {
+				if (range != null) {
+					final float inRange = Math.max(range[0], Math.min(range[1], value));
+					this.keep.values.put(frame, new float[] { inRange, toStep(range, inRange) });
+				}
 				((ScrollBarFrame) frame).setValue(gameUI(), this.uiViewport,
 						range == null ? Math.round(value) : toStep(range, value));
 			}
+			else if (frame instanceof PopupMenuFrame) {
+				((PopupMenuFrame) frame).setSelectedIndex(gameUI(), Math.round(value));
+			}
 			return null;
 		});
-		addCall("BlzFrameGetValue", (arguments, globalScope, triggerScope) -> {
-			final UIFrame frame = object(arguments, 0);
-			return RealJassValue.of(valueOf(frame));
-		});
+		addPlayersReal("BlzFrameGetValue", valueRead("BlzFrameGetValue", RealJassValue.ZERO,
+				values -> RealJassValue.of(values.value)));
 		addCommand("BlzFrameClick", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame instanceof ClickableFrame) {
@@ -1097,11 +1423,14 @@ public final class FrameNatives implements FrameEventSink {
 			}
 			return null;
 		});
-		addCommand("BlzFrameSetTooltip", (arguments, globalScope, triggerScope) -> {
+		addCommand("BlzFrameSetTooltip", 1, (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final UIFrame tooltip = object(arguments, 1);
 			if (frame != null) {
 				this.keep.tooltips.put(frame, tooltip);
+				if ((tooltip != null) && (this.keep.knownId(tooltip) != null)) {
+					this.keep.journal.settingsOf(tooltip).shown = true;
+				}
 				// Shown while the pointer is over the frame, not before.
 				if (tooltip != null) {
 					tooltip.setVisible(false);
@@ -1109,6 +1438,43 @@ public final class FrameNatives implements FrameEventSink {
 			}
 			return null;
 		});
+	}
+
+	void show(final UIFrame frame, final boolean shown) {
+		if (this.keep.knownId(frame) != null) {
+			this.keep.journal.settingsOf(frame).shown = true;
+		}
+		// The game keeps showing and hiding its own frames; the script's hiding is a layer over that.
+		if ((frame instanceof AbstractRenderableFrame) && !isScriptOwned(frame)) {
+			((AbstractRenderableFrame) frame).setScriptHidden(!shown);
+		}
+		else {
+			frame.setVisible(shown);
+		}
+	}
+
+	/** What the script last set with a native, set again. */
+	void set(final FrameJournal.Setting setting, final List<JassValue> arguments) {
+		this.keep.journal.setters.get(setting).call(arguments, null, null);
+	}
+
+	FrameKeep keep() {
+		return this.keep;
+	}
+
+	Viewport viewport() {
+		return this.uiViewport;
+	}
+
+	RenderCommands commands() {
+		return this.commands;
+	}
+
+	/** After a loaded game's frames were made in place of the ones there were. */
+	void framesRestored() {
+		this.fresh = null;
+		this.lastClicked = null;
+		this.reads.forgetOrigins();
 	}
 
 	private int stepsOf(final float[] range) {
@@ -1131,20 +1497,53 @@ public final class FrameNatives implements FrameEventSink {
 		}
 		if (frame instanceof ScrollBarFrame) {
 			final int step = ((ScrollBarFrame) frame).getValue();
-			return range == null ? step : fromStep(range, step);
+			if (range == null) {
+				return step;
+			}
+			// Without a step size of the script's the whole steps are the frame's, not the value's.
+			final float[] set = this.keep.values.get(frame);
+			return (range[2] == 0) && (set != null) && (set[1] == step) ? set[0] : fromStep(range, step);
 		}
-		if (frame instanceof SimpleStatusBarFrame) {
-			final float ratio = ((SimpleStatusBarFrame) frame).getValue();
-			return range == null ? ratio : range[0] + (ratio * (range[1] - range[0]));
-		}
-		if (frame instanceof StatusBarSpriteFrame) {
-			final float ratio = ((StatusBarSpriteFrame) frame).getValue();
+		if (isStatusBar(frame)) {
+			final float ratio = fillOf(frame);
+			if (isFilledByScript(frame)) {
+				final float value = this.keep.values.get(frame)[0];
+				return range == null ? value : Math.max(range[0], Math.min(range[1], value));
+			}
 			return range == null ? ratio : range[0] + (ratio * (range[1] - range[0]));
 		}
 		return 0;
 	}
 
-	/** A slider counts whole steps inside its range; the range or the step changed keeps its value in place. */
+	static boolean isStatusBar(final UIFrame frame) {
+		return (frame instanceof SimpleStatusBarFrame) || (frame instanceof StatusBarSpriteFrame);
+	}
+
+	private static float fillOf(final UIFrame bar) {
+		return bar instanceof SimpleStatusBarFrame ? ((SimpleStatusBarFrame) bar).getValue()
+				: ((StatusBarSpriteFrame) bar).getValue();
+	}
+
+	/** Whether the bar still shows the value a script gave it; the game fills its own bars itself. */
+	boolean isFilledByScript(final UIFrame bar) {
+		final float[] set = this.keep.values.get(bar);
+		return (set != null) && (set[1] == fillOf(bar));
+	}
+
+	void fillBar(final UIFrame bar, final float value) {
+		final float[] range = this.keep.ranges.get(bar);
+		final float ratio = Math.max(0,
+				Math.min(1, range == null ? value : (value - range[0]) / (range[1] - range[0])));
+		if (bar instanceof SimpleStatusBarFrame) {
+			((SimpleStatusBarFrame) bar).setValue(ratio);
+		}
+		else {
+			((StatusBarSpriteFrame) bar).setValue(ratio);
+		}
+		this.keep.values.put(bar, new float[] { value, fillOf(bar) });
+	}
+
+	/** A slider counts whole steps inside its range; the range or the step changed keeps the script's value. */
 	private void rangeChanged(final UIFrame frame, final float[] range) {
 		if (frame instanceof ScrollBarFrame) {
 			final ScrollBarFrame slider = (ScrollBarFrame) frame;
@@ -1155,11 +1554,18 @@ public final class FrameNatives implements FrameEventSink {
 			slider.setMaxValue(stepsOf(range));
 			slider.setStepSize(1);
 			slider.setRange(stepsOf(range), toStep(range, kept));
+			this.keep.values.put(frame, new float[] { kept, toStep(range, kept) });
 			markDirty(frame);
+		}
+		else if (isFilledByScript(frame)) {
+			final float value = valueOf(frame);
+			this.keep.ranges.put(frame, range);
+			fillBar(frame, Math.max(range[0], Math.min(range[1], value)));
 		}
 		else {
 			this.keep.ranges.put(frame, range);
 		}
+		this.reads.valuesChanged(frame);
 	}
 
 	private void registerEvents() {
@@ -1176,7 +1582,7 @@ public final class FrameNatives implements FrameEventSink {
 			this.keep.registrations.computeIfAbsent(frameId, key -> new java.util.concurrent.CopyOnWriteArrayList<>())
 					.add(registration);
 			this.commands.send(() -> hook(frame, frameId));
-			return new HandleJassValue(eventHandleType, registration);
+			return TriggerEventHandle.valueOf(eventHandleType, registration);
 		});
 		add("BlzGetTriggerFrame", (arguments, globalScope, triggerScope) -> {
 			final CommonTriggerExecutionScope scope = triggerScope instanceof CommonTriggerExecutionScope
@@ -1239,25 +1645,35 @@ public final class FrameNatives implements FrameEventSink {
 		addCommand("BlzFrameSetStepSize", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final float step = real(arguments, 1);
-			if ((frame instanceof ScrollBarFrame) || (frame instanceof SimpleStatusBarFrame)
-					|| (frame instanceof StatusBarSpriteFrame)) {
+			// Only a slider counts in steps; a status bar shows any value, and without a range it goes from 0 to 1.
+			if (frame instanceof ScrollBarFrame) {
 				final float[] old = this.keep.ranges.get(frame);
-				rangeChanged(frame, new float[] { old == null ? 0 : old[0], old == null ? 100 : old[1],
-						Math.max(0, step) });
+				float min = old == null ? 0 : old[0];
+				float max = old == null ? 100 : old[1];
+				if (old == null) {
+					// the range of the slider's definition stays until the script gives another
+					final ScrollBarFrame slider = (ScrollBarFrame) frame;
+					if (slider.getMaxValue() > slider.getMinValue()) {
+						min = slider.getMinValue();
+						max = slider.getMaxValue();
+					}
+				}
+				rangeChanged(frame, new float[] { min, max, Math.max(0, step) });
 			}
 			return null;
 		});
 		// the focus brings up the screen keyboard, which only the render thread may do
 		addCommand("BlzFrameSetFocus", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
-			if ((frame != null) && (this.ui != null)) {
+			// The keys of who watches a replay stay with the replay's controls, and no screen keyboard comes up.
+			if ((frame != null) && (this.ui != null) && !this.viewer.isReplayPlayback()) {
 				this.ui.setScriptFocus(frame, bool(arguments, 1));
 			}
 			return null;
 		});
 		// No mouse capture in the game's frames: a frame takes input where it is clicked, nothing else holds it.
 		add("BlzFrameCageMouse", (arguments, globalScope, triggerScope) -> null);
-		add("BlzTextAreaFrameSetAutoScroll", (arguments, globalScope, triggerScope) -> {
+		addQuiet("BlzTextAreaFrameSetAutoScroll", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame instanceof TextAreaFrame) {
 				((TextAreaFrame) frame).setAutoScroll(bool(arguments, 1));
@@ -1281,7 +1697,7 @@ public final class FrameNatives implements FrameEventSink {
 		}
 		if (frame instanceof CheckBoxFrame) {
 			final CheckBoxFrame box = (CheckBoxFrame) frame;
-			box.setOnClick(() -> {
+			box.setScriptOnClick(() -> {
 				send(frameId, EVENT_CONTROL_CLICK, 0, "");
 				send(frameId, box.isChecked() ? EVENT_CHECKBOX_CHECKED : EVENT_CHECKBOX_UNCHECKED, 0, "");
 			});
@@ -1289,15 +1705,15 @@ public final class FrameNatives implements FrameEventSink {
 		else if (frame instanceof PopupMenuFrame) {
 			// The click that opens the list stays the popup's own; choosing an item changes the title and the value.
 			final PopupMenuFrame popup = (PopupMenuFrame) frame;
-			popup.setMenuClickListener((button, index) -> {
+			popup.setScriptMenuClickListener((button, index) -> {
 				popup.setSelectedIndex(gameUI(), index);
 				send(frameId, EVENT_POPUPMENU_ITEM_CHANGED, index, "");
 			});
 		}
 		else if (frame instanceof GlueButtonFrame) {
 			final GlueButtonFrame button = (GlueButtonFrame) frame;
-			button.setOnClick(() -> send(frameId, EVENT_CONTROL_CLICK, 0, ""));
-			button.setButtonListener(new GlueButtonFrame.ButtonListener() {
+			button.setScriptOnClick(() -> send(frameId, EVENT_CONTROL_CLICK, 0, ""));
+			button.setScriptButtonListener(new GlueButtonFrame.ButtonListener() {
 				@Override
 				public void mouseDown(final GameUI gameUI, final Viewport viewport) {
 					send(frameId, EVENT_MOUSE_DOWN, 0, "");
@@ -1316,25 +1732,23 @@ public final class FrameNatives implements FrameEventSink {
 		}
 		else if (frame instanceof SimpleCheckBoxFrame) {
 			final SimpleCheckBoxFrame box = (SimpleCheckBoxFrame) frame;
-			box.setOnClick(() -> {
+			box.setScriptOnClick(() -> {
 				send(frameId, EVENT_CONTROL_CLICK, 0, "");
 				send(frameId, box.isChecked() ? EVENT_CHECKBOX_CHECKED : EVENT_CHECKBOX_UNCHECKED, 0, "");
 			});
 		}
 		else if (frame instanceof SimpleButtonFrame) {
-			((SimpleButtonFrame) frame).setOnClick(() -> send(frameId, EVENT_CONTROL_CLICK, 0, ""));
+			((SimpleButtonFrame) frame).setScriptOnClick(() -> send(frameId, EVENT_CONTROL_CLICK, 0, ""));
 		}
 		else if (frame instanceof EditBoxFrame) {
 			final EditBoxFrame box = (EditBoxFrame) frame;
 			box.setFilterAllowAny();
-			box.setOnChange(() -> send(frameId, EVENT_EDITBOX_TEXT_CHANGED, 0, box.getText()));
-			box.setOnEnter(() -> send(frameId, EVENT_EDITBOX_ENTER, 0, box.getText()));
+			box.setScriptOnChange(() -> send(frameId, EVENT_EDITBOX_TEXT_CHANGED, 0, box.getText()));
+			box.setScriptOnEnter(() -> send(frameId, EVENT_EDITBOX_ENTER, 0, box.getText()));
 		}
 		else if (frame instanceof ScrollBarFrame) {
-			((ScrollBarFrame) frame).setChangeListener((gameUI, viewport, newValue) -> {
-				final float[] range = this.keep.ranges.get(frame);
-				send(frameId, EVENT_SLIDER_VALUE_CHANGED, range == null ? newValue : fromStep(range, newValue), "");
-			});
+			((ScrollBarFrame) frame).setScriptChangeListener((gameUI, viewport,
+					newValue) -> send(frameId, EVENT_SLIDER_VALUE_CHANGED, valueOf(frame), ""));
 		}
 	}
 
@@ -1351,6 +1765,7 @@ public final class FrameNatives implements FrameEventSink {
 		final UIFrame tooltip = this.keep.tooltips.get(frame);
 		if (tooltip != null) {
 			tooltip.setVisible(true);
+			this.keep.hoveredTooltip = tooltip;
 		}
 		deliver(frame, EVENT_MOUSE_ENTER, 0);
 	}
@@ -1360,6 +1775,7 @@ public final class FrameNatives implements FrameEventSink {
 		final UIFrame tooltip = this.keep.tooltips.get(frame);
 		if (tooltip != null) {
 			tooltip.setVisible(false);
+			this.keep.hoveredTooltip = null;
 		}
 		deliver(frame, EVENT_MOUSE_LEAVE, 0);
 	}
@@ -1418,12 +1834,12 @@ public final class FrameNatives implements FrameEventSink {
 	private void registerCoordinates() {
 		// A pixel of this client's window to the 0.8 by 0.6 space of the frames, and back; the pixel row 0 is the top.
 		add("BlzPixelToFrameX", (arguments, globalScope, triggerScope) -> RealJassValue
-				.of((integer(arguments, 0) / (float) Math.max(1, this.link.input().width())) * 0.8f));
+				.of((integer(arguments, 0) / (float) Math.max(1, this.viewer.replayedLocalInt(this.link.input().width()))) * 0.8f));
 		add("BlzPixelToFrameY", (arguments, globalScope, triggerScope) -> RealJassValue
-				.of((1f - (integer(arguments, 0) / (float) Math.max(1, this.link.input().height()))) * 0.6f));
+				.of((1f - (integer(arguments, 0) / (float) Math.max(1, this.viewer.replayedLocalInt(this.link.input().height())))) * 0.6f));
 		add("BlzFrameToPixelX", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of(Math.round((real(arguments, 0) / 0.8f) * this.link.input().width())));
+				.of(Math.round((real(arguments, 0) / 0.8f) * this.viewer.replayedLocalInt(this.link.input().width()))));
 		add("BlzFrameToPixelY", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of(Math.round((1f - (real(arguments, 0) / 0.6f)) * this.link.input().height())));
+				.of(Math.round((1f - (real(arguments, 0) / 0.6f)) * this.viewer.replayedLocalInt(this.link.input().height()))));
 	}
 }

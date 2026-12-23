@@ -104,6 +104,15 @@
 				}
 			}]
 		}],
+		"onRemoveDisabledAbility": [{
+				"type": "removeAttackModifier",
+				"unit": {
+					"type": "getCastingUnit"
+				},
+				"modifier": {
+					"type": "getLastCreatedAttackModifier"
+				}
+			}],
 		"onEndCasting": [{
 				"type": "createTemporarySpellEffectOnUnit",
 				"target": {
@@ -278,13 +287,22 @@
 						}]
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		}
 	},{
@@ -526,13 +544,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		}
 	},{
@@ -731,13 +758,22 @@
 						}]
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		}
 	},{
@@ -985,13 +1021,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
-						"type": "getAttackedUnit"
+					"type": "if",
+					"condition": {
+						"type": "isUnitAlive",
+						"unit": {
+							"type": "getAttackedUnit"
+						}
 					},
-					"buff": {
-						"type": "getLastCreatedBuff"
-					}
+					"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+					}]
 				},{
 					"type": "createTimedTickingBuff",
 					"buffId": {
@@ -1081,13 +1126,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		}
 	}]

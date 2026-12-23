@@ -5,6 +5,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -15,6 +16,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetC
 
 public class CAbilityItemManaBonus extends CAbilitySpellBase {
 	private int manaBonus;
+	/** The unit that has the bonus now, null while the ability is off. */
+	private CUnit owner;
 
 	public CAbilityItemManaBonus(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -22,23 +25,31 @@ public class CAbilityItemManaBonus extends CAbilitySpellBase {
 
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
-		this.manaBonus = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		final int newBonus = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		if (this.owner != null) {
+			addMaximumMana(this.owner, newBonus - this.manaBonus);
+		}
+		this.manaBonus = newBonus;
 	}
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		final float mana = unit.getMana();
-		final int maximumMana = unit.getMaximumMana();
-		unit.setMaximumMana(maximumMana + this.manaBonus);
-		unit.setMana((mana / maximumMana) * unit.getMaximumMana());
+		addMaximumMana(unit, this.manaBonus);
+		this.owner = unit;
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		addMaximumMana(unit, -this.manaBonus);
+		this.owner = null;
+	}
+
+	/** The mana keeps its share of the maximum; a unit that had no maximum starts without mana. */
+	private static void addMaximumMana(final CUnit unit, final int bonus) {
 		final float mana = unit.getMana();
 		final int maximumMana = unit.getMaximumMana();
-		unit.setMaximumMana(maximumMana - this.manaBonus);
-		unit.setMana((mana / maximumMana) * unit.getMaximumMana());
+		unit.setMaximumMana(unit.getBaseMaximumMana() + bonus);
+		unit.setMana(maximumMana > 0 ? (mana / maximumMana) * unit.getMaximumMana() : 0);
 	}
 
 	@Override
@@ -93,6 +104,12 @@ public class CAbilityItemManaBonus extends CAbilitySpellBase {
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit cUnit) {
+	}
+
+	/** Like the other bonuses of items it stays through a stun, a silence and a hex. */
+	@Override
+	public CAbilityCategory getAbilityCategory() {
+		return CAbilityCategory.PASSIVE;
 	}
 
 	@Override

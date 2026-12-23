@@ -747,20 +747,20 @@
 							}
 					}],
 					"onRemoveActions": [{
-						"type": "removeVisionModifier",
-						"modifier": {
-							"type": "getStoredVisionModifierByKey",
+							"type": "removeVisionModifier",
+							"modifier": {
+								"type": "getStoredVisionModifierByKey",
+								"key": {
+									"type": "rawString",
+									"value": "vision"
+								}
+							}
+						},{
+							"type": "deleteStoredValue",
 							"key": {
 								"type": "rawString",
 								"value": "vision"
 							}
-						},
-						"player": {
-							"type": "getOwnerOfUnit",
-							"unit": {
-								"type": "getBuffCastingUnit"
-							}
-						}
 					}]
 				},{
 					"type": "addBuff",

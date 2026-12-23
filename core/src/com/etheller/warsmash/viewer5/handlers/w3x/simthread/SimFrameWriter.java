@@ -11,7 +11,9 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableChanges;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -73,11 +75,12 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 	private BiConsumer<CSimulation, SimFrame> uiPart;
 	private java.util.function.Consumer<CSimulation> stepHook;
 	private ToIntFunction<CProjectile> projectileIds;
+	/** The steps are not seen: their frames carry the events and nothing else. */
+	private boolean skipping;
 
 	private long[] keys = new long[64];
 	private CUnit[] unitRows = new CUnit[64];
 	private CItem[] itemRows = new CItem[64];
-	private CDestructable[] destructableRows = new CDestructable[64];
 
 	private CProjectile[] knownProjectiles = new CProjectile[16];
 	private int[] knownProjectileIds = new int[16];
@@ -196,6 +199,14 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		return this.maxNanos;
 	}
 
+	/**
+	 * While the game skips ahead a step makes a frame only when something happened in it, with the events and without
+	 * the game's state, which nobody sees; {@link #writeWhole} makes the one that is shown.
+	 */
+	public void setSkipping(final boolean skipping) {
+		this.skipping = skipping;
+	}
+
 	@Override
 	public void onStepEnd(final CSimulation simulation) {
 		if (this.stepHook != null) {
@@ -204,6 +215,51 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (this.ring == null) {
 			return;
 		}
+		if (this.skipping) {
+			writeEvents(simulation);
+			return;
+		}
+		writeWhole(simulation);
+	}
+
+	private void writeEvents(final CSimulation simulation) {
+		final SimFrame frame = this.ring.beginWrite();
+		if (frame == null) {
+			this.droppedFrames++;
+			return;
+		}
+		if (frame.eventCount() == 0) {
+			return;
+		}
+		writeTime(simulation, frame);
+		if ((this.uiPart != null) && hasInterfaceEvent(frame)) {
+			this.uiPart.accept(simulation, frame);
+			frame.uiWritten = true;
+		}
+		this.ring.publish();
+		if (this.autoRelease) {
+			this.ring.release(this.ring.publishedCount());
+		}
+	}
+
+	private static boolean hasInterfaceEvent(final SimFrame frame) {
+		for (int i = 0, n = frame.eventCount(); i < n; i++) {
+			switch (frame.event(i).code) {
+			case RenderEvent.DISPLAY_TEXT:
+			case RenderEvent.DIALOG:
+			case RenderEvent.FRAME_COMMAND:
+			case RenderEvent.MULTIBOARD_COMMAND:
+			case RenderEvent.SCRIPT_RENDER_COMMAND:
+				return true;
+			default:
+				break;
+			}
+		}
+		return false;
+	}
+
+	/** Publishes a frame of the game as it is, whether or not the steps before it were seen. */
+	public void writeWhole(final CSimulation simulation) {
 		final SimFrame frame = this.ring.beginWrite();
 		if (frame == null) {
 			this.droppedFrames++;
@@ -253,10 +309,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 
 	/** Writes everything into the frame, which the caller got from the ring and has not published yet. */
 	public void write(final CSimulation game, final SimFrame frame) {
-		frame.tick = game.getGameTurnTick();
-		frame.gameTimeMillis = Math.round(frame.tick * 1000.0 * WarsmashConstants.SIMULATION_STEP_TIME);
-		frame.timeOfDay = game.getGameTimeOfDay();
-		frame.falseTimeOfDay = game.isFalseTimeOfDay();
+		writeTime(game, frame);
 		final CPlayer local = (this.localPlayerIndex >= 0) && (this.localPlayerIndex < game.getPlayers().size())
 				? game.getPlayer(this.localPlayerIndex)
 				: null;
@@ -270,7 +323,15 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		writeFog(frame, fog);
 		if (this.uiPart != null) {
 			this.uiPart.accept(game, frame);
+			frame.uiWritten = true;
 		}
+	}
+
+	private static void writeTime(final CSimulation game, final SimFrame frame) {
+		frame.tick = game.getGameTurnTick();
+		frame.gameTimeMillis = Math.round(frame.tick * 1000.0 * WarsmashConstants.SIMULATION_STEP_TIME);
+		frame.timeOfDay = game.getGameTimeOfDay();
+		frame.falseTimeOfDay = game.isFalseTimeOfDay();
 	}
 
 	private void writeUnits(final CSimulation game, final UnitFrameState state, final CPlayer local,
@@ -392,9 +453,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 				flags |= UnitFrameState.SELECT_FRIEND;
 			}
 		}
-		final MovementType typeMovement = unit.getUnitType().getMovementType();
-		if (unit.isMovementOnWaterAllowed() || (typeMovement == MovementType.HOVER)
-				|| (typeMovement == MovementType.FLY) || (typeMovement == MovementType.FLOAT)) {
+		if (RenderUnit.isSelectionCircleAboveWater(unit)) {
 			flags |= UnitFrameState.ABOVE_WATER;
 		}
 		if (game.isNeutralAggressive(owner)) {
@@ -675,21 +734,40 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		Arrays.fill(this.itemRows, 0, total, null);
 	}
 
+	/**
+	 * A map has thousands of trees and most steps change none, so a frame takes up the rows its arrays still hold and
+	 * writes those that changed since; all of them for new arrays, a new or removed tree, a loaded game or too many changes.
+	 */
 	private void writeDestructables(final CSimulation game, final WorldObjectFrameState state) {
 		final List<CDestructable> destructables = game.getDestructables();
+		final CDestructableChanges changes = game.getDestructableChanges();
 		final int total = destructables.size();
-		if (this.destructableRows.length < total) {
-			this.destructableRows = new CDestructable[Math.max(total, this.destructableRows.length * 2)];
+		if ((state.keptBy == this) && (state.keptRows == total) && (state.keptRestarts == changes.restarts())
+				&& changes.isKnownSince(state.keptChanges)) {
+			state.restoreRows(total);
+			for (long i = state.keptChanges; i < changes.count(); i++) {
+				final CDestructable destructable = changes.get(i);
+				writeDestructable(state, state.indexOf(destructable.getHandleId()), destructable);
+			}
 		}
+		else {
+			writeAllDestructables(destructables, state);
+			state.keptBy = this;
+			state.keptRows = total;
+			state.keptRestarts = changes.restarts();
+		}
+		state.keptChanges = changes.count();
+	}
+
+	private void writeAllDestructables(final List<CDestructable> destructables, final WorldObjectFrameState state) {
+		final int total = destructables.size();
 		if (this.keys.length < total) {
 			this.keys = new long[Math.max(total, this.keys.length * 2)];
 		}
 		boolean sorted = true;
 		int previous = Integer.MIN_VALUE;
 		for (int i = 0; i < total; i++) {
-			final CDestructable destructable = destructables.get(i);
-			this.destructableRows[i] = destructable;
-			final int handle = destructable.getHandleId();
+			final int handle = destructables.get(i).getHandleId();
 			this.keys[i] = (((long) handle) << 32) | i;
 			if (handle <= previous) {
 				sorted = false;
@@ -700,24 +778,26 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			Arrays.sort(this.keys, 0, total);
 		}
 		for (int i = 0; i < total; i++) {
-			final CDestructable destructable = this.destructableRows[sorted ? i : (int) this.keys[i]];
-			final int row = state.addRow();
-			final float maxLife = destructable.getMaxLife();
-			state.handle[row] = destructable.getHandleId();
-			state.serial[row] = destructable.getCreationSerial();
-			state.x[row] = destructable.getX();
-			state.y[row] = destructable.getY();
-			state.z[row] = destructable.getFlyHeight();
-			state.speed[row] = 0f;
-			state.target[row] = 0;
-			state.life[row] = maxLife > 0 ? destructable.getLife() / maxLife : 0f;
-			state.flags[row] = WorldObjectFrameState.VISIBLE
-					| (destructable.isDead() ? WorldObjectFrameState.DEAD : 0)
-					| (destructable.isBlighted() ? WorldObjectFrameState.BLIGHTED : 0)
-					| (destructable.getDestType().getTargetedAs().contains(CTargetType.TREE)
-							? WorldObjectFrameState.TREE : 0);
+			writeDestructable(state, state.addRow(), destructables.get((int) this.keys[i]));
 		}
-		Arrays.fill(this.destructableRows, 0, total, null);
+	}
+
+	private static void writeDestructable(final WorldObjectFrameState state, final int row,
+			final CDestructable destructable) {
+		final float maxLife = destructable.getMaxLife();
+		state.handle[row] = destructable.getHandleId();
+		state.serial[row] = destructable.getCreationSerial();
+		state.x[row] = destructable.getX();
+		state.y[row] = destructable.getY();
+		state.z[row] = destructable.getFlyHeight();
+		state.speed[row] = 0f;
+		state.target[row] = 0;
+		state.life[row] = maxLife > 0 ? destructable.getLife() / maxLife : 0f;
+		state.flags[row] = WorldObjectFrameState.VISIBLE
+				| (destructable.isDead() ? WorldObjectFrameState.DEAD : 0)
+				| (destructable.isBlighted() ? WorldObjectFrameState.BLIGHTED : 0)
+				| (destructable.getDestType().getTargetedAs().contains(CTargetType.TREE)
+						? WorldObjectFrameState.TREE : 0);
 	}
 
 	private CPlayerFogOfWar viewedFog(final CSimulation game, final CPlayer local, final PathingGrid grid) {

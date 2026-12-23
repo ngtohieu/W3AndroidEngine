@@ -33,31 +33,39 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 	private boolean killWhenDone = true;
 	/** A script made it: what it shows stays after its stand animation ends, until the script destroys it. */
 	private boolean heldUntilDestroyed;
+	private boolean removedWithoutDeath;
 	/** The script destroyed it, or its owner ended it: what is left of its animations plays out. */
 	private boolean ending;
+	/** What it shows is a stand animation: when that has played, the effect rests on its last frame. */
+	private boolean standing;
 	private String modelName;
 	private CWidget widget;
 	private List<String> attachPoints;
+	private boolean everyAttachPoint;
 	private float pointX;
 	private float pointY;
 	private float yaw;
 	private Object savedForm;
+	/** What the script holds for the effect when the render side made it later; null when that is the effect itself. */
+	private AllocatedHandle scriptHandle;
 	private final War3MapViewer viewer;
-	private boolean scriptPositionKnown;
-	private float baseZ;
+	/** Where a script put it, null until a script asks or moves it. */
+	private ScriptEffectPlace place;
 	private float baseRenderZ;
-	private float scriptX;
-	private float scriptY;
-	private float scriptZ;
 	private float scriptPitch;
 	private float scriptRoll;
 	private final float[] scriptScale = { 1, 1, 1 };
+	/** The handle that keeps what the script reads back, null when this effect is the handle itself. */
+	private ScriptEffectState scriptState;
 	/** The height it was last drawn at, for what asks after the model is gone. */
 	private float lastLocalZ;
 	private final EnumSet<SecondaryTag> scriptSubAnimations = EnumSet.noneOf(SecondaryTag.class);
 	private final List<Integer> scriptQueuedSequences = new java.util.ArrayList<>();
 	/** Whether the model is still being read: the effect starts its animations when it is built. */
 	private boolean waiting;
+	/** The animation of its own that a loaded game goes on with, and how far it was; -1 for none. */
+	private int resumedSequence = -1;
+	private int resumedTime;
 
 	public RenderSpellEffect(final MdxComplexInstance modelInstance, final War3MapViewer war3MapViewer, final float yaw,
 			final PrimaryTag[] animationQueue, final EnumSet<SecondaryTag> requiredAnimationNames) {
@@ -99,6 +107,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 				dieAtOnce();
 			}
 			start();
+			resumeOwnAnimation();
 		}
 	}
 
@@ -126,8 +135,15 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 			return true;
 		}
 		if (this.modelInstance.sequenceEnded && !this.scriptQueuedSequences.isEmpty()
-				&& (this.animationQueueIndex >= this.animationQueue.length)) {
+				&& ((this.animationQueueIndex >= this.animationQueue.length) || isDeathHeldNext())) {
 			playScriptSequence(this.scriptQueuedSequences.remove(0));
+		}
+		if (this.modelInstance.sequenceEnded && this.standing && !this.ending) {
+			return false;
+		}
+		if (this.modelInstance.sequenceEnded && this.heldUntilDestroyed && !this.ending
+				&& (this.animationQueueIndex >= this.animationQueue.length)) {
+			return false;
 		}
 		final boolean everythingDone = this.modelInstance.sequenceEnded && this.animationQueueIndex >= this.animationQueue.length
 				&& this.scriptQueuedSequences.isEmpty();
@@ -138,6 +154,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 						this.modelInstance.setParent(null);
 					}
 					war3MapViewer.worldScene.removeInstance(this.modelInstance);
+					this.modelInstance.retire();
 				}
 				this.lastLocalZ = this.modelInstance.localLocation.z;
 				// A script may keep the handle for good; it must not keep the model with it.
@@ -153,9 +170,15 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		return everythingDone;
 	}
 
+	/** All that is left is the death animation, which plays only once the script destroys the effect. */
+	private boolean isDeathHeldNext() {
+		return this.heldUntilDestroyed && !this.ending && (this.animationQueueIndex < this.animationQueue.length)
+				&& (this.animationQueue[this.animationQueueIndex] == PrimaryTag.DEATH);
+	}
+
 	private void playNextAnimation() {
 		while (this.modelInstance.sequenceEnded && (this.animationQueueIndex < this.animationQueue.length)) {
-			if (this.heldUntilDestroyed && !this.ending && (this.animationQueue[this.animationQueueIndex] == PrimaryTag.DEATH)) {
+			if (isDeathHeldNext()) {
 				return;
 			}
 			applySequence();
@@ -171,16 +194,15 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		final IndexedSequence sequence = SequenceUtils.selectSequence(tag, requiredAnimationNames, this.sequences,
 				true);
 		if ((sequence != null) && (sequence.index != -1)) {
-			// A held effect keeps what the model says: a stand animation marked non-looping plays once and stays at its
-			// last frame.
-			if ((tag == PrimaryTag.STAND) && (sequenceLoopMode != SequenceLoopMode.NEVER_LOOP) && !this.heldUntilDestroyed) {
-				this.modelInstance.setSequenceLoopMode(SequenceLoopMode.ALWAYS_LOOP);
-			}
-			else {
-				this.modelInstance.setSequenceLoopMode(sequenceLoopMode);
-			}
+			this.modelInstance.setSequenceLoopMode(loopModeFor(tag, this.sequenceLoopMode));
 			this.modelInstance.setSequence(sequence.index);
+			this.standing = tag == PrimaryTag.STAND;
 		}
+	}
+
+	/** No animation is an exception, a stand neither: whether it repeats is what the model says of it. */
+	static SequenceLoopMode loopModeFor(final PrimaryTag tag, final SequenceLoopMode requestedMode) {
+		return requestedMode;
 	}
 
 	/** Takes the model off the scene now; false while it is still being read and cannot be taken off yet. */
@@ -196,6 +218,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 				this.modelInstance.setParent(null);
 			}
 			this.viewer.worldScene.removeInstance(this.modelInstance);
+			this.modelInstance.retire();
 		}
 		this.lastLocalZ = this.modelInstance.localLocation.z;
 		this.modelInstance = null;
@@ -260,11 +283,6 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 	/** For the effects scripts make: they last until DestroyEffect, however short their animations are. */
 	public RenderSpellEffect holdUntilDestroyed() {
 		this.heldUntilDestroyed = true;
-		// A model that was built already started its stand when the effect was made, as an effect that loops it.
-		if ((this.modelInstance != null) && !this.waiting && (this.animationQueueIndex > 0)
-				&& (this.animationQueue[this.animationQueueIndex - 1] == PrimaryTag.STAND)) {
-			this.modelInstance.setSequenceLoopMode(this.sequenceLoopMode);
-		}
 		return this;
 	}
 
@@ -278,6 +296,16 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.pointY = pointY;
 		this.yaw = yaw;
 		return this;
+	}
+
+	/** Whether the effect is only shown on a point that has every one of the names. */
+	public RenderSpellEffect setEveryAttachPoint(final boolean everyAttachPoint) {
+		this.everyAttachPoint = everyAttachPoint;
+		return this;
+	}
+
+	public boolean isEveryAttachPoint() {
+		return this.everyAttachPoint;
 	}
 
 	public String getModelName() {
@@ -311,6 +339,14 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		return this.modelInstance.localLocation.z;
 	}
 
+	public AllocatedHandle getScriptHandle() {
+		return this.scriptHandle == null ? this : this.scriptHandle;
+	}
+
+	public void setScriptHandle(final AllocatedHandle scriptHandle) {
+		this.scriptHandle = scriptHandle;
+	}
+
 	public Object getSavedForm() {
 		return this.savedForm;
 	}
@@ -322,7 +358,88 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 	/** Stays until something ends it, unlike an effect that plays once and is gone. */
 	public boolean isLasting() {
 		return (this.modelInstance != null) && (this.modelName != null) && (this.sequenceLoopMode != SequenceLoopMode.NEVER_LOOP)
-				&& (this.animationQueue.length > 0);
+				&& !this.ending;
+	}
+
+	/** The animation a script plays on it, by its place in the model, or -1 while it shows its own ones. */
+	public int getScriptSequence() {
+		return (this.modelInstance == null) || this.ending || (this.animationQueue.length > 0) ? -1
+				: this.modelInstance.sequence;
+	}
+
+	/** How far the animation a script plays is, in the model's frames. */
+	public int getScriptSequenceTime() {
+		final int sequence = getScriptSequence();
+		return sequence < 0 ? 0 : (int) (this.modelInstance.frame - this.sequences.get(sequence).getInterval()[0]);
+	}
+
+	/** The animation of its own it shows, by its place in the model, or -1 when a script plays one or none is shown. */
+	public int getOwnSequence() {
+		if (this.waiting) {
+			return this.resumedSequence;
+		}
+		return (this.modelInstance == null) || this.ending || (this.animationQueue.length == 0) ? -1
+				: this.modelInstance.sequence;
+	}
+
+	/** How far that animation is, in the model's frames. */
+	public int getOwnSequenceTime() {
+		if (this.waiting) {
+			return this.resumedTime;
+		}
+		final int sequence = getOwnSequence();
+		return sequence < 0 ? 0 : (int) (this.modelInstance.frame - this.sequences.get(sequence).getInterval()[0]);
+	}
+
+	/** Goes on with the animation of its own it showed when the game was saved, once the model is there. */
+	public void resumeOwnAnimation(final int sequence, final int time) {
+		this.resumedSequence = sequence;
+		this.resumedTime = time;
+		if (!this.waiting) {
+			resumeOwnAnimation();
+		}
+	}
+
+	private void resumeOwnAnimation() {
+		final int index = this.resumedSequence;
+		this.resumedSequence = -1;
+		// the model may be another one than when the game was saved, and a script or the effect's end comes first
+		if ((index < 0) || (index >= this.sequences.size()) || this.ending || (this.animationQueue.length == 0)) {
+			return;
+		}
+		final Sequence sequence = this.sequences.get(index);
+		if ((index > 0) && sequence.getPrimaryTags().contains(PrimaryTag.DEATH)) {
+			// the models of other graphics number their animations otherwise; what is shown now never is the death
+			return;
+		}
+		final long length = sequence.getInterval()[1] - sequence.getInterval()[0];
+		this.standing = sequence.getPrimaryTags().contains(PrimaryTag.STAND);
+		this.animationQueueIndex = sequence.getPrimaryTags().contains(PrimaryTag.BIRTH) ? 0 : 1;
+		this.modelInstance.setSequenceLoopMode(this.sequenceLoopMode);
+		this.modelInstance.setSequence(index);
+		this.modelInstance.setFrame((int) (sequence.getInterval()[0] + Math.min(this.resumedTime, length)));
+	}
+
+	public int[] getScriptQueuedSequences() {
+		final int[] queued = new int[this.scriptQueuedSequences.size()];
+		for (int i = 0; i < queued.length; i++) {
+			queued[i] = this.scriptQueuedSequences.get(i);
+		}
+		return queued;
+	}
+
+	/** Goes on with the animations a script had played and queued when the game was saved. */
+	public void resumeScriptAnimation(final int sequence, final int time, final int[] queued) {
+		ensureBuilt();
+		if ((sequence >= 0) && (sequence < this.sequences.size())) {
+			playScriptSequence(sequence);
+			this.modelInstance.setFrame((int) this.sequences.get(sequence).getInterval()[0] + time);
+		}
+		for (final int next : queued) {
+			if (next < this.sequences.size()) {
+				this.scriptQueuedSequences.add(next);
+			}
+		}
 	}
 
 	@Override
@@ -336,6 +453,11 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.ending = true;
 		this.modelInstance.sequenceEnded = true;
 		this.modelInstance.hide();
+		this.removedWithoutDeath = true;
+	}
+
+	public boolean isRemovedWithoutDeath() {
+		return this.removedWithoutDeath;
 	}
 
 	public void setHeight(final float height) {
@@ -358,64 +480,64 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		return (this.widget == null) && (this.modelName != null);
 	}
 
-	private void ensureScriptPosition() {
-		if (!this.scriptPositionKnown) {
-			this.scriptPositionKnown = true;
+	private ScriptEffectPlace ensurePlace() {
+		if (this.place == null) {
 			this.baseRenderZ = getLocalZ();
-			// The getters report the terrain height under the creation point, not the walkable height drawn at.
-			this.baseZ = this.viewer == null ? this.baseRenderZ
-					: this.viewer.terrain.getGroundHeight(this.pointX, this.pointY);
-			this.scriptX = this.pointX;
-			this.scriptY = this.pointY;
-			this.scriptZ = this.baseZ;
+			this.place = new ScriptEffectPlace(this.pointX, this.pointY, this.viewer == null ? this.baseRenderZ
+					: this.viewer.terrain.getGroundHeight(this.pointX, this.pointY));
 		}
+		return this.place;
+	}
+
+	/** Where the script moved it, null until a script asks or moves it. */
+	public ScriptEffectPlace getPlace() {
+		return this.place;
+	}
+
+	/** An effect of a loaded game, made on its creation point: later moves count from there as before the save. */
+	public void restorePlace(final ScriptEffectPlace saved, final float x, final float y, final float z) {
+		this.baseRenderZ = getLocalZ();
+		this.place = saved.copy();
+		if (this.modelInstance != null) {
+			this.modelInstance.setLocation(x, y, z);
+		}
+		this.lastLocalZ = z;
+	}
+
+	public ScriptEffectState getScriptState() {
+		return this.scriptState;
+	}
+
+	public void setScriptState(final ScriptEffectState scriptState) {
+		this.scriptState = scriptState;
 	}
 
 	/** The position the local getters report; an effect on a widget reports zeros, as measured on 1.29. */
 	public float getScriptX() {
-		if (!isScriptPlaced()) {
-			return 0;
-		}
-		ensureScriptPosition();
-		return this.scriptX;
+		return isScriptPlaced() ? ensurePlace().getX() : 0;
 	}
 
 	public float getScriptY() {
-		if (!isScriptPlaced()) {
-			return 0;
-		}
-		ensureScriptPosition();
-		return this.scriptY;
+		return isScriptPlaced() ? ensurePlace().getY() : 0;
 	}
 
 	public float getScriptZ() {
-		if (!isScriptPlaced()) {
-			return 0;
-		}
-		ensureScriptPosition();
-		return this.scriptZ;
+		return isScriptPlaced() ? ensurePlace().getZ() : 0;
 	}
 
-	/**
-	 * Moves an effect placed on the ground; an effect on a widget stays on it. Measured on 1.29: setting only X or
-	 * Y (or the position from a location) takes the other coordinates from where the effect was created, not from
-	 * where it was moved to, and drops it back to its creation height.
-	 */
+	/** Moves an effect placed on the ground as {@link ScriptEffectPlace} says; an effect on a widget stays on it. */
 	public void setScriptPosition(final Float x, final Float y, final Float z, final boolean overGround) {
 		if (!isScriptPlaced()) {
 			return;
 		}
-		ensureScriptPosition();
-		final boolean keepCurrent = (z != null) && (x == null) && (y == null);
-		this.scriptX = x != null ? x : keepCurrent ? this.scriptX : this.pointX;
-		this.scriptY = y != null ? y : keepCurrent ? this.scriptY : this.pointY;
-		this.scriptZ = z != null ? z : this.baseZ;
-		float renderZ = z != null ? this.scriptZ : this.baseRenderZ;
+		final ScriptEffectPlace moved = ensurePlace();
+		moved.move(x, y, z);
+		float renderZ = z != null ? moved.getZ() : this.baseRenderZ;
 		if (overGround && (this.viewer != null)) {
-			renderZ += this.viewer.terrain.getGroundHeight(this.scriptX, this.scriptY);
+			renderZ += this.viewer.terrain.getGroundHeight(moved.getX(), moved.getY());
 		}
 		if (this.modelInstance != null) {
-			this.modelInstance.setLocation(this.scriptX, this.scriptY, renderZ);
+			this.modelInstance.setLocation(moved.getX(), moved.getY(), renderZ);
 		}
 		this.lastLocalZ = renderZ;
 	}
@@ -425,14 +547,14 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		if (this.modelInstance != null) {
 			return this.modelInstance.localLocation.x;
 		}
-		return this.scriptPositionKnown ? this.scriptX : this.pointX;
+		return this.place != null ? this.place.getX() : this.pointX;
 	}
 
 	public float getPlacedY() {
 		if (this.modelInstance != null) {
 			return this.modelInstance.localLocation.y;
 		}
-		return this.scriptPositionKnown ? this.scriptY : this.pointY;
+		return this.place != null ? this.place.getY() : this.pointY;
 	}
 
 	public float getSavedScaleX() {
@@ -494,9 +616,10 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.animationQueue = new PrimaryTag[0];
 		this.animationQueueIndex = 0;
 		final Sequence sequence = this.sequences.get(sequenceIndex);
-		// A stand animation keeps running, any other plays once and holds its last frame until the next one.
-		this.modelInstance.setSequenceLoopMode(sequence.getPrimaryTags().contains(PrimaryTag.STAND)
-				? SequenceLoopMode.ALWAYS_LOOP : SequenceLoopMode.NEVER_LOOP);
+		// A stand animation repeats if the model says so, any other plays once and holds its last frame until the next one.
+		this.standing = sequence.getPrimaryTags().contains(PrimaryTag.STAND);
+		this.modelInstance.setSequenceLoopMode(this.standing
+				? loopModeFor(PrimaryTag.STAND, SequenceLoopMode.MODEL_LOOP) : SequenceLoopMode.NEVER_LOOP);
 		this.modelInstance.setSequence(sequenceIndex);
 	}
 
@@ -538,6 +661,15 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.scriptSubAnimations.remove(tag);
 	}
 
+	public String[] getScriptSubAnimations() {
+		final String[] names = new String[this.scriptSubAnimations.size()];
+		int count = 0;
+		for (final SecondaryTag tag : this.scriptSubAnimations) {
+			names[count++] = tag.name();
+		}
+		return names;
+	}
+
 	public void clearScriptSubAnimations() {
 		this.scriptSubAnimations.clear();
 	}
@@ -549,6 +681,16 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.scriptScale[2] = z;
 		if (this.modelInstance != null) {
 			this.modelInstance.setScale(new float[] { x, y, z });
+		}
+	}
+
+	/** BlzSetSpecialEffectScale: the same for all three axes. */
+	public void setScriptScale(final float scale) {
+		this.scriptScale[0] = scale;
+		this.scriptScale[1] = scale;
+		this.scriptScale[2] = scale;
+		if (this.modelInstance != null) {
+			this.modelInstance.setUniformScale(scale);
 		}
 	}
 

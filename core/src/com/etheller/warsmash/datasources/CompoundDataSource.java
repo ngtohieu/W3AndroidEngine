@@ -17,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
 
 import com.badlogic.gdx.utils.IntSet;
+import com.etheller.warsmash.parsers.w3x.LeftOutFiles;
 import com.etheller.warsmash.util.Log;
 
 public class CompoundDataSource implements DataSource {
@@ -74,7 +75,14 @@ public class CompoundDataSource implements DataSource {
 				changed |= independent != source;
 				sources.add(independent);
 			}
-			view = changed ? new CompoundDataSource(sources) : this;
+			if (changed) {
+				final CompoundDataSource independent = new CompoundDataSource(sources);
+				independent.leftOut = this.leftOut;
+				view = independent;
+			}
+			else {
+				view = this;
+			}
 			this.graphicsIndependent = view;
 		}
 		return view;
@@ -86,6 +94,8 @@ public class CompoundDataSource implements DataSource {
 	}
 
 	private volatile DataSource graphicsIndependent;
+	/** Hears of the files that do not read; null for data that belong to no map. */
+	private volatile LeftOutFiles leftOut;
 	private volatile int revision;
 	// Lookups (has, findFirst) also come from the threads that prepare models for the game thread.
 	Map<String, File> cache = new ConcurrentHashMap<>();
@@ -260,25 +270,64 @@ public class CompoundDataSource implements DataSource {
 		return null;
 	}
 
-	private ByteBuffer readFromSources(final String path) {
-		try {
-			for (int i = this.mpqList.size() - 1; i >= 0; i--) {
-				final DataSource mpq = this.mpqList.get(i);
-				final ByteBuffer buffer = mpq.read(path);
+	@Override
+	public List<DataSource> sourcesOf(final String filepath) {
+		final List<DataSource> found = new ArrayList<>();
+		for (int i = this.mpqList.size() - 1; i >= 0; i--) {
+			for (final DataSource source : this.mpqList.get(i).sourcesOf(filepath)) {
+				// the map's files are a source of their own and also part of the data the tileset is read from
+				if (!found.contains(source)) {
+					found.add(source);
+				}
+			}
+		}
+		return found;
+	}
+
+	public void setLeftOut(final LeftOutFiles leftOut) {
+		this.leftOut = leftOut;
+		this.graphicsIndependent = null;
+	}
+
+	@Override
+	public void leaveOut(final String filepath, final String without, final IOException failure) throws IOException {
+		final LeftOutFiles leftOut = this.leftOut;
+		if (leftOut != null) {
+			leftOut.leaveOut(filepath, without, failure);
+		}
+		else {
+			DataSource.super.leaveOut(filepath, without, failure);
+		}
+	}
+
+	private void refused(final String filepath, final IOException failure) throws IOException {
+		if (this.leftOut != null) {
+			leaveOut(filepath, "the one below it in the data is used if there is one", failure);
+		}
+		else {
+			Log.error("Cannot read " + filepath);
+			Log.error(failure);
+		}
+	}
+
+	/** The file of the first source that has it whole: one that a source has but cannot read is refused there only. */
+	private ByteBuffer readFromSources(final String path) throws IOException {
+		for (int i = this.mpqList.size() - 1; i >= 0; i--) {
+			try {
+				final ByteBuffer buffer = this.mpqList.get(i).read(path);
 				if (buffer != null) {
 					return buffer;
 				}
 			}
-		}
-		catch (final IOException e) {
-			// TODO Auto-generated catch block
-			Log.error(e);
+			catch (final IOException e) {
+				refused(path, e);
+			}
 		}
 		return null;
 	}
 
 	@Override
-	public InputStream getResourceAsStream(final String filepath) {
+	public InputStream getResourceAsStream(final String filepath) throws IOException {
 		final InputStream stream = getResourceAsStreamFromSources(filepath);
 		if (stream == null) {
 			final String alias = resolveAlias(filepath);
@@ -289,26 +338,19 @@ public class CompoundDataSource implements DataSource {
 		return stream;
 	}
 
-	private InputStream getResourceAsStreamFromSources(final String filepath) {
-		try {
-			final int cached = this.sourceIndexCache.get(filepath, UNKNOWN);
-			if ((cached != UNKNOWN) && (cached != MISSING)) {
-				final InputStream resourceAsStream = this.mpqList.get(cached).getResourceAsStream(filepath);
+	private InputStream getResourceAsStreamFromSources(final String filepath) throws IOException {
+		// the remembered source is the first one that has the file
+		final int cached = this.sourceIndexCache.get(filepath, UNKNOWN);
+		for (int i = cached >= 0 ? cached : this.mpqList.size() - 1; i >= 0; i--) {
+			try {
+				final InputStream resourceAsStream = this.mpqList.get(i).getResourceAsStream(filepath);
 				if (resourceAsStream != null) {
 					return resourceAsStream;
 				}
 			}
-			for (int i = this.mpqList.size() - 1; i >= 0; i--) {
-				final DataSource mpq = this.mpqList.get(i);
-				final InputStream resourceAsStream = mpq.getResourceAsStream(filepath);
-				if (resourceAsStream != null) {
-					return resourceAsStream;
-				}
+			catch (final IOException e) {
+				refused(filepath, e);
 			}
-		}
-		catch (final IOException e) {
-			// TODO Auto-generated catch block
-			Log.error(e);
 		}
 		return null;
 	}

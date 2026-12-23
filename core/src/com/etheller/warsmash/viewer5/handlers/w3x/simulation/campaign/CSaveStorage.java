@@ -7,6 +7,7 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -21,10 +22,14 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.launcher.StorageRoot;
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.HiddenFiles;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.StoredName;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
 /**
@@ -37,25 +42,59 @@ public final class CSaveStorage {
 	public static final String SAVE_EXTENSION = ".w3z";
 	private static final String CURRENT_PROFILE_FALLBACK = "Player";
 	private static String profile = CURRENT_PROFILE_FALLBACK;
+	/** The profile's folder was moved or deleted since it was set: what is kept of it in memory is another one's. */
+	private static volatile boolean profileLeft;
 	private static final ThreadPoolExecutor BACKGROUND_WRITER = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS,
-			new LinkedBlockingQueue<>(), runnable -> new Thread(runnable, "SaveWriter"));
+			new LinkedBlockingQueue<>(), runnable -> writer(runnable, "SaveWriter"));
 	private static Future<?> lastBackgroundWrite;
+	/**
+	 * Files that other programs write, too, have a thread of their own: it may wait for one of those, and the game
+	 * waits for the saves.
+	 */
+	private static final ThreadPoolExecutor SMALL_WRITER = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS,
+			new LinkedBlockingQueue<>(), runnable -> writer(runnable, "ProfileWriter"));
+	private static Future<?> lastSmallWrite;
 
 	static {
 		BACKGROUND_WRITER.allowCoreThreadTimeOut(true);
+		SMALL_WRITER.allowCoreThreadTimeOut(true);
 	}
 
 	private CSaveStorage() {
 	}
 
+	/** The game's thread, which may be the first to write, does not hold up the end of the program; its writes do. */
+	private static Thread writer(final Runnable runnable, final String name) {
+		final Thread thread = new Thread(runnable, name);
+		thread.setDaemon(false);
+		return thread;
+	}
+
 	public static void setProfile(final String profileName) {
 		final String safe = safeName(profileName);
 		final String next = safe.isEmpty() ? CURRENT_PROFILE_FALLBACK : safe;
-		if (!next.equals(profile)) {
+		if (profileLeft || !next.equals(profile)) {
 			profile = next;
+			profileLeft = false;
 			CGameCache.forgetLoaded();
 			CCampaignProgress.forgetLoaded();
 			GameOptions.reload();
+		}
+	}
+
+	/**
+	 * Before a profile is renamed or deleted: the files still being written are finished, and a profile that takes the
+	 * name later starts from its own files, not from what the last game of this one left in memory.
+	 */
+	public static void leaveProfile(final String profileName) {
+		finishBackgroundWrites();
+		finishSmallWrites();
+		final String safe = safeName(profileName);
+		final String folder = safe.isEmpty() ? CURRENT_PROFILE_FALLBACK : safe;
+		CGameCache.leaveFolder(folder);
+		CCampaignProgress.leaveFolder(folder);
+		if (safe.equals(profile)) {
+			profileLeft = true;
 		}
 	}
 
@@ -65,7 +104,13 @@ public final class CSaveStorage {
 
 	public static FileHandle savedGame(final String name) {
 		finishBackgroundWrites();
-		return profileFile(fileNameOf(name));
+		return profileFile(stored(fileNameOf(name)));
+	}
+
+	/** The name a script can give a save of this profile, or null for a file elsewhere. */
+	static String scriptNameOf(final FileHandle savedGame) {
+		final String folder = profileFile("").path() + "/";
+		return savedGame.path().startsWith(folder) ? savedGame.path().substring(folder.length()) : null;
 	}
 
 	/**
@@ -97,12 +142,17 @@ public final class CSaveStorage {
 	public static FileHandle saveFolder(final String name) {
 		finishBackgroundWrites();
 		final String path = folderOf(name);
-		return path.isEmpty() ? null : profileFile(path);
+		return path.isEmpty() ? null : profileFile(stored(path));
+	}
+
+	/** A script finds the save it made also when it spells the name with other case, as on the original's disks. */
+	private static String stored(final String path) {
+		return StoredName.of(profileFile("").file(), path);
 	}
 
 	/** Names as typed by a player must stay inside the save folder and be legal on every file system. */
 	public static String safeName(final String name) {
-		return name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").replaceAll("^\\.+", "").trim();
+		return name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").replaceAll("^[. ]+", "").trim();
 	}
 
 	public static List<String> savedGameNames() {
@@ -111,11 +161,22 @@ public final class CSaveStorage {
 		final FileHandle folder = profileFile("");
 		if (folder.isDirectory()) {
 			for (final FileHandle file : folder.list(SAVE_EXTENSION)) {
-				names.add(file.nameWithoutExtension());
+				if (!HiddenFiles.isHidden(file.name())) {
+					names.add(file.nameWithoutExtension());
+				}
 			}
 		}
 		Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
 		return names;
+	}
+
+	/** The files of {@link #savedGameNames}. */
+	public static List<FileHandle> savedGames() {
+		final List<FileHandle> files = new ArrayList<>();
+		for (final String name : savedGameNames()) {
+			files.add(savedGame(name));
+		}
+		return files;
 	}
 
 	public interface Writer {
@@ -136,24 +197,49 @@ public final class CSaveStorage {
 		return writeAtomically(file, writer, null);
 	}
 
+	/** What writing a file asks of the disk. */
+	static class Disk {
+		FileOutputStream create(final File file) throws IOException {
+			return new FileOutputStream(file);
+		}
+
+		RandomAccessFile open(final File file) throws IOException {
+			return new RandomAccessFile(file, "rw");
+		}
+
+		void sync(final FileDescriptor file) throws IOException {
+			file.sync();
+		}
+
+		void replace(final File from, final File to) throws IOException {
+			replaceFile(from, to);
+		}
+	}
+
 	public static boolean writeAtomically(final FileHandle file, final Writer writer, final Patcher patcher) {
-		final FileHandle temporary = file.sibling(file.name() + ".tmp");
+		return writeAtomically(file, writer, patcher, new Disk());
+	}
+
+	static boolean writeAtomically(final FileHandle file, final Writer writer, final Patcher patcher,
+			final Disk disk) {
+		final File temporary = AtomicFileWrite.temporary(file.file(), ".tmp");
 		try {
 			file.parent().mkdirs();
+			AtomicFileWrite.sweep(file.file(), ".tmp");
 			// The bytes must be on the disk before the rename, or a power cut leaves an empty file under the real name.
-			try (FileOutputStream stream = new FileOutputStream(temporary.file())) {
+			try (FileOutputStream stream = disk.create(temporary)) {
 				final DataOutputStream out = new DataOutputStream(new BufferedOutputStream(stream));
 				writer.write(out);
 				out.flush();
-				stream.getFD().sync();
+				disk.sync(stream.getFD());
 			}
 			if (patcher != null) {
-				try (RandomAccessFile patched = new RandomAccessFile(temporary.file(), "rw")) {
+				try (RandomAccessFile patched = disk.open(temporary)) {
 					patcher.patch(patched);
-					patched.getFD().sync();
+					disk.sync(patched.getFD());
 				}
 			}
-			replaceFile(temporary.file(), file.file());
+			disk.replace(temporary, file.file());
 			return true;
 		}
 		catch (final Exception exc) {
@@ -161,6 +247,18 @@ public final class CSaveStorage {
 			if (temporary.exists()) {
 				temporary.delete();
 			}
+			return false;
+		}
+	}
+
+	/** Copies a saved game; a save that has the other name already stays as it was when the copy fails. */
+	public static boolean copySavedGame(final FileHandle from, final FileHandle to) {
+		try {
+			AtomicFileWrite.copy(from.file(), to.file());
+			return true;
+		}
+		catch (final IOException e) {
+			Log.error("The saved game could not be copied: " + e.getMessage());
 			return false;
 		}
 	}
@@ -181,14 +279,36 @@ public final class CSaveStorage {
 	 * as long as it took; that part runs beside the game. Writes still happen one after another, in the order asked.
 	 */
 	public static synchronized void writeInBackground(final FileHandle file, final Writer writer) {
-		writeInBackground(file, writer, null);
+		writeInBackground(file, writer, null, null);
 	}
 
+	/** @param done told on the writer's thread whether the file was written, before the next write; or null */
 	public static synchronized void writeInBackground(final FileHandle file, final Writer writer,
-			final Patcher patcher) {
-		lastBackgroundWrite = BACKGROUND_WRITER.submit(() -> {
-			writeAtomically(file, writer, patcher);
+			final Patcher patcher, final Consumer<Boolean> done) {
+		runInBackground(() -> {
+			final boolean written = writeAtomically(file, writer, patcher);
+			if (done != null) {
+				done.accept(written);
+			}
 		});
+	}
+
+	private static synchronized void runInBackground(final Runnable write) {
+		lastBackgroundWrite = BACKGROUND_WRITER.submit(write);
+	}
+
+	/** A write of one of the player's small files, after those asked for before it. No game may wait for it. */
+	public static synchronized void writeSmallInBackground(final Runnable write) {
+		lastSmallWrite = SMALL_WRITER.submit(write);
+	}
+
+	/** For the launcher and the tests: what a game that is over left to write is in the files. */
+	public static void finishSmallWrites() {
+		final Future<?> pending;
+		synchronized (CSaveStorage.class) {
+			pending = lastSmallWrite;
+		}
+		await(pending);
 	}
 
 	/** Anything that reads or lists saved games first waits for the ones still being written. */
@@ -197,6 +317,10 @@ public final class CSaveStorage {
 		synchronized (CSaveStorage.class) {
 			pending = lastBackgroundWrite;
 		}
+		await(pending);
+	}
+
+	private static void await(final Future<?> pending) {
 		if ((pending == null) || pending.isDone()) {
 			return;
 		}

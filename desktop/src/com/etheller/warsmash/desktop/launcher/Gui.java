@@ -21,8 +21,10 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.utils.Align;
+import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.QuestionLayout;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.TabGlow;
 import com.etheller.warsmash.launcher.SmallCaps;
@@ -31,7 +33,7 @@ import com.etheller.warsmash.launcher.SmallCaps;
  * An immediate mode toolkit drawing the launcher's widgets with the skin's art in board coordinates (design pixels,
  * y down). Widgets are drawn and asked for their input in one call each frame.
  */
-final class Gui {
+final class Gui implements QuestionLayout.Measure {
 	static final int TONE_NORMAL = 0;
 	static final int TONE_DOWN = 1;
 	static final int TONE_CONFIRM = 2;
@@ -416,6 +418,30 @@ final class Gui {
 		}
 		this.focusRing = new float[] { x, y, w, h };
 		return true;
+	}
+
+	/**
+	 * Whether a row of the open list is to be drawn: a list of thousands of rows draws and names only those in view.
+	 * While {@link #keysUsed} the others tell the keyboard of their place with {@link #outOfView}.
+	 */
+	boolean inView(final float y, final float h) {
+		if (this.keyPress) {
+			return true;
+		}
+		final float[] clip = this.clips.peek();
+		return ((y + h) > clip[1]) && (y < (clip[1] + clip[3]));
+	}
+
+	/** The keyboard is on a widget or moves to one, so that it has to know the rows out of view too. */
+	boolean keysUsed() {
+		return this.keyFocusShown || (this.navigation != 0);
+	}
+
+	/** A row of a list that is not drawn, which the keyboard can reach all the same. */
+	void outOfView(final Object id, final float x, final float y, final float w, final float h) {
+		if (this.layer >= this.topLayer) {
+			focusable(id, x, y, w, h);
+		}
 	}
 
 	/** The mouse is over this place and the place takes input. */
@@ -837,10 +863,17 @@ final class Gui {
 	}
 
 	/** The width of a text in design pixels. */
-	float width(final String text, final float size) {
+	@Override
+	public float width(final String text, final float size) {
 		final String plain = GlueText.plain(text);
 		this.layout.setText(sized(size, plain), plain);
 		return this.layout.width;
+	}
+
+	@Override
+	public float height(final String text, final float width, final float size) {
+		// The measured height ends at the last baseline: the room below it is the descenders.
+		return linesHeight(text, width, size) + (size * 0.5f);
 	}
 
 	/**
@@ -891,6 +924,46 @@ final class Gui {
 			font.getData().markupEnabled = false;
 		}
 		return false;
+	}
+
+	/**
+	 * A line of the launcher's own words, vertically centred in the height: smaller or on two lines when the language's
+	 * words are longer than the place; true when it was cut nevertheless.
+	 */
+	boolean fittedText(final String value, final float x, final float y, final float w, final float h, final float size,
+			final int argb, final int align) {
+		if ((value == null) || value.isEmpty()) {
+			return false;
+		}
+		final FittedLine fitted = FittedLine.lines(this, value, w, h, size);
+		if (!fitted.wrapped) {
+			return text(value, x, y, w, h, fitted.size, argb, align);
+		}
+		// The letters are centred as a single line's are, the room for their descenders stands under them.
+		final float letters = linesHeight(value, w, fitted.size);
+		lines(value, x, y + ((h - letters) / 2), w, letters + (fitted.size * 0.5f), fitted.size, argb, align);
+		return false;
+	}
+
+	/** One line that gets smaller before it is cut; true when it was cut nevertheless. */
+	boolean fittedLine(final String value, final float x, final float y, final float w, final float h, final float size,
+			final int argb, final int align) {
+		return (value != null) && text(value, x, y, w, h, FittedLine.line(this, value, w, size).size, argb, align);
+	}
+
+	/**
+	 * A line whose last words, after a dot, stay readable when the ones before them are cut; true when a part of it was
+	 * cut.
+	 */
+	boolean textEnding(final String value, final String ending, final float x, final float y, final float w,
+			final float h, final float size, final int argb) {
+		final String last = "\u00b7 " + ending;
+		final float gap = runWidth(" ", size);
+		final float lastW = FittedLine.ending(width(last, size), w - gap);
+		final float valueW = w - gap - lastW;
+		final boolean cut = text(value, x, y, valueW, h, size, argb, Align.left);
+		return fittedLine(last, x + Math.min(width(value, size), valueW) + gap, y, lastW, h, size, argb, Align.left)
+				|| cut;
 	}
 
 	private void drawShadowed(final BitmapFont font, final String text, final float x, final float y, final float w,
@@ -958,11 +1031,27 @@ final class Gui {
 				: (tone == TONE_DOWN) || (tone == TONE_CHOSEN) || held || (tone == TONE_CONFIRM) || (tone == TONE_DANGER) ? 0xFFFFFFFF
 						: this.palette.buttonText;
 		final float dy = held ? h * 0.03f : 0;
-		final boolean cut = text(label, x + (h * 0.2f), y + dy, w - (h * 0.4f), h, size, textColour, Align.center);
+		// A longer label shrinks to stay inside the button's rim, as on Android.
+		final float labelW = w - (h * 0.4f);
+		final boolean cut = text(label, x + (h * 0.2f), y + dy, labelW, h,
+				label == null ? size : FittedLine.line(this, label, labelW, size).size, textColour, Align.center);
 		if (cut && ((state & HOVER) != 0)) {
 			tip(GlueText.plain(label));
 		}
 		return (state & CLICK) != 0;
+	}
+
+	/**
+	 * The widths of a row of tabs with these labels, see {@link FittedLine#tabs}.
+	 *
+	 * @param rims what a tab keeps free at both sides of its label
+	 */
+	float[] tabWidths(final String[] labels, final float rims, final float size, final float total) {
+		final float[] needs = new float[labels.length];
+		for (int i = 0; i < needs.length; i++) {
+			needs[i] = width(labels[i], size) + rims + 2;
+		}
+		return FittedLine.tabs(needs, total);
 	}
 
 	/**
@@ -993,10 +1082,11 @@ final class Gui {
 			final float size, final int argb) {
 		final int state = hit(id, x, y, w, h);
 		final int colour = (state & (HOVER | HELD)) != 0 ? brightened(argb) : argb;
-		text(label, x, y, w, h, size, colour, Align.center);
-		final float textWidth = Math.min(w, width(label, size));
-		final float thick = Math.max(2, size * 0.06f);
-		fill(x + ((w - textWidth) / 2), y + (h / 2) + (size * 0.5f), textWidth, thick, colour);
+		final float fitted = FittedLine.line(this, label, w, size).size;
+		text(label, x, y, w, h, fitted, colour, Align.center);
+		final float textWidth = Math.min(w, width(label, fitted));
+		final float thick = Math.max(2, fitted * 0.06f);
+		fill(x + ((w - textWidth) / 2), y + (h / 2) + (fitted * 0.5f), textWidth, thick, colour);
 		return (state & CLICK) != 0;
 	}
 
@@ -1274,8 +1364,7 @@ final class Gui {
 		else if ((selected >= 0) && (selected < items.length)) {
 			// A longer item shrinks to the button rather than being cut (Computer (Insane) in a narrow slot).
 			final float room = w - (2 * rim) - (arrow * 2.2f);
-			final float natural = width(items[selected], size);
-			final float fitted = natural > room && room > 0 ? Math.max(size * 0.65f, size * room / natural) : size;
+			final float fitted = FittedLine.size(this, items[selected], room, size, 0.65f);
 			final boolean cut = text(items[selected], x + rim + 4, y, room, h, fitted,
 					!enabled ? SkinArt.Palette.DISABLED : this.art.reforged ? this.palette.text : this.palette.gold,
 					Align.left);

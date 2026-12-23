@@ -32,7 +32,7 @@ public class ABActionDispelDestructableBuffs implements ABAction {
 			List<CDestructableBuff> toRemove = new ArrayList<>();
 			for (CDestructableBuff buff : theTarget.getBuffs()) {
 				localStore.put(ABLocalStoreKeys.ENUMDESTBUFF, buff);
-				if (filter != null && filter.callback(game, theCaster, localStore, castId)) {
+				if (filter == null || filter.callback(game, theCaster, localStore, castId)) {
 					toRemove.add(buff);
 				}
 			}

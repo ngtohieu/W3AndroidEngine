@@ -3,6 +3,11 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.Random;
+
 import org.junit.jupiter.api.Test;
 
 class CUnitClockTest {
@@ -44,5 +49,39 @@ class CUnitClockTest {
 		final double length = CUnitClock.PERIOD;
 		assertEquals(length * 500001, clock.nextTickAfter((length * 500000) + 0.001), 1e-6);
 		assertEquals(0, clock.indexAt(Double.NaN));
+	}
+
+	@Test
+	void aLongGameHoldsOnlyTheTicksAroundNow() throws ReflectiveOperationException {
+		final CUnitClock clock = new CUnitClock();
+		final double[] times = new double[370000];
+		for (int k = 1; k < times.length; k++) {
+			times[k] = CTimer.timeAfter(times[k - 1], CUnitClock.PERIOD);
+			assertEquals(times[k], clock.nextTickAfter(times[k - 1]), 0, "tick " + k);
+		}
+		int held = 0;
+		for (final Field field : CUnitClock.class.getDeclaredFields()) {
+			field.setAccessible(true);
+			held += Modifier.isStatic(field.getModifiers()) ? 0 : numbersIn(field.get(clock));
+		}
+		assertTrue(held < 10000, held + " numbers held after three hours");
+
+		final Random random = new Random(5);
+		for (int i = 0; i < 300; i++) {
+			final int k = random.nextInt(times.length - 1);
+			assertEquals(k, clock.indexAt(times[k]), "tick " + k);
+			assertEquals(times[k + 1], clock.nextTickAfter(times[k]), 0, "tick " + k);
+		}
+	}
+
+	private static int numbersIn(final Object value) {
+		if (value instanceof Object[]) {
+			int sum = 0;
+			for (final Object part : (Object[]) value) {
+				sum += numbersIn(part);
+			}
+			return sum;
+		}
+		return (value != null) && value.getClass().isArray() ? Array.getLength(value) : 1;
 	}
 }

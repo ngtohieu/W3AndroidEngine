@@ -55,14 +55,16 @@ public final class ItemPickupChooser {
 	 */
 	public static CAbilityInventory takingInventory(final CSimulation simulation, final CUnit unit,
 			final int playerIndex, final CItem item) {
+		// Its own: this runs on the simulation thread and on the render thread.
+		final CWidgetAbilityTargetCheckReceiver receiver = new CWidgetAbilityTargetCheckReceiver();
 		for (final CAbility ability : unit.getAbilities()) {
 			if (!(ability instanceof CAbilityInventory)) {
 				continue;
 			}
-			CWidgetAbilityTargetCheckReceiver.INSTANCE.reset();
+			receiver.reset();
 			ability.checkCanTarget(simulation, unit, playerIndex, OrderIds.smart, false, item,
-					CWidgetAbilityTargetCheckReceiver.INSTANCE);
-			if (CWidgetAbilityTargetCheckReceiver.INSTANCE.getTarget() != null) {
+					receiver);
+			if (receiver.getTarget() != null) {
 				return (CAbilityInventory) ability;
 			}
 		}

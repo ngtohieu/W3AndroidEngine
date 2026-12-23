@@ -10,6 +10,11 @@ public class ClientBuffer {
 	private final GL20 gl;
 	private final int buffer;
 	private int size;
+	/** Less than this is not worth letting go of. */
+	private static final int SMALL = 1 << 16;
+	private final RecentPeak recent = new RecentPeak();
+	/** The most asked for since the frame began. */
+	private int wanted;
 	private ByteBuffer arrayBuffer;
 	public ByteBuffer byteView;
 	public FloatBuffer floatView;
@@ -29,6 +34,9 @@ public class ClientBuffer {
 	}
 
 	public void reserve(final int size) {
+		if (this.wanted < size) {
+			this.wanted = size;
+		}
 		if (this.size < size) {
 
 			// Ensure the size is on a 4 byte boundary.
@@ -42,6 +50,17 @@ public class ClientBuffer {
 			this.floatView = this.arrayBuffer.asFloatBuffer();
 			this.staging = new float[this.size >> 2];
 
+		}
+	}
+
+	/** To be called between frames, when nothing in the buffer is needed any more. */
+	public void frame() {
+		final int keep = this.recent.frame(this.wanted, this.size);
+		this.wanted = 0;
+		if ((keep >= 0) && (this.size > SMALL)) {
+			this.size = 0;
+			reserve(Math.max(keep, SMALL));
+			this.wanted = 0;
 		}
 	}
 

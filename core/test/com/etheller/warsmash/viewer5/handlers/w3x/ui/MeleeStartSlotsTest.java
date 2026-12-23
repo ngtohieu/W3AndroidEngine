@@ -49,4 +49,25 @@ class MeleeStartSlotsTest {
 		}
 		assertEquals("[0, 1, 2, 3]", taken.toString());
 	}
+
+	@Test
+	void aLocationTheMapDoesNotHaveIsPassedOverWithTeamsTogether() {
+		for (final int odd : new int[] { -1, 28, Integer.MAX_VALUE }) {
+			for (int seed = 0; seed < 20; seed++) {
+				final War3MapConfig config = new War3MapConfig(28);
+				config.setPlacement(CMapPlacement.TEAMS_TOGETHER);
+				final int[] slots = { 0, 1, 2 };
+				for (int i = 0; i < slots.length; i++) {
+					config.getPlayer(i).setStartLocationIndex(i == 1 ? odd : i);
+					config.getStartLoc(i).setX(i * 100);
+				}
+				MenuMapStart.shuffleStartLocations(config, slots, new Random(seed));
+				final TreeSet<Integer> taken = new TreeSet<>();
+				for (final int slot : slots) {
+					taken.add(config.getPlayer(slot).getStartLocationIndex());
+				}
+				assertEquals(new TreeSet<>(java.util.Arrays.asList(0, 2, odd)), taken);
+			}
+		}
+	}
 }

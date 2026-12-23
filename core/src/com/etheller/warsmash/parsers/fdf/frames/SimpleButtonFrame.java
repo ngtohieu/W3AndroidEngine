@@ -31,6 +31,7 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 	private UIFrame pushedHighlightText;
 
 	private Runnable onClick;
+	private Runnable scriptOnClick;
 
 	public SimpleButtonFrame(final String name, final UIFrame parent) {
 		super(name, parent);
@@ -66,6 +67,11 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 			this.activeChild = this.controlDisabledBackdrop;
 			this.activeTextChild = this.disabledText;
 		}
+		notifyValues();
+	}
+
+	public boolean isEnabled() {
+		return this.enabled;
 	}
 
 	public void setHighlightOnMouseOver(final boolean highlightOnMouseOver) {
@@ -74,6 +80,11 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 
 	public void setOnClick(final Runnable onClick) {
 		this.onClick = onClick;
+	}
+
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptOnClick(final Runnable scriptOnClick) {
+		this.scriptOnClick = scriptOnClick;
 	}
 
 	@Override
@@ -178,6 +189,9 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 	public void onClick(final int button) {
 		if (this.onClick != null) {
 			this.onClick.run();
+		}
+		if (this.scriptOnClick != null) {
+			this.scriptOnClick.run();
 		}
 	}
 

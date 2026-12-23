@@ -4,11 +4,14 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractCAbilityPassiveNoOrders;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUnitVisionFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
@@ -27,6 +30,8 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 	private CUnit devouredUnit;
 	private CBuffDigesting digestingBuff;
 	private CUnitVisionFogModifier devouredOwnerVision;
+	/** Who has that sight; null in games saved before a devoured unit could change hands. */
+	private CPlayer devouredOwner;
 	private int nextDigestTick;
 	private boolean devouredWhilePaused;
 
@@ -35,7 +40,8 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 	}
 
 	@Override
-	public void populate(final GameObject worldEditorAbility, final int level) {
+	public void populate(final GameObject abilityData, final int level) {
+		final GameObject worldEditorAbility = ScriptFieldOverlay.of(this, abilityData);
 		this.damagePerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.maximumCreepLevel = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0);
 	}
@@ -58,14 +64,61 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 			this.digestingBuff = new CBuffDigesting(game.getHandleIdAllocator().createId(), digestingBuffId);
 			holder.add(game, this.digestingBuff);
 		}
-		if (target.getPlayerIndex() != holder.getPlayerIndex()) {
+		giveSight(game, holder);
+	}
+
+	/** The owner of the devoured unit sees around the holder. */
+	private void giveSight(final CSimulation game, final CUnit holder) {
+		this.devouredOwner = game.getPlayer(this.devouredUnit.getPlayerIndex());
+		if (this.devouredUnit.getPlayerIndex() != holder.getPlayerIndex()) {
 			this.devouredOwnerVision = new CUnitVisionFogModifier(holder, false);
-			game.getPlayer(target.getPlayerIndex()).addFogModifer(game, this.devouredOwnerVision, true);
+			this.devouredOwner.addFogModifer(game, this.devouredOwnerVision, true);
+		}
+	}
+
+	private void takeSight(final CSimulation game) {
+		if (this.devouredOwnerVision != null) {
+			this.devouredOwner.removeFogModifer(game, this.devouredOwnerVision);
+			this.devouredOwnerVision = null;
+		}
+	}
+
+	private void moveSightToOwner(final CSimulation game, final CUnit holder) {
+		if (this.devouredUnit == null) {
+			return;
+		}
+		final CPlayer owner = game.getPlayer(this.devouredUnit.getPlayerIndex());
+		if (this.devouredOwner == null) {
+			this.devouredOwner = owner;
+		}
+		else if (this.devouredOwner != owner) {
+			takeSight(game);
+			giveSight(game, holder);
 		}
 	}
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		if ((this.devouredUnit != null) && this.devouredUnit.isRemovedFromGame()) {
+			finishDigesting(game, unit);
+			return;
+		}
+		moveSightToOwner(game, unit);
+		if ((this.devouredUnit != null) && isDisabled() && !CAbilityCargoHold.isKeptThroughPolymorph(this, unit)) {
+			// Something else switched it off while the unit was polymorphed, which is over now.
+			release(game, unit);
+			return;
+		}
+		if ((this.devouredUnit != null) && (this.devouredUnit.isRemovedFromGame()
+				|| (this.devouredWhilePaused && this.devouredUnit.isDead()))) {
+			// Killed or taken out of the game by a script.
+			final CUnit victim = this.devouredUnit;
+			finishDigesting(game, unit);
+			if (!victim.isRemovedFromGame()) {
+				game.removeUnit(victim);
+			}
+			return;
+		}
 		// A unit that was already paused when devoured is held but not digested, as in the original game.
 		if ((this.devouredUnit != null) && !this.devouredWhilePaused
 				&& (game.getGameTurnTick() >= this.nextDigestTick)) {
@@ -81,11 +134,19 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 		}
 	}
 
+	/** The digestion stands still while a script pauses the holder, and goes on where it was. */
+	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		this.nextDigestTick++;
+		moveSightToOwner(game, unit);
+	}
+
 	private void finishDigesting(final CSimulation game, final CUnit unit) {
-		if (this.devouredOwnerVision != null) {
-			game.getPlayer(this.devouredUnit.getPlayerIndex()).removeFogModifer(game, this.devouredOwnerVision);
-			this.devouredOwnerVision = null;
+		if (this.devouredOwner == null) {
+			this.devouredOwner = game.getPlayer(this.devouredUnit.getPlayerIndex());
 		}
+		takeSight(game);
+		this.devouredOwner = null;
 		this.devouredUnit = null;
 		if (this.digestingBuff != null) {
 			unit.remove(game, this.digestingBuff);
@@ -97,6 +158,9 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 		if (this.devouredUnit != null) {
 			final CUnit freed = this.devouredUnit;
 			finishDigesting(game, unit);
+			if (freed.isRemovedFromGame()) {
+				return;
+			}
 			freed.setPointAndCheckUnstuck(unit.getX(), unit.getY(), game);
 			freed.setHidden(false);
 			freed.setPaused(this.devouredWhilePaused);
@@ -105,11 +169,23 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		if (!CAbilityCargoHold.isKeptThroughPolymorph(this, unit)) {
+			release(game, unit);
+		}
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
 		release(game, unit);
 	}
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit unit) {
+		release(game, unit);
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
 		release(game, unit);
 	}
 

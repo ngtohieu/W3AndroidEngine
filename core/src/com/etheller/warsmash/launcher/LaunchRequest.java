@@ -4,9 +4,12 @@ import java.io.File;
 import java.io.IOException;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MenuUI;
 import com.etheller.warsmash.launcher.lan.LanLaunch;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
@@ -72,6 +75,10 @@ public final class LaunchRequest {
 	public Object lanSession;
 	/** The map has just been checked for the engine, so the launcher does not check it a second time. */
 	public boolean mapChecked;
+	/** The file the game was chosen by in a list: the save, the replay, the campaign or the map; null for none. */
+	File chosen;
+	/** That file as the list knew it (see {@link GameCatalog#stampOf(File)}); null when the list does not say. */
+	String chosenStamp;
 
 	/**
 	 * The version of the campaign maps that is played: the profile's choice, but without the Reforged maps in the
@@ -101,6 +108,7 @@ public final class LaunchRequest {
 		final LaunchRequest request = new LaunchRequest();
 		request.campaign = entry.getNumber();
 		request.customCampaign = entry.getCustomFile().getAbsolutePath();
+		request.chosen = entry.getCustomFile();
 		request.mission = mission;
 		request.campaignMaps = CAMPAIGN_MAPS_CLASSIC;
 		request.mapFile = entry.getMissions(false).get(mission).getMapFilename();
@@ -120,6 +128,8 @@ public final class LaunchRequest {
 	public static LaunchRequest load(final GameCatalog.SaveEntry entry, final CampaignCatalog catalog) {
 		final LaunchRequest request = new LaunchRequest();
 		request.saveFile = entry.name;
+		request.chosen = entry.file;
+		request.chosenStamp = entry.stamp();
 		request.mapFile = entry.mapFile;
 		if (entry.customCampaign != null) {
 			// The save itself names its campaign's file, which the engine plays before it loads the save.
@@ -155,6 +165,8 @@ public final class LaunchRequest {
 	public static LaunchRequest replay(final GameCatalog.ReplayEntry entry, final boolean forced) {
 		final LaunchRequest request = new LaunchRequest();
 		request.replayFile = entry.file.getAbsolutePath();
+		request.chosen = entry.file;
+		request.chosenStamp = entry.stamp();
 		request.replayForced = forced;
 		request.mapFile = entry.mapFile;
 		return request;
@@ -168,6 +180,11 @@ public final class LaunchRequest {
 		request.mapFile = mapFile;
 		request.slots = slots;
 		return request;
+	}
+
+	/** Whether {@link GameCatalog#launchCheck} has something to look at before the game starts. */
+	public boolean needsCheck() {
+		return (this.chosen != null) || ((this.mapFile != null) && !this.mapChecked);
 	}
 
 	/** Where the game was started from, as the result tells the launcher. */
@@ -194,6 +211,8 @@ public final class LaunchRequest {
 
 	/** Sets up the engine's menu screen to show only this game's loading screen; before the menu is built. */
 	public void prepare(final WarsmashGdxMenuScreen menuScreen) {
+		// The launcher's Options page may have changed the file since an earlier game in this process read it.
+		GameOptions.reload();
 		menuScreen.setLauncherMode(true);
 		menuScreen.setWaitForTap(!this.lan);
 		menuScreen.setReforgedLoadingScreens(SKIN_REFORGED.equals(this.skin));
@@ -207,7 +226,21 @@ public final class LaunchRequest {
 		menuScreen.setStartupMap(CampaignMission.isModelEntry(this.mapFile) ? null : this.mapFile);
 		menuScreen.setStartupSlots(this.slots);
 		menuScreen.setStartupProfile(this.profile);
+		menuScreen.setStartupSave(savedGame());
 		menuScreen.setCampaignEdition(this.edition);
+	}
+
+	/**
+	 * The save in the folder of the request's own profile, which the menu takes on only when the game starts, after its
+	 * loading screen is first shown; null for a game that loads none.
+	 */
+	FileHandle savedGame() {
+		if (this.saveFile == null) {
+			return null;
+		}
+		final FileHandle current = CSaveStorage.savedGame(this.saveFile);
+		final String folder = this.profile == null ? "" : CSaveStorage.safeName(this.profile);
+		return folder.isEmpty() ? current : StorageRoot.local("Save/" + folder + "/" + current.name());
 	}
 
 	/** Starts the game on the built menu; false when the engine cannot start it. */

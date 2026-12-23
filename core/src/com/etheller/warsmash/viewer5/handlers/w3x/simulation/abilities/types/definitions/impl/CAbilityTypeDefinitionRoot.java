@@ -16,8 +16,8 @@ public class CAbilityTypeDefinitionRoot extends AbstractCAbilityTypeDefinition<C
 		final int rootedAttackBits = abilityEditorData.getFieldAsInteger(DATA_A + level, 0);
 		final int uprootedAttackBits = abilityEditorData.getFieldAsInteger(DATA_B + level, 0);
 		final boolean rootedTurning = abilityEditorData.getFieldAsBoolean(DATA_C + level, 0);
-		final CDefenseType rootedDefenseType = CDefenseType.VALUES[(abilityEditorData.getFieldAsInteger(DATA_D + level,
-				0))];
+		final CDefenseType rootedDefenseType = CDefenseType.VALUES[Math.max(0,
+				Math.min(CDefenseType.VALUES.length - 1, abilityEditorData.getFieldAsInteger(DATA_D + level, 0)))];
 		final float duration = abilityEditorData.getFieldAsFloat(DURATION + level, 0);
 		final float offDuration = abilityEditorData.getFieldAsFloat(HERO_DURATION + level, 0);
 		return new CAbilityTypeRootLevelData(getTargetsAllowed(abilityEditorData, level), rootedAttackBits,

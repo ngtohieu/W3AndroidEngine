@@ -12,9 +12,14 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 	private static final double HIT_TIME_EPSILON = 1e-6;
 	/** Measured on 1.29: spell missiles hit on a 5 ms clock of game time. */
 	private static final double MISSILE_TICK = 0.005;
+	/** A missile that follows a unit looks where it is this often, in seconds from its launch. */
+	private static final double LOOK_PERIOD = 0.1;
+	/** What is left of the way at a look counts as flown when it takes less than this, in seconds. */
+	private static final float SHORTEST_COURSE = 0.001f;
 
 	protected float x;
 	protected float y;
+	/** The place it flies to: the target's at the launch, or at the last look of a missile that follows a unit. */
 	private float initialTargetX;
 	private float initialTargetY;
 	private final float speed;
@@ -29,6 +34,8 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 	private double hitQuantum;
 	/** End of the flight already covered by moves, on the missile clock; NaN before the first move. */
 	private double flownUntil = Double.NaN;
+	/** Seconds of flight to the next look at the target; 0 in games saved before the looks. */
+	private double nextLook = LOOK_PERIOD;
 
 	public CProjectile(final float x, final float y, final float speed, final AbilityTarget target,
 			final boolean homingEnabled, final CUnit source) {
@@ -49,48 +56,100 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 		if (this.done) {
 			return true;
 		}
-		final float tx = getTargetX();
-		final float ty = getTargetY();
-		final float sx = this.x;
-		final float sy = this.y;
-		final float dtsx = tx - sx;
-		final float dtsy = ty - sy;
-		final float c = (float) Math.sqrt((dtsx * dtsx) + (dtsy * dtsy));
-
-		final float d1x = dtsx / c;
-		final float d1y = dtsy / c;
-
-		final float flightTime = WarsmashConstants.SIMULATION_STEP_TIME + this.launchLead;
+		float flightTime = WarsmashConstants.SIMULATION_STEP_TIME + this.launchLead;
+		this.launchLead = 0;
 		if ((this.hitQuantum > 0) && !Double.isNaN(this.missileClockLaunch)) {
 			if (Double.isNaN(this.flownUntil)) {
 				this.flownUntil = this.missileClockLaunch;
 			}
-			final double beat = nextBeatHit(c, this.flownUntil, this.flownUntil + flightTime);
+			final double beat = nextBeatHit(distanceLeft(), this.flownUntil, this.flownUntil + flightTime);
 			this.flownUntil += flightTime;
 			if (!Double.isNaN(beat)) {
-				this.launchLead = 0;
 				this.done = true;
 				hitOn(game, beat);
 				return true;
 			}
 		}
-		float travelDistance = Math.min(c, this.speed * flightTime);
-		this.launchLead = 0;
-		final boolean done = c <= travelDistance;
-		if (done) {
-			travelDistance = c;
+		if (this.homingEnabled && !turnsEveryStep()) {
+			if (this.nextLook <= (flightTime + HIT_TIME_EPSILON)) {
+				return flyByLooks(game, flightTime);
+			}
+			this.nextLook -= flightTime;
 		}
+		return flyOn(game, flightTime);
+	}
 
-		if (travelDistance > 0) {
-			this.x = this.x + (d1x * travelDistance);
-			this.y = this.y + (d1y * travelDistance);
-		}
-
-		if (done && !this.done) {
+	/** The rest of the step's flight, straight on to the place it flies to. */
+	private boolean flyOn(final CSimulation game, final float flightTime) {
+		final float dx = getTargetX() - this.x;
+		final float dy = getTargetY() - this.y;
+		final float distance = (float) Math.sqrt((dx * dx) + (dy * dy));
+		final float way = this.speed * flightTime;
+		if (distance <= way) {
+			if (distance > 0) {
+				this.x = this.x + ((dx / distance) * distance);
+				this.y = this.y + ((dy / distance) * distance);
+			}
 			this.done = true;
-			hitAtArrival(game, flightTime - (c / this.speed));
+			hitAtArrival(game, flightTime - (distance / this.speed));
+		}
+		else if (way > 0) {
+			this.x = this.x + ((dx / distance) * way);
+			this.y = this.y + ((dy / distance) * way);
 		}
 		return this.done;
+	}
+
+	private boolean flyByLooks(final CSimulation game, final float stepFlight) {
+		float flightTime = stepFlight;
+		if (this.nextLook <= 0) {
+			// It never looked in an older game: it does now, and from the end of this step on every period.
+			look();
+			this.nextLook = flightTime + LOOK_PERIOD;
+		}
+		while (this.nextLook <= (flightTime + HIT_TIME_EPSILON)) {
+			final float untilLook = (this.nextLook >= (flightTime - HIT_TIME_EPSILON)) ? flightTime
+					: (float) this.nextLook;
+			if (distanceLeft() <= (this.speed * untilLook)) {
+				break;
+			}
+			flyOn(game, untilLook);
+			flightTime -= untilLook;
+			this.nextLook += LOOK_PERIOD - untilLook;
+			look();
+			if (distanceLeft() < (this.speed * SHORTEST_COURSE)) {
+				this.done = true;
+				hitAtArrival(game, flightTime);
+				return this.done;
+			}
+			if (flightTime <= 0) {
+				return this.done;
+			}
+		}
+		this.nextLook -= flightTime;
+		return flyOn(game, flightTime);
+	}
+
+	/**
+	 * Whether a missile that follows its target heads for its present place in every step, not only for the one of the
+	 * last look. One that lands on a beat of its own does.
+	 */
+	protected boolean turnsEveryStep() {
+		return this.hitQuantum > 0;
+	}
+
+	private void look() {
+		final CUnit unit = this.target.visit(AbilityTargetVisitor.UNIT);
+		if (unit != null) {
+			this.initialTargetX = unit.getX();
+			this.initialTargetY = unit.getY();
+		}
+	}
+
+	private float distanceLeft() {
+		final float dx = getTargetX() - this.x;
+		final float dy = getTargetY() - this.y;
+		return (float) Math.sqrt((dx * dx) + (dy * dy));
 	}
 
 	/**
@@ -242,8 +301,9 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 		this.done = done;
 	}
 
+	/** The place it flies to now: a missile that follows a unit is behind it between two looks. */
 	public final float getTargetX() {
-		if (this.homingEnabled) {
+		if (this.homingEnabled && turnsEveryStep()) {
 			return this.target.getX();
 		}
 		else {
@@ -252,7 +312,7 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 	}
 
 	public final float getTargetY() {
-		if (this.homingEnabled) {
+		if (this.homingEnabled && turnsEveryStep()) {
 			return this.target.getY();
 		}
 		else {

@@ -18,7 +18,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetC
 public class CAbilityRally extends AbstractCAbility implements CLevelingAbility {
 
 	public CAbilityRally(final int handleId) {
-		super(handleId, War3ID.fromString("ARal"));
+		this(handleId, War3ID.fromString("ARal"));
+	}
+
+	public CAbilityRally(final int handleId, final War3ID alias) {
+		super(handleId, alias);
 	}
 
 	@Override

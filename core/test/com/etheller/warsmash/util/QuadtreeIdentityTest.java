@@ -9,6 +9,7 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.testing.AllocatedBytes;
 
 /**
  * The tree that keeps what its leaves cover finds, in the same order, what the tree before the cover cache and the
@@ -92,7 +93,13 @@ class QuadtreeIdentityTest {
 				final Obj obj = inTree.get(random.nextInt(inTree.size()));
 				final float dx = random.nextInt(600) - 300;
 				final float dy = random.nextInt(600) - 300;
-				tree.translate(obj, obj.current, dx, dy);
+				// both ways of moving, one after the other, in the same tree
+				if (random.nextBoolean()) {
+					tree.translateUnwalked(obj, obj.current, dx, dy);
+				}
+				else {
+					tree.translate(obj, obj.current, dx, dy);
+				}
 				reference.translate(obj, obj.reference, dx, dy);
 			}
 			if ((op % 25) == 0) {
@@ -106,6 +113,102 @@ class QuadtreeIdentityTest {
 				}
 			}
 		}
+	}
+
+	private static String look(final Quadtree<Obj> tree, final Rectangle query) {
+		final StringBuilder out = new StringBuilder();
+		tree.intersectLooking(query, o -> {
+			out.append(o.id).append(',');
+			return false;
+		});
+		return out.toString();
+	}
+
+	/** Units on their way: small ones that mostly stay in their leaf, some of them at the edge of the map and beyond. */
+	private void walk(final long seed, final boolean keepCoveringLeaves, final Rectangle world, final int units) {
+		final Random random = new Random(seed);
+		final Quadtree<Obj> tree = new Quadtree<>(new Rectangle(world), keepCoveringLeaves);
+		final ReferenceQuadtree<Obj> reference = new ReferenceQuadtree<>(new Rectangle(world), keepCoveringLeaves);
+		final List<Obj> inTree = new ArrayList<>();
+		for (int id = 0; id < units; id++) {
+			final Obj obj = new Obj(id);
+			final int size = random.nextInt(10) == 0 ? 0 : 16 + random.nextInt(48);
+			obj.current = new Rectangle(world.x + random.nextInt((int) world.width),
+					world.y + random.nextInt((int) world.height), size, size);
+			obj.reference = new Rectangle(obj.current);
+			tree.add(obj, obj.current);
+			reference.add(obj, obj.reference);
+			inTree.add(obj);
+		}
+		for (int op = 0; op < 6000; op++) {
+			final Obj obj = inTree.get(random.nextInt(units));
+			final float dx = (random.nextFloat() * 40) - 20;
+			final float dy = (random.nextFloat() * 40) - 20;
+			tree.translate(obj, obj.current, dx, dy);
+			reference.translate(obj, obj.reference, dx, dy);
+			assertEquals(obj.reference, obj.current);
+			if ((op % 10) == 0) {
+				assertEquals(reference.nodeCount(), tree.nodeCount(), "nodes after " + op + " steps, seed " + seed);
+				final Rectangle query = (op % 200) == 0 ? new Rectangle(world)
+						: new Rectangle((world.x + random.nextInt((int) world.width)) - 100,
+								(world.y + random.nextInt((int) world.height)) - 100, random.nextInt(500), random.nextInt(500));
+				final String expected = enumerateReference(reference, query);
+				assertEquals(expected, enumerate(tree, query), "query " + query + " after " + op + " steps, seed " + seed);
+				assertEquals(expected, look(tree, query), "look " + query + " after " + op + " steps, seed " + seed);
+			}
+		}
+	}
+
+	@Test
+	void sameAsBeforeForUnitsOnTheirWay() {
+		for (long seed = 1; seed <= 6; seed++) {
+			walk(seed, (seed % 2) == 0, new Rectangle(-1024, -1024, 2048, 2048), 40);
+			walk(seed + 100, (seed % 2) == 0, new Rectangle(-1024, -1024, 2048, 2048), 7 + (int) seed);
+			walk(seed + 200, (seed % 2) == 0, new Rectangle(-6016, -6016, 12032, 12032), 200);
+		}
+	}
+
+	@Test
+	void sameAsBeforeForACrowdThatWalks() {
+		final Random random = new Random(5);
+		final Rectangle world = new Rectangle(-2048, -2048, 4096, 4096);
+		final Quadtree<Obj> tree = new Quadtree<>(new Rectangle(world));
+		final ReferenceQuadtree<Obj> reference = new ReferenceQuadtree<>(new Rectangle(world), false);
+		final List<Obj> crowd = new ArrayList<>();
+		for (int i = 0; i < 60; i++) {
+			final Obj obj = new Obj(i);
+			final Rectangle rect = new Rectangle(random.nextInt(600) - 300, random.nextInt(600) - 300, 32, 32);
+			obj.current = new Rectangle(rect);
+			obj.reference = new Rectangle(rect);
+			tree.add(obj, obj.current);
+			reference.add(obj, obj.reference);
+			crowd.add(obj);
+		}
+		for (int step = 0; step < 300; step++) {
+			for (final Obj obj : crowd) {
+				final float dx = random.nextInt(41) - 18;
+				final float dy = random.nextInt(41) - 20;
+				tree.translateUnwalked(obj, obj.current, dx, dy);
+				reference.translate(obj, obj.reference, dx, dy);
+			}
+			assertEquals(reference.nodeCount(), tree.nodeCount(), "nodes in step " + step);
+			assertEquals(enumerateReference(reference, world), enumerate(tree, world), "step " + step);
+		}
+	}
+
+	@Test
+	void anObjectThatMovesInAFullNodeMakesNoNewNodes() {
+		final Quadtree<Obj> tree = new Quadtree<>(new Rectangle(0, 0, 1024, 1024));
+		for (int i = 0; i < 6; i++) {
+			tree.add(new Obj(i), new Rectangle(100 + (i * 140), 700, 32, 32));
+		}
+		final Obj walker = new Obj(6);
+		walker.current = new Rectangle(100, 100, 32, 32);
+		tree.add(walker, walker.current);
+		assertEquals(0, AllocatedBytes.perRun(() -> {
+			tree.translateUnwalked(walker, walker.current, 8, 0);
+			tree.translateUnwalked(walker, walker.current, -8, 0);
+		}));
 	}
 
 	@Test

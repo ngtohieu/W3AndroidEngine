@@ -1,9 +1,11 @@
 package com.etheller.interpreter.ast.function;
 
+import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Set;
 
 import com.etheller.interpreter.ast.debug.JassException;
+import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.GoneFromGame;
@@ -21,9 +23,10 @@ public class NativeJassFunction {
 	private final JassType returnType;
 	private final String name;
 	private final JassFunction implementation;
-	private final AtomicBoolean reportedNullFailure = new AtomicBoolean();
-	/** The indexes of the arguments typed unit or widget, which read as null once their unit left the game. */
-	private final int[] unitParameters;
+	/** The script functions a call that did nothing was reported for; null until the first one. */
+	private Set<String> reportedFunctions;
+	/** The indexes of the arguments that read as null once their unit left the game or their handle was destroyed. */
+	private final int[] goneParameters;
 
 	public NativeJassFunction(final List<JassParameter> parameters, final JassType returnType, final String name,
 			final JassFunction impl) {
@@ -33,21 +36,46 @@ public class NativeJassFunction {
 		this.implementation = impl;
 		int count = 0;
 		for (final JassParameter parameter : parameters) {
-			if (isUnitType(parameter.getType())) {
+			if (isReadAsNullWhenGone(parameter.getType())) {
 				count++;
 			}
 		}
-		this.unitParameters = new int[count];
+		this.goneParameters = new int[count];
 		count = 0;
 		for (int i = 0; i < parameters.size(); i++) {
-			if (isUnitType(parameters.get(i).getType())) {
-				this.unitParameters[count++] = i;
+			if (isReadAsNullWhenGone(parameters.get(i).getType())) {
+				this.goneParameters[count++] = i;
 			}
 		}
 	}
 
-	private static boolean isUnitType(final JassType type) {
-		return (type instanceof HandleJassType) && ("unit".equals(type.getName()) || "widget".equals(type.getName()));
+	/** Not a lightning, a quest or an effect: measured, they answer the same after they were destroyed. */
+	private static boolean isReadAsNullWhenGone(final JassType type) {
+		if (!(type instanceof HandleJassType)) {
+			return false;
+		}
+		switch (type.getName()) {
+		case "unit":
+		case "widget":
+		case "group":
+		case "force":
+		case "timer":
+		case "trigger":
+		case "rect":
+		case "region":
+		case "location":
+		case "unitpool":
+		case "itempool":
+		case "fogmodifier":
+		case "dialog":
+		case "timerdialog":
+		case "defeatcondition":
+		case "leaderboard":
+		case "multiboard":
+			return true;
+		default:
+			return false;
+		}
 	}
 
 	public List<JassParameter> getParameters() {
@@ -89,9 +117,7 @@ public class NativeJassFunction {
 			}
 			if (!parameter.matchesType(argument)) {
 				if ((parameter == null) || (argument == null)) {
-					Log.warn(
-							"We called some Jass function with incorrect argument types, and the types were null!!!");
-					Log.warn("This is a temporary hack for tests and showcase programming solutions");
+					reportIgnored("has no value for its argument " + parameter.getIdentifier(), globalScope, null);
 					return this.returnType.getNullValue();
 				}
 				Log.warn(
@@ -102,11 +128,15 @@ public class NativeJassFunction {
 						null);
 			}
 		}
-		if (!checkNativeExists()) {
+		if (this.implementation == null) {
+			reportIgnored("was declared but has no code in the engine", globalScope, null);
 			return this.returnType.getNullValue();
 		}
 		try {
-			return this.implementation.call(withoutGoneUnits(arguments), globalScope, triggerScope);
+			final JassValue result = this.implementation.call(withoutGone(arguments), globalScope, triggerScope);
+			// A native declared with a result whose code gives none: 0, false or null, and not a missing value, which
+			// ends a JASS thread where it is used and is an error to Lua's own functions.
+			return (result == null) && (this.returnType != JassType.NOTHING) ? this.returnType.getNullValue() : result;
 		}
 		catch (final NullPointerException | IndexOutOfBoundsException e) {
 			if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
@@ -114,11 +144,7 @@ public class NativeJassFunction {
 			}
 			// The original's natives ignore a null handle or an index out of range; one that this engine does not
 			// check must not end the whole script thread (a cinematic would stop halfway).
-			if (this.reportedNullFailure.compareAndSet(false, true)) {
-				Log.error("Native " + this.name
-						+ " failed on a null value or an index out of range; ignored like the original:");
-				Log.error(e);
-			}
+			reportIgnored("failed on a null value or an index out of range", globalScope, e);
 			return this.returnType.getNullValue();
 		}
 		catch (final ClassCastException e) {
@@ -130,10 +156,7 @@ public class NativeJassFunction {
 				}
 				// A handle of another kind than the native reads (kept in an integer table and read back as the
 				// wrong type) counts as none, so the script goes on.
-				if (this.reportedNullFailure.compareAndSet(false, true)) {
-					Log.error("Native " + this.name + " got a handle of the wrong kind; ignored:");
-					Log.error(e);
-				}
+				reportIgnored("got a handle of the wrong kind", globalScope, e);
 			}
 			return this.returnType.getNullValue();
 		}
@@ -142,11 +165,11 @@ public class NativeJassFunction {
 	/**
 	 * Measured on 1.29: a unit the game removed no longer is anything to the natives; every native that takes the handle
 	 * as a unit or a widget reads it as null (no position, no owner, no abilities, no order, no damage dealt, nothing
-	 * saved in a hashtable).
+	 * saved in a hashtable). A destroyed handle is as good as none in the same way.
 	 */
-	private List<JassValue> withoutGoneUnits(final List<JassValue> arguments) {
+	private List<JassValue> withoutGone(final List<JassValue> arguments) {
 		List<JassValue> result = arguments;
-		for (final int index : this.unitParameters) {
+		for (final int index : this.goneParameters) {
 			final JassValue argument = arguments.get(index);
 			if ((argument instanceof HandleJassValue) && (((HandleJassValue) argument)
 					.getJavaValue() instanceof GoneFromGame)
@@ -194,14 +217,22 @@ public class NativeJassFunction {
 		return false;
 	}
 
-	private boolean checkNativeExists() {
-		if (this.implementation == null) {
-			Log.warn(
-					"Call to native function that was declared but had no native implementation: " + this.name);
-			return false;
-//			throw new UnsupportedOperationException(
-//					"Call to native function that was declared but had no native implementation: " + this.name);
+	/** Logs a call that did nothing, once for each script function that makes it: maps make some thousands of times. */
+	private synchronized void reportIgnored(final String reason, final GlobalScope globalScope,
+			final RuntimeException failure) {
+		final JassThread thread = globalScope == null ? null : globalScope.getCurrentThread();
+		final String function = thread == null ? null : thread.getRunningFunctionName();
+		final boolean first = this.reportedFunctions == null;
+		if (first) {
+			this.reportedFunctions = new HashSet<>();
 		}
-		return true;
+		if (!this.reportedFunctions.add(String.valueOf(function))) {
+			return;
+		}
+		Log.error("Native " + this.name + " " + reason + "; the call is ignored"
+				+ (function == null ? "" : ": in " + thread.describeCallStack() + " at line " + thread.getRunningLine()));
+		if (first && (failure != null)) {
+			Log.error(failure);
+		}
 	}
 }

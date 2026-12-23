@@ -1,17 +1,21 @@
 package com.etheller.warsmash.datasources;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
@@ -19,6 +23,7 @@ import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
 import com.etheller.warsmash.util.FileReadChannel;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.SharedChannelView;
+import com.etheller.warsmash.util.StreamBytes;
 
 import mpq.ArchivedFile;
 import mpq.ArchivedFileExtractor;
@@ -49,7 +54,7 @@ public class MpqDataSource implements DataSource {
 	public InputStream getResourceAsStream(final String filepath) throws IOException {
 		ArchivedFile file = null;
 		try {
-			file = this.archive.lookupHash2(new HashLookup(archivePath(filepath)));
+			file = this.archive.lookupHash2(nameOf(filepath));
 		}
 		catch (final MPQException exc) {
 			if (exc.getMessage().equals("lookup not found")) {
@@ -60,8 +65,38 @@ public class MpqDataSource implements DataSource {
 			}
 		}
 		final ArchivedFileStream stream = stream(file);
-		final InputStream newInputStream = Channels.newInputStream(stream);
-		return newInputStream;
+		// The first sector is loaded now, and kept for the first read: a protector's entry without data is then
+		// refused as this one file, for which another data source may have one.
+		stream.read(ByteBuffer.allocate(0));
+		final InputStream content = new Content(stream, file);
+		return isText(filepath) ? new ByteArrayInputStream(StreamBytes.readAll(content)) : content;
+	}
+
+	/** The tables, which their readers take row by row: one that breaks off would leave the rows before it. */
+	private static boolean isText(final String filepath) {
+		final String name = filepath.toLowerCase(Locale.ROOT);
+		return name.endsWith(".slk") || name.endsWith(".txt") || name.endsWith(".wts");
+	}
+
+	/** The bytes of a file; those who read it whole make an array of the size it says is available. */
+	private final class Content extends FilterInputStream {
+		/** Files up to this size are taken at their word. */
+		private static final long TRUSTED = 1 << 20;
+		/** A file that claims to unpack to more than this many times its stored bytes is read to see. */
+		private static final long USUAL_RATIO = 32;
+
+		private final long trusted;
+
+		private Content(final ArchivedFileStream stream, final ArchivedFile file) throws IOException {
+			super(Channels.newInputStream(stream));
+			final long stored = Math.min(file.compressedSize, MpqDataSource.this.inputChannel.size() - file.fileOffset);
+			this.trusted = Math.max(TRUSTED, stored * USUAL_RATIO);
+		}
+
+		@Override
+		public int available() throws IOException {
+			return (int) Math.min(super.available(), this.trusted);
+		}
 	}
 
 	/**
@@ -89,9 +124,9 @@ public class MpqDataSource implements DataSource {
 	 */
 	@Override
 	public IndependentStream.Opener opener(final String filepath) {
-		final String path = archivePath(filepath);
+		final HashLookup name = nameOf(filepath);
 		try {
-			this.archive.lookupHash2(new HashLookup(path));
+			this.archive.lookupHash2(name);
 		}
 		catch (final MPQException exc) {
 			return null;
@@ -99,19 +134,19 @@ public class MpqDataSource implements DataSource {
 		return () -> {
 			final ArchivedFile file;
 			try {
-				file = this.archive.lookupHash2(new HashLookup(path));
+				file = this.archive.lookupHash2(name);
 			}
 			catch (final MPQException exc) {
 				throw new IOException(exc);
 			}
-			return new IndependentStream.Buffered(Channels.newInputStream(stream(file)), 65536);
+			return new IndependentStream.Buffered(new Content(stream(file), file), 65536);
 		};
 	}
 
 	@Override
 	public String originOf(final String filepath) {
 		try {
-			final ArchivedFile file = this.archive.lookupHash2(new HashLookup(archivePath(filepath)));
+			final ArchivedFile file = this.archive.lookupHash2(nameOf(filepath));
 			return Long.toHexString(file.fileOffset) + "-" + Integer.toHexString(file.fileSize) + "-"
 					+ Integer.toHexString(file.compressedSize) + "-" + Integer.toHexString(file.flags);
 		}
@@ -124,7 +159,7 @@ public class MpqDataSource implements DataSource {
 	public ByteBuffer read(final String path) throws IOException {
 		ArchivedFile file = null;
 		try {
-			file = this.archive.lookupHash2(new HashLookup(archivePath(path)));
+			file = this.archive.lookupHash2(nameOf(path));
 		}
 		catch (final MPQException exc) {
 			if (exc.getMessage().equals("lookup not found")) {
@@ -134,12 +169,8 @@ public class MpqDataSource implements DataSource {
 				throw new IOException(exc);
 			}
 		}
-		try (final ArchivedFileStream stream = stream(file)) {
-			final long size = stream.size();
-			final ByteBuffer buffer = ByteBuffer.allocate((int) size);
-			stream.read(buffer);
-			buffer.flip();
-			return buffer;
+		try (InputStream stream = new Content(stream(file), file)) {
+			return ByteBuffer.wrap(StreamBytes.readAll(stream));
 		}
 	}
 
@@ -150,7 +181,7 @@ public class MpqDataSource implements DataSource {
 		// filepath);
 		ArchivedFile file = null;
 		try {
-			file = this.archive.lookupHash2(new HashLookup(archivePath(filepath)));
+			file = this.archive.lookupHash2(nameOf(filepath));
 		}
 		catch (final MPQException exc) {
 			if (exc.getMessage().equals("lookup not found")) {
@@ -184,7 +215,7 @@ public class MpqDataSource implements DataSource {
 	@Override
 	public boolean has(final String filepath) {
 		try {
-			this.archive.lookupPath(archivePath(filepath));
+			this.archive.lookupHash(nameOf(filepath));
 			return true;
 		}
 		catch (final MPQException exc) {
@@ -205,10 +236,8 @@ public class MpqDataSource implements DataSource {
 			listfileContents = this.archive.lookupHash2(new HashLookup("(listfile)"));
 		}
 		catch (final MPQException exc) {
-			if (exc.getMessage().equals("lookup not found")) {
-				return Collections.emptySet();
-			}
-			throw new RuntimeException(exc);
+			// there is none, or its entry holds numbers that no file has
+			return Collections.emptySet();
 		}
 		final Set<String> listfile = new HashSet<>();
 		final InputStream newInputStream = Channels.newInputStream(stream(listfileContents));
@@ -228,8 +257,27 @@ public class MpqDataSource implements DataSource {
 	}
 
 	/** Like the original's archives, a path names the same file with / as with \. */
-	private static String archivePath(final String filepath) {
-		return filepath.replace('/', '\\');
+	/**
+	 * The archive finds a file by the bytes of its name. Those of a letter outside ASCII are UTF-8 today and were of the
+	 * code page of the author's system before; a name that was no UTF-8 where it was read has one letter for each byte.
+	 */
+	private HashLookup nameOf(final String filepath) {
+		final String path = filepath.replace('/', '\\');
+		final HashLookup name = new HashLookup(path);
+		int letters = 0;
+		for (int i = 0; i < path.length(); i++) {
+			letters |= path.charAt(i);
+		}
+		if ((letters < 0x80) || (letters > 0xFF)) {
+			return name;
+		}
+		try {
+			this.archive.lookupHash(name);
+			return name;
+		}
+		catch (final MPQException exc) {
+			return new HashLookup(path.getBytes(StandardCharsets.ISO_8859_1));
+		}
 	}
 
 	@Override

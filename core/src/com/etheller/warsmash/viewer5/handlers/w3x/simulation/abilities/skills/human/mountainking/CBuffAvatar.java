@@ -29,13 +29,23 @@ public class CBuffAvatar extends CBuffTimed {
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
 		unit.addMaxLifeRelative(game, this.hitPointBonus);
 		unit.setTemporaryDefenseBonus(unit.getTemporaryDefenseBonus() + this.defenseBonus);
-		for (final CUnitAttack attack : unit.getUnitSpecificAttacks()) {
-			attack.setTemporaryDamageBonus(attack.getTemporaryDamageBonus() + this.damageBonus);
-		}
+		addDamageBonus(unit);
 		unit.setMagicImmune(true);
 		if (unit.getUnitAnimationListener().addSecondaryTag(AnimationTokens.SecondaryTag.ALTERNATE)) {
 			unit.getUnitAnimationListener().forceResetCurrentAnimation();
 		}
+	}
+
+	private void addDamageBonus(final CUnit unit) {
+		for (final CUnitAttack attack : unit.getUnitSpecificAttacks()) {
+			attack.setTemporaryDamageBonus(attack.getTemporaryDamageBonus() + this.damageBonus);
+		}
+	}
+
+	/** The attacks of the new type are fresh copies without the bonus. */
+	@Override
+	public void onSetUnitType(final CSimulation game, final CUnit unit) {
+		addDamageBonus(unit);
 	}
 
 	@Override

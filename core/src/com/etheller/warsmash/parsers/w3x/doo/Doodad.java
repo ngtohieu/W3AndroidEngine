@@ -2,14 +2,17 @@ package com.etheller.warsmash.parsers.w3x.doo;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class Doodad {
+	private static final int[] NONE = new int[2];
+
 	private War3ID id;
 	private War3ID skinId;
 	private int variation;
@@ -19,25 +22,24 @@ public class Doodad {
 	private short flags; // short to store unsigned byte, java problem
 	private short life; // short to store unsigned byte, java problem
 	private long itemTable = -1; // long to store unsigned int32, java problem
-	private final List<RandomItemSet> itemSets = new ArrayList<>();
+	private List<RandomItemSet> itemSets = Collections.emptyList();
 	private int editorId;
-	private final short[] u1 = new short[8]; // short to store unsigned byte, java problem
 	// Version 12 (Reforged saves of the classic campaign maps) adds fields of unknown meaning, kept as they are.
 	private int v12BeforeFlags = -1;
 	private int v13AfterItemSets = -1;
-	private final int[] v12AfterEditorId = new int[2];
-	private final List<short[]> v12Entries = new ArrayList<>();
+	private int[] v12AfterEditorId = NONE;
+	private List<short[]> v12Entries = Collections.emptyList();
 
-	public void load(final LittleEndianDataInputStream stream, final int version, final boolean hasSkinId)
+	public void load(final MapFileInput stream, final int version, final boolean hasSkinId)
 			throws IOException {
-		this.id = ParseUtils.readWar3ID(stream);
+		this.id = stream.readId();
 		this.variation = stream.readInt();
-		ParseUtils.readFloatArray(stream, this.location);
+		stream.readFloats(this.location);
 		this.angle = stream.readFloat();
-		ParseUtils.readFloatArray(stream, this.scale);
+		stream.readFloats(this.scale);
 
 		if (hasSkinId) {
-			this.skinId = ParseUtils.readWar3ID(stream);
+			this.skinId = stream.readId();
 		}
 		else {
 			this.skinId = this.id;
@@ -46,17 +48,20 @@ public class Doodad {
 			this.v12BeforeFlags = stream.readInt();
 		}
 
-		this.flags = ParseUtils.readUInt8(stream);
-		this.life = ParseUtils.readUInt8(stream);
+		this.flags = stream.readUInt8();
+		this.life = stream.readUInt8();
 
 		if (version > 7) {
-			this.itemTable = ParseUtils.readUInt32(stream);
+			this.itemTable = stream.readUInt32();
 
-			for (long i = 0, l = ParseUtils.readUInt32(stream); i < l; i++) {
+			for (long i = 0, l = stream.readUInt32(); i < l; i++) {
 				final RandomItemSet itemSet = new RandomItemSet();
 
 				itemSet.load(stream);
 
+				if (i == 0) {
+					this.itemSets = new ArrayList<>();
+				}
 				this.itemSets.add(itemSet);
 			}
 		}
@@ -66,11 +71,13 @@ public class Doodad {
 		}
 		this.editorId = stream.readInt();
 		if (version >= 12) {
-			this.v12AfterEditorId[0] = stream.readInt();
-			this.v12AfterEditorId[1] = stream.readInt();
+			this.v12AfterEditorId = stream.readInts(2);
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
 				final short[] entry = new short[36];
-				ParseUtils.readUInt8Array(stream, entry);
+				stream.readUInt8s(entry);
+				if (i == 0) {
+					this.v12Entries = new ArrayList<>();
+				}
 				this.v12Entries.add(entry);
 			}
 		}
@@ -135,6 +142,29 @@ public class Doodad {
 		}
 
 		return size;
+	}
+
+	/** Whether the fields read look like those of a placed doodad: printable raw codes and finite numbers. */
+	boolean isPlausible() {
+		if (!isPrintable(this.id) || !isPrintable(this.skinId)) {
+			return false;
+		}
+		float sum = this.angle;
+		for (int i = 0; i < 3; i++) {
+			sum += Math.abs(this.location[i]) + Math.abs(this.scale[i]);
+		}
+		return !Float.isNaN(sum) && !Float.isInfinite(sum);
+	}
+
+	private static boolean isPrintable(final War3ID id) {
+		final int code = id.getValue();
+		for (int shift = 0; shift < 32; shift += 8) {
+			final int letter = (code >>> shift) & 0xFF;
+			if ((letter < 0x20) || (letter > 0x7E)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public War3ID getId() {
@@ -203,10 +233,6 @@ public class Doodad {
 
 	public List<RandomItemSet> getItemSets() {
 		return this.itemSets;
-	}
-
-	public short[] getU1() {
-		return this.u1;
 	}
 
 }

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN_FOLDER;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CUSTOM_CAMPAIGN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAP;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAP_FOLDER;
@@ -150,7 +151,8 @@ final class CustomContentActions {
 
 	/** The result line with the count in bold red, the only part of it that tells anything new. */
 	private CharSequence deletedLine(final int deleted) {
-		final String text = getString(R.string.game_delete_imported_done, deleted);
+		final String text = getString(deleted == 1 ? R.string.game_delete_imported_done_one
+				: R.string.game_delete_imported_done, deleted);
 		final SpannableStringBuilder line = new SpannableStringBuilder(text);
 		final String count = Integer.toString(deleted);
 		final int at = text.indexOf(count);
@@ -170,7 +172,8 @@ final class CustomContentActions {
 			return;
 		}
 		// Destructive: No comes first and is the plain way out.
-		this.activity.dialogs.showQuestion(getString(R.string.game_delete_imported_question, count), null,
+		this.activity.dialogs.showQuestion(getString(count == 1 ? R.string.game_delete_imported_question_one
+				: R.string.game_delete_imported_question, count), null,
 				new CharSequence[] { this.activity.customPage.glueLabel("NO", getString(R.string.game_no)),
 					this.activity.customPage.glueLabel("YES", getString(R.string.game_yes)) },
 				new Runnable[] { null, () -> {
@@ -207,6 +210,60 @@ final class CustomContentActions {
 		if (chosen == null) {
 			root.mkdirs();
 		}
+		new Thread(() -> {
+			String same = null;
+			IOException failure = null;
+			try {
+				same = CustomContent.sameMap(root, name, () -> open(uri), size(uri));
+			}
+			catch (final IOException e) {
+				Log.w(TAG, "The map could not be compared: " + name, e);
+				failure = e;
+			}
+			final String map = same;
+			final boolean failed = failure != null;
+			this.activity.runOnUiThread(() -> {
+				if (map != null) {
+					showImported(map, chosen, root);
+				}
+				else if (!this.activity.isDestroyed()) {
+					if (failed) {
+						this.activity.dialogs.showMessage(getString(R.string.game_import_title),
+								getString(R.string.game_import_failed, name));
+						return;
+					}
+					askAndCopyMap(uri, name, chosen, root);
+				}
+			});
+		}, "MapCompare").start();
+	}
+
+	private InputStream open(final Uri uri) throws IOException {
+		final InputStream in = this.activity.getContentResolver().openInputStream(uri);
+		if (in == null) {
+			throw new IOException("No data for " + uri);
+		}
+		return in;
+	}
+
+	/** The list opens with the map chosen; a folder made for it is named in the configuration. */
+	private void showImported(final String map, final File chosen, final File root) {
+		// A window closed during the copy keeps the map and its folder, but shows nothing more.
+		final boolean gone = this.activity.isDestroyed();
+		if (chosen == null) {
+			new EngineSettings(this.activity).setCustomFolder(root);
+			if (!gone) {
+				this.activity.reloadContent();
+			}
+		}
+		this.activity.preferences.edit().putString(KEY_MAP, map).remove(KEY_MAP_FOLDER).apply();
+		if (!gone) {
+			this.activity.customPage.forget();
+			this.activity.customPage.showCustom();
+		}
+	}
+
+	private void askAndCopyMap(final Uri uri, final String name, final File chosen, final File root) {
 		if (CustomContent.wouldReplace(root, name)) {
 			// Destructive: No comes first and is the plain way out.
 			this.activity.dialogs.showQuestion(getString(R.string.game_import_replace_question, name), null,
@@ -222,14 +279,10 @@ final class CustomContentActions {
 		final long size = size(uri);
 		new Thread(() -> {
 			String message;
-			boolean added = false;
-			try (InputStream in = this.activity.getContentResolver().openInputStream(uri)) {
-				if (in == null) {
-					throw new IOException("No data for " + uri);
-				}
-				final File map = CustomContent.importMap(root, name, in, size);
-				message = getString(R.string.game_import_done, map.getName());
-				added = true;
+			File imported = null;
+			try (InputStream in = open(uri)) {
+				imported = CustomContent.importMap(root, name, in, size);
+				message = getString(R.string.game_import_done, imported.getName());
 			}
 			catch (final CustomContent.ImportException e) {
 				message = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
@@ -240,27 +293,13 @@ final class CustomContentActions {
 				message = getString(R.string.game_import_failed, name);
 				Log.w(TAG, "The map could not be copied: " + name, e);
 			}
-			final boolean done = added;
+			final File map = imported;
 			final String shown = message;
 			this.activity.runOnUiThread(() -> {
-				// A window closed during the copy keeps the map and its folder, but shows nothing more.
-				final boolean gone = this.activity.isDestroyed();
-				if (done) {
-					if (chosen == null) {
-						new EngineSettings(this.activity).setCustomFolder(root);
-						if (!gone) {
-							this.activity.reloadContent();
-						}
-					}
-					// The list opens with the new map chosen.
-					final String file = CustomContent.mapFileName(name);
-					this.activity.preferences.edit().putString(KEY_MAP, "Maps\\Custom\\" + file).remove(KEY_MAP_FOLDER).apply();
-					if (!gone) {
-						this.activity.customPage.forget();
-						this.activity.customPage.showCustom();
-					}
+				if (map != null) {
+					showImported(CustomContent.gamePath(map), chosen, root);
 				}
-				if (!gone) {
+				if (!this.activity.isDestroyed()) {
 					this.activity.dialogs.showMessage(getString(R.string.game_import_title), shown);
 				}
 			});
@@ -289,10 +328,7 @@ final class CustomContentActions {
 		new Thread(() -> {
 			String message;
 			File imported = null;
-			try (InputStream in = this.activity.getContentResolver().openInputStream(uri)) {
-				if (in == null) {
-					throw new IOException("No data for " + uri);
-				}
+			try (InputStream in = open(uri)) {
 				imported = CustomCampaigns.importCampaign(root, name, in, size);
 				message = getString(R.string.campaign_import_done, imported.getName());
 			}
@@ -315,7 +351,8 @@ final class CustomContentActions {
 					}
 					// The custom campaign list opens with the new campaign chosen.
 					this.activity.preferences.edit().putInt(KEY_CAMPAIGN, CampaignCatalog.CUSTOM_CAMPAIGN)
-							.putString(KEY_CUSTOM_CAMPAIGN, campaign.getName()).remove(KEY_MISSION).apply();
+							.putString(KEY_CUSTOM_CAMPAIGN, campaign.getName()).remove(KEY_MISSION)
+							.remove(KEY_CAMPAIGN_FOLDER).apply();
 					if (!gone) {
 						this.activity.reloadContent();
 						this.activity.showPage(LauncherActivity.PAGE_CUSTOM_CAMPAIGNS);

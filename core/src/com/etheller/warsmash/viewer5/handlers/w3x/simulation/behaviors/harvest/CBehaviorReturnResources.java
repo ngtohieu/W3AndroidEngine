@@ -16,6 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
@@ -75,7 +76,12 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 										? this.abilityHarvest.getLumberCapacity()
 										: this.abilityHarvest.getGoldCapacity());
 					}
-					switch (this.abilityHarvest.getCarriedResourceType()) {
+					final ResourceType resourceType = this.abilityHarvest.getCarriedResourceType();
+					final CBehavior behaviorBefore = this.unit.getCurrentBehavior();
+					final COrder orderBefore = this.unit.getCurrentOrder();
+					// Handed over before it is paid: a trigger on the payment may send the worker elsewhere.
+					this.abilityHarvest.setCarriedResources(resourceType, 0);
+					switch (resourceType) {
 					case FOOD:
 						throw new IllegalStateException("Unit used Harvest skill to carry FOOD resource!");
 					case GOLD:
@@ -112,8 +118,11 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 						break;
 					}
 					this.simulation.unitGainResourceEvent(this.unit, player.getId(),
-							this.abilityHarvest.getCarriedResourceType(), received);
-					this.abilityHarvest.setCarriedResources(this.abilityHarvest.getCarriedResourceType(), 0);
+							resourceType, received);
+					if ((this.unit.getCurrentBehavior() != behaviorBefore)
+							|| (this.unit.getCurrentOrder() != orderBefore)) {
+						return this.unit.getCurrentBehavior();
+					}
 					if (this.abilityHarvest.isCycleForgotten()) {
 						nextTarget = null;
 					}
@@ -124,7 +133,8 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 				}
 			}
 		}
-		return this;
+		// it stopped taking them while the worker was on its way
+		return updateOnInvalidTarget(this.simulation);
 	}
 
 	@Override
@@ -140,17 +150,20 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
-		return this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+		return !this.abilityHarvest.isLost() && this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+	}
+
+	@Override
+	public boolean isTargetTaken(final CSimulation simulation) {
+		return this.abilityHarvest.isLost();
 	}
 
 	@Override
 	protected CBehavior updateOnInvalidTarget(final CSimulation simulation) {
-		final CUnit nearestDropoff = findNearestDropoffPoint(simulation);
-		if (nearestDropoff != null) {
-			this.target = nearestDropoff;
-			return this;
+		if (this.abilityHarvest.isLost()) {
+			return this.unit.pollNextOrderBehavior(simulation);
 		}
-		return this.unit.pollNextOrderBehavior(simulation);
+		return reset(simulation);
 	}
 
 	@Override
@@ -200,7 +213,7 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 					break;
 				}
 			}
-			if (acceptedUnit) {
+			if (acceptedUnit && unit.visit(AbilityTargetStillAliveVisitor.INSTANCE)) {
 				// TODO maybe use distance squared, problem is that we're using this
 				// inefficient more complex distance function on unit
 				final double distance = unit.distanceSquaredNoCollision(worker);

@@ -1,10 +1,12 @@
 package com.etheller.warsmash.parsers.fdf;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Texture.TextureFilter;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
@@ -14,10 +16,16 @@ import com.badlogic.gdx.utils.IntMap;
 
 public class FontGeneratorHolder {
 	private static final int MIN_PAGE_SIZE = 256;
+	/** The largest glyphs made for floating text, which is drawn scaled; every other text has glyphs of its own size. */
+	private static final int MAX_SCALED_GLYPH_SIZE = 64;
+	/** Larger fonts write titles and numbers. */
+	private static final int MAX_READING_SIZE = 32;
 	/** The missing glyph and printable ASCII; accents and other scripts come with the first text that has them. */
 	private static final String BASIC_CHARS = basicChars();
 	private final FreeTypeFontGenerator generator;
 	private final IntMap<BitmapFont> sizeToFont;
+	/** The fonts whose users set the scale for each text, by glyph size. */
+	private final IntMap<BitmapFont> scalableFonts = new IntMap<>();
 	private final String name;
 	private static final List<FontGeneratorHolder> LIVE = new ArrayList<>();
 
@@ -38,30 +46,36 @@ public class FontGeneratorHolder {
 		return out.toString();
 	}
 
+	private List<IntMap<BitmapFont>> fonts() {
+		return Arrays.asList(this.sizeToFont, this.scalableFonts);
+	}
+
 	/** Every live font, for the memory log: face, size, pages and glyphs. */
 	public static String report() {
 		final StringBuilder out = new StringBuilder("fonts");
 		synchronized (LIVE) {
 			for (final FontGeneratorHolder holder : LIVE) {
-				for (final IntMap.Entry<BitmapFont> entry : holder.sizeToFont.entries()) {
-					final BitmapFont font = entry.value;
-					int glyphs = 0;
-					long area = 0;
-					for (final Glyph[] page : font.getData().glyphs) {
-						if (page != null) {
-							for (final Glyph glyph : page) {
-								if (glyph != null) {
-									glyphs++;
-									area += (long) (glyph.width + 2) * (glyph.height + 2);
+				for (final IntMap<BitmapFont> fonts : holder.fonts()) {
+					for (final IntMap.Entry<BitmapFont> entry : fonts.entries()) {
+						final BitmapFont font = entry.value;
+						int glyphs = 0;
+						long area = 0;
+						for (final Glyph[] page : font.getData().glyphs) {
+							if (page != null) {
+								for (final Glyph glyph : page) {
+									if (glyph != null) {
+										glyphs++;
+										area += (long) (glyph.width + 2) * (glyph.height + 2);
+									}
 								}
 							}
 						}
+						final int pages = font.getRegions().size;
+						final int pageWidth = pages == 0 ? 0 : font.getRegion(0).getTexture().getWidth();
+						out.append(String.format(Locale.ROOT, " [%s@%d pages=%d page=%d glyphs=%d fill=%d%%]", holder.name,
+								entry.key, pages, pageWidth, glyphs,
+								pageWidth == 0 ? 0 : (area * 100) / ((long) pageWidth * pageWidth * pages)));
 					}
-					final int pages = font.getRegions().size;
-					final int pageWidth = pages == 0 ? 0 : font.getRegion(0).getTexture().getWidth();
-					out.append(String.format(Locale.ROOT, " [%s@%d pages=%d page=%d glyphs=%d fill=%d%%]", holder.name,
-							entry.key, pages, pageWidth, glyphs,
-							pageWidth == 0 ? 0 : (area * 100) / ((long) pageWidth * pageWidth * pages)));
 				}
 			}
 		}
@@ -74,6 +88,68 @@ public class FontGeneratorHolder {
 			font = create(parameter);
 			this.sizeToFont.put(parameter.size, font);
 		}
+		return font;
+	}
+
+	/** Whether the font is one of this face at a size of its own, which is its line height. */
+	public boolean made(final BitmapFont font) {
+		return this.sizeToFont.get(Math.round(font.getLineHeight())) == font;
+	}
+
+	/** The same face as the font at a part of its size; the font itself when it is not one of a live face. */
+	static BitmapFont smaller(final BitmapFont font, final float share, final FreeTypeFontParameter parameter) {
+		FontGeneratorHolder face = null;
+		synchronized (LIVE) {
+			for (final FontGeneratorHolder holder : LIVE) {
+				if (holder.made(font)) {
+					face = holder;
+				}
+			}
+		}
+		if (face == null) {
+			return font;
+		}
+		parameter.size = Math.max(1, Math.round(font.getLineHeight() * share));
+		return face.generateFont(parameter);
+	}
+
+	/** Makes the letters in every font there is for reading texts, letter by letter, until the time is up. */
+	void prepareLetters(final String letters, final long endNanos) {
+		for (int i = 0; i < letters.length(); i++) {
+			for (final IntMap.Entry<BitmapFont> entry : this.sizeToFont.entries()) {
+				if (System.nanoTime() >= endNanos) {
+					return;
+				}
+				if (entry.key <= MAX_READING_SIZE) {
+					entry.value.getData().getGlyph(letters.charAt(i));
+				}
+			}
+		}
+	}
+
+	/**
+	 * The font for text of any size drawn from glyphs of one size, at most 64 pixels. It is scaled to the text's
+	 * size before every use.
+	 */
+	public BitmapFont scaledFont(final FreeTypeFontParameter parameter, final float textSize) {
+		final int glyphSize = Math.min(parameter.size, MAX_SCALED_GLYPH_SIZE);
+		BitmapFont font = this.scalableFonts.get(glyphSize);
+		if (font == null) {
+			font = createSmooth(parameter, glyphSize);
+			this.scalableFonts.put(glyphSize, font);
+		}
+		font.getData().setScale(textSize / glyphSize);
+		return font;
+	}
+
+	/** A font to be drawn at another size than its glyphs', so not at whole pixels only. */
+	private BitmapFont createSmooth(final FreeTypeFontParameter requested, final int glyphSize) {
+		final FreeTypeFontParameter parameter = copyOf(requested);
+		parameter.size = glyphSize;
+		parameter.minFilter = TextureFilter.Linear;
+		parameter.magFilter = TextureFilter.Linear;
+		final BitmapFont font = create(parameter);
+		font.setUseIntegerPositions(false);
 		return font;
 	}
 
@@ -188,10 +264,12 @@ public class FontGeneratorHolder {
 	}
 
 	public void dispose() {
-		for (final BitmapFont font : this.sizeToFont.values()) {
-			font.dispose();
+		for (final IntMap<BitmapFont> fonts : fonts()) {
+			for (final BitmapFont font : fonts.values()) {
+				font.dispose();
+			}
+			fonts.clear();
 		}
-		this.sizeToFont.clear();
 		this.generator.dispose();
 		synchronized (LIVE) {
 			LIVE.remove(this);

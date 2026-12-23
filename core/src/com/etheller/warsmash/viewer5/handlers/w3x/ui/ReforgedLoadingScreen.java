@@ -23,8 +23,10 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeFontParameter;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.lan.LanText;
 import com.etheller.warsmash.parsers.fdf.FontGeneratorHolder;
+import com.etheller.warsmash.parsers.fdf.UnroundedAdvanceFontGenerator;
 import com.etheller.warsmash.util.LineBreaks;
 import com.etheller.warsmash.util.Log;
 
@@ -129,10 +131,6 @@ final class ReforgedLoadingScreen {
 	static final int RACE_RANDOM = 4;
 	private static final String MAP_BACKGROUND = FOLDER + "loadscreen_dragonlineart.png";
 	private static final String DEFAULT_PORTRAIT = "webui\\portraits\\p068.png";
-	/** The web interface's player colours, which differ a little from the game's. */
-	private static final int[] PLAYER_COLORS = { 0xff0303, 0x0042ff, 0x1ce6b9, 0x540081, 0xfffc00, 0xfe8a0e, 0x20c000,
-		0xe55bb0, 0x959697, 0x7ebff1, 0x106246, 0x4e2a04, 0x9b0000, 0x0000c3, 0x00eaff, 0xbe00fe, 0xebcd87, 0xf8a48b,
-		0xbfff80, 0xdcb9eb, 0x504f55, 0xebf0ff, 0x00781e, 0xa46f33 };
 	private static final long TIP_MILLIS = 5000;
 
 	private static final float DESIGN_HEIGHT = 1080;
@@ -705,7 +703,7 @@ final class ReforgedLoadingScreen {
 	}
 
 	private static Color playerColor(final int index) {
-		final int rgb = PLAYER_COLORS[Math.floorMod(index, PLAYER_COLORS.length)];
+		final int rgb = CustomGame.PLAYER_COLORS[Math.floorMod(index, CustomGame.PLAYER_COLORS.length)];
 		return new Color((((rgb >> 16) & 0xff) / 255f), ((rgb >> 8) & 0xff) / 255f, (rgb & 0xff) / 255f, 1);
 	}
 
@@ -1058,10 +1056,19 @@ final class ReforgedLoadingScreen {
 	private static float advance(final BitmapFont font, final char c) {
 		final Glyph glyph = font.getData().getGlyph(c);
 		if (glyph != null) {
-			return glyph.xadvance * font.getScaleX();
+			return UnroundedAdvanceFontGenerator.advance(glyph) * font.getScaleX();
 		}
 		final Glyph space = font.getData().getGlyph(' ');
-		return space == null ? font.getSpaceXadvance() : space.xadvance * font.getScaleX();
+		return space == null ? font.getSpaceXadvance()
+				: UnroundedAdvanceFontGenerator.advance(space) * font.getScaleX();
+	}
+
+	private static float width(final BitmapFont font, final String text, final float tracking) {
+		float width = 0;
+		for (int i = 0; i < text.length(); i++) {
+			width += advance(font, text.charAt(i)) + tracking;
+		}
+		return width;
 	}
 
 	/** The lines a text breaks into at spaces, between full width characters and at line breaks within a width. */
@@ -1070,24 +1077,15 @@ final class ReforgedLoadingScreen {
 		final List<String> lines = new ArrayList<>();
 		for (final String paragraph : text.split("\n", -1)) {
 			if (LineBreaks.hasBreakable(paragraph)) {
-				lines.addAll(LineBreaks.wrap(paragraph, maxWidth, shown -> {
-					float shownWidth = 0;
-					for (int i = 0; i < shown.length(); i++) {
-						shownWidth += advance(font, shown.charAt(i)) + tracking;
-					}
-					return shownWidth;
-				}));
+				lines.addAll(LineBreaks.wrap(paragraph, maxWidth, shown -> width(font, shown, tracking)));
 				continue;
 			}
 			final StringBuilder current = new StringBuilder();
 			float currentWidth = 0;
 			for (final String word : paragraph.split(" ")) {
-				float wordWidth = 0;
-				for (int i = 0; i < word.length(); i++) {
-					wordWidth += advance(font, word.charAt(i)) + tracking;
-				}
+				final float wordWidth = width(font, word, tracking);
 				final float spaceWidth = advance(font, ' ') + tracking;
-				if ((current.length() > 0) && ((currentWidth + spaceWidth + wordWidth) > maxWidth)) {
+				if ((current.length() > 0) && LineBreaks.overflows(currentWidth + spaceWidth + wordWidth, maxWidth)) {
 					lines.add(current.toString());
 					current.setLength(0);
 					currentWidth = 0;
@@ -1095,6 +1093,15 @@ final class ReforgedLoadingScreen {
 				if (current.length() > 0) {
 					current.append(' ');
 					currentWidth += spaceWidth;
+				}
+				if (LineBreaks.overflows(wordWidth, maxWidth)) {
+					// A word wider than a line alone is cut where it overflows; what is left of it starts the next one.
+					final List<String> parts = LineBreaks.wrap(word, maxWidth, shown -> width(font, shown, tracking));
+					lines.addAll(parts.subList(0, parts.size() - 1));
+					final String rest = parts.get(parts.size() - 1);
+					current.append(rest);
+					currentWidth += width(font, rest, tracking);
+					continue;
 				}
 				current.append(word);
 				currentWidth += wordWidth;

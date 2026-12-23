@@ -1,7 +1,6 @@
 package com.etheller.warsmash.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.io.File;
 
@@ -13,15 +12,6 @@ class EngineSettingsTempNameTest {
 	File temp;
 
 	@Test
-	void everyWriteGetsItsOwnTemporaryFileBesideTheTarget() {
-		final File target = new File(this.temp, "warsmash.ini");
-		final File first = EngineSettings.partialOf(target);
-		final File second = EngineSettings.partialOf(target);
-		assertNotEquals(first, second);
-		assertEquals(target.getAbsoluteFile().getParentFile(), first.getParentFile());
-	}
-
-	@Test
 	void settingsSurviveRepeatedWrites() {
 		final File ini = new File(this.temp, "warsmash.ini");
 		final EngineSettings settings = new EngineSettings(new File(this.temp, "Save"), "p", ini);
@@ -30,6 +20,6 @@ class EngineSettingsTempNameTest {
 		settings.setNumber("x", 3);
 		assertEquals("2", settings.touch("A", ""));
 		assertEquals(3, new EngineSettings(new File(this.temp, "Save"), "p", ini).number("x", 0));
-		assertEquals(0, this.temp.list((d, n) -> n.endsWith(".part")).length);
+		assertEquals(0, this.temp.list((d, n) -> n.endsWith(".part") || n.endsWith(".tmp")).length);
 	}
 }

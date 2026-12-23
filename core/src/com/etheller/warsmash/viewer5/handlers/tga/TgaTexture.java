@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.tga;
 import java.io.IOException;
 import java.io.InputStream;
 
+import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.RawOpenGLTextureResource;
@@ -22,12 +23,14 @@ public class TgaTexture extends RawOpenGLTextureResource {
 
 	@Override
 	protected void load(final InputStream src, final Object options) {
-		try {
-			update(TgaFile.readTGAPixels(this.fetchUrl, src), false);
+		final ArgbImage image;
+		try (InputStream stream = src) {
+			image = TgaFile.readTGAPixels(this.fetchUrl, stream);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
 		}
+		update(image, false);
 	}
 
 }

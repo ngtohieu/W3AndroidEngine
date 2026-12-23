@@ -5,7 +5,6 @@ import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -39,6 +38,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 import com.badlogic.gdx.utils.IntSet;
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.StreamBytes;
@@ -51,7 +51,7 @@ import com.hiveworkshop.json.JSONObject;
 import com.hiveworkshop.json.JSONTokener;
 
 public class CascDataSource implements DataSource {
-	private PathIndex.Prefix[] indexPrefixes;
+	private final PathIndex.Prefix[] indexPrefixes;
 	private final Mount mount;
 	private Map<String, String> fileAliases = Collections.emptyMap();
 	/** The hash codes of the alias sources, so that a path without an alias is looked up without normalizing it. */
@@ -65,10 +65,6 @@ public class CascDataSource implements DataSource {
 			prefixes[i] = prefixes[prefixes.length - i - 1];
 			prefixes[prefixes.length - i - 1] = temp;
 		}
-		this.indexPrefixes = new PathIndex.Prefix[prefixes.length];
-		for (int i = 0; i < prefixes.length; i++) {
-			this.indexPrefixes[i] = new PathIndex.Prefix(prefixes[i]);
-		}
 
 		try {
 			this.mount = Mount.acquire(warcraft3InstallPath, product, old131Format);
@@ -76,7 +72,7 @@ public class CascDataSource implements DataSource {
 		catch (final IOException e) {
 			throw new RuntimeException(e);
 		}
-		useArchiveLayout(prefixes);
+		this.indexPrefixes = layers(prefixes, this.mount.index);
 		try {
 			if (this.has("filealiases.json")) {
 				try (InputStream stream = this.getResourceAsStream("filealiases.json")) {
@@ -99,37 +95,42 @@ public class CascDataSource implements DataSource {
 	}
 
 	/**
+	 * The folders of the storage a path is looked for in, in that order; the prefixes are given in it too.
+	 * <p>
 	 * 1.30 keeps the Classic files in folders named like its old archives ("war3.mpq", "enus-war3local.mpq") instead of
 	 * "war3.w3mod". When the prefixes name the w3mod layout and the storage has only the archive one, the same layers
 	 * are read from the archive folders.
 	 */
-	private void useArchiveLayout(final String[] reversedPrefixes) {
+	static PathIndex.Prefix[] layers(final String[] prefixes, final PathIndex index) {
 		final String probe = "units\\unitdata.slk";
-		if ((this.mount.index.indexOf("war3.w3mod", probe) >= 0) || (this.mount.index.indexOf("war3.mpq", probe) < 0)) {
-			return;
+		if ((index.indexOf("war3.w3mod", probe) >= 0) || (index.indexOf("war3.mpq", probe) < 0)) {
+			return prefixesOf(Arrays.asList(prefixes));
 		}
-		String locale = null;
+		// The chosen language comes first, then the one the storage is configured with.
+		final List<String> archives = new ArrayList<>();
 		boolean w3mod = false;
-		for (final String prefix : reversedPrefixes) {
+		for (final String prefix : prefixes) {
 			final String lower = prefix.toLowerCase(Locale.ROOT);
 			w3mod |= lower.startsWith("war3.w3mod");
 			final int at = lower.indexOf("_locales\\");
 			if ((at >= 0) && lower.endsWith(".w3mod")) {
-				locale = lower.substring(at + "_locales\\".length(), lower.length() - ".w3mod".length());
+				archives.add(lower.substring(at + "_locales\\".length(), lower.length() - ".w3mod".length())
+						+ "-war3local.mpq");
 			}
 		}
 		if (!w3mod) {
-			return;
-		}
-		final List<String> archives = new ArrayList<>();
-		if (locale != null) {
-			archives.add(locale + "-war3local.mpq");
+			return prefixesOf(Arrays.asList(prefixes));
 		}
 		archives.add("war3.mpq");
-		this.indexPrefixes = new PathIndex.Prefix[archives.size()];
-		for (int i = 0; i < this.indexPrefixes.length; i++) {
-			this.indexPrefixes[i] = new PathIndex.Prefix(archives.get(i));
+		return prefixesOf(archives);
+	}
+
+	private static PathIndex.Prefix[] prefixesOf(final List<String> folders) {
+		final PathIndex.Prefix[] prefixes = new PathIndex.Prefix[folders.size()];
+		for (int i = 0; i < prefixes.length; i++) {
+			prefixes[i] = new PathIndex.Prefix(folders.get(i));
 		}
+		return prefixes;
 	}
 
 	/**
@@ -778,10 +779,11 @@ public class CascDataSource implements DataSource {
 			final File folder = target.getParentFile();
 			folder.mkdirs();
 			// Engines started together may write it at the same time.
-			final File temp = new File(folder, target.getName() + "." + System.nanoTime() + ".tmp");
+			AtomicFileWrite.sweep(target, ".tmp");
 			try {
-				try (Writer writer = new BufferedWriter(new OutputStreamWriter(
-						new GZIPOutputStream(new FileOutputStream(temp), 65536), StandardCharsets.UTF_8))) {
+				AtomicFileWrite.write(target, out -> {
+					final GZIPOutputStream packed = new GZIPOutputStream(out, 65536);
+					final Writer writer = new BufferedWriter(new OutputStreamWriter(packed, StandardCharsets.UTF_8));
 					writer.write(stamp);
 					writer.write('\n');
 					writer.write(Integer.toString(paths.size()));
@@ -790,15 +792,12 @@ public class CascDataSource implements DataSource {
 						writer.write(path);
 						writer.write('\n');
 					}
-				}
-				target.delete();
-				if (!temp.renameTo(target)) {
-					temp.delete();
-				}
+					writer.flush();
+					packed.finish();
+				});
 			}
 			catch (final IOException e) {
 				// Only the next start is slower without it.
-				temp.delete();
 			}
 		}
 

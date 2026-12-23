@@ -185,10 +185,8 @@ final class SetupWindowView {
 		final LauncherBoard b = this.b;
 		final SkinArt.Palette palette = g.palette;
 		final boolean reforged = this.art.reforged;
-		TextureRegion background = this.art.image(SkinArt.setupBackground(reforged));
-		if (background == null) {
-			background = this.art.image(SkinArt.BACKGROUND);
-		}
+		final String own = SkinArt.setupBackground(reforged);
+		final TextureRegion background = this.art.image(this.art.has(own) ? own : SkinArt.BACKGROUND);
 		g.cover(background, 0, 0, b.width, b.height, 0.5f);
 		g.fill(0, 0, b.width, b.height, 0x6B000000);
 

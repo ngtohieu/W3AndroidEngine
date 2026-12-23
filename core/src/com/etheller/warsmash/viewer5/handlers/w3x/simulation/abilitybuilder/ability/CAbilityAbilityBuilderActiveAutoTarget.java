@@ -12,7 +12,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.ABBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCheckStore;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderConfiguration;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
@@ -70,16 +70,13 @@ public class CAbilityAbilityBuilderActiveAutoTarget extends CAbilityAbilityBuild
 		}
 	}
 
-	private String checkNoTargetConditions(CSimulation game, CUnit unit) {
-		if (this.config.getExtraCastConditions() != null) {
-			for (ABCondition condition : this.config.getExtraCastConditions()) {
-				if (!condition.callback(game, unit, this.localStore, this.castId)) {
-					final String failReason = (String) this.localStore.get(ABLocalStoreKeys.CANTUSEREASON);
-					return failReason != null ? failReason : "unknown";
-				}
-			}
+	private String checkNoTargetConditions(CSimulation game, CUnit unit, boolean autoOrder) {
+		if (this.config.getExtraCastConditions() == null) {
+			return null;
 		}
-		return null;
+		final ABCheckStore store = new ABCheckStore(this.localStore);
+		store.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, this.castId), autoOrder);
+		return failReason(game, unit, this.config.getExtraCastConditions(), store, this.castId);
 	}
 
 	// Measured (1.29): with an instant order the plain cast order only takes a corpse target; the no-target cast
@@ -100,10 +97,10 @@ public class CAbilityAbilityBuilderActiveAutoTarget extends CAbilityAbilityBuild
 	}
 
 	@Override
-	protected void innerCheckCanTargetNoTarget(CSimulation game, CUnit unit, int orderId,
+	protected void innerCheckCanTargetNoTarget(CSimulation game, CUnit unit, int orderId, boolean autoOrder,
 			AbilityTargetCheckReceiver<Void> receiver) {
 		if (innerCheckCanTargetSpell(game, unit, orderId, receiver)) {
-			final String failReason = checkNoTargetConditions(game, unit);
+			final String failReason = checkNoTargetConditions(game, unit, autoOrder);
 			if (failReason == null) {
 				receiver.targetOk(null);
 			} else if (failReason.equals("unknown")) {
@@ -117,8 +114,7 @@ public class CAbilityAbilityBuilderActiveAutoTarget extends CAbilityAbilityBuild
 	@Override
 	public void checkCanAutoTargetNoTarget(final CSimulation game, final CUnit unit, int playerIndex,
 			final int orderId, final AbilityTargetCheckReceiver<Void> receiver) {
-		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, this.castId), true);
-		if (checkNoTargetConditions(game, unit) != null) {
+		if (checkNoTargetConditions(game, unit, true) != null) {
 			receiver.orderIdNotAccepted();
 			return;
 		}

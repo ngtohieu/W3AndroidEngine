@@ -62,6 +62,11 @@ public class CAbilityChargeGoldAndLumber extends AbstractCAbilityItemInstantUse 
 		receiver.useOk();
 	}
 
+	@Override
+	public boolean startsCooldownInOrder() {
+		return false;
+	}
+
 	// Measured on 1.29: the ability acts the moment the order is issued (every order of a burst pays), and only its
 	// effect event fires.
 	@Override

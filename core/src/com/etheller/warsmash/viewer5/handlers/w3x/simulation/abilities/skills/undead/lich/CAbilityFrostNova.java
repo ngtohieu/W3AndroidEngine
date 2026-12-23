@@ -48,6 +48,14 @@ public class CAbilityFrostNova extends CAbilityTargetSpellBase {
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 	}
 
+	public float getAreaDamage() {
+		return this.areaDamage;
+	}
+
+	public float getAreaOfEffect() {
+		return this.areaOfEffect;
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
@@ -73,10 +81,12 @@ public class CAbilityFrostNova extends CAbilityTargetSpellBase {
 									new BooleanAbilityTargetCheckReceiver<CWidget>())) {
 						enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
 								CWeaponSoundTypeJass.WHOKNOWS.name(), this.areaDamage);
-						enumUnit.add(simulation,
-								new CBuffSlow(simulation.getHandleIdAllocator().createId(), this.buffId,
-										getDurationForTarget(enumUnit), constants.getFrostAttackSpeedDecrease(),
-										constants.getFrostMoveSpeedDecrease()));
+						if (!enumUnit.isDead()) {
+							enumUnit.add(simulation,
+									new CBuffSlow(simulation.getHandleIdAllocator().createId(), this.buffId,
+											getDurationForTarget(enumUnit), constants.getFrostAttackSpeedDecrease(),
+											constants.getFrostMoveSpeedDecrease()));
+						}
 					}
 					return false;
 				});

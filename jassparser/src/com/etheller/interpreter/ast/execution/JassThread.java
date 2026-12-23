@@ -4,6 +4,7 @@ import com.etheller.interpreter.ast.execution.instruction.BeginFunctionInstructi
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.JassSettings;
+import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.warsmash.util.Log;
 
 public class JassThread {
@@ -31,6 +32,9 @@ public class JassThread {
 		this.stackFrame = stackFrame;
 		this.globalScope = globalScope;
 		this.triggerScope = triggerScope;
+		if (triggerScope != null) {
+			triggerScope.keep();
+		}
 		this.instructionPtr = instructionPtr;
 	}
 
@@ -40,10 +44,11 @@ public class JassThread {
 		this.baseFrame = this.stackFrame.stackBase;
 	}
 
-	/** Whether the thread ran its function to the return and holds nothing else. */
+	/** Whether the thread ran its function to the return, or its continuation to the end, and holds nothing else. */
 	boolean isReusable() {
 		return (this.callFrame != null) && (this.instructionPtr == -1) && !this.sleeping && !this.halted
-				&& (this.continuation == null) && (this.stackFrame == this.baseFrame)
+				&& (this.continuation == null)
+				&& ((this.stackFrame == this.baseFrame) || (this.stackFrame == this.callFrame))
 				&& (this.baseFrame.stackBase == null) && (this.callFrame.stackBase == this.baseFrame);
 	}
 
@@ -57,8 +62,14 @@ public class JassThread {
 		this.triggerScope = triggerScope;
 		this.instructionPtr = -1;
 		this.sleeping = false;
+		this.sleepEndsThread = false;
 		this.opCount = 0;
 		this.parent = null;
+	}
+
+	/** The trigger action the thread is in, null for a thread that runs none. */
+	public CodeJassValue getRunningAction() {
+		return null;
 	}
 
 	public void setSleeping(final boolean sleeping) {
@@ -73,7 +84,8 @@ public class JassThread {
 
 	/**
 	 * Counts the instruction's operations and stops the thread when it goes over the limit, as the original game
-	 * does: silently, while the game and other threads, also the one that started this one, go on.
+	 * does: silently, while the game and other threads, also the one that started this one, go on. A thread of a
+	 * computer player's script only waits and then goes on with this instruction.
 	 *
 	 * @return false if the thread was stopped and the instruction must not run
 	 */
@@ -85,10 +97,92 @@ public class JassThread {
 			if (total != 0) {
 				Log.warn("JASS thread stopped: operation limit in " + describeCallStack() + ThreadStopLog.suffix(total));
 			}
-			halt();
+			if (this.globalScope.suspendAtOperationLimit(this)) {
+				this.instructionPtr--;
+			}
+			else {
+				halt();
+			}
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Goes on to the next instruction, of this cost, without going back to the interpreter.
+	 *
+	 * @return false if that would reach the operation limit: the interpreter then takes the instruction itself
+	 */
+	public boolean takeNext(final int opCost) {
+		final int opCount = this.opCount + opCost;
+		if (opCount >= JassSettings.OP_LIMIT) {
+			return false;
+		}
+		this.opCount = opCount;
+		this.instructionPtr++;
+		return true;
+	}
+
+	/**
+	 * Logs that a wait ends this thread: in the map's main function, timer callbacks, conditions and the callbacks of
+	 * ForGroup and the like nothing resumes it, so the rest of the function never runs.
+	 */
+	public void logWaitStop() {
+		logStop(ThreadStopLog.WAIT, 0);
+	}
+
+	/** Logs that the running function reads a local that was never set, which ends the thread. */
+	public void logUnsetLocalStop(final int localId) {
+		logStop(ThreadStopLog.UNSET_LOCAL, localId);
+	}
+
+	/** Logs that the running function reads a global that was never set, which ends the thread. */
+	public void logUnsetGlobalStop(final int globalId) {
+		logStop(ThreadStopLog.UNSET_GLOBAL, globalId);
+	}
+
+	/**
+	 * The frame of the function that runs: while arguments are collected or a native runs, the innermost frame only
+	 * holds those.
+	 */
+	private JassStackFrame runningFrame() {
+		JassStackFrame frame = this.stackFrame;
+		while ((frame.functionNameMetaData == null) && (frame.stackBase != null)) {
+			frame = frame.stackBase;
+		}
+		return frame;
+	}
+
+	/** The name of the running function, or null when the thread runs no JASS function. */
+	public String getRunningFunctionName() {
+		final BeginFunctionInstruction function = this.stackFrame == null ? null : runningFrame().functionNameMetaData;
+		return function == null ? null : function.getName();
+	}
+
+	/** The line of the running function the thread is at. */
+	public int getRunningLine() {
+		return runningFrame().debugLineNo;
+	}
+
+	private void logStop(final int kind, final int slot) {
+		final JassStackFrame frame = runningFrame();
+		final int line = frame.debugLineNo;
+		final int total = this.globalScope.getThreadStopLog().count(frame.functionNameMetaData, kind, line, slot);
+		if (total != 0) {
+			Log.error("JASS thread stopped: " + stopReason(kind, slot) + " in " + describeCallStack() + " at line " + line
+					+ ThreadStopLog.suffix(total));
+		}
+	}
+
+	private String stopReason(final int kind, final int slot) {
+		switch (kind) {
+		case ThreadStopLog.UNSET_LOCAL:
+			return "read of a local that was never set: slot " + slot;
+		case ThreadStopLog.UNSET_GLOBAL:
+			return "read of a global that was never set: " + this.globalScope.getGlobalName(slot);
+		default:
+			return "wait in a thread that cannot wait";
+		}
 	}
 
 	/** The running function and the ones that called it, innermost first; built only when a thread is stopped. */

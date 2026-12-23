@@ -79,7 +79,7 @@ public abstract class MdlxTimeline<TYPE> {
 	public void readMdl(final MdlTokenInputStream stream, final War3ID name) {
 		this.name = name;
 
-		final int keyFrameCount = stream.readInt();
+		final int keyFrameCount = stream.readCount(2);
 
 		stream.read(); // {
 

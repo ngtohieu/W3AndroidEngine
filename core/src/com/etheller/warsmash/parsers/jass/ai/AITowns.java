@@ -9,7 +9,9 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
  * The computer player's towns: finding them around its gold mines and halls, what each one owns, and the next
@@ -17,6 +19,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
  */
 final class AITowns {
 	private static final float TOWN_RADIUS = 1500f;
+	private static final int EXPANSION_KEEP_TICKS = CTimer.wholeSteps(10);
+	private static final int EXPANSION_LEAST_GOLD = 600;
+	private static final float EXPANSION_RANGE = 20000f;
+	private static final float EXPANSION_FOE_RADIUS = 1500f;
+	/** A town hall or a haunted mine this near a gold mine makes it somebody's. */
+	private static final float SETTLED_RADIUS = 1200f;
 
 	private AITowns() {
 	}
@@ -68,13 +76,12 @@ final class AITowns {
 		return best;
 	}
 
-	private static CUnit findOverlayOn(final AIController ai, final CUnit mine) {
+	private static CUnit findOverlayOn(final List<CUnit> overlays, final CUnit mine) {
 		if (mine == null) {
 			return null;
 		}
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (!unit.isDead() && (unit.getOverlayedGoldMineData() != null)
-					&& ((unit.getOverlayedGoldMineData().getParentGoldMineUnit() == mine)
+		for (final CUnit unit : overlays) {
+			if (!unit.isDead() && ((unit.getOverlayedGoldMineData().getParentGoldMineUnit() == mine)
 							|| (distance(unit.getX(), unit.getY(), mine.getX(), mine.getY()) < 64))) {
 				return unit;
 			}
@@ -83,14 +90,25 @@ final class AITowns {
 	}
 
 	static void refreshTowns(final AIController ai) {
+		// The few units the towns ask for, found in one pass over the match's units rather than two for each town.
+		final List<CUnit> overlays = new ArrayList<>(0);
+		final List<CUnit> halls = new ArrayList<>(0);
+		for (final CUnit unit : ai.simulation.getUnits()) {
+			if (unit.getOverlayedGoldMineData() != null) {
+				overlays.add(unit);
+			}
+			if (isHallOf(ai, unit)) {
+				halls.add(unit);
+			}
+		}
 		for (final AITown town : ai.towns) {
 			CUnit mine = town.getMine();
 			if ((mine == null) || ai.isGone(mine)) {
 				mine = findGoldMineNear(ai, town.getX(), town.getY(), town.getId() == 0 ? 1600f : 400f);
 				town.setMine(mine);
 			}
-			town.setOverlay(findOverlayOn(ai, mine));
-			town.setHall(findHallNear(ai, town));
+			town.setOverlay(findOverlayOn(overlays, mine));
+			town.setHall(findHallNear(halls, town));
 		}
 		for (final CUnit unit : ai.simulation.getUnits()) {
 			if (!ai.isOurs(unit) || !unit.isBuilding()) {
@@ -115,8 +133,8 @@ final class AITowns {
 				id = nextTownId(ai);
 			}
 			final AITown town = new AITown(id, mine.getX(), mine.getY(), mine);
-			town.setOverlay(findOverlayOn(ai, mine));
-			town.setHall(findHallNear(ai, town));
+			town.setOverlay(findOverlayOn(overlays, mine));
+			town.setHall(findHallNear(halls, town));
 			ai.towns.add(town);
 		}
 	}
@@ -132,16 +150,18 @@ final class AITowns {
 		return id;
 	}
 
-	private static CUnit findHallNear(final AIController ai, final AITown town) {
+	private static boolean isHallOf(final AIController ai, final CUnit unit) {
+		return ai.isOurs(unit) && unit.getClassifications().contains(CUnitClassification.TOWNHALL);
+	}
+
+	private static CUnit findHallNear(final List<CUnit> halls, final AITown town) {
 		CUnit best = null;
 		float bestDistance = 1100f;
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (ai.isOurs(unit) && unit.getClassifications().contains(CUnitClassification.TOWNHALL)) {
-				final float d = distance(town.getX(), town.getY(), unit.getX(), unit.getY());
-				if (d < bestDistance) {
-					bestDistance = d;
-					best = unit;
-				}
+		for (final CUnit unit : halls) {
+			final float d = distance(town.getX(), town.getY(), unit.getX(), unit.getY());
+			if (d < bestDistance) {
+				bestDistance = d;
+				best = unit;
 			}
 		}
 		return best;
@@ -232,118 +252,138 @@ final class AITowns {
 		return null;
 	}
 
-	/** One pass over the units for everything an expansion check looks at. */
+	/** One pass over the units for everything the choice of an expansion looks at. */
 	private static final class ExpansionScan {
 		final List<CUnit> mines = new ArrayList<>();
-		final List<CUnit> overlays = new ArrayList<>();
-		final List<CUnit> foreignHalls = new ArrayList<>();
+		/** Town halls and haunted mines, of any player. */
+		final List<CUnit> settlements = new ArrayList<>();
+		final List<CUnit> opponents = new ArrayList<>();
 
 		ExpansionScan(final AIController ai) {
 			for (final CUnit unit : ai.simulation.getUnits()) {
 				if (unit.isDead()) {
 					continue;
 				}
-				if ((unit.getGoldMineData() != null) && (unit.getOverlayedGoldMineData() == null)) {
+				// The mines of the map as it began; one a script makes later is not known.
+				if ((unit.getGoldMineData() != null) && (unit.getOverlayedGoldMineData() == null)
+						&& unit.isMadeBeforeStart()) {
 					this.mines.add(unit);
 				}
-				if (unit.getOverlayedGoldMineData() != null) {
-					this.overlays.add(unit);
+				if (unit.getClassifications().contains(CUnitClassification.TOWNHALL)
+						|| (unit.getOverlayedGoldMineData() instanceof CAbilityBlightedGoldMine)) {
+					this.settlements.add(unit);
 				}
-				if ((unit.getPlayerIndex() != ai.playerIndex)
-						&& unit.getClassifications().contains(CUnitClassification.TOWNHALL)) {
-					this.foreignHalls.add(unit);
+				if (ai.isEnemy(unit) && !ai.simulation.isNeutralPlayer(unit.getPlayerIndex())) {
+					this.opponents.add(unit);
 				}
 			}
 		}
 	}
 
+	/**
+	 * The mine with the shortest walk from the town hall among those no unit of a hostile player stands by (creeps do
+	 * not matter), else among those with such units, else the nearest of those no way leads to. The answer stands for a
+	 * while, and as long as a worker is on its way to build there.
+	 */
 	static int getNextExpansion(final AIController ai) {
-		ExpansionScan scan = null;
-		if (ai.pendingExpansion != null) {
-			scan = new ExpansionScan(ai);
-			if (isExpansionAvailable(ai, ai.pendingExpansion.getMine(), scan)) {
-				return ai.pendingExpansion.getId();
-			}
+		final AITown last = ai.pendingExpansion;
+		if ((last != null) && !ai.isGone(last.getMine()) && (AIConstruction.isBuilderOnTheWayTo(ai, last)
+				|| (((ai.ticks - ai.expansionTick) < EXPANSION_KEEP_TICKS)
+						&& (last.getMine().getGold() > EXPANSION_LEAST_GOLD)))) {
+			return last.getId();
 		}
 		ai.pendingExpansion = null;
 		final AITown home = getTown(ai, 0);
 		if (home == null) {
 			return -1;
 		}
-		if (scan == null) {
-			scan = new ExpansionScan(ai);
-		}
-		CUnit best = null;
-		float bestDistance = Float.MAX_VALUE;
-		for (final CUnit unit : scan.mines) {
-			if (isExpansionAvailable(ai, unit, scan)) {
-				final float d = distance(home.getX(), home.getY(), unit.getX(), unit.getY());
-				if (d < bestDistance) {
-					bestDistance = d;
-					best = unit;
-				}
-			}
-		}
-		if (best == null) {
+		final CUnit mine = chooseExpansion(ai, home.getCenterX(), home.getCenterY());
+		if (mine == null) {
 			return -1;
 		}
-		ai.pendingExpansion = new AITown(nextTownId(ai), best.getX(), best.getY(), best);
+		ai.expansionTick = ai.ticks;
+		ai.pendingExpansion = (last != null) && (last.getMine() == mine) ? last
+				: new AITown(nextTownId(ai), mine.getX(), mine.getY(), mine);
 		return ai.pendingExpansion.getId();
 	}
 
-	private static boolean isExpansionAvailable(final AIController ai, final CUnit mine, final ExpansionScan scan) {
-		if ((mine == null) || ai.isGone(mine) || (mine.getGold() <= 0)) {
-			return false;
-		}
-		for (final CUnit unit : scan.overlays) {
-			if ((unit.getOverlayedGoldMineData().getParentGoldMineUnit() == mine)
-					|| (distance(unit.getX(), unit.getY(), mine.getX(), mine.getY()) < 64)) {
-				return false;
+	private static CUnit chooseExpansion(final AIController ai, final float homeX, final float homeY) {
+		final ExpansionScan scan = new ExpansionScan(ai);
+		final List<CUnit> quiet = new ArrayList<>();
+		final List<CUnit> watched = new ArrayList<>();
+		for (final CUnit mine : scan.mines) {
+			if (isExpansionAvailable(ai, mine, scan, homeX, homeY)) {
+				(isAnyNear(scan.opponents, mine, EXPANSION_FOE_RADIUS) ? watched : quiet).add(mine);
 			}
+		}
+		if (quiet.isEmpty() && watched.isEmpty()) {
+			return null;
+		}
+		// The search from the captain's place in the town is made ahead (AIWalking.warm), one from the hall would not be.
+		final AICaptain captain = ai.attackCaptain;
+		final boolean captainInTown = captain.isHomeSet()
+				&& (distance(homeX, homeY, captain.getHomeX(), captain.getHomeY()) < TOWN_RADIUS);
+		final float fromX = captainInTown ? captain.getHomeX() : homeX;
+		final float fromY = captainInTown ? captain.getHomeY() : homeY;
+		final AIWalking walking = AIWalking.of(ai, fromX, fromY);
+		CUnit best = AIMapKnowledge.nearestBuilding(quiet, walking, fromX, fromY);
+		if (best == null) {
+			best = AIMapKnowledge.nearestBuilding(watched, walking, fromX, fromY);
+		}
+		if (best != null) {
+			return best;
+		}
+		float bestDistance = Float.MAX_VALUE;
+		for (final CUnit mine : scan.mines) {
+			if (quiet.contains(mine) || watched.contains(mine)) {
+				final float d = distance(homeX, homeY, mine.getX(), mine.getY());
+				if (d < bestDistance) {
+					bestDistance = d;
+					best = mine;
+				}
+			}
+		}
+		return best;
+	}
+
+	private static boolean isExpansionAvailable(final AIController ai, final CUnit mine, final ExpansionScan scan,
+			final float homeX, final float homeY) {
+		if ((mine.getGold() <= EXPANSION_LEAST_GOLD)
+				|| (distance(homeX, homeY, mine.getX(), mine.getY()) > EXPANSION_RANGE)) {
+			return false;
 		}
 		for (final AITown town : ai.towns) {
 			if (town.getMine() == mine) {
 				return false;
 			}
 		}
-		for (final CUnit unit : scan.foreignHalls) {
-			if (distance(unit.getX(), unit.getY(), mine.getX(), mine.getY()) < 1200f) {
-				return false;
-			}
-		}
-		return true;
+		return !isAnyNear(scan.settlements, mine, SETTLED_RADIUS);
 	}
 
+	private static boolean isAnyNear(final List<CUnit> units, final CUnit mine, final float radius) {
+		for (final CUnit unit : units) {
+			if (distance(unit.getX(), unit.getY(), mine.getX(), mine.getY()) < radius) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The first enemy by the mine of the next expansion, however strong, creeps included.
+	 */
 	static CUnit getExpansionFoe(final AIController ai) {
-		if (ai.pendingExpansion == null) {
+		if (getNextExpansion(ai) == -1) {
 			return null;
 		}
-		return strongestEnemyNear(ai, ai.pendingExpansion.getX(), ai.pendingExpansion.getY(), 1000f);
-	}
-
-	private static float campDistance(final float x, final float y, final CUnit unit) {
-		if (unit.isGuarding()) {
-			return distance(x, y, unit.getGuardX(), unit.getGuardY());
-		}
-		return distance(x, y, unit.getX(), unit.getY());
-	}
-
-	private static CUnit strongestEnemyNear(final AIController ai, final float x, final float y,
-			final float radius) {
-		CUnit best = null;
+		final AITown town = ai.pendingExpansion;
 		for (final CUnit unit : ai.simulation.getUnits()) {
-			// A creep belongs to its camp: one drawn away from its spot still counts for the expansion its spot is near.
-			if (ai.isEnemy(unit) && (campDistance(x, y, unit) < radius)) {
-				// Measured: of equal ones the nearest to the expansion, whichever came first.
-				final int level = unit.getUnitType().getLevel();
-				if ((best == null) || (level > best.getUnitType().getLevel())
-						|| ((level == best.getUnitType().getLevel())
-								&& (campDistance(x, y, unit) < campDistance(x, y, best)))) {
-					best = unit;
-				}
+			if (ai.isEnemy(unit) && !unit.isInvulnerable()
+					&& (distance(town.getX(), town.getY(), unit.getX(), unit.getY()) <= EXPANSION_FOE_RADIUS)) {
+				return unit;
 			}
 		}
-		return best;
+		return null;
 	}
 
 	static CUnit getExpansionPeon(final AIController ai) {

@@ -256,4 +256,15 @@ class DataContentCheckTest {
 		assertFalse(DataContentCheck.isCampaignZone(hubs, "maps/custom/orcx02_02.w3x"));
 		assertFalse(DataContentCheck.isCampaignZone(hubs, "maps/custom/arena_v2.w3x"));
 	}
+
+	@Test
+	void dataWithoutAnyMapIsToldInOneMessage() {
+		final DataContentCheck.Problem campaign = DataContentCheck.Problem.NO_CAMPAIGN_MAPS;
+		final DataContentCheck.Problem melee = DataContentCheck.Problem.NO_MELEE_MAPS;
+		assertEquals(java.util.Arrays.asList("game_no_maps"),
+				DataContentCheck.messages(java.util.Arrays.asList(campaign, melee)));
+		assertEquals(java.util.Arrays.asList(melee.message), DataContentCheck.messages(java.util.Arrays.asList(melee)));
+		assertEquals(java.util.Arrays.asList(campaign.message),
+				DataContentCheck.messages(java.util.Arrays.asList(campaign)));
+	}
 }

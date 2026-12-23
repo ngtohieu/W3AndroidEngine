@@ -5,9 +5,14 @@ import java.io.IOException;
 
 import net.warsmash.lan.transport.LanLog;
 
-/** One small file per game in a folder. Keys of games nobody came back to are dropped after a week. */
+/**
+ * One small file per game in a folder. Keys of games nobody came back to are dropped after a week, as is what an
+ * interrupted write left of one.
+ */
 public final class FileRejoinStore implements RejoinStore {
 	private static final long STALE_MS = 7L * 24 * 60 * 60 * 1000;
+	/** The year 2020: a clock that shows less was not set. */
+	private static final long CLOCK_SET = 1577836800000L;
 
 	private final File folder;
 
@@ -17,8 +22,15 @@ public final class FileRejoinStore implements RejoinStore {
 		if (old != null) {
 			final long now = System.currentTimeMillis();
 			for (final File f : old) {
+				// written while the device's clock was not set, or was ahead: the week begins now
+				if (f.getName().endsWith(".key") && (f.lastModified() < CLOCK_SET || f.lastModified() > now)) {
+					f.setLastModified(now);
+				}
 				if (f.getName().endsWith(".key") && now - f.lastModified() > STALE_MS) {
 					RejoinKey.delete(f);
+				}
+				else if (f.getName().endsWith(".tmp") && now - f.lastModified() > STALE_MS) {
+					f.delete();
 				}
 			}
 		}

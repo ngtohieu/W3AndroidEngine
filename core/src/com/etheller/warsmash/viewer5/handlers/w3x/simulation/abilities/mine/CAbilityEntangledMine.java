@@ -37,6 +37,12 @@ public class CAbilityEntangledMine extends CAbilityOverlayedMine implements CAbi
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		// The first payment comes a full interval after the pause.
+		this.nextGoldTick = game.getGameTurnTick() + 1 + CTimer.wholeSteps(this.intervalDuration);
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		final int gameTurnTick = game.getGameTurnTick();
 		if (gameTurnTick >= this.nextGoldTick) {
@@ -57,11 +63,12 @@ public class CAbilityEntangledMine extends CAbilityOverlayedMine implements CAbi
 					if (player.getAiScript() != null) {
 						goldGained = player.getAiScript().getController().scaleHarvestedAmount(goldGained);
 					}
-					final int goldReceived = player.addHarvestedGold(game, goldGained);
+					// Taken first: a trigger on the payment may fill the mine or empty it.
 					parentGoldMineAbility.setGold(totalGoldAvailable - goldGained);
+					final int goldReceived = player.addHarvestedGold(game, goldGained);
 					game.unitGainResourceEvent(unit, player.getId(), ResourceType.GOLD, goldReceived);
 				}
-				if (parentGoldMineAbility.getGold() == 0) {
+				if (parentGoldMineAbility.getGold() <= 0) {
 					unit.kill(game);
 				}
 			}

@@ -20,7 +20,7 @@ import java.util.function.Supplier;
  * <p>
  * A command that changes frames (their visibility, parent, children, names) is sent with {@link #sendFrame} or
  * {@link #sendVisibility}: while one waits, a copy of the frames kept on the simulation side is not read (see
- * {@link #hasPending}). The other commands ({@link #send}) leave the frames as they are.
+ * {@link #hasPending}); one that changes what frames show by {@link #sendValues}, for the copy of that. The other commands ({@link #send}) leave the frames as they are.
  */
 public final class RenderCommands {
 	private final class Command implements Runnable {
@@ -55,6 +55,7 @@ public final class RenderCommands {
 	private final ConcurrentLinkedQueue<Command> waiting = new ConcurrentLinkedQueue<>();
 	private final AtomicInteger pending = new AtomicInteger();
 	private final AtomicInteger pendingVisibility = new AtomicInteger();
+	private final AtomicInteger pendingValues = new AtomicInteger();
 
 	public RenderCommands(final LocalUiLink link) {
 		this.link = link;
@@ -80,6 +81,11 @@ public final class RenderCommands {
 	/** A change that can alter the visibility of frames and nothing else a copy of the frames keeps. */
 	public void sendVisibility(final Runnable command) {
 		send(command, this.pendingVisibility);
+	}
+
+	/** A change of the text, the value or the opacity of frames that leaves what the other copies keep as it is. */
+	public void sendValues(final Runnable command) {
+		send(command, this.pendingValues);
 	}
 
 	private void send(final Runnable command, final AtomicInteger counter) {
@@ -111,17 +117,27 @@ public final class RenderCommands {
 		return this.pending.get() > 0;
 	}
 
+	/** As {@link #hasPending}, for what a copy keeps of the text, the value, the opacity and the enabling of frames. */
+	public boolean hasPendingValues() {
+		return (this.pending.get() > 0) || (this.pendingValues.get() > 0);
+	}
+
 	/** Work whose result the script needs now; the commands sent before it have been run first. */
 	public <T> T call(final String why, final Supplier<T> work) {
 		if (!this.link.isQueued()) {
 			return work.get();
 		}
 		return this.link.onRender(why, () -> {
-			Command command;
-			while ((command = this.waiting.peek()) != null) {
-				command.run();
-			}
+			runWaiting();
 			return work.get();
 		});
+	}
+
+	/** Render thread, while the simulation waits: runs the commands sent so far ahead of the frames they came with. */
+	public void runWaiting() {
+		Command command;
+		while ((command = this.waiting.peek()) != null) {
+			command.run();
+		}
 	}
 }

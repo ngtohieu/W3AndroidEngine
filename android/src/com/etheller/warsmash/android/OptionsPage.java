@@ -15,11 +15,13 @@ import java.util.function.IntConsumer;
 
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -39,6 +41,7 @@ import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchHudEditor;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
+import com.etheller.warsmash.input.touch.TouchHudPicture;
 import com.etheller.warsmash.input.touch.TouchSettings;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.launcher.ArenaOptions;
@@ -49,8 +52,10 @@ import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherLanguage;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.launcher.NamedPlaces;
 import com.etheller.warsmash.launcher.ProblemReport;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.HeroArenaPlaces;
 
 /** The launcher's own Options: its tabs of settings, most of them the engine's, in rows of grouped cells. */
 final class OptionsPage extends LauncherViews {
@@ -96,7 +101,7 @@ final class OptionsPage extends LauncherViews {
 		}
 		final float top = addTabs(content, labels, tab, this::showOptions);
 		final FrameLayout panel = framed(content, 0, top, b.contentW, fullH - top);
-		final ScrollView scroll = new ScrollView(this.activity);
+		final ScrollView scroll = new LauncherScroll(this.activity);
 		this.scroll = scroll;
 		scroll.setVerticalScrollBarEnabled(true);
 		scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -235,7 +240,7 @@ final class OptionsPage extends LauncherViews {
 				.radio(new String[] { getString(R.string.launcher_classic),
 					getString(reforgedHere ? R.string.launcher_reforged : R.string.options_reforged_locked) },
 						new boolean[] { true, reforgedHere }, this.activity.cache.reforged() ? 1 : 0,
-						choice -> chooseSkin(choice == 1), getString(R.string.options_reforged_locked_note), null)
+						choice -> chooseSkin(choice == 1), NamedPlaces.needsReforged(), null)
 				.check(getString(R.string.options_animated), this.activity.preferences.getBoolean(KEY_ANIMATED, true),
 						on -> {
 							this.activity.preferences.edit().putBoolean(KEY_ANIMATED, on).apply();
@@ -272,23 +277,19 @@ final class OptionsPage extends LauncherViews {
 		row.caption(getString(R.string.options_cell_launcher)).dropdown(LauncherLanguage.names(),
 				LauncherLanguage.index(LauncherLanguage.current()), true, b.tablet ? 420 : 300,
 				choice -> chooseLauncherLanguage(LauncherLanguage.codes()[choice]));
-		final DataFolderCheck.Kind kind = this.activity.homePage.installedGame() ? DataFolderCheck.Kind.CASC
-				: DataFolderCheck.Kind.FOLDER;
-		final File folder = new File(this.activity.homePage.dataFolder());
-		final String locale = DataFolderCheck.locale(kind, folder);
-		final List<String> languages = DataFolderCheck.locales(kind, folder);
+		final String played = DataFolderCheck.playedLanguage(this.activity.ini);
+		final List<String> languages = DataFolderCheck.playableLanguages(this.activity.ini);
 		row.caption(getString(R.string.options_cell_game));
 		if (languages.size() > 1) {
 			final String[] names = new String[languages.size()];
 			for (int i = 0; i < names.length; i++) {
 				names[i] = GameLanguage.displayName(languages.get(i));
 			}
-			final String chosen = engine.language().isEmpty() ? locale : engine.language();
-			row.dropdown(names, Math.max(0, languages.indexOf(chosen)), true, b.tablet ? 420 : 300,
+			row.dropdown(names, Math.max(0, languages.indexOf(played)), true, b.tablet ? 420 : 300,
 					choice -> chooseLanguage(engine, languages.get(choice)));
 		}
 		else {
-			row.info(locale.isEmpty() ? getString(R.string.options_not_stated) : locale, false);
+			row.info(played.isEmpty() ? getString(R.string.options_not_stated) : played, false);
 		}
 		row.done();
 	}
@@ -384,7 +385,7 @@ final class OptionsPage extends LauncherViews {
 							|| ((sets[choice] == GraphicsSet.CLASSIC) != (shownSet == GraphicsSet.CLASSIC))) {
 						showOptions(TAB_GRAPHICS);
 					}
-				}, getString(R.string.options_graphics_locked_note), null)
+				}, NamedPlaces.needsHdGraphics(), null)
 				.done();
 
 		final String[] scaleNames = new String[LauncherOptions.RENDER_SCALES.length];
@@ -735,17 +736,22 @@ final class OptionsPage extends LauncherViews {
 
 	private void accessibilityRows(final LinearLayout rows, final EngineSettings engine) {
 		final LauncherBoard b = this.activity.board;
+		// It ends at the largest size this screen can show, and has nothing to choose on one no wider than 4:3.
+		final Point window = this.activity.windowSize();
+		final float aspect = window.x / (float) window.y;
+		final int largest = TouchHudGeometry.largestPercent(aspect);
 		group(rows, R.string.options_group_interface_size,
 				getString(R.string.options_hud_scale_tip) + "\n" + appliesTip(LauncherOptions.Applies.NEXT_GAME))
 				.steps(getString(R.string.options_cell_game_hud), engine.hudScalePercent(), TouchSettings.MIN_HUD_PERCENT,
-						Math.round(TouchSettings.MAX_HUD_SCALE * 100), TouchSettings.HUD_STEP_PERCENT,
-						R.string.options_percent, percent -> {
+						largest, TouchSettings.HUD_STEP_PERCENT,
+						R.string.options_percent, percent -> TouchHudGeometry.shownPercent(aspect, percent), picked -> {
+							final int percent = TouchHudGeometry.keptPercent(aspect, engine.hudScalePercent(), picked);
 							engine.setHudScalePercent(percent);
 							final TouchInputRouter router = TouchInputRouter.installedRouter();
 							if (router != null) {
 								router.setHudScale(percent / 100f);
 							}
-						}, true)
+						}, largest > TouchSettings.MIN_HUD_PERCENT)
 				.done();
 		final OptionRow timing = group(rows, R.string.options_group_timing, getString(R.string.options_group_timing_tip));
 		touchCell(timing, R.string.options_cell_long_press, engine, "LongPressMs", 300, 200, 800, R.string.options_ms);
@@ -795,13 +801,13 @@ final class OptionsPage extends LauncherViews {
 				return false;
 			}
 			this.activity.dialogs.showQuestion(getString(R.string.session_logs_title),
-					getString(R.string.session_logs_line),
+					NamedPlaces.sessionLogQuestion(NamedPlaces.captureButton(this::glue)),
 					new CharSequence[] { glueLabel("CANCEL", getString(R.string.crash_logs_cancel)),
 						getString(R.string.crash_logs_turn_on) },
 					new Runnable[] { () -> showOptions(TAB_DEV), () -> {
 						AndroidSessionLog.setEnabled(this.activity, true);
 						showOptions(TAB_DEV);
-					} }, null, 12, true);
+					} }, null);
 			return false;
 		});
 		final TextView reportName = debugging.info(getString(R.string.options_report), false,
@@ -975,7 +981,7 @@ final class OptionsPage extends LauncherViews {
 						new Runnable[] { () -> showOptions(TAB_DEV), () -> {
 							this.activity.preferences.edit().putBoolean(KEY_UNLOCK_ASKED, true).apply();
 							setUnlocked(entry, true);
-						} }, null, 12, true);
+						} }, null);
 				return false;
 			}).alone();
 		}
@@ -1065,7 +1071,7 @@ final class OptionsPage extends LauncherViews {
 					getString(R.string.options_report_failed));
 			return;
 		}
-		final String size = String.format(java.util.Locale.ROOT, "%.1f MB", result.size / (double) (1 << 20));
+		final String size = com.etheller.warsmash.launcher.LauncherNumbers.decimals(result.size / (double) (1 << 20), 1) + " MB";
 		String line = copy != null ? getString(R.string.options_report_done, copy, size)
 				: getString(R.string.options_report_not_copied, CrashLogs.reportLocation(this.activity));
 		if (!result.leftOut.isEmpty()) {
@@ -1093,7 +1099,7 @@ final class OptionsPage extends LauncherViews {
 				new CharSequence[] { glueLabel("OK", getString(R.string.options_report_ok)),
 					getString(R.string.options_report_copy), getString(R.string.options_report_share) },
 				new Runnable[] { () -> {
-				}, copyText, share }, null, 12, true);
+				}, copyText, share }, null);
 	}
 
 	/** Keeps the choice beside the profile, then lists again; the campaign pages read the progress anew. */
@@ -1176,13 +1182,18 @@ final class OptionsPage extends LauncherViews {
 		final float edge = b.tablet ? 56 : 36;
 		final float buttonH = b.tablet ? 104 : 76;
 		final float gap = b.tablet ? 28 : 18;
-		final float aspect = (float) b.width / b.height;
-		final float[] screen = new float[5];
-		TouchHudGeometry.visible(aspect, engine.hudScalePercent() / 100f, screen);
-		final TouchHudEditor editor = new TouchHudEditor(engine.touchHudLayout(), screen[0], screen[1], screen[2], screen[3],
-				screen[4]);
+		final Point window = this.activity.windowSize();
+		final GraphicsSet set = GraphicsSet.fromIniName(engine.graphics(GraphicsSettings.KEY_SET, ""));
+		final boolean reforged = (set != GraphicsSet.CLASSIC) && SkinCache.hasGraphics(this.activity, set);
+		final TouchHudPicture picture = new TouchHudPicture(window.x / (float) window.y, engine.hudScalePercent() / 100f,
+				reforged);
+		final TouchHudEditor editor = picture.editor(engine.touchHudLayout());
+		final DisplayMetrics metrics = new DisplayMetrics();
+		this.activity.getWindowManager().getDefaultDisplay().getMetrics(metrics);
+		final HeroArenaPlaces arena = new HeroArenaPlaces(picture, editor, window.x, window.y, metrics.ydpi,
+				metrics.density, reforged);
 		editor.restrictTo(editable);
-		final TouchLayoutView view = new TouchLayoutView(this.activity, editor, screen, this.activity.art.gold(),
+		final TouchLayoutView view = new TouchLayoutView(this.activity, editor, picture, arena, this.activity.art.gold(),
 				this.activity.art.text(), layout -> engine.setTouchHudLayout(layout));
 		place(box, view, edge, edge, w - (2 * edge), h - (2 * edge) - buttonH - gap);
 		final float buttonW = Math.min(b.tablet ? 460 : 320, (w - (2 * edge) - (2 * gap)) / 3);

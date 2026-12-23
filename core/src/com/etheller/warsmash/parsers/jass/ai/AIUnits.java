@@ -10,10 +10,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityRepair;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityAcolyteHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorHoldPosition;
@@ -51,6 +53,9 @@ final class AIUnits {
 
 	static boolean canHarvestGold(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
+			if (ability.isSwitchedOff()) {
+				continue;
+			}
 			if ((ability instanceof CAbilityAcolyteHarvest) || (ability instanceof CAbilityWispHarvest)) {
 				return true;
 			}
@@ -63,6 +68,9 @@ final class AIUnits {
 
 	static boolean canHarvestLumber(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
+			if (ability.isSwitchedOff()) {
+				continue;
+			}
 			if (ability instanceof CAbilityWispHarvest) {
 				return true;
 			}
@@ -73,17 +81,23 @@ final class AIUnits {
 		return false;
 	}
 
-	static int repairOrderId(final CUnit unit) {
+	static AbstractCAbilityRepair getRepairAbility(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
-			if (ability instanceof CAbilityRepair) {
-				return ((CAbilityRepair) ability).getBaseOrderId();
+			if (ability.isSwitchedOff()) {
+				continue;
+			}
+			if (ability instanceof AbstractCAbilityRepair) {
+				return (AbstractCAbilityRepair) ability;
 			}
 		}
-		return OrderIds.repair;
+		return null;
 	}
 
 	static boolean minesFromOverlay(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
+			if (ability.isSwitchedOff()) {
+				continue;
+			}
 			if ((ability instanceof CAbilityAcolyteHarvest) || (ability instanceof CAbilityWispHarvest)) {
 				return true;
 			}
@@ -93,6 +107,9 @@ final class AIUnits {
 
 	static AbstractCAbilityBuild getBuildAbility(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
+			if (ability.isSwitchedOff()) {
+				continue;
+			}
 			if (ability instanceof AbstractCAbilityBuild) {
 				return (AbstractCAbilityBuild) ability;
 			}
@@ -111,6 +128,16 @@ final class AIUnits {
 	static boolean isAIMoving(final CUnit unit) {
 		return !isIdle(unit) && (unit.getCurrentOrder() != null)
 				&& (unit.getCurrentOrder().getOrderId() == OrderIds.AImove);
+	}
+
+	/** On its way there already: the same order again would only ask for its way anew. */
+	static boolean isAttackMovingTo(final AIController ai, final CUnit unit, final AbilityPointTarget place) {
+		if (isIdle(unit) || (unit.getCurrentOrder() == null)
+				|| (unit.getCurrentOrder().getOrderId() != OrderIds.attack)) {
+			return false;
+		}
+		final AbilityTarget current = unit.getCurrentOrder().getTarget(ai.simulation);
+		return (current instanceof AbilityPointTarget) && (current.getX() == place.x) && (current.getY() == place.y);
 	}
 
 	static boolean isBuilding(final CUnit unit) {

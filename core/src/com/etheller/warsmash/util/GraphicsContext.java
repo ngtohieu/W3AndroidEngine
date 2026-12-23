@@ -1,5 +1,9 @@
 package com.etheller.warsmash.util;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.GL30;
+
 /**
  * Android may drop the GL context while the app is in the background, and every texture, buffer, shader and
  * framebuffer goes with it. Objects made before that hold names that the new context may already have given to
@@ -33,6 +37,27 @@ public final class GraphicsContext {
 		}
 		catch (final RuntimeException e) {
 			Log.error(e);
+		}
+	}
+
+	/**
+	 * On the rendering thread, after a loss: runs what still belongs to the lost context with its GL in place of the
+	 * new one's, which would take the names of the lost context for its own objects.
+	 */
+	public static void withLost(final GL20 lost, final Runnable action) {
+		final GL20 gl = Gdx.gl;
+		final GL20 gl20 = Gdx.gl20;
+		final GL30 gl30 = Gdx.gl30;
+		Gdx.gl = lost;
+		Gdx.gl20 = lost;
+		Gdx.gl30 = (GL30) lost;
+		try {
+			action.run();
+		}
+		finally {
+			Gdx.gl = gl;
+			Gdx.gl20 = gl20;
+			Gdx.gl30 = gl30;
 		}
 	}
 }

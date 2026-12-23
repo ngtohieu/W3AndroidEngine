@@ -11,6 +11,7 @@ import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
 
 /** The footprint test of {@link PathingGrid#isPathable(float, float, MovementType, float)} against the cell by cell one. */
 class PathingGridFootprintTest {
@@ -38,6 +39,26 @@ class PathingGridFootprintTest {
 			}
 		}
 		return true;
+	}
+
+	@Test
+	void aFootprintGrowsToFourCellsAndNoFurther() throws IOException {
+		final War3MapWpm wpm = new War3MapWpm(null);
+		wpm.getSize()[0] = SIZE;
+		wpm.getSize()[1] = SIZE;
+		wpm.setPathing(new short[SIZE * SIZE]);
+		final PathingGrid grid = new PathingGrid(wpm, new float[] { 0, 0 });
+		// collision size, then the first and the last cell under a unit at 40, which is in cell 1
+		final int[][] cases = { { 0, 1, 1 }, { 15, 1, 1 }, { 16, 0, 1 }, { 31, 0, 1 }, { 32, 0, 2 }, { 47, 0, 2 },
+				{ 48, -1, 2 }, { 63, -1, 2 }, { 64, -1, 2 }, { 72, -1, 2 }, { 200, -1, 2 } };
+		for (final int[] row : cases) {
+			final int cells = PathingGrid.getFootprintCells(row[0]);
+			assertEquals((row[2] - row[1]) + 1, cells, "size " + row[0]);
+			assertEquals(row[1], grid.getFootprintCellX(40, cells), "size " + row[0]);
+			assertEquals(row[1], grid.getFootprintCellY(40, cells), "size " + row[0]);
+			assertEquals((cells % 2) == 0, CPathfindingProcessor.isCollisionSizeBetterSuitedForCorners(row[0]),
+					"path points on cell corners, size " + row[0]);
+		}
 	}
 
 	@Test
@@ -75,6 +96,11 @@ class PathingGridFootprintTest {
 			final boolean expected = reference(grid, terrain, overlay, x, y, type, collisionSize);
 			assertEquals(expected, grid.isPathable(x, y, type, collisionSize),
 					type + " size " + collisionSize + " at " + x + ", " + y);
+			if (collisionSize != 0f) {
+				final int cells = PathingGrid.getFootprintCells(collisionSize);
+				assertEquals(expected, grid.isFootprintPathable(grid.getFootprintCellX(x, cells),
+						grid.getFootprintCellY(y, cells), cells, type), type + " cells from " + x + ", " + y);
+			}
 			if (expected) {
 				pathable++;
 			}

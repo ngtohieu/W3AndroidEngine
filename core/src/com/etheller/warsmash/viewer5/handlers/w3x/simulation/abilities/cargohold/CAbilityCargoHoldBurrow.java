@@ -28,6 +28,27 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
+		if (!isEmpty()) {
+			// Switched on again with its workers still inside.
+			super.onAdd(game, unit);
+			return;
+		}
+		noteAttackRates(unit);
+		unit.setDisableAttacks(true);
+		super.onAdd(game, unit);
+	}
+
+	/** The weapons of the new type shoot as fast as the crew makes them, too. */
+	@Override
+	public void onSetUnitType(final CSimulation game, final CUnit unit) {
+		noteAttackRates(unit);
+		if (!isEmpty()) {
+			updateAttackCooldowns(unit);
+		}
+		super.onSetUnitType(game, unit);
+	}
+
+	private void noteAttackRates(final CUnit unit) {
 		// NOTE: this might have weird interactions with heroes, which
 		// also setup unit specific attack objects in memory
 		final List<CUnitAttack> unitSpecificAttacks = unit.getUnitSpecificAttacks();
@@ -35,16 +56,24 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		originalBaseAttackRates = new float[originalAttackCount];
 		for (int i = 0; i < originalAttackCount; i++) {
 			final CUnitAttack originalAttack = unitSpecificAttacks.get(i);
-			originalBaseAttackRates[i] = originalAttack.getCooldownTime();
+			originalBaseAttackRates[i] = originalAttack.getCooldownTimeBase();
 		}
-		unit.setDisableAttacks(true);
-		super.onAdd(game, unit);
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		unit.setDisableAttacks(false);
 		super.onRemove(game, unit);
+		if (isEmpty()) {
+			// after the workers are out: the last one to leave disables the attacks
+			unit.setDisableAttacks(false);
+		}
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
+		super.onRemoveDisabled(game, unit);
+		// after the workers are out: the last one to leave disables the attacks
+		unit.setDisableAttacks(false);
 	}
 
 	@Override
@@ -67,6 +96,21 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 			updateAttackCooldowns(cargoHoldUnit);
 		}
 		return removedUnit;
+	}
+
+	@Override
+	public void removeUnit(final CUnit passenger) {
+		final CUnit burrow = passenger.getLoadedIn();
+		if (!contains(passenger)) {
+			return;
+		}
+		super.removeUnit(passenger);
+		if (isEmpty()) {
+			burrow.setDisableAttacks(true);
+		}
+		else {
+			updateAttackCooldowns(burrow);
+		}
 	}
 
 	@Override

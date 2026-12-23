@@ -11,6 +11,7 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 	private UIFrame popupArrowFrame;
 	private UIFrame popupMenuFrame;
 	private MenuClickListener menuClickListener;
+	private MenuClickListener scriptMenuClickListener;
 	private int selectedIndex;
 
 	public PopupMenuFrame(final String name, final UIFrame parent) {
@@ -55,6 +56,7 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 			return;
 		}
 		this.selectedIndex = index;
+		notifyValues();
 		final UIFrame title = getPopupTitleFrame();
 		final UIFrame text = title instanceof GlueTextButtonFrame ? ((GlueTextButtonFrame) title).getButtonText()
 				: title;
@@ -112,10 +114,18 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 		if (this.menuClickListener != null) {
 			this.menuClickListener.onClick(button, menuItemIndex);
 		}
+		if (this.scriptMenuClickListener != null) {
+			this.scriptMenuClickListener.onClick(button, menuItemIndex);
+		}
 	}
 
 	public void setMenuClickListener(final MenuClickListener menuClickListener) {
 		this.menuClickListener = menuClickListener;
+	}
+
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptMenuClickListener(final MenuClickListener scriptMenuClickListener) {
+		this.scriptMenuClickListener = scriptMenuClickListener;
 	}
 
 }

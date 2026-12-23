@@ -81,6 +81,11 @@ public class CUpgradeType {
 		return timeBase + (timeIncrement * techtreeUnlocked);
 	}
 
+	/** Whether the upgrade applies to every unit of its player, not only to those whose type lists it. */
+	public boolean isAppliesToAllUnits() {
+		return appliesToAllUnits;
+	}
+
 	public int getGoldCost(int unlockedCount) {
 		return goldBase + (goldIncrement * unlockedCount);
 	}

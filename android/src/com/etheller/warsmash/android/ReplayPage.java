@@ -3,10 +3,10 @@ package com.etheller.warsmash.android;
 import static com.etheller.warsmash.launcher.CustomGame.PLAYER_COLORS;
 import static com.etheller.warsmash.launcher.CustomGame.RACES;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_REPLAY;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_REPLAY_FOLDER;
 
 import java.io.File;
 import java.text.DateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -23,8 +23,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.CampaignChoice;
+import com.etheller.warsmash.launcher.FileFolders;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
@@ -85,7 +87,7 @@ final class ReplayPage extends LauncherViews {
 	private GameCatalog.ReplayEntry chosenReplay() {
 		final String name = this.activity.preferences.getString(KEY_REPLAY, null);
 		for (final GameCatalog.ReplayEntry entry : this.replays) {
-			if (entry.file.getName().equals(name)) {
+			if (entry.isChosen(name)) {
 				return entry;
 			}
 		}
@@ -112,82 +114,98 @@ final class ReplayPage extends LauncherViews {
 		final boolean t = b.tablet;
 		final float frame = b.pageInset;
 		final float rowH = t ? 150 : 96;
-		final LinearLayout rows = scrollList(listPanel, frame, frame + (t ? 8 : 4), rowW,
-				b.contentH + (t ? 0 : b.fullExtra()) - (2 * frame) - (t ? 8 : 4));
+		final RowList rows = longList(scrollList(listPanel, frame, frame + (t ? 8 : 4), rowW,
+				b.contentH + (t ? 0 : b.fullExtra()) - (2 * frame) - (t ? 8 : 4)));
+		final int chosenRow = fillReplays(rows, new FileFolders<>(this.replays, entry -> entry.folder), rowH,
+				LauncherDates.brief());
+		if (chosenRow >= 0) {
+			rows.reveal(chosenRow);
+		}
+		showReplayInfo(chosenReplay());
+	}
+
+	/** The rows of the open folder and of its replays; answers the row of the chosen one, -1 when it is not there. */
+	private int fillReplays(final RowList rows, final FileFolders<GameCatalog.ReplayEntry> folders, final float rowH,
+			final DateFormat format) {
 		final GameCatalog.ReplayEntry chosen = chosenReplay();
-		final List<View> replayRows = new ArrayList<>();
-		final DateFormat format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
-		View chosenRow = null;
-		for (final GameCatalog.ReplayEntry entry : this.replays) {
-			final boolean playable = entry.playable();
-			final LinearLayout row = new LinearLayout(this.activity);
-			row.setGravity(Gravity.CENTER_VERTICAL);
-			row.setPadding(px(t ? 16 : 10), 0, px(t ? 24 : 8), 0);
-			final float icon = rowH * (t ? 0.55f : 0.7f);
-			final ImageView file = image(entry.melee == null ? SkinArt.ICON_FILE
-					: entry.melee ? SkinArt.ICON_MELEE : SkinArt.ICON_UMS, ImageView.ScaleType.FIT_CENTER);
-			file.setAlpha(playable ? 1f : 0.4f);
-			row.addView(file, new LinearLayout.LayoutParams(px(icon), px(icon)));
-			final LinearLayout texts = new LinearLayout(this.activity);
-			texts.setOrientation(LinearLayout.VERTICAL);
-			final TextView name = text(entry.name, t ? 46 : 28,
-					playable ? this.activity.art.text() : LauncherKit.DISABLED);
-			name.setSingleLine(true);
-			name.setEllipsize(TextUtils.TruncateAt.END);
-			texts.addView(name);
-			final String second = entry.damaged ? getString(R.string.replay_damaged)
-					: t ? entry.mapName() + " · " + replayRaces(entry) + " · " + CampaignChoice.elapsed(entry.length)
-							+ " · " + entry.version
-							: entry.mapName() + " · " + entry.version;
-			final TextView detail = text(second, t ? 30 : 19,
-					playable ? this.activity.art.text2() : LauncherKit.DISABLED);
-			detail.setSingleLine(true);
-			detail.setEllipsize(TextUtils.TruncateAt.END);
-			texts.addView(detail);
-			if (entry.unsupported) {
-				final TextView unsupported = text(getString(R.string.replay_not_supported, entry.version), t ? 26 : 17,
-						ERROR);
-				unsupported.setSingleLine(true);
-				unsupported.setEllipsize(TextUtils.TruncateAt.END);
-				texts.addView(unsupported);
+		final String open = folders.open(this.activity.preferences.getString(KEY_REPLAY_FOLDER, null), chosen.folder);
+		rows.clear();
+		int chosenRow = -1;
+		for (final FileFolders.Row<GameCatalog.ReplayEntry> line : folders.view(open)) {
+			if (line.folder != null) {
+				addFolderRow(rows, line.folder, open, KEY_REPLAY_FOLDER, rowH,
+						() -> fillReplays(rows, folders, rowH, format));
+				continue;
 			}
-			final LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
-					ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-			textParams.leftMargin = px(16);
-			textParams.rightMargin = px(t ? 0 : 14);
-			row.addView(texts, textParams);
-			final TextView when = text(t ? format.format(new Date(entry.recorded)) : CampaignChoice.elapsed(entry.length),
-					t ? 30 : 19, playable ? this.activity.art.text2() : LauncherKit.DISABLED);
-			final LinearLayout.LayoutParams whenParams = new LinearLayout.LayoutParams(
-					ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-			whenParams.leftMargin = px(12);
-			row.addView(when, whenParams);
-			final float deleteSize = rowH * (t ? 0.4f : 0.56f);
-			final LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(px(deleteSize), px(deleteSize));
-			deleteParams.leftMargin = px(20);
-			row.addView(rowDelete(deleteSize, glue("DELETE") + " " + entry.name, v -> askDeleteReplay(entry)),
-					deleteParams);
-			row.setContentDescription(entry.unsupported
-					? entry.name + ", " + getString(R.string.replay_not_supported, entry.version)
-					: entry.name);
-			onTap(row, false, v -> {
-				for (final View other : replayRows) {
-					markRow(other, other == v);
-				}
-				this.activity.preferences.edit().putString(KEY_REPLAY, entry.file.getName()).apply();
-				showReplayInfo(entry);
-			});
-			markRow(row, entry == chosen);
-			if (entry == chosen) {
-				chosenRow = row;
+			final int place = rows.count();
+			if (line.item == chosen) {
+				chosenRow = place;
 			}
-			replayRows.add(row);
-			rows.addView(row, new LinearLayout.LayoutParams(MATCH, px(rowH)));
+			rows.add(px(rowH), () -> replayRow(line.item, rowH, format, () -> rows.choose(place)));
 		}
-		if (chosenRow != null) {
-			reveal(chosenRow);
-			showReplayInfo(chosen);
+		rows.rowsAdded();
+		rows.choose(chosenRow);
+		return chosenRow;
+	}
+
+	private View replayRow(final GameCatalog.ReplayEntry entry, final float rowH, final DateFormat format,
+			final Runnable mark) {
+		final boolean t = this.activity.board.tablet;
+		final boolean playable = entry.playable();
+		final LinearLayout row = new LinearLayout(this.activity);
+		row.setGravity(Gravity.CENTER_VERTICAL);
+		row.setPadding(px(t ? 16 : 10), 0, px(t ? 24 : 8), 0);
+		final float icon = rowH * (t ? 0.55f : 0.7f);
+		final ImageView file = image(entry.melee == null ? SkinArt.ICON_FILE
+				: entry.melee ? SkinArt.ICON_MELEE : SkinArt.ICON_UMS, ImageView.ScaleType.FIT_CENTER);
+		file.setAlpha(playable ? 1f : 0.4f);
+		row.addView(file, new LinearLayout.LayoutParams(px(icon), px(icon)));
+		final LinearLayout texts = new LinearLayout(this.activity);
+		texts.setOrientation(LinearLayout.VERTICAL);
+		final TextView name = text(entry.name, t ? 46 : 28,
+				playable ? this.activity.art.text() : LauncherKit.DISABLED);
+		name.setSingleLine(true);
+		name.setEllipsize(TextUtils.TruncateAt.END);
+		texts.addView(name);
+		final String second = entry.damaged
+				? entry.problemText(glue("REPLAY_CONFIRM_DESC", getString(R.string.replay_other_version)))
+				: t ? entry.mapName() + " · " + replayRaces(entry) + " · " + CampaignChoice.elapsed(entry.length)
+						+ " · " + entry.version
+						: entry.mapName() + " · " + entry.version;
+		final TextView detail = fitWidth(text(second, t ? 30 : 19,
+				playable ? this.activity.art.text2() : LauncherKit.DISABLED), 0.6f);
+		// The version at the end stays, the map's name before it is cut.
+		detail.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+		texts.addView(detail);
+		if (entry.unsupported) {
+			texts.addView(fitWidth(text(getString(R.string.replay_not_supported, entry.version), t ? 26 : 17,
+					ERROR), 0.6f));
 		}
+		final LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
+				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+		textParams.leftMargin = px(16);
+		textParams.rightMargin = px(t ? 0 : 14);
+		row.addView(texts, textParams);
+		final TextView when = text(t ? format.format(new Date(entry.recorded)) : CampaignChoice.elapsed(entry.length),
+				t ? 30 : 19, playable ? this.activity.art.text2() : LauncherKit.DISABLED);
+		final LinearLayout.LayoutParams whenParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		whenParams.leftMargin = px(12);
+		row.addView(when, whenParams);
+		final float deleteSize = rowH * (t ? 0.4f : 0.56f);
+		final LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(px(deleteSize), px(deleteSize));
+		deleteParams.leftMargin = px(20);
+		row.addView(rowDelete(deleteSize, glue("DELETE") + " " + entry.name, v -> askDeleteReplay(entry)),
+				deleteParams);
+		row.setContentDescription(entry.unsupported
+				? entry.name + ", " + getString(R.string.replay_not_supported, entry.version)
+				: entry.name);
+		onTap(row, false, v -> {
+			mark.run();
+			this.activity.preferences.edit().putString(KEY_REPLAY, entry.choice(entry.file.getName())).apply();
+			showReplayInfo(entry);
+		});
+		return row;
 	}
 
 	/**
@@ -237,7 +255,8 @@ final class ReplayPage extends LauncherViews {
 		final float step = size * 1.6f;
 		float y = factsY;
 		if (entry.damaged) {
-			final TextView reason = lines(getString(R.string.replay_damaged), size, ERROR, 3);
+			final TextView reason = lines(
+					entry.problemText(glue("REPLAY_CONFIRM_DESC", getString(R.string.replay_other_version))), size, ERROR, 3);
 			place(info, reason, factsX, y, factsW, -1);
 			return;
 		}
@@ -248,7 +267,7 @@ final class ReplayPage extends LauncherViews {
 		fact(info, getString(R.string.replay_length), CampaignChoice.elapsed(entry.length), factsX, y, factsW, size);
 		y += step;
 		fact(info, getString(R.string.replay_recorded),
-				DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(entry.recorded)),
+				LauncherDates.full().format(new Date(entry.recorded)),
 				factsX, y, factsW, size);
 		y += step;
 		final TextView version = fact(info, getString(R.string.replay_version), entry.version, factsX, y, factsW,
@@ -256,12 +275,9 @@ final class ReplayPage extends LauncherViews {
 		y += step;
 		if (!playable) {
 			version.setTextColor(ERROR);
-			final String why = entry.warcraft ? getString(R.string.replay_warcraft)
-					: entry.unsupported ? getString(R.string.replay_not_supported, entry.version)
-					: entry.otherVersion ? glue("REPLAY_CONFIRM_DESC", getString(R.string.replay_other_version))
-							: getString(R.string.replay_unplayable, entry.unplayable);
+			final String why = entry.problemText(glue("REPLAY_CONFIRM_DESC", getString(R.string.replay_other_version)));
 			final TextView reason = lines(entry.unsupported ? why : glue("REPLAY_CONFIRM") + "\n" + why, size, ERROR,
-					4);
+					Integer.MAX_VALUE);
 			place(info, reason, factsX, y + (step * 0.3f), factsW, -1);
 			// The players start below the lines the reason really takes.
 			reason.measure(View.MeasureSpec.makeMeasureSpec(px(factsW), View.MeasureSpec.EXACTLY),
@@ -328,11 +344,52 @@ final class ReplayPage extends LauncherViews {
 				new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
 					glueLabel("YES", getString(R.string.game_yes)) },
 				new Runnable[] { null, () -> {
-					if (!entry.file.delete()) {
-						Log.w(LauncherActivity.TAG, "Unable to delete " + entry.file);
-					}
-					showReplays();
+					LauncherDisk.WORK.run(() -> {
+						if (!entry.file.delete()) {
+							Log.w(LauncherActivity.TAG, "Unable to delete " + entry.file);
+						}
+						return null;
+					}, nothing -> listAgain());
 				} });
+	}
+
+	/** Draws the shown list again when its files changed since it was read. */
+	void refresh() {
+		final List<GameCatalog.ReplayEntry> read = this.replays;
+		final int generation = this.activity.generation;
+		if (read == null) {
+			return;
+		}
+		this.activity.catalog.replays(found -> {
+			if ((generation == this.activity.generation) && !this.activity.launching && (found != null)
+					&& (read == this.replays) && !GameCatalog.sameReplays(read, found)) {
+				showReplays();
+			}
+		});
+	}
+
+	/** The list as it is on the disk now, unless another page was opened meanwhile. */
+	private void listAgain() {
+		if (this.activity.shown == LauncherActivity.PAGE_REPLAY) {
+			showReplays();
+		}
+	}
+
+	/** The replay chosen is not the file the list was read with: it is played as it is now, or told to be gone. */
+	void launchAnew(final String file, final int returnPage) {
+		final int generation = this.activity.generation;
+		this.activity.catalog.replays(found -> {
+			if (generation != this.activity.generation) {
+				return;
+			}
+			final GameCatalog.ReplayEntry entry = GameCatalog.replayOf(found, file);
+			if ((entry != null) && !entry.damaged) {
+				play(entry, returnPage);
+				return;
+			}
+			listAgain();
+			this.activity.dialogs.showMessage(getString(R.string.game_not_started), getString(R.string.replay_damaged));
+		});
 	}
 
 	private void startReplay() {
@@ -349,8 +406,8 @@ final class ReplayPage extends LauncherViews {
 		}
 		else if (entry.canTryAnyway()) {
 			// The original asks before it plays a replay of another version, ignoring the recorded checksums.
-			this.activity.dialogs.showQuestion(glue("REPLAY_CONFIRM") + "\n"
-					+ glue("REPLAY_CONFIRM_DESC", getString(R.string.replay_other_version)), null,
+			this.activity.dialogs.showQuestion(glue("REPLAY_CONFIRM"),
+					entry.problemText(glue("REPLAY_CONFIRM_DESC", getString(R.string.replay_other_version))),
 					new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
 						glueLabel("YES", getString(R.string.game_yes)) },
 					new Runnable[] { null, () -> this.activity.launchGame(LaunchRequest.replay(entry, true),
@@ -372,8 +429,10 @@ final class ReplayPage extends LauncherViews {
 		}
 		final float inset = t ? 80 : 40;
 		final float inner = w - (2 * inset);
-		final float titleW = 360;
-		place(box, text(getString(R.string.replay_rename_title), b.title, this.activity.art.gold()), inset,
+		// On the phone the title and the field share a row; a longer title takes a little of the field's room.
+		final float titleW = Math.min(520, Math.max(360,
+				this.activity.dialogs.measure.width(getString(R.string.replay_rename_title), b.title) + 4));
+		place(box, fitWidth(text(getString(R.string.replay_rename_title), b.title, this.activity.art.gold()), 0.6f), inset,
 				t ? 70 : 12 + ((rowH - (b.title * 1.2f)) / 2), t ? inner : titleW, -1);
 		final EditText field = nameField(t ? 36 : 26);
 		field.setText(entry.name);
@@ -401,30 +460,40 @@ final class ReplayPage extends LauncherViews {
 					if (target.equals(entry.file)) {
 						return;
 					}
-					final Runnable rename = () -> {
-						final File renamed = GameCatalog.renameReplay(entry, typed);
-						if (renamed != null) {
-							this.activity.preferences.edit().putString(KEY_REPLAY, renamed.getName()).apply();
+					final Runnable rename = () -> LauncherDisk.WORK.run(() -> GameCatalog.renameReplay(entry, typed),
+							renamed -> {
+								if ((renamed != null)
+										&& entry.isChosen(this.activity.preferences.getString(KEY_REPLAY, null))) {
+									this.activity.preferences.edit()
+											.putString(KEY_REPLAY, entry.choice(renamed.getName())).apply();
+								}
+								listAgain();
+								if ((renamed == null) && (this.activity.shown == LauncherActivity.PAGE_REPLAY)) {
+									this.activity.dialogs.showMessage(entry.name, getString(R.string.replay_damaged));
+								}
+							});
+					LauncherDisk.WORK.run(() -> GameCatalog.replacesReplay(entry, typed), taken -> {
+						if (!Boolean.TRUE.equals(taken)) {
+							rename.run();
+							return;
 						}
-						showReplays();
-					};
-					if (target.exists()) {
+						if (this.activity.shown != LauncherActivity.PAGE_REPLAY) {
+							return;
+						}
 						this.activity.dialogs.showQuestion(glue("OVERWRITE_REPLAY_MESSAGE",
 								getString(R.string.replay_overwrite)), null,
 								new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
 									glueLabel("YES", getString(R.string.game_yes)) },
 								new Runnable[] { null, rename });
-					}
-					else {
-						rename.run();
-					}
+					});
 				});
 		place(box, ok, w - inset - buttonW, buttonY, buttonW, b.buttonH);
 		final Runnable check = () -> {
 			final String typed = field.getText().toString().trim();
 			final boolean usable = !CSaveStorage.safeName(typed).isEmpty() && (typed.length() <= 64);
 			ok.setEnabled(usable);
-			path.setText(usable ? GameReplays.FOLDER + "/" + GameCatalog.replayFile(entry, typed).getName() : "");
+			path.setText(usable ? GameReplays.FOLDER + "/"
+					+ entry.choice(GameCatalog.replayFile(entry, typed).getName()) : "");
 		};
 		afterTextChanged(field, check);
 		check.run();

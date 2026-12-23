@@ -37,6 +37,7 @@ public class CDestructable extends CWidget {
 	@SavedTransient
 	private Supplier<? extends CUnitAnimationListener> unitAnimationListenerSource;
 	private boolean removedFromGame;
+	private boolean removalBegun;
 	@SavedTransient
 	private boolean removalQueued;
 	private boolean invulnerable;
@@ -46,6 +47,12 @@ public class CDestructable extends CWidget {
 	private List<CDestructableBuff> buffs;
 	private float maxLifeOverride = -1;
 	private float occluderHeightOverride = -1;
+	/** Animation speed a script gave the destructable, or null while it has given none; never read by the game. */
+	private Float scriptAnimationSpeed;
+	/** What scripts gave its look, never read by the game: a player's colour, a tint (null while none did), hidden. */
+	private Integer scriptPlayerColor;
+	private float[] scriptVertexColor;
+	private boolean scriptHidden;
 
 	public CDestructable(final int handleId, final float x, final float y, final float life,
 			final CDestructableType destTypeInstance, final RemovablePathingMapInstance pathingInstance,
@@ -55,8 +62,44 @@ public class CDestructable extends CWidget {
 		this.pathingInstance = pathingInstance;
 		this.pathingInstanceDeath = pathingInstanceDeath;
 		if ((this.destType.getOcclusionHeight() > 0) && (pathingInstance != null)) {
-			this.pathingInstance.setBlocksVision(true);
+			blockSight();
 		}
+	}
+
+	/** The animation speed a script gave the destructable, or null while it has given none. */
+	public Float getScriptAnimationSpeed() {
+		return this.scriptAnimationSpeed;
+	}
+
+	public void setScriptAnimationSpeed(final Float scriptAnimationSpeed) {
+		this.scriptAnimationSpeed = scriptAnimationSpeed;
+	}
+
+	/** The number of the player colour a script gave the destructable, or null while it has given none. */
+	public Integer getScriptPlayerColor() {
+		return this.scriptPlayerColor;
+	}
+
+	public void setScriptPlayerColor(final Integer scriptPlayerColor) {
+		this.scriptPlayerColor = scriptPlayerColor;
+	}
+
+	/** The tint a script gave the destructable (red, green, blue, alpha from 0 to 1), or null while it has given none. */
+	public float[] getScriptVertexColor() {
+		return this.scriptVertexColor;
+	}
+
+	public void setScriptVertexColor(final float[] scriptVertexColor) {
+		this.scriptVertexColor = scriptVertexColor;
+	}
+
+	/** Whether a script hid the destructable. */
+	public boolean isScriptHidden() {
+		return this.scriptHidden;
+	}
+
+	public void setScriptHidden(final boolean scriptHidden) {
+		this.scriptHidden = scriptHidden;
 	}
 
 	@Override
@@ -100,17 +143,18 @@ public class CDestructable extends CWidget {
 	@Override
 	public float damage(final CSimulation simulation, final CUnit source, final CDamageFlags flags,
 			final CAttackType attackType, final CDamageType damageType, final String weaponSoundType,
-			final float damage) {
+			final float amount) {
 		if (isInvulnerable()) {
 			return 0;
 		}
+		final float damage = finiteDamage(amount);
 		final boolean wasDead = isDead();
 		this.life -= damage;
-		if (this.life < 0) {
+		if ((this.life < 0) || wasDead) {
 			// Measured on 1.29: a destructable killed by damage reads 0 life, not the overkill.
 			this.life = 0;
 		}
-		wakeRender();
+		changed(simulation);
 		simulation.destructableDamageEvent(this, weaponSoundType, this.destType.getArmorType());
 		if (!wasDead && isDead()) {
 			kill(simulation);
@@ -127,8 +171,9 @@ public class CDestructable extends CWidget {
 
 	private void kill(final CSimulation simulation) {
 		if (this.pathingInstance != null) {
-			this.pathingInstance.setBlocksVision(false);
+			// out of the grid first, so that its cells change once
 			this.pathingInstance.remove();
+			this.pathingInstance.setOccluderHeight(0);
 		}
 		if (this.pathingInstanceDeath != null) {
 			this.pathingInstanceDeath.add();
@@ -147,7 +192,7 @@ public class CDestructable extends CWidget {
 	public void setLife(final CSimulation simulation, final float life) {
 		final boolean wasDead = isDead();
 		super.setLife(simulation, life);
-		wakeRender();
+		changed(simulation);
 		if (isDead() && !wasDead) {
 			kill(simulation);
 		}
@@ -156,10 +201,10 @@ public class CDestructable extends CWidget {
 				this.pathingInstanceDeath.remove();
 			}
 			if (this.pathingInstance != null) {
-				this.pathingInstance.add();
-				if ((this.destType.getOcclusionHeight() > 0) && (this.pathingInstance != null)) {
-					this.pathingInstance.setBlocksVision(true);
+				if (getOccluderHeight() > 0) {
+					blockSight();
 				}
+				this.pathingInstance.add();
 			}
 		}
 	}
@@ -269,6 +314,9 @@ public class CDestructable extends CWidget {
 		if (!isDead()) {
 			setLife(simulation, maxLife * share);
 		}
+		else if (!this.removedFromGame) {
+			simulation.getDestructableChanges().add(this);
+		}
 	}
 
 	public float getOccluderHeight() {
@@ -277,6 +325,14 @@ public class CDestructable extends CWidget {
 
 	public void setOccluderHeight(final float height) {
 		this.occluderHeightOverride = height;
+		if (!isDead() && (this.pathingInstance != null)) {
+			blockSight();
+		}
+	}
+
+	private void blockSight() {
+		this.pathingInstance.setOccludesAtCentre(!this.destType.isFatLineOfSight());
+		this.pathingInstance.setOccluderHeight(getOccluderHeight());
 	}
 
 	public void setInvulnerable(final boolean invulnerable) {
@@ -288,12 +344,17 @@ public class CDestructable extends CWidget {
 		return this.invulnerable;
 	}
 
-	public void setBlighted(final boolean blighted) {
+	public void setBlighted(final CSimulation simulation, final boolean blighted) {
 		this.blighted = blighted;
-		wakeRender();
+		changed(simulation);
 	}
 
-	private void wakeRender() {
+	/** Called after every change of what the render side sees of it. */
+	private void changed(final CSimulation simulation) {
+		if (this.removedFromGame) {
+			return;
+		}
+		simulation.getDestructableChanges().add(this);
 		if (this.unitAnimationListener != null) {
 			this.unitAnimationListener.wake();
 		}
@@ -323,6 +384,10 @@ public class CDestructable extends CWidget {
 	}
 
 	public void remove(final CSimulation simulation, final CDestructableBuff buff) {
+		if (this.buffs == null) {
+			// none was ever added
+			return;
+		}
 		this.buffs.remove(buff);
 		buff.onRemove(simulation, this);
 	}
@@ -338,12 +403,24 @@ public class CDestructable extends CWidget {
 		if (this.pathingInstanceDeath != null) {
 			this.pathingInstanceDeath.remove();
 		}
+		if (!isDead()) {
+			// a script gave it life again in the step it was removed in
+			this.life = 0;
+			changed(cSimulation);
+		}
 		this.removedFromGame = true;
 	}
 
 	/** Whether the game was asked to remove it and does so at the end of the step it is in. */
 	public boolean isRemovalQueued() {
 		return this.removalQueued;
+	}
+
+	/** False if it is being removed already: its own death trigger may remove it as well. */
+	boolean beginRemoval() {
+		final boolean first = !this.removalBegun;
+		this.removalBegun = true;
+		return first;
 	}
 
 	void queueRemoval() {

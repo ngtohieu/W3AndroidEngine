@@ -270,6 +270,30 @@ class AchievementEngineTest {
 	}
 
 	@Test
+	void aCinematicBeforeAMapDoesNotHideTheLastMission(@org.junit.jupiter.api.io.TempDir final java.io.File temp)
+			throws java.io.IOException {
+		CampaignKeysTest.catalog(temp);
+		final java.nio.file.Path list = new java.io.File(temp, "UI/CampaignInfoClassic.txt").toPath();
+		final String text = new String(java.nio.file.Files.readAllBytes(list), java.nio.charset.StandardCharsets.UTF_8);
+		// Human01, Human02, the cinematic, Human03.
+		java.nio.file.Files.write(list, text.replace("Campaign/Classic/ROC/Human02Interlude.w3m", "Doodads/Cinematic/A.mdl")
+				.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		final ProfileProgress.Inputs inputs = new ProfileProgress.Inputs();
+		inputs.achievements = AchievementDefs.classic();
+		inputs.catalog = com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog.load(
+				new com.etheller.warsmash.datasources.FolderDataSource(temp.toPath()), "UI\\CampaignInfo.txt");
+		inputs.missionCounts = AchievementRules.missionCounts(inputs.catalog);
+		final List<ProfileGame> games = new ArrayList<>();
+		games.add(mission(1, "Human", 0, "normal"));
+		games.add(mission(2, "Human", 1, "normal"));
+		assertFalse(ProfileProgress.rebuild(games, inputs, null).isUnlocked(55));
+		games.add(mission(3, "Human", 3, "normal"));
+		final ProfileProgress progress = ProfileProgress.rebuild(games, inputs, null);
+		assertTrue(progress.isUnlocked(55));
+		assertArrayEquals(new double[] { 3, 3 }, progress.achievementCounter(55), 1e-9);
+	}
+
+	@Test
 	void lanRulesCountVictoriesOverPeople() {
 		final List<ProfileGame> games = new ArrayList<>();
 		games.add(lan(1, "human"));

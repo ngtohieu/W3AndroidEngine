@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
@@ -14,6 +15,7 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ColorCodedText;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
@@ -41,11 +43,15 @@ final class MeleeUIMultiboard {
 	private static final float BODY_INSET_RIGHT = 0.0204f;
 	private static final float ROW_HEIGHT = 0.014f;
 	private static final float ICON_SIZE = 0.0115f;
+	/** The least the rows shrink to when a larger interface leaves them too little room above the console. */
+	private static final float LEAST_ROW_SHARE = 0.5f;
 	private static final float ICON_GAP = 0.0048f;
 	private static final float FIT_MARGIN = 1.08f;
 	private static final float TITLE_GAP = 0.0057f;
 	/** Cell widths are measured in these frame units, not in fractions of the 0.8 wide 4:3 area. */
 	private static final float SCREEN_WIDTH = 1.0f;
+	/** Rows further down than this, four screens, cannot be seen wherever the board is put, and get no frames. */
+	private static final float LOWEST_ROW = 4 * 0.6f;
 	/** Space kept after the widest content of a column the Hero Arena scheme has narrowed. */
 	private static final float NARROW_PADDING = 0.005f;
 	/**
@@ -61,10 +67,13 @@ final class MeleeUIMultiboard {
 	private UIFrame bodyBackdrop;
 	private final List<StringFrame> cellTexts = new ArrayList<>();
 	private final List<TextureFrame> cellIcons = new ArrayList<>();
+	private final List<DrawnCell> drawnCells = new ArrayList<>();
 	private CMultiboard shownBoard;
 	private int shownVersion = -1;
 	private boolean scriptMinimized;
 	private boolean localMinimized;
+	/** The board of a loaded game that the player had minimized or opened against its script, until it is drawn. */
+	private CMultiboard switchedBoard;
 	private float anchorRight = Float.NaN;
 	private float anchorTop = Float.NaN;
 	/** The place the game gave the board; a script that places the frame itself replaces it, and the game stops moving it. */
@@ -82,8 +91,13 @@ final class MeleeUIMultiboard {
 	private float[] columnContent = new float[0];
 	private CMultiboard contentBoard;
 	private boolean narrowed;
+	private float laidRoom = Float.NaN;
+	/** Whether the board was put somewhere else since the room for its rows was last worked out. */
+	private boolean moved;
+	private float rowShare = 1;
 	private float boardWidth;
 	private boolean[] iconShownCells = new boolean[0];
+	private final MeasuredTexts<Float> textWidths = new MeasuredTexts<>();
 
 	MeleeUIMultiboard(final MeleeUI ui) {
 		this.ui = ui;
@@ -171,6 +185,14 @@ final class MeleeUIMultiboard {
 			this.shownBoard = null;
 			return;
 		}
+		// A cinematic hides the board from its start on, also while the rest of the interface still fades out; the board
+		// stays the shown one, so that it comes back as the player has minimized it.
+		if (!this.ui.cinematics.isInterfaceShown()) {
+			if ((this.boardFrame != null) && shownByGame()) {
+				setShown(false);
+			}
+			return;
+		}
 		if (this.boardFrame == null) {
 			createFrames();
 		}
@@ -182,7 +204,8 @@ final class MeleeUIMultiboard {
 			layoutHeld(() -> {
 				if (newBoard || (shown.isMinimized() != this.scriptMinimized)) {
 					this.scriptMinimized = shown.isMinimized();
-					this.localMinimized = this.scriptMinimized;
+					this.localMinimized = this.scriptMinimized != (shown == this.switchedBoard);
+					this.switchedBoard = null;
 				}
 				this.shownVersion = shown.getVersion();
 			});
@@ -190,10 +213,45 @@ final class MeleeUIMultiboard {
 		if (!shownByGame()) {
 			setShown(true);
 		}
-		else if (this.narrowed != narrowNow()) {
+		else if ((this.narrowed != narrowNow()) || (this.moved && (Float.compare(this.laidRoom, rowsRoom()) != 0))) {
 			layoutHeld(null);
 		}
 		followScript();
+	}
+
+	/**
+	 * The height a larger interface leaves for the rows between the title and the console, in design units; NaN at the
+	 * usual size, where the rows keep the original's height.
+	 */
+	private float rowsRoom() {
+		this.moved = false;
+		if (!this.ui.isLargerInterface() || Float.isNaN(this.anchorTop) || scriptPlaced()) {
+			return Float.NaN;
+		}
+		return (GameUI.unconvertY(this.ui.uiViewport, this.ui.rootFrame.getFramePointY(FramePoint.TOP) + this.anchorTop)
+				- BUTTON_SIZE - BODY_INSET_TOP - BODY_INSET_BOTTOM) - this.ui.consoleTop();
+	}
+
+	/** The part of their usual height rows are drawn at to fit in the room; all of it when there is no limit. */
+	static float rowShare(final float rowsHeight, final float room) {
+		return !(rowsHeight > room) ? 1 : Math.max(LEAST_ROW_SHARE, room / rowsHeight);
+	}
+
+	private void setRowShare(final float share) {
+		if (share == this.rowShare) {
+			return;
+		}
+		this.rowShare = share;
+		for (int i = 0; i < this.cellTexts.size(); i++) {
+			sizeCell(this.cellTexts.get(i), this.cellIcons.get(i));
+		}
+	}
+
+	private void sizeCell(final StringFrame text, final TextureFrame icon) {
+		text.setFrameFont(this.ui.rootFrame.generateFont(CELL_FONT_HEIGHT * this.rowShare));
+		text.setHeight(GameUI.convertY(this.ui.uiViewport, ROW_HEIGHT * this.rowShare));
+		icon.setWidth(GameUI.convertX(this.ui.uiViewport, ICON_SIZE * this.rowShare));
+		icon.setHeight(GameUI.convertY(this.ui.uiViewport, ICON_SIZE * this.rowShare));
 	}
 
 	private boolean narrowNow() {
@@ -255,6 +313,8 @@ final class MeleeUIMultiboard {
 				&& title.equals(this.followedTitle)) {
 			return;
 		}
+		// a script may have given the board a place of its own
+		this.moved = true;
 		this.followedAlpha = alpha;
 		this.followedHidden = hidden;
 		this.followedBody.set(body);
@@ -277,10 +337,25 @@ final class MeleeUIMultiboard {
 		}
 		this.anchorRight = right;
 		this.anchorTop = top;
+		this.moved = true;
 		if ((this.boardFrame != null) && !scriptPlaced()) {
 			placeUnderTimers();
 			positionAll();
 		}
+	}
+
+	/** The shown board of a script that the player has minimized or opened against it, or null. */
+	CMultiboard getSwitchedBoard() {
+		if (this.switchedBoard != null) {
+			return this.switchedBoard;
+		}
+		return (this.localMinimized != this.scriptMinimized) && !this.ui.teamResources.isBoard(this.shownBoard)
+				? this.shownBoard
+				: null;
+	}
+
+	void restoreSwitchedBoard(final CMultiboard board) {
+		this.switchedBoard = board;
 	}
 
 	/** The board drawn now, or null. */
@@ -295,6 +370,10 @@ final class MeleeUIMultiboard {
 
 	float getAnchorRight() {
 		return this.anchorRight;
+	}
+
+	float getAnchorTop() {
+		return this.anchorTop;
 	}
 
 	/** The bottom edge of the drawn board, in the root frame's coordinates. */
@@ -385,9 +464,9 @@ final class MeleeUIMultiboard {
 			return;
 		}
 		final GameUI root = this.ui.rootFrame;
+		this.textWidths.beginLayout();
 		root.setText(this.titleFrame, board.getTitle());
-		final int titleColor = board.getTitleColor();
-		this.titleFrame.setColor(titleColor == -1 ? new Color(0xFFCC00FF) : rgba(titleColor));
+		this.titleFrame.setColor(board.isTitleColorSet() ? rgba(board.getTitleColor()) : new Color(0xFFCC00FF));
 
 		final List<List<CMultiboard.Item>> rows = board.getRows();
 		final int columnCount = board.getColumnCount();
@@ -397,6 +476,9 @@ final class MeleeUIMultiboard {
 				columnWidths[column] = Math.max(columnWidths[column], row.get(column).width * SCREEN_WIDTH);
 			}
 		}
+		this.laidRoom = rowsRoom();
+		setRowShare(rowShare(rows.size() * ROW_HEIGHT, this.laidRoom));
+		final float rowHeight = ROW_HEIGHT * this.rowShare;
 		this.narrowed = narrowNow();
 		if (this.narrowed) {
 			measureColumns(board, rows, columnCount);
@@ -419,12 +501,15 @@ final class MeleeUIMultiboard {
 		final boolean showGrid = !this.localMinimized && !rows.isEmpty() && (columnCount > 0);
 		this.bodyBackdrop.setVisible(showGrid);
 		this.bodyBackdrop.setHeight(GameUI.convertY(this.ui.uiViewport,
-				BODY_INSET_TOP + (rows.size() * ROW_HEIGHT) + BODY_INSET_BOTTOM));
+				BODY_INSET_TOP + (rows.size() * rowHeight) + BODY_INSET_BOTTOM));
 
 		int cell = 0;
 		if (showGrid) {
 			float y = BODY_INSET_TOP;
 			for (final List<CMultiboard.Item> row : rows) {
+				if (y > LOWEST_ROW) {
+					break;
+				}
 				float x = BODY_INSET_X;
 				for (int column = 0; column < columnCount; column++) {
 					layoutCell(cell, row.get(column), x, y, columnWidths[column],
@@ -432,7 +517,7 @@ final class MeleeUIMultiboard {
 					cell++;
 					x += columnWidths[column];
 				}
-				y += ROW_HEIGHT;
+				y += rowHeight;
 			}
 		}
 		for (int i = cell; i < this.cellTexts.size(); i++) {
@@ -450,13 +535,16 @@ final class MeleeUIMultiboard {
 			try {
 				final StringFrame text = root.createStringFrame("SmashMultiboardCell" + n, this.bodyBackdrop,
 						Color.WHITE, TextJustify.LEFT, TextJustify.MIDDLE, CELL_FONT_HEIGHT);
-				text.setHeight(GameUI.convertY(this.ui.uiViewport, ROW_HEIGHT));
 				this.cellTexts.add(text);
 				final TextureFrame icon = root.createTextureFrame("SmashMultiboardIcon" + n, this.bodyBackdrop,
 						false, null);
-				icon.setWidth(GameUI.convertX(this.ui.uiViewport, ICON_SIZE));
-				icon.setHeight(GameUI.convertY(this.ui.uiViewport, ICON_SIZE));
 				this.cellIcons.add(icon);
+				sizeCell(text, icon);
+				text.setScriptHidden(this.followedHidden);
+				icon.setScriptHidden(this.followedHidden);
+				text.setRenderAlpha(this.followedAlpha);
+				icon.setRenderAlpha(this.followedAlpha);
+				this.drawnCells.add(new DrawnCell());
 			}
 			finally {
 				this.ui.leaveBoardLayer(previous);
@@ -508,7 +596,8 @@ final class MeleeUIMultiboard {
 				}
 				if (text) {
 					content += (icon ? ICON_GAP : 0)
-							+ visibleWidth(root.getGlyphLayout(), font, item.value) / unit;
+							+ this.textWidths.get(item.value, font, 0,
+									value -> visibleWidth(root.getGlyphLayout(), font, value)) / unit;
 				}
 				content = Math.min(content, item.width * SCREEN_WIDTH);
 				if (content > this.columnContent[column]) {
@@ -521,31 +610,90 @@ final class MeleeUIMultiboard {
 	private void layoutCell(final int index, final CMultiboard.Item item, final float x, final float y,
 			final float width, final boolean knownIconShown) {
 		final GameUI root = this.ui.rootFrame;
+		if ((index >= this.cellTexts.size()) && !textShown(item) && !knownIconShown
+				&& (this.narrowed || !iconShown(item))) {
+			return;
+		}
 		ensureCells(index);
 		final StringFrame text = this.cellTexts.get(index);
 		final TextureFrame icon = this.cellIcons.get(index);
-		final boolean iconShown = knownIconShown || (!this.narrowed && iconShown(item));
-		float textLeft = x;
-		if (iconShown) {
-			icon.setTexture(item.icon, root);
-			icon.addSetPoint(new SetPoint(FramePoint.LEFT, this.bodyBackdrop, FramePoint.TOPLEFT,
-					GameUI.convertX(this.ui.uiViewport, x),
-					GameUI.convertY(this.ui.uiViewport, -(y + (ROW_HEIGHT / 2)))));
-			textLeft += ICON_SIZE + ICON_GAP;
+		final DrawnCell drawn = this.drawnCells.get(index);
+		final float unitX = GameUI.convertX(this.ui.uiViewport, 1f);
+		final float unitY = GameUI.convertY(this.ui.uiViewport, 1f);
+		if (!drawn.shows(item, x, y, width, this.rowShare, unitX, unitY, text.getFrameFont(), this.narrowed)) {
+			drawn.iconShown = knownIconShown || (!this.narrowed && iconShown(item));
+			drawn.textShown = textShown(item);
+			float textLeft = x;
+			if (drawn.iconShown) {
+				icon.setTexture(item.icon, root);
+				icon.addSetPoint(new SetPoint(FramePoint.LEFT, this.bodyBackdrop, FramePoint.TOPLEFT,
+						GameUI.convertX(this.ui.uiViewport, x),
+						GameUI.convertY(this.ui.uiViewport, -(y + ((ROW_HEIGHT * this.rowShare) / 2)))));
+				textLeft += (ICON_SIZE * this.rowShare) + ICON_GAP;
+			}
+			if (drawn.textShown) {
+				final float available = Math.max(0.001f, (x + width) - textLeft);
+				// A cell is one line: the cut above fits it to the column, and a frame width would wrap what is left
+				// (the trailing spaces a map pads a name with) into a second, empty line that lifts the text.
+				text.setWidth(0);
+				text.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.bodyBackdrop, FramePoint.TOPLEFT,
+						GameUI.convertX(this.ui.uiViewport, textLeft), GameUI.convertY(this.ui.uiViewport, -y)));
+				text.setColor(item.valueColor == -1 ? Color.WHITE : rgba(item.valueColor));
+				root.setText(text,
+						fitToWidth(text, root, item.value, GameUI.convertX(this.ui.uiViewport, available)));
+			}
 		}
-		icon.setVisible(iconShown);
-		final boolean textShown = textShown(item);
-		if (textShown) {
-			final float available = Math.max(0.001f, (x + width) - textLeft);
-			// A cell is one line: the cut above fits it to the column, and a frame width would wrap what is left
-			// (the trailing spaces a map pads a name with) into a second, empty line that lifts the text.
-			text.setWidth(0);
-			text.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.bodyBackdrop, FramePoint.TOPLEFT,
-					GameUI.convertX(this.ui.uiViewport, textLeft), GameUI.convertY(this.ui.uiViewport, -y)));
-			text.setColor(item.valueColor == -1 ? Color.WHITE : rgba(item.valueColor));
-			root.setText(text, fitToWidth(text, root, item.value, GameUI.convertX(this.ui.uiViewport, available)));
+		icon.setVisible(drawn.iconShown);
+		text.setVisible(drawn.textShown);
+	}
+
+	/**
+	 * What the frames of a cell were last made for. A map that counts something changes one cell of a large board many
+	 * times a second, and only that one is measured and cut again.
+	 */
+	private static final class DrawnCell {
+		private String value;
+		private int valueColor;
+		private String icon;
+		private boolean showValue;
+		private boolean showIcon;
+		private float x = Float.NaN;
+		private float y;
+		private float width;
+		private float rowShare;
+		private float unitX;
+		private float unitY;
+		private BitmapFont font;
+		private boolean narrowed;
+		private boolean iconShown;
+		private boolean textShown;
+
+		/** Whether the frames are made for this already; from here on they are to be. */
+		boolean shows(final CMultiboard.Item item, final float x, final float y, final float width, final float rowShare,
+				final float unitX, final float unitY, final BitmapFont font, final boolean narrowed) {
+			if ((this.x == x) && (this.y == y) && (this.width == width) && (this.rowShare == rowShare)
+					&& (this.unitX == unitX)
+					&& (this.unitY == unitY) && (this.font == font) && (this.narrowed == narrowed)
+					&& (this.valueColor == item.valueColor) && (this.showValue == item.showValue)
+					&& (this.showIcon == item.showIcon) && Objects.equals(this.value, item.value)
+					&& Objects.equals(this.icon, item.icon)) {
+				return true;
+			}
+			this.x = x;
+			this.y = y;
+			this.width = width;
+			this.rowShare = rowShare;
+			this.unitX = unitX;
+			this.unitY = unitY;
+			this.font = font;
+			this.narrowed = narrowed;
+			this.valueColor = item.valueColor;
+			this.showValue = item.showValue;
+			this.showIcon = item.showIcon;
+			this.value = item.value;
+			this.icon = item.icon;
+			return false;
 		}
-		text.setVisible(textShown);
 	}
 
 	/**
@@ -559,30 +707,12 @@ final class MeleeUIMultiboard {
 		final float width = columnWidth * FIT_MARGIN;
 		final GlyphLayout layout = root.getGlyphLayout();
 		final BitmapFont font = frame.getFrameFont();
-		if (visibleWidth(layout, font, value) < width) {
-			return value;
-		}
-		int fit = 0;
-		for (int end = 1; end <= value.length(); end++) {
-			if (visibleWidth(layout, font, value.substring(0, end)) >= width) {
-				break;
-			}
-			fit = end;
-		}
-		if (fit == 0) {
-			return value.substring(0, Math.min(1, value.length()));
-		}
-		if ((fit < value.length()) && (value.charAt(fit) != ' ')) {
-			final int space = value.lastIndexOf(' ', fit);
-			if (space > 0) {
-				return value.substring(0, space);
-			}
-		}
-		return value.substring(0, fit).trim();
+		final String cut = LineCut.cut(value, line -> visibleWidth(layout, font, line) < width);
+		return cut.isEmpty() ? LineCut.firstLetter(value) : cut;
 	}
 
 	private static float visibleWidth(final GlyphLayout layout, final BitmapFont font, final String value) {
-		layout.setText(font, value.replaceAll("\\|[cC][0-9a-fA-F]{8}|\\|[rR]", ""));
+		layout.setText(font, ColorCodedText.withoutCodes(value));
 		return layout.width;
 	}
 

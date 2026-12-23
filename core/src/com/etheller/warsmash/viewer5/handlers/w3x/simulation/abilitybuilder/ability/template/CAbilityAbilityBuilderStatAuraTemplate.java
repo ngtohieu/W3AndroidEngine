@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
@@ -112,23 +112,17 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	/**
 	 * Measured: armor (Devotion Aura) and move speed (Unholy Aura) reach an illusion only while the constants allow
 	 * it. Endurance Aura, which gives move and attack speed together, reached illusions with every constant off, so it
-	 * is not filtered.
+	 * is not filtered. Regeneration reaches an illusion only while it may restore life or mana.
 	 */
 	private boolean reaches(final CSimulation game, final CUnit unit, final StatBuffFromDataField statBuff) {
 		if (!unit.isIllusion() || (statBuff.getBuff() == null)) {
 			return true;
 		}
-		final CGameplayConstants constants = game.getGameplayConstants();
-		switch (statBuff.getBuff().getBuffType()) {
-		case DEF:
-		case DEFPCT:
-			return constants.isIllusionsGetDefenseBonus();
-		case MVSPD:
-		case MVSPDPCT:
-			return constants.isIllusionsGetMoveSpeedBonus() || hasBuffOfType(NonStackingStatBuffType.ATKSPD);
-		default:
-			return true;
+		final NonStackingStatBuffType type = statBuff.getBuff().getBuffType();
+		if ((type == NonStackingStatBuffType.MVSPD) || (type == NonStackingStatBuffType.MVSPDPCT)) {
+			return CIllusionRules.getsMoveSpeed(game, unit) || hasBuffOfType(NonStackingStatBuffType.ATKSPD);
 		}
+		return CIllusionRules.getsStat(game, unit, type);
 	}
 
 	private boolean hasBuffOfType(final NonStackingStatBuffType type) {
@@ -149,6 +143,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		}
 		for (CUnit unit : auraGroup) {
 			if (!reaches(game, unit, statBuff)) {
+				CIllusionRules.removeIfGiven(game, unit, statBuff.getBuff());
 				continue;
 			}
 			unit.removeNonStackingStatBuff(game, statBuff.getBuff());
@@ -400,7 +395,11 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 			unit.removeNonStackingDisplayBuff(game, auraStackingKey, buff);
 		}
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
-			if ((statBuff.getBuff() == null) || !reaches(game, unit, statBuff)) {
+			if (statBuff.getBuff() == null) {
+				continue;
+			}
+			if (!reaches(game, unit, statBuff)) {
+				CIllusionRules.removeIfGiven(game, unit, statBuff.getBuff());
 				continue;
 			}
 			unit.removeNonStackingStatBuff(game, statBuff.getBuff());

@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -12,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
+import com.etheller.warsmash.util.KeptFile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 
 /**
@@ -25,6 +25,7 @@ public final class ProfileMirror {
 	private static final String ENGINE = "e.";
 	private static final String LAUNCHER = "l.";
 	private static final String VERSION = "version";
+	private static final String CURRENT_VERSION = "1";
 	private static final String CURRENT = "CurrentProfile";
 
 	private ProfileMirror() {
@@ -48,7 +49,7 @@ public final class ProfileMirror {
 			return false;
 		}
 		final Properties properties = new Properties();
-		properties.setProperty(VERSION, "1");
+		properties.setProperty(VERSION, CURRENT_VERSION);
 		final List<String> names = profiles.names();
 		properties.setProperty(ENGINE + "ProfileCount", Integer.toString(names.size()));
 		for (int i = 0; i < names.size(); i++) {
@@ -72,13 +73,28 @@ public final class ProfileMirror {
 			}
 		}
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final File file = new File(folder, FILE);
 		try {
 			properties.store(bytes, null);
+			KeptFile.writeText(file, bytes.toByteArray(), ProfileMirror::replaceable);
 		}
 		catch (final IOException e) {
+			LauncherLog.w("Unable to write " + file, e);
 			return false;
 		}
-		return ProfileStorage.writeAtomically(new File(folder, FILE), bytes.toByteArray());
+		return true;
+	}
+
+	/** A later version's list is read, but it may hold more than is written again: it is kept beside. */
+	private static boolean replaceable(final byte[] text) {
+		final Properties properties = new Properties();
+		try {
+			properties.load(new ByteArrayInputStream(text));
+		}
+		catch (final IOException | IllegalArgumentException e) {
+			return false;
+		}
+		return CURRENT_VERSION.equals(properties.getProperty(VERSION));
 	}
 
 	/** The copy, or null when it is missing or unreadable. */
@@ -89,7 +105,7 @@ public final class ProfileMirror {
 		}
 		final Properties properties = new Properties();
 		try {
-			properties.load(new ByteArrayInputStream(Files.readAllBytes(file.toPath())));
+			properties.load(new ByteArrayInputStream(KeptFile.readText(file, text -> true)));
 			final int count = Integer.parseInt(properties.getProperty(ENGINE + "ProfileCount", "-1"));
 			if (count < 0) {
 				return null;

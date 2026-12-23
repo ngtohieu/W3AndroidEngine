@@ -16,7 +16,7 @@ public final class ThumbRing {
 	private float centerX;
 	private float centerY;
 	private float radius;
-	private final float tapSlopPx;
+	private float tapSlopPx;
 	private volatile float deadZone = DEFAULT_DEAD_ZONE;
 	private volatile long tapMaxMs = DEFAULT_TAP_MAX_MS;
 	private int pointerId = -1;
@@ -29,6 +29,10 @@ public final class ThumbRing {
 
 	/** @param tapSlopPx how far a finger may move in a tap */
 	public ThumbRing(final float tapSlopPx) {
+		this.tapSlopPx = tapSlopPx;
+	}
+
+	void setTapSlopPx(final float tapSlopPx) {
 		this.tapSlopPx = tapSlopPx;
 	}
 
@@ -49,7 +53,16 @@ public final class ThumbRing {
 	}
 
 	public boolean contains(final float px, final float py) {
-		final float reach = this.radius * (1 + GRAB_MARGIN);
+		return isWithin(px, py, 1 + GRAB_MARGIN);
+	}
+
+	/** Whether the point is on the drawn ring and not only on the margin round it, where a button may stand. */
+	public boolean isDrawnAt(final float px, final float py) {
+		return isWithin(px, py, 1);
+	}
+
+	private boolean isWithin(final float px, final float py, final float radii) {
+		final float reach = this.radius * radii;
 		final float dx = px - this.centerX;
 		final float dy = py - this.centerY;
 		return (this.radius > 0) && (((dx * dx) + (dy * dy)) <= (reach * reach));

@@ -2,8 +2,10 @@ package com.etheller.warsmash.parsers.fdf;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.ref.SoftReference;
 import java.util.Arrays;
 import java.util.Locale;
@@ -16,6 +18,7 @@ import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.RecognitionException;
 import org.antlr.v4.runtime.Recognizer;
 
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.fdfparser.FDFLexer;
 import com.etheller.warsmash.fdfparser.FDFParser;
@@ -51,9 +54,14 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 	}
 
 	@Override
-	public FDFParser.ProgramContext buildProgram(final String path) {
+	public FDFParser.ProgramContext buildProgram(final String written) {
+		final String found = AssetPathFallback.findExact(this.dataSource, written);
+		final String path = found == null ? written : found;
 		final byte[] content;
 		try (InputStream stream = this.dataSource.getResourceAsStream(path)) {
+			if (stream == null) {
+				throw new FileNotFoundException(path);
+			}
 			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 			final byte[] chunk = new byte[8192];
 			int read;
@@ -63,7 +71,7 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 			content = bytes.toByteArray();
 		}
 		catch (final IOException e) {
-			throw new RuntimeException(e);
+			throw new UncheckedIOException(e);
 		}
 		final SoftReference<ParsedFile> reference = PARSED.get(path);
 		final ParsedFile known = reference == null ? null : reference.get();

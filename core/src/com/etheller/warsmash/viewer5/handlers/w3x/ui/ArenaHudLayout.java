@@ -61,6 +61,8 @@ final class ArenaHudLayout {
 	boolean tablet;
 	float dp;
 	float width;
+	/** What each side of the screen loses to cut-outs and corners. */
+	float side;
 	float height;
 	final float[] minimap = new float[4];
 	final float[] portrait = new float[4];
@@ -117,6 +119,13 @@ final class ArenaHudLayout {
 		return (heightPx / Math.max(1f, finest)) >= TABLET_MIN_HEIGHT_INCHES;
 	}
 
+	/** @param framed whether the frames of the races are there, as with the HD data */
+	void setFrames(final boolean framed) {
+		final Boolean forced = barsFrameOverride();
+		this.raceBars = forced != null ? forced : framed;
+		this.frameBottomShare = framed ? 0.85f : 1f;
+	}
+
 	/** Lays out everything but the player's moves of the block, which stands where it usually does. */
 	void layout(final float widthPx, final float heightPx, final float ppi, final float density) {
 		layout(widthPx, heightPx, ppi, density, 1f);
@@ -128,6 +137,13 @@ final class ArenaHudLayout {
 	 */
 	void layout(final float widthPx, final float heightPx, final float ppi, final float density,
 			final float skillGap) {
+		layout(widthPx, heightPx, ppi, density, skillGap, 0);
+	}
+
+	/** @param side how far everything stays from the sides of the screen, clear of its cut-outs and corners */
+	void layout(final float widthPx, final float heightPx, final float ppi, final float density,
+			final float skillGap, final float side) {
+		this.side = side;
 		this.width = widthPx;
 		this.height = heightPx;
 		this.tablet = isTablet(widthPx, heightPx, ppi, density);
@@ -138,13 +154,13 @@ final class ArenaHudLayout {
 		final float usualDp = heightPx / (t ? TABLET_HEIGHT_DP : PHONE_HEIGHT_DP);
 		final float wantedDp = t ? Math.max(usualDp, (FINGER_INCHES * ppi) / slot(true)) : usualDp;
 		final float takes = leastLeft(t) + rowWidth(t) + barsReach() + d(3) + blockReach(t);
-		this.dp = Math.min(wantedDp, widthPx / takes);
+		this.dp = Math.min(wantedDp, (widthPx - (2 * side)) / takes);
 		// The minimap is no finger's target: it keeps its share of the screen where the rest is larger than usual.
 		final float minimapSize = minimapSize(t) * Math.min(1f, usualDp / this.dp);
 		// Its race frame stands round it, as round the portrait, and comes as low as the portrait's.
 		this.frameRing = frameRing(t);
 		final float edge = (this.frameRing * this.frameBottomShare) + d(2);
-		set(this.minimap, this.frameRing + d(2), edge, minimapSize, minimapSize);
+		set(this.minimap, side + this.frameRing + d(2), edge, minimapSize, minimapSize);
 
 		final float slot = d(slot(t));
 		final float slotGap = d(t ? 6 : 4);
@@ -157,12 +173,12 @@ final class ArenaHudLayout {
 		// and the column of minions between them and the spells; with no room there either, those two stand higher.
 		final float attributeTakes = attributeGap + (2 * attributeRadius);
 		final float minionsTake = minionGap + (2 * minionRadius) + d(4);
-		final float rowRoom = widthPx - blockReach(t) - rowWidth;
+		final float rowRoom = widthPx - side - blockReach(t) - rowWidth;
 		final float middleLeft = (widthPx - rowWidth) / 2;
 		final boolean roomInMiddle = middleLeft <= (rowRoom
 				- Math.max(attributeTakes - d(ATTRIBUTE_UNDER_SPELL), minionsTake));
 		final float roomyLeft = rowRoom - Math.max(attributeTakes - d(ATTRIBUTE_CLEAR_OF_SPELL), minionsTake);
-		final float leastLeft = leastLeft(t);
+		final float leastLeft = side + leastLeft(t);
 		final boolean roomBesideBars = roomInMiddle || (roomyLeft >= leastLeft);
 		final float left = roomInMiddle ? middleLeft : Math.min(middleLeft, Math.max(leastLeft, roomyLeft));
 		// The race's frame round the portrait, and round the bars when they are framed alike, reaches this far out of
@@ -219,7 +235,7 @@ final class ArenaHudLayout {
 		final float outerRadius = d(t ? 26 : 24);
 		final float arc = arc(t);
 		final float outerArc = d(t ? 232 : 182);
-		final float cx = (widthPx - blockReach(t)) + arc + spellRadius;
+		final float cx = (widthPx - side - blockReach(t)) + arc + spellRadius;
 		final float cy = d(t ? 40 : 24) + attackRadius;
 		set3(this.usualAttack, cx, cy, attackRadius);
 		// Deny stands below and left of Attack, off the arc of the spells: the first one, level with Attack's middle,
@@ -229,7 +245,7 @@ final class ArenaHudLayout {
 		final float denyDistance = attackRadius + d(9) + denyRadius;
 		set3(this.usualDeny, cx + (float) (Math.cos(denyAngle) * denyDistance),
 				cy + (float) (Math.sin(denyAngle) * denyDistance), denyRadius);
-		final float spread = fittingGap(skillGap, cx, cy, arc, spellRadius, widthPx, heightPx, d(6));
+		final float spread = fittingGap(skillGap, cx, cy, arc, spellRadius, widthPx - side, heightPx, d(6));
 		for (int i = 0; i < INNER_SLOTS; i++) {
 			final double angle = Math.toRadians(INNER_MIDDLE + ((INNER_ANGLES[i] - INNER_MIDDLE) * spread));
 			set3(this.usualAbilities[i], cx + (float) (Math.cos(angle) * arc), cy + (float) (Math.sin(angle) * arc),
@@ -373,19 +389,29 @@ final class ArenaHudLayout {
 	 * @param placed x, y, width and height in pixels
 	 */
 	void placeBlock(final float[] placed) {
+		placeBlock(placed, Float.POSITIVE_INFINITY);
+	}
+
+	/** @param edgeButtons the left of the buttons at the screen's edge, which a building's grid goes out no further than */
+	void placeBlock(final float[] placed, final float edgeButtons) {
 		System.arraycopy(placed, 0, this.block, 0, 4);
 		final float scale = placed[2] / this.blockUsual[2];
 		this.blockScale = scale;
 		move(this.usualAttack, this.attack, placed, scale);
 		move(this.usualDeny, this.deny, placed, scale);
-		final float cell = d(gridCell(this.tablet)) * scale;
+		float cell = d(gridCell(this.tablet)) * scale;
 		// Beside the bars of a narrow screen the grid goes a little out to the right and closer together; a block the
 		// player has moved is where it was put.
 		final boolean usual = (Math.abs(placed[0] - this.blockUsual[0]) < 1)
 				&& (Math.abs(placed[2] - this.blockUsual[2]) < 1);
 		final float lacks = usual ? this.gridLacks : 0;
-		final float out = Math.min(lacks, d(GRID_OUT));
-		final float gap = (d(4) * scale) - ((lacks - out) / (GRID_COLUMNS - 1));
+		final float out = Math.max(0, Math.min(Math.min(lacks, d(GRID_OUT)), edgeButtons - (placed[0] + placed[2])));
+		float gap = (d(4) * scale) - ((lacks - out) / (GRID_COLUMNS - 1));
+		if (gap < 0) {
+			// no room for the whole squares even side by side
+			cell += (gap * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
+			gap = 0;
+		}
 		final float gridLeft = (placed[0] + placed[2] + out) - (GRID_COLUMNS * cell) - ((GRID_COLUMNS - 1) * gap);
 		for (int r = 0; r < GRID_ROWS; r++) {
 			for (int c = 0; c < GRID_COLUMNS; c++) {

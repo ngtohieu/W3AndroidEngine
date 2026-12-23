@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.camera;
 
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
 
 import com.badlogic.gdx.Gdx;
@@ -8,6 +10,7 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.input.touch.EdgeScroll;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
@@ -17,7 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
 public final class GameCameraManager extends CameraManager {
-	private Vector2 quickPosition;
+	private final QuickPositions quickPositions = new QuickPositions();
 	private static final float TWO_PI = (float) Math.PI * 2;
 	// Reforged map cameras may set near Z to 0, which makes the projection matrix non-invertible.
 	private static final float MIN_NEAR_Z = 16f;
@@ -32,6 +35,8 @@ public final class GameCameraManager extends CameraManager {
 	// CameraSetSmoothingFactor: seconds the player's own camera movement takes to follow the keys per unit of the
 	// factor. Not measured.
 	private static final float SMOOTHING_SECONDS = 0.1f;
+	// Measured on 1.29: a script's smoothing factor is kept between 0 and this.
+	private static final float MAX_SMOOTHING_FACTOR = 10f;
 	// SetCameraOrientController: how high above the unit's ground the eye stands. Not measured.
 	private static final float ORIENT_EYE_HEIGHT = 100f;
 	private final CameraPreset[] presets;
@@ -76,6 +81,7 @@ public final class GameCameraManager extends CameraManager {
 	private final CameraNoise targetNoise = new CameraNoise(0.9f);
 	private final Vector3 noisyEye = new Vector3();
 	private final Vector3 noisyTarget = new Vector3();
+	private final Vector3 shownTarget = new Vector3();
 	private final MovingState renderState = new MovingState();
 	private IntSupplier stepClock;
 	/** The step the picture shows; with a simulation thread the simulation's own step may be ahead of it. */
@@ -114,6 +120,7 @@ public final class GameCameraManager extends CameraManager {
 	private final Vector3 viewLookAt = new Vector3();
 	private com.etheller.warsmash.viewer5.handlers.mdx.Camera cinematicCamera;
 	private MdxModel cinematicModel;
+	private String cinematicFile;
 	private float cinematicTime;
 	private float cinematicYaw;
 	private boolean cinematicOnTarget;
@@ -143,6 +150,10 @@ public final class GameCameraManager extends CameraManager {
 
 	public void setCameraBounds(final Rectangle cameraBounds) {
 		this.cameraBounds = cameraBounds;
+		if (this.panDestination != null) {
+			// A pan to a point the camera can no longer reach would never end.
+			clampToBounds(this.panDestination);
+		}
 	}
 
 	@Override
@@ -407,8 +418,9 @@ public final class GameCameraManager extends CameraManager {
 	 * camera's.
 	 */
 	public void setCinematicCamera(final com.etheller.warsmash.viewer5.handlers.mdx.Camera modelCamera,
-			final MdxModel model) {
+			final MdxModel model, final String file) {
 		syncToGameStep();
+		this.cinematicFile = file;
 		this.cinematicOnTarget = this.cinematicCamera == null;
 		this.cinematicCamera = modelCamera;
 		this.cinematicModel = model;
@@ -476,6 +488,9 @@ public final class GameCameraManager extends CameraManager {
 				rotateView(this.viewEye, this.viewTarget);
 			}
 			placeCameraView(this.viewEye, this.viewTarget);
+			if (this.orientUnit != null) {
+				this.shownTarget.set(lookAt);
+			}
 			return;
 		}
 		placeCameraView(eye, lookAt);
@@ -522,7 +537,16 @@ public final class GameCameraManager extends CameraManager {
 		point.y = this.rotatePivotY + (float) ((dx * sin) + (dy * cos));
 	}
 
+	/**
+	 * The point the camera on screen looks at, which is ahead of {@link #target} between two game steps. While the
+	 * picture is taken from a unit it is the game camera's target: that view has only a direction.
+	 */
+	public Vector3 getShownTarget() {
+		return this.shownTarget;
+	}
+
 	private void placeCameraView(final Vector3 eye, final Vector3 lookAt) {
+		this.shownTarget.set(lookAt);
 		if (this.cinematicCamera != null) {
 			// The model's own view, as the unit portraits show a model's camera.
 			this.camera.perspective(this.cinematicCamera.fieldOfView * 0.75f, this.camera.getAspect(),
@@ -750,6 +774,20 @@ public final class GameCameraManager extends CameraManager {
 			this.verticalOnly = verticalOnly;
 		}
 
+		private SavedCamera.Shake capture() {
+			final SavedCamera.Shake saved = new SavedCamera.Shake();
+			saved.magnitude = this.magnitude;
+			saved.velocity = this.velocity;
+			saved.verticalOnly = this.verticalOnly;
+			saved.phase = this.phase;
+			return saved;
+		}
+
+		private void restore(final SavedCamera.Shake saved) {
+			set(saved.magnitude, saved.velocity, saved.verticalOnly);
+			this.phase = saved.phase;
+		}
+
 		private void advance(final float deltaTime) {
 			if (this.magnitude == 0) {
 				return;
@@ -880,7 +918,11 @@ public final class GameCameraManager extends CameraManager {
 			return newValue;
 		}
 		rate *= deltaTime;
-		final float deltaDistance = newValue - oldValue;
+		float deltaDistance = newValue - oldValue;
+		if (Math.abs(deltaDistance) > TWO_PI) {
+			// A script's angle may be past a full circle, and an angle on its way the other way round is negative.
+			deltaDistance %= TWO_PI;
+		}
 		final float absDistance = Math.abs(deltaDistance);
 		if ((absDistance <= rate) || ((TWO_PI - absDistance) <= rate)) {
 			return newValue;
@@ -1065,6 +1107,11 @@ public final class GameCameraManager extends CameraManager {
 		return false;
 	}
 
+	/** The player loses the camera, which a key still held moves no more; the setup a script has given it stays. */
+	public void dropKeys() {
+		this.cameraPanControls.releaseAll();
+	}
+
 	public boolean keyUp(final int keycode) {
 		if (keycode == Input.Keys.LEFT) {
 			this.cameraPanControls.left = false;
@@ -1083,13 +1130,17 @@ public final class GameCameraManager extends CameraManager {
 			return true;
 		}
 		else if (keycode == Input.Keys.INSERT) {
-			this.cameraPanControls.insertDown = false;
-			clearCustomSetup();
+			if (this.cameraPanControls.insertDown) {
+				this.cameraPanControls.insertDown = false;
+				clearCustomSetup();
+			}
 			return true;
 		}
 		else if (keycode == Input.Keys.FORWARD_DEL) {
-			this.cameraPanControls.deleteDown = false;
-			clearCustomSetup();
+			if (this.cameraPanControls.deleteDown) {
+				this.cameraPanControls.deleteDown = false;
+				clearCustomSetup();
+			}
 			return true;
 		}
 		return false;
@@ -1149,7 +1200,7 @@ public final class GameCameraManager extends CameraManager {
 	}
 
 	public void setSmoothingFactor(final float factor) {
-		this.smoothingFactor = factor;
+		this.smoothingFactor = Math.max(0f, Math.min(MAX_SMOOTHING_FACTOR, factor));
 	}
 
 	public RenderUnit getTargetControllerUnit() {
@@ -1437,7 +1488,7 @@ public final class GameCameraManager extends CameraManager {
 			setTargetZOffset(0);
 		}
 		setTargetZOffset(0, duration);
-		if (duration == 0) {
+		if (duration <= 0) {
 			this.customCameraRates = new CameraRates(9999, 9999, 9999, 9999, this.cameraRates.forward,
 					this.cameraRates.strafe, 9999, 9999, 9999, 9999);
 			// Measured on 1.29: the game camera is back in the same call, not at the next step.
@@ -1471,6 +1522,7 @@ public final class GameCameraManager extends CameraManager {
 	// An instant placement replaces any timed pan still running; otherwise that pan keeps moving the camera off the
 	// new spot (Human01 ends its intro on a pan's path, far from Arthas).
 	private void setTarget(float x, float y) {
+		releaseTargetController();
 		clearPan();
 		this.target.x = x;
 		this.target.y = y;
@@ -1515,22 +1567,148 @@ public final class GameCameraManager extends CameraManager {
 	}
 
 	public void setQuickPosition(final float x, final float y) {
-		if (this.quickPosition == null) {
-			this.quickPosition = new Vector2();
+		final Vector2 place = clampToBounds(new Vector2(x, y));
+		this.quickPositions.add(place.x, place.y);
+	}
+
+	/** The camera for a saved game, at the step the game is saved at. */
+	public SavedCamera capture() {
+		syncToSimulationStep();
+		final SavedCamera saved = new SavedCamera();
+		saved.targetX = this.target.x;
+		saved.targetY = this.target.y;
+		saved.currentPreset = this.currentPreset;
+		saved.zoomPosition = this.zoomPosition;
+		saved.horizontalAngle = this.horizontalAngle;
+		saved.verticalAngle = this.verticalAngle;
+		saved.distance = this.distance;
+		saved.fov = this.fov;
+		saved.farZ = this.farZ;
+		saved.farZRate = this.farZRate;
+		saved.roll = this.roll;
+		saved.localPitch = this.localPitch;
+		saved.localYaw = this.localYaw;
+		saved.localRoll = this.localRoll;
+		saved.targetZOffset = this.targetZOffset;
+		saved.zOffsetDestination = this.zOffsetDestination;
+		saved.zOffsetRate = this.zOffsetRate;
+		saved.targetControllerXOffset = this.targetControllerXOffset;
+		saved.targetControllerYOffset = this.targetControllerYOffset;
+		saved.targetControllerInheritOrientation = this.targetControllerInheritOrientation;
+		saved.customSetup = this.customSetup;
+		saved.customCameraRates = this.customCameraRates;
+		saved.cameraType = this.cameraType;
+		saved.smoothingFactor = this.smoothingFactor;
+		saved.orientXOffset = this.orientXOffset;
+		saved.orientYOffset = this.orientYOffset;
+		saved.rotateModeActive = this.rotateModeActive;
+		saved.rotatePivotX = this.rotatePivotX;
+		saved.rotatePivotY = this.rotatePivotY;
+		saved.rotateFrom = this.rotateFrom;
+		saved.rotateTo = this.rotateTo;
+		saved.rotateDuration = this.rotateDuration;
+		saved.rotateElapsed = this.rotateElapsed;
+		saved.cinematicFile = this.cinematicFile;
+		saved.cinematicTime = this.cinematicTime;
+		saved.cinematicYaw = this.cinematicYaw;
+		saved.cinematicOnTarget = this.cinematicOnTarget;
+		if (this.cinematicCamera == null) {
+			saved.cinematicFile = null;
 		}
-		this.quickPosition.set(x, y);
+		if (this.panDestination != null) {
+			saved.pan = new float[] { this.panDestination.x, this.panDestination.y, this.panRate.x, this.panRate.y };
+		}
+		saved.quickPositions = this.quickPositions.capture();
+		saved.targetControllerUnit = handleOf(this.targetControllerUnit);
+		saved.orientUnit = handleOf(this.orientUnit);
+		saved.fieldBlockedFromInput = this.fieldBlockedFromInput.clone();
+		saved.blockedFieldValue = this.blockedFieldValue.clone();
+		saved.sourceNoise = this.sourceNoise.capture();
+		saved.targetNoise = this.targetNoise.capture();
+		return saved;
+	}
+
+	private static int handleOf(final RenderUnit unit) {
+		return unit == null ? 0 : unit.getSimulationUnit().getHandleId();
+	}
+
+	/** The camera goes on from where a saved game had it; the steps before the game's own are not made up for. */
+	public void restore(final SavedCamera saved, final IntFunction<RenderUnit> unitOf,
+			final Function<String, MdxModel> modelOf) {
+		this.started = true;
+		this.target.x = saved.targetX;
+		this.target.y = saved.targetY;
+		this.currentPreset = Math.min(saved.currentPreset, this.presets.length - 1);
+		this.zoomPosition = Math.min(saved.zoomPosition, this.presets.length - 1);
+		this.horizontalAngle = saved.horizontalAngle;
+		this.verticalAngle = saved.verticalAngle;
+		this.distance = saved.distance;
+		this.fov = saved.fov;
+		this.farZ = saved.farZ;
+		this.farZRate = saved.farZRate;
+		this.roll = saved.roll;
+		this.localPitch = saved.localPitch;
+		this.localYaw = saved.localYaw;
+		this.localRoll = saved.localRoll;
+		this.targetZOffset = saved.targetZOffset;
+		this.zOffsetDestination = saved.zOffsetDestination;
+		this.zOffsetRate = saved.zOffsetRate;
+		this.targetControllerXOffset = saved.targetControllerXOffset;
+		this.targetControllerYOffset = saved.targetControllerYOffset;
+		this.targetControllerInheritOrientation = saved.targetControllerInheritOrientation;
+		this.customSetup = saved.customSetup;
+		this.customCameraRates = saved.customCameraRates;
+		this.cameraType = saved.cameraType;
+		this.smoothingFactor = saved.smoothingFactor;
+		this.orientXOffset = saved.orientXOffset;
+		this.orientYOffset = saved.orientYOffset;
+		this.rotateModeActive = saved.rotateModeActive;
+		this.rotatePivotX = saved.rotatePivotX;
+		this.rotatePivotY = saved.rotatePivotY;
+		this.rotateFrom = saved.rotateFrom;
+		this.rotateTo = saved.rotateTo;
+		this.rotateDuration = saved.rotateDuration;
+		this.rotateElapsed = saved.rotateElapsed;
+		this.cinematicTime = saved.cinematicTime;
+		this.cinematicYaw = saved.cinematicYaw;
+		this.cinematicOnTarget = saved.cinematicOnTarget;
+		this.panDestination = saved.pan == null ? null : new Vector2(saved.pan[0], saved.pan[1]);
+		this.panRate = saved.pan == null ? null : new Vector2(saved.pan[2], saved.pan[3]);
+		this.quickPositions.restore(saved.quickPositions);
+		this.targetControllerUnit = saved.targetControllerUnit == 0 ? null : unitOf.apply(saved.targetControllerUnit);
+		this.orientUnit = saved.orientUnit == 0 ? null : unitOf.apply(saved.orientUnit);
+		this.anyFieldBlockedFromInput = false;
+		for (int i = 0; i < Math.min(this.fieldBlockedFromInput.length, saved.fieldBlockedFromInput.length); i++) {
+			this.fieldBlockedFromInput[i] = saved.fieldBlockedFromInput[i];
+			this.blockedFieldValue[i] = saved.blockedFieldValue[i];
+			this.anyFieldBlockedFromInput |= saved.fieldBlockedFromInput[i];
+		}
+		this.sourceNoise.restore(saved.sourceNoise);
+		this.targetNoise.restore(saved.targetNoise);
+		final MdxModel model = saved.cinematicFile == null ? null : modelOf.apply(saved.cinematicFile);
+		if ((model != null) && (model.getPrimaryCamera() != null)) {
+			this.cinematicFile = saved.cinematicFile;
+			this.cinematicModel = model;
+			this.cinematicCamera = model.getPrimaryCamera();
+		}
+		if (this.stepClock != null) {
+			this.steppedTick = this.stepClock.getAsInt();
+			this.lastSimulationTick = this.steppedTick;
+		}
+		updateView();
 	}
 
 	/**
-	 * Measured on 1.29: Space jumps to the place, it does not pan there.
+	 * Measured on 1.29: Space jumps to the place, it does not pan there; pressed quickly it goes through the last places.
 	 *
 	 * @return false when nothing has set a quick position yet
 	 */
 	public boolean jumpToQuickPosition() {
-		if (this.quickPosition == null) {
+		final int place = this.quickPositions.press(TimeUtils.millis());
+		if (place < 0) {
 			return false;
 		}
-		jumpTo(this.quickPosition.x, this.quickPosition.y);
+		jumpTo(this.quickPositions.x(place), this.quickPositions.y(place));
 		return true;
 	}
 }

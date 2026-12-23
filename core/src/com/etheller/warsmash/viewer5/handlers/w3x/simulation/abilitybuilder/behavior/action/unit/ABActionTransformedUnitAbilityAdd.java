@@ -66,6 +66,11 @@ public class ABActionTransformedUnitAbilityAdd implements ABAction {
 
 		// Always Transforming back
 		CUnitType targetType = baseType;
+		if (targetType == null) {
+			// An id of the map that is no unit type fails the same as none.
+			localStore.put(ABLocalStoreKeys.FAILEDTOCAST + castId, true);
+			return;
+		}
 		if (targetType.equals(u1.getUnitType())) {
 			// No need to do anything
 			return;

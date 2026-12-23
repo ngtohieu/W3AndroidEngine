@@ -8,6 +8,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoDamage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback;
@@ -55,6 +56,11 @@ public class ABActionCreateUnit implements ABSingleAction {
 			return;
 		}
 		
+		final CAbilityTornadoDamage tornadoDamage = createdUnit.getFirstAbilityOfType(CAbilityTornadoDamage.class);
+		if (tornadoDamage != null) {
+			tornadoDamage.setCaster(caster);
+		}
+
 		if (addSummonedTag == null || addSummonedTag.callback(game, caster, localStore, castId)) {
 			createdUnit.addClassification(CUnitClassification.SUMMONED);
 			game.unitSummoned(caster, createdUnit);

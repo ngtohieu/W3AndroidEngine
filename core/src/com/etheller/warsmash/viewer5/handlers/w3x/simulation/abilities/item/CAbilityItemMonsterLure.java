@@ -61,7 +61,7 @@ public class CAbilityItemMonsterLure extends CAbilityPointTargetSpellBase {
 		final CTimer lureTimer = new CTimer() {
 			@Override
 			public void onFire(final CSimulation game) {
-				if (ward.isDead()) {
+				if (ward.isDead() || ward.isRemovedFromGame()) {
 					kill(game);
 					return;
 				}

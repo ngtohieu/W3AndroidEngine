@@ -39,7 +39,7 @@ class PathingGridRenderReadTest {
 	}
 
 	@Test
-	void aReadFromTheRenderThreadLeavesTheSimulationsChangeToTheSimulation() throws Exception {
+	void whatIsTakenOutIsOutOfTheCellsForBothThreadsAtOnce() throws Exception {
 		final PathingGrid grid = grid();
 		final AtomicReference<Throwable> failure = new AtomicReference<>();
 		final CountDownLatch removed = new CountDownLatch(1);
@@ -63,7 +63,7 @@ class PathingGridRenderReadTest {
 		SimThreadGuard.registerSim(simulation);
 		simulation.start();
 		removed.await();
-		assertTrue(grid.getPathing(512f, 512f) != 0);
+		assertEquals(0, grid.getPathing(512f, 512f));
 		read.countDown();
 		simulation.join();
 		assertEquals(null, failure.get());

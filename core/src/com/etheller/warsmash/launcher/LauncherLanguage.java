@@ -1,11 +1,9 @@
 package com.etheller.warsmash.launcher;
 
-import java.io.File;
 import java.util.Locale;
 
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.units.DataTable;
-import com.etheller.warsmash.units.Element;
 
 /**
  * The language of the launcher's own texts: the player's choice among the languages the game is made in, English
@@ -98,13 +96,10 @@ public final class LauncherLanguage {
 	 * folder that does not say, as its paths alone look the same in every language.
 	 */
 	private static String languageOf(final DataTable ini) {
-		final Element sources = ini.get("DataSources");
-		if (!GameLanguage.configured(ini).isEmpty() || (sources == null)
-				|| !"Folder".equalsIgnoreCase(sources.getField("Type00"))) {
-			return GameLanguage.effective(ini);
-		}
-		final File folder = new File(sources.getField("Path00").replace("\"", ""));
-		return GameLanguage.canonical(DataFolderCheck.locale(DataFolderCheck.detect(folder), folder));
+		final String chosen = GameLanguage.configured(ini);
+		// A choice that the data does not hold is not read.
+		return chosen.isEmpty() || !chosen.equals(GameLanguage.effective(ini)) ? DataFolderCheck.toldLanguage(ini)
+				: chosen;
 	}
 
 	/**

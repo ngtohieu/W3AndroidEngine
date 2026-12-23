@@ -5,19 +5,22 @@ import java.util.List;
 import java.util.Random;
 
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
+import com.etheller.interpreter.ast.util.GoneFromGame;
+import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.warsmash.util.War3ID;
 
 /**
  * A script unit or item pool: type ids with weights, kept in the order they were added so that a pick from the
  * game's random stream gives the same type on every machine.
  */
-public abstract class CTypePool implements CAllocatedHandle {
+public abstract class CTypePool implements CAllocatedHandle, GoneFromGame {
 	private final List<War3ID> typeIds = new ArrayList<>();
 	private final List<Float> weights = new ArrayList<>();
 	private int handleId;
 	private boolean handleReleased;
 	private boolean handleIdKept;
 	private int referenceCount;
+	private HandleWait handleWait;
 
 	/** Adding a type the pool already holds gives it the new weight (measured on 1.29), it does not add a second entry. */
 	public void add(final War3ID typeId, final float weight) {
@@ -85,6 +88,16 @@ public abstract class CTypePool implements CAllocatedHandle {
 	}
 
 	@Override
+	public boolean isHandleReleased() {
+		return this.handleReleased;
+	}
+
+	@Override
+	public boolean isGoneFromGame() {
+		return this.handleReleased;
+	}
+
+	@Override
 	public void keepHandleId() {
 		this.handleIdKept = true;
 	}
@@ -103,5 +116,15 @@ public abstract class CTypePool implements CAllocatedHandle {
 	@Override
 	public int getReferenceCount() {
 		return this.referenceCount;
+	}
+
+	@Override
+	public void setHandleWait(final HandleWait wait) {
+		this.handleWait = wait;
+	}
+
+	@Override
+	public HandleWait getHandleWait() {
+		return this.handleWait;
 	}
 }

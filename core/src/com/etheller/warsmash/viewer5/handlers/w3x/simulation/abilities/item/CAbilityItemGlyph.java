@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -28,7 +29,7 @@ public class CAbilityItemGlyph extends AbstractCAbilityItemInstantUse {
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.upgrades.clear();
 		this.upgradeLevels.clear();
-		final int levels = Math.max(1, worldEditorAbility.getFieldAsInteger(AbilityFields.LEVELS, 0));
+		final int levels = Math.max(1, LevelFieldNames.abilityLevels(worldEditorAbility));
 		for (int index = 1; index <= levels; index++) {
 			final String upgradeCode = worldEditorAbility.getFieldAsString(AbilityFields.UNIT_ID + index, 0);
 			if ((upgradeCode == null) || (upgradeCode.length() != 4)) {

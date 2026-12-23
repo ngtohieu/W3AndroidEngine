@@ -59,6 +59,10 @@ public class CAbilityStandDown extends AbstractGenericSingleIconNoSmartActiveAbi
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
+		if (!CAbilityCargoHold.canCarry(unit)) {
+			receiver.disabled();
+			return;
+		}
 		receiver.useOk();
 	}
 
@@ -78,7 +82,14 @@ public class CAbilityStandDown extends AbstractGenericSingleIconNoSmartActiveAbi
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
+		if (!CAbilityCargoHold.canCarry(caster)) {
+			return false;
+		}
 		final CAbilityCargoHold cargoData = caster.getCargoData();
+		if (cargoData == null) {
+			// a map can give the ability to a unit that holds nobody
+			return false;
+		}
 		game.unitSoundEffectEvent(caster, cargoData.getAlias());
 		int goldWorkers = 0;
 		while (!cargoData.isEmpty()) {

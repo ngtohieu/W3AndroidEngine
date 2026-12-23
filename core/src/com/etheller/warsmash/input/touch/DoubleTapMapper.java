@@ -50,6 +50,13 @@ public final class DoubleTapMapper implements GestureListener {
 	private long pressTime;
 	private float pressX;
 	private float pressY;
+	/** What was drawn where the finger came down, and whether that has been covered or has gone since. */
+	private boolean pressOnInterface;
+	private boolean pressOnButton;
+	private boolean pressVoid;
+	private boolean drawnKnown;
+	private boolean drawnInterface;
+	private boolean drawnButton;
 
 	public DoubleTapMapper(final GestureListener delegate, final TouchSettings settings,
 			final Supplier<TouchTarget> targets, final LongSupplier clock, final boolean debugLog) {
@@ -87,10 +94,58 @@ public final class DoubleTapMapper implements GestureListener {
 		}
 	}
 
+	/**
+	 * Before a press: whether the interface, and a button of it, was under it in the picture the player saw. An earlier
+	 * tap worked off in the same frame may have closed or opened a window since.
+	 */
+	void setDrawn(final boolean onInterface, final boolean onButton) {
+		this.drawnKnown = true;
+		this.drawnInterface = onInterface;
+		this.drawnButton = onButton;
+	}
+
+	/**
+	 * Whether what the finger came down on is still there. A finger meant for a window that has closed must not reach the
+	 * ground under it, nor one meant for the ground a window or a button that came up in between.
+	 */
+	private boolean pressStands() {
+		if (this.pressVoid) {
+			return false;
+		}
+		final TouchTarget target = this.targets.get();
+		if (target == null) {
+			return true;
+		}
+		final int x = Math.round(this.pressX);
+		final int y = Math.round(this.pressY);
+		if ((target.isOverInterface(x, y) == this.pressOnInterface)
+				&& (target.isOverClickableUi(x, y) == this.pressOnButton)) {
+			return true;
+		}
+		log("the interface changed under the finger: nothing");
+		interrupted();
+		this.pressVoid = true;
+		this.delegate.cancel();
+		return false;
+	}
+
+	/** A tap may roll a little on its way: over the edge of the interface it still is for the side it came down on. */
+	private boolean hasRolledOver(final float x, final float y) {
+		final TouchTarget target = this.targets.get();
+		return (target != null)
+				&& ((target.isOverInterface(Math.round(x), Math.round(y)) != this.pressOnInterface)
+						|| (target.isOverClickableUi(Math.round(x), Math.round(y)) != this.pressOnButton));
+	}
+
 	private void flush() {
 		if (this.pendingTap) {
 			this.pendingTap = false;
 			this.secondPress = false;
+			final TouchTarget target = this.targets.get();
+			if ((target != null) && !isStillPlainTap(target, this.pendingX, this.pendingY)) {
+				log("held tap dropped: a window or a command came up");
+				return;
+			}
 			log("held tap -> left click");
 			// The pen's button or the on-screen Shift may have been let go while the tap waited.
 			final int now = VirtualModifiers.snapshot();
@@ -102,6 +157,20 @@ public final class DoubleTapMapper implements GestureListener {
 				VirtualModifiers.restore(now);
 			}
 		}
+	}
+
+	/** The screen the taps were on is gone, and with it what a held tap or a first tap was meant for. */
+	void forget() {
+		this.pendingTap = false;
+		this.secondPress = false;
+		this.groundTapRecent = false;
+		this.groundSecondPress = false;
+	}
+
+	/** A tap on the world that waited is not for a window that opened over it, nor the target of a command picked since. */
+	private static boolean isStillPlainTap(final TouchTarget target, final float x, final float y) {
+		return !target.hasActiveCommand() && !target.isPlacingBuilding() && !target.isCarryingItem()
+				&& !target.isOverInterface(Math.round(x), Math.round(y));
 	}
 
 	private void interrupted() {
@@ -126,6 +195,18 @@ public final class DoubleTapMapper implements GestureListener {
 		this.groundSecondPress = this.groundTapRecent
 				&& ((timeMillis - this.groundUpTime) <= this.settings.doubleTapMs)
 				&& near(x, y, this.groundX, this.groundY);
+		if (!this.secondPress) {
+			// No second tap any more, so the click comes before whatever this finger does.
+			flush();
+		}
+		final TouchTarget target = this.targets.get();
+		this.pressVoid = false;
+		this.pressOnInterface = this.drawnKnown ? this.drawnInterface
+				: (target != null) && target.isOverInterface(Math.round(x), Math.round(y));
+		// A button that is there only now still counts: who knows the card taps the next one before it is drawn.
+		this.pressOnButton = (this.drawnKnown && this.drawnButton)
+				|| ((target != null) && target.isOverClickableUi(Math.round(x), Math.round(y)));
+		this.drawnKnown = false;
 		this.delegate.pressed(x, y, timeMillis);
 	}
 
@@ -136,8 +217,20 @@ public final class DoubleTapMapper implements GestureListener {
 
 	@Override
 	public void tap(final float x, final float y, final boolean pen) {
-		final TouchTarget target = this.targets.get();
 		this.groundSecondPress = false;
+		if (!pressStands()) {
+			return;
+		}
+		if (hasRolledOver(x, y)) {
+			tapAt(this.pressX, this.pressY, pen);
+		}
+		else {
+			tapAt(x, y, pen);
+		}
+	}
+
+	private void tapAt(final float x, final float y, final boolean pen) {
+		final TouchTarget target = this.targets.get();
 		if (target == null) {
 			this.delegate.tap(x, y, pen);
 			return;
@@ -154,7 +247,8 @@ public final class DoubleTapMapper implements GestureListener {
 		}
 		final long now = this.clock.getAsLong();
 		if (this.secondPress && this.pendingTap
-				&& (target.pointKindAt(Math.round(x), Math.round(y)) != PointKind.INTERFACE)) {
+				&& (target.pointKindAt(Math.round(x), Math.round(y)) != PointKind.INTERFACE)
+				&& isStillPlainTap(target, this.pendingX, this.pendingY)) {
 			final float orderX = this.pendingX;
 			final float orderY = this.pendingY;
 			this.pendingTap = false;
@@ -176,7 +270,8 @@ public final class DoubleTapMapper implements GestureListener {
 		final boolean orderable = target.hasOrderableSelection();
 		if (this.groundTapRecent && orderable && (kind == PointKind.GROUND)
 				&& (this.pressTime - this.groundUpTime <= this.settings.doubleTapMs)
-				&& near(this.pressX, this.pressY, this.groundX, this.groundY)) {
+				&& near(this.pressX, this.pressY, this.groundX, this.groundY)
+				&& !target.isOverInterface(Math.round(this.groundX), Math.round(this.groundY))) {
 			this.groundTapRecent = false;
 			log("double tap on ground -> order");
 			this.delegate.secondaryTap(this.groundX, this.groundY);
@@ -277,25 +372,49 @@ public final class DoubleTapMapper implements GestureListener {
 
 	@Override
 	public void secondaryTap(final float x, final float y) {
+		if (!pressStands()) {
+			return;
+		}
 		interrupted();
-		this.delegate.secondaryTap(x, y);
+		if (hasRolledOver(x, y)) {
+			this.delegate.secondaryTap(this.pressX, this.pressY);
+		}
+		else {
+			this.delegate.secondaryTap(x, y);
+		}
 	}
 
 	@Override
 	public void longPress(final float x, final float y) {
+		if (!pressStands()) {
+			return;
+		}
 		interrupted();
-		this.delegate.longPress(x, y);
+		if (hasRolledOver(x, y)) {
+			this.delegate.longPress(this.pressX, this.pressY);
+		}
+		else {
+			this.delegate.longPress(x, y);
+		}
 	}
 
 	@Override
 	public void longPressEnd(final float x, final float y) {
+		if (!pressStands()) {
+			return;
+		}
 		// With Smart holding a finger still on the world is how to select without giving an order; asked before the
 		// release, which casts a spell being aimed and so would make the same point a select too.
 		final TouchTarget target = this.targets.get();
-		final boolean select = this.tapOrders && (target != null) && !target.isCarryingItem()
+		final boolean select = this.tapOrders && (target != null) && !this.pressOnInterface && !target.isCarryingItem()
 				&& this.delegate.panOnDrag(x, y);
 		final boolean clear = select && isOpenGround(target, x, y);
-		this.delegate.longPressEnd(x, y);
+		if (hasRolledOver(x, y)) {
+			this.delegate.longPressEnd(this.pressX, this.pressY);
+		}
+		else {
+			this.delegate.longPressEnd(x, y);
+		}
 		if (clear) {
 			clearSelection(target);
 		}
@@ -307,23 +426,32 @@ public final class DoubleTapMapper implements GestureListener {
 
 	@Override
 	public void holdTap(final float heldX, final float heldY) {
-		this.delegate.holdTap(heldX, heldY);
+		if (pressStands()) {
+			this.delegate.holdTap(heldX, heldY);
+		}
 	}
 
 	@Override
 	public void dragStart(final float x, final float y, final boolean pen) {
+		if (!pressStands()) {
+			return;
+		}
 		interrupted();
 		this.delegate.dragStart(x, y, pen);
 	}
 
 	@Override
 	public void drag(final float x, final float y) {
-		this.delegate.drag(x, y);
+		if (!this.pressVoid) {
+			this.delegate.drag(x, y);
+		}
 	}
 
 	@Override
 	public void dragEnd(final float x, final float y) {
-		this.delegate.dragEnd(x, y);
+		if (!this.pressVoid) {
+			this.delegate.dragEnd(x, y);
+		}
 	}
 
 	@Override
@@ -342,28 +470,43 @@ public final class DoubleTapMapper implements GestureListener {
 	}
 
 	@Override
+	public boolean secondFingerJoins(final float x, final float y, final boolean dragging) {
+		return this.delegate.secondFingerJoins(x, y, dragging);
+	}
+
+	@Override
 	public void boxReady() {
 		this.delegate.boxReady();
 	}
 
 	@Override
 	public void panStart(final float x, final float y) {
+		if (!pressStands()) {
+			return;
+		}
 		interrupted();
 		this.delegate.panStart(x, y);
 	}
 
 	@Override
 	public void pan(final float x, final float y) {
-		this.delegate.pan(x, y);
+		if (!this.pressVoid) {
+			this.delegate.pan(x, y);
+		}
 	}
 
 	@Override
 	public void panEnd(final float x, final float y) {
-		this.delegate.panEnd(x, y);
+		if (!this.pressVoid) {
+			this.delegate.panEnd(x, y);
+		}
 	}
 
 	@Override
 	public void zoom(final float steps) {
+		if (this.pressVoid) {
+			return;
+		}
 		interrupted();
 		this.delegate.zoom(steps);
 	}

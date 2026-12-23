@@ -71,6 +71,7 @@ class SelectionLeadTest {
 		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
 		TestObjects.set(ui, "war3MapViewer", viewer);
 		TestObjects.set(ui, "renderThread", Thread.currentThread());
+		TestObjects.set(ui, "panelSetGate", new PanelSetGate());
 		TestObjects.set(ui, "simulationCalls", new ConcurrentLinkedQueue<>());
 		TestObjects.set(ui, "shownStepCalls", new ArrayDeque<>());
 		TestObjects.set(ui, "unitView", new UnitFrameView(viewer));

@@ -11,19 +11,24 @@ import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
+import com.etheller.interpreter.ast.util.GoneFromGame;
+import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
 
-public class Trigger implements CAllocatedHandle {
+public class Trigger implements CAllocatedHandle, GoneFromGame {
 	private int handleId;
 	private boolean handleReleased;
 	private boolean handleIdKept;
 	private int referenceCount;
+	private HandleWait handleWait;
 	// A script may make millions of triggers, most with one of each, so a list holds nothing (null) or its only element
 	// itself until a second one comes. Elements are never lists, and a list from a save is used as it is.
 	private Object conditions;
 	private Object actions;
 	private Object events;
+	/** How many of the events are for something that has left the game. */
+	private int goneEvents;
 	private int evalCount;
 	private int execCount;
 	private boolean enabled = true;
@@ -33,6 +38,20 @@ public class Trigger implements CAllocatedHandle {
 
 	public void addEvent(final RemovableTriggerEvent event) {
 		this.events = with(this.events, event);
+	}
+
+	/**
+	 * What one of the events was registered for has left the game. A trigger may have the events of every unit of a map,
+	 * so they are let go of once they are half of all of them, not one by one.
+	 */
+	public void eventGone() {
+		this.goneEvents++;
+		if ((this.goneEvents * 2) >= sizeOf(this.events)) {
+			final List<Object> list = listOf(this.events);
+			list.removeIf(event -> ((RemovableTriggerEvent) event).isGone());
+			this.events = shrunk(list);
+			this.goneEvents = 0;
+		}
 	}
 
 	public int addAction(final JassFunction function) {
@@ -62,6 +81,10 @@ public class Trigger implements CAllocatedHandle {
 
 	public void clearActions() {
 		this.actions = null;
+	}
+
+	public int getConditionCount() {
+		return sizeOf(this.conditions);
 	}
 
 	public int addCondition(final TriggerBooleanExpression boolexpr) {
@@ -173,10 +196,13 @@ public class Trigger implements CAllocatedHandle {
 
 	/**
 	 * Runs the trigger for one of its events: the conditions, then the actions on a new thread that runs right away
-	 * until it finishes or sleeps.
+	 * until it finishes or sleeps. It does not run at the end of too long a chain of threads.
 	 */
 	public void fire(final GlobalScope globalScope, final TriggerExecutionScope evaluateScope,
 			final TriggerExecutionScope executeScope) {
+		if (!globalScope.canNestThread()) {
+			return;
+		}
 		this.evalCount++;
 		if (evaluate(globalScope, evaluateScope)) {
 			this.execCount++;
@@ -215,6 +241,9 @@ public class Trigger implements CAllocatedHandle {
 		catch (final Exception e) {
 			throw new JassException(globalScope, "Exception during Trigger action execute", e);
 		}
+		finally {
+			globalScope.getSlowCallbackLog().endAction(thread, globalScope.getInstructions());
+		}
 		return null;
 	}
 
@@ -231,6 +260,7 @@ public class Trigger implements CAllocatedHandle {
 			event.remove();
 		}
 		this.events = null;
+		this.goneEvents = 0;
 	}
 
 	public void reset() {
@@ -270,6 +300,16 @@ public class Trigger implements CAllocatedHandle {
 	}
 
 	@Override
+	public boolean isHandleReleased() {
+		return this.handleReleased;
+	}
+
+	@Override
+	public boolean isGoneFromGame() {
+		return this.handleReleased;
+	}
+
+	@Override
 	public void keepHandleId() {
 		this.handleIdKept = true;
 	}
@@ -302,6 +342,8 @@ public class Trigger implements CAllocatedHandle {
 		private final List<JassFunction> actions;
 		private int nextAction;
 		private JassThread waiter;
+		/** Whether the actions that have not started yet are held; false in saves from before they were. */
+		private boolean holdsActions;
 
 		public ActionsThread(final GlobalScope globalScope, final TriggerExecutionScope triggerScope,
 				final List<JassFunction> actions) {
@@ -309,18 +351,73 @@ public class Trigger implements CAllocatedHandle {
 			this.actions = actions;
 		}
 
+		/**
+		 * An action may destroy the trigger, and the ones after it still run. Its functions stay until the time of the game
+		 * moves on, so they need holding only when an action waits.
+		 */
+		@Override
+		public void setSleeping(final boolean sleeping) {
+			super.setSleeping(sleeping);
+			if (sleeping && !this.holdsActions && (this.nextAction < this.actions.size())) {
+				this.holdsActions = true;
+				for (int i = this.nextAction; i < this.actions.size(); i++) {
+					if (this.actions.get(i) instanceof JassThreadActionFunc) {
+						((JassThreadActionFunc) this.actions.get(i)).codeJassValue.hold();
+					}
+				}
+			}
+		}
+
+		/** The thread ends: the actions that have not started never will. */
+		private void letGoOfActions() {
+			if (!this.holdsActions) {
+				return;
+			}
+			this.holdsActions = false;
+			for (int i = this.nextAction; i < this.actions.size(); i++) {
+				if (this.actions.get(i) instanceof JassThreadActionFunc) {
+					((JassThreadActionFunc) this.actions.get(i)).codeJassValue.letGo();
+				}
+			}
+		}
+
+		@Override
+		public void halt() {
+			super.halt();
+			letGoOfActions();
+		}
+
+		@Override
+		public CodeJassValue getRunningAction() {
+			final JassFunction action = this.nextAction == 0 ? null : this.actions.get(this.nextAction - 1);
+			return action instanceof JassThreadActionFunc ? ((JassThreadActionFunc) action).codeJassValue : null;
+		}
+
 		@Override
 		public boolean advance() {
-			if (resumeContinuation()) {
-				return true;
+			try {
+				if (resumeContinuation()) {
+					return true;
+				}
+			}
+			catch (final RuntimeException | Error e) {
+				letGoOfActions();
+				throw e;
 			}
 			while (this.nextAction < this.actions.size()) {
 				final JassFunction action = this.actions.get(this.nextAction++);
 				if (action instanceof JassThreadActionFunc) {
 					final CodeJassValue code = ((JassThreadActionFunc) action).codeJassValue;
+					if (this.globalScope.isTimingCallbacks()) {
+						this.globalScope.getSlowCallbackLog().startAction(this, code,
+								this.globalScope.getInstructions());
+					}
 					this.stackFrame = new JassStackFrame();
 					this.stackFrame.returnAddressInstructionPtr = -1;
 					code.startOn(this);
+					if (this.holdsActions) {
+						code.letGo();
+					}
 					return true;
 				}
 				action.call(Collections.emptyList(), this.globalScope, this.triggerScope);
@@ -350,6 +447,14 @@ public class Trigger implements CAllocatedHandle {
 		}
 	}
 
+	/** Lets go of the events of an object that is gone, which keeps no list of them any more. */
+	public void forgetEventsFrom(final Object source) {
+		final List<Object> list = listOf(this.events);
+		if (list.removeIf(event -> (event != null) && ((RemovableTriggerEvent) event).isOnlyFrom(source))) {
+			this.events = shrunk(list);
+		}
+	}
+
 	@Override
 	public int changeReferenceCount(final int delta) {
 		this.referenceCount += delta;
@@ -359,5 +464,15 @@ public class Trigger implements CAllocatedHandle {
 	@Override
 	public int getReferenceCount() {
 		return this.referenceCount;
+	}
+
+	@Override
+	public void setHandleWait(final HandleWait wait) {
+		this.handleWait = wait;
+	}
+
+	@Override
+	public HandleWait getHandleWait() {
+		return this.handleWait;
 	}
 }

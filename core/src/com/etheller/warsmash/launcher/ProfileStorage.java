@@ -1,6 +1,7 @@
 package com.etheller.warsmash.launcher;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -12,6 +13,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import com.etheller.warsmash.parsers.jass.PreloadFiles;
+import com.etheller.warsmash.util.AtomicFileWrite;
 
 /**
  * Where the profiles of a player are kept so that they outlive the application: a folder of its own in the shared
@@ -130,6 +132,7 @@ public final class ProfileStorage {
 		}
 		synchronized (COPY_LOCK) {
 			if (!to.exists()) {
+				AtomicFileWrite.sweep(to, PART);
 				count(copyFile(from, to), from, result, false);
 			}
 			else if (to.isFile() && sameContent(from, to)) {
@@ -216,6 +219,11 @@ public final class ProfileStorage {
 			return;
 		}
 		Arrays.sort(children);
+		final List<String> names = new ArrayList<>();
+		for (final File child : children) {
+			names.add(child.getName());
+		}
+		AtomicFileWrite.sweep(to, names, PART);
 		for (final File child : children) {
 			final File target = new File(to, child.getName());
 			final File other = new File(conflicts, child.getName());
@@ -266,7 +274,7 @@ public final class ProfileStorage {
 		if (to.isFile() && sameContent(from, to)) {
 			return SAME;
 		}
-		final File part = new File(to.getPath() + PART);
+		final File part = AtomicFileWrite.temporary(to, PART);
 		try {
 			to.getParentFile().mkdirs();
 			Files.copy(from.toPath(), part.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -335,11 +343,13 @@ public final class ProfileStorage {
 
 	/** Writes a file so that a reader sees the old one or the whole new one. */
 	static boolean writeAtomically(final File file, final byte[] data) {
-		final File part = new File(file.getPath() + PART);
+		final File part = AtomicFileWrite.temporary(file, PART);
 		try {
 			file.getParentFile().mkdirs();
-			try (OutputStream out = Files.newOutputStream(part.toPath())) {
+			AtomicFileWrite.sweep(file, PART);
+			try (FileOutputStream out = new FileOutputStream(part)) {
 				out.write(data);
+				out.getFD().sync();
 			}
 		}
 		catch (final IOException | RuntimeException e) {

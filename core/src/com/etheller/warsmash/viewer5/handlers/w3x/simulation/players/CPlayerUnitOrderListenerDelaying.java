@@ -117,6 +117,11 @@ public class CPlayerUnitOrderListenerDelaying implements CPlayerUnitOrderListene
 	}
 
 	@Override
+	public void setAlliedVictory(final boolean value) {
+		this.delegate.setAlliedVictory(value);
+	}
+
+	@Override
 	public void transferResources(final int otherPlayerIndex, final int gold, final int lumber) {
 		this.delegate.transferResources(otherPlayerIndex, gold, lumber);
 	}

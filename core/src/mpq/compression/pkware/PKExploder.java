@@ -1,9 +1,8 @@
 package mpq.compression.pkware;
 
+import java.nio.BufferOverflowException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
-
-import com.etheller.warsmash.util.Log;
 
 public class PKExploder {
 	private static final byte CMP_BINARY = 0;
@@ -157,8 +156,7 @@ public class PKExploder {
 					break;
 				case CMP_ASCII:
 					// TODO add ASCII decompression stuff here
-					Log.warn("pkware ascii compression not supported");
-					return;
+					throw new PKException("ascii compression not supported");
 				default: throw new PKException("invalid compression mode");
 				}
 			}
@@ -186,8 +184,7 @@ public class PKExploder {
 		case CMP_BINARY: break;
 		case CMP_ASCII:
 			// TODO add ASCII decompression stuff here
-			Log.warn("pkware ascii compression not supported");
-			return;
+			throw new PKException("ascii compression not supported");
 		default: throw new PKException("invalid compression mode");
 		}
 		
@@ -196,6 +193,8 @@ public class PKExploder {
         	expand();
         }catch( BufferUnderflowException e ){
         	throw new PKException("unexpected end of data");
+        }catch( BufferOverflowException | IndexOutOfBoundsException e ){
+        	throw new PKException("more data than the sector holds");
         }
 		
 	}

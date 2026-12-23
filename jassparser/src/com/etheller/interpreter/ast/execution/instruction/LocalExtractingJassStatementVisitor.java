@@ -57,32 +57,48 @@ public class LocalExtractingJassStatementVisitor implements JassStatementVisitor
 	public JassStatement visit(JassIfElseIfStatement statement) {
 		final JassStatement newElseIfTail = statement.getElseifTail().accept(this);
 		final List<JassStatement> newThenStatements = visitAll(statement.getThenStatements());
+		if ((newElseIfTail == statement.getElseifTail()) && (newThenStatements == statement.getThenStatements())) {
+			return statement;
+		}
 		if (newElseIfTail == null) {
 			return new JassIfStatement(statement.getCondition(), newThenStatements);
 		}
 		return new JassIfElseIfStatement(statement.getCondition(), newThenStatements, newElseIfTail);
 	}
 
-	public List<JassStatement> visitAll(List<JassStatement> thenStatements) {
-		final List<JassStatement> newStatements = new ArrayList<>();
-		for (final JassStatement statement : thenStatements) {
+	/** @return the same list if it holds no locals */
+	public List<JassStatement> visitAll(List<JassStatement> statements) {
+		List<JassStatement> newStatements = null;
+		int index = 0;
+		for (final JassStatement statement : statements) {
 			final JassStatement newStatement = statement.accept(this);
-			if (newStatement != null) {
+			if ((newStatements == null) && (newStatement != statement)) {
+				newStatements = new ArrayList<>(statements.size());
+				newStatements.addAll(statements.subList(0, index));
+			}
+			if ((newStatements != null) && (newStatement != null)) {
 				newStatements.add(newStatement);
 			}
+			index++;
 		}
-		return newStatements;
+		return newStatements == null ? statements : newStatements;
 	}
 
 	@Override
 	public JassStatement visit(JassIfElseStatement statement) {
-		return new JassIfElseStatement(statement.getCondition(), visitAll(statement.getThenStatements()),
-				visitAll(statement.getElseStatements()));
+		final List<JassStatement> thenStatements = visitAll(statement.getThenStatements());
+		final List<JassStatement> elseStatements = visitAll(statement.getElseStatements());
+		if ((thenStatements == statement.getThenStatements()) && (elseStatements == statement.getElseStatements())) {
+			return statement;
+		}
+		return new JassIfElseStatement(statement.getCondition(), thenStatements, elseStatements);
 	}
 
 	@Override
 	public JassStatement visit(JassIfStatement statement) {
-		return new JassIfStatement(statement.getCondition(), visitAll(statement.getThenStatements()));
+		final List<JassStatement> thenStatements = visitAll(statement.getThenStatements());
+		return thenStatements == statement.getThenStatements() ? statement
+				: new JassIfStatement(statement.getCondition(), thenStatements);
 	}
 
 	@Override
@@ -99,7 +115,8 @@ public class LocalExtractingJassStatementVisitor implements JassStatementVisitor
 
 	@Override
 	public JassStatement visit(JassLoopStatement statement) {
-		return new JassLoopStatement(visitAll(statement.getStatements()));
+		final List<JassStatement> statements = visitAll(statement.getStatements());
+		return statements == statement.getStatements() ? statement : new JassLoopStatement(statements);
 	}
 
 	@Override
@@ -125,7 +142,8 @@ public class LocalExtractingJassStatementVisitor implements JassStatementVisitor
 	@Override
 	public JassStatement visit(DebuggingJassStatement statement) {
 		final JassStatement newStatement = statement.getDelegate().accept(this);
-		return new DebuggingJassStatement(statement.getLineNo(), newStatement);
+		return newStatement == statement.getDelegate() ? statement
+				: new DebuggingJassStatement(statement.getLineNo(), newStatement);
 	}
 
 	@Override

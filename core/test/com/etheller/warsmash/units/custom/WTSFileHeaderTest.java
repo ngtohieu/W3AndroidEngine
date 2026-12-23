@@ -72,6 +72,12 @@ class WTSFileHeaderTest {
 	}
 
 	@Test
+	void theLettersOfAnotherScriptAreListedTheMostFrequentFirst() throws Exception {
+		final WTSFile wts = parse(new byte[0], "STRING 1", "Abc \u0434\u0430, \u0434", "STRING 2", "\u00e4 \u0434\u0430 ~");
+		assertEquals("\u0434\u0430\u00e4", wts.foreignLetters());
+	}
+
+	@Test
 	void linesBetweenTheHeaderAndTheTextAreSkipped() throws Exception {
 		final WTSFile wts = new WTSFile(new ByteArrayInputStream(
 				"STRING 200\r\nZ\r\n{\r\nLineBetween\r\n}\r\n".getBytes(StandardCharsets.UTF_8)));

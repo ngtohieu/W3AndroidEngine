@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +42,12 @@ class CapturedMouseTest {
 			@Override
 			public boolean mouseMoved(final int x, final int y) {
 				calls.add("move@" + x + "," + y);
+				return false;
+			}
+
+			@Override
+			public boolean scrolled(final float amountX, final float amountY) {
+				calls.add("wheel" + (int) amountY);
 				return false;
 			}
 
@@ -107,5 +114,29 @@ class CapturedMouseTest {
 		finally {
 			VirtualCursor.setTouchDevice(false);
 		}
+	}
+
+	@Test
+	void theWheelTurnsAStepForAWholeStepHoweverFineItTells() {
+		CapturedMouse.setActive(true);
+		CapturedMouse.drain();
+		calls.clear();
+		CapturedMouse.post(0, 0, 0, 0, 1);
+		CapturedMouse.post(0, 0, 0, 0, -3);
+		CapturedMouse.drain();
+		assertEquals(Arrays.asList("wheel-1", "wheel1"), calls);
+		calls.clear();
+		for (int i = 0; i < 16; i++) {
+			CapturedMouse.post(0, 0, 0, 0, 1 / 8f);
+		}
+		CapturedMouse.drain();
+		assertEquals(Arrays.asList("wheel-1", "wheel-1"), calls);
+		calls.clear();
+		for (int i = 0; i < 10; i++) {
+			CapturedMouse.post(0, 0, 0, 0, -0.1f);
+		}
+		CapturedMouse.post(0, 0, 0, 0, 0.5f);
+		CapturedMouse.drain();
+		assertEquals(Arrays.asList("wheel1"), calls);
 	}
 }

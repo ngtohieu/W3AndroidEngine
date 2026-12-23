@@ -107,7 +107,7 @@ final class CustomMapNatives {
 			return BooleanJassValue.of((unit != null) && (player != null) && (unit.getPlayerIndex() == player.getId()));
 		});
 		add("ReviveHero", (arguments, globalScope, triggerScope) -> {
-			final CUnit unit = object(arguments, 0);
+			final CUnit unit = CommonNatives.<CUnit>inGame(object(arguments, 0));
 			if ((unit == null) || (HeroNatives.scriptHeroData(unit) == null) || !unit.isDead()) {
 				return BooleanJassValue.FALSE;
 			}
@@ -365,6 +365,9 @@ final class CustomMapNatives {
 			final CPlayer player = object(arguments, 1);
 			if ((item != null) && (player != null)) {
 				item.setPlayerIndex(player.getId());
+				if (bool(arguments, 2)) {
+					item.setScriptColor(player.getColor());
+				}
 			}
 			return null;
 		});

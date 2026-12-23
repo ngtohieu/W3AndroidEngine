@@ -20,6 +20,9 @@ public class ABActionTransformItem implements ABAction {
 			final int castId) {
 		CItem it = this.item.callback(game, caster, localStore, castId);
 		War3ID type = newType.callback(game, caster, localStore, castId);
-		it.setTypeId(game, type);
+		// No type to become (no item is marked for random picks): the item stays what it is.
+		if (game.getItemData().getItemType(type) != null) {
+			it.setTypeId(game, type);
+		}
 	}
 }

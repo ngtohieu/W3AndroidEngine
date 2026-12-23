@@ -41,6 +41,7 @@ import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Clipboard;
 import com.badlogic.gdx.utils.SharedLibraryLoader;
 import com.etheller.warsmash.audio.OpenALAudio;
+import com.etheller.warsmash.desktop.KeptPreferences;
 import com.etheller.warsmash.viewer5.gl.DesktopShaderAdapter;
 
 /**
@@ -387,7 +388,8 @@ public class LwjglCanvas implements Application {
 			return this.preferences.get(name);
 		}
 		else {
-			final Preferences prefs = new LwjglPreferences(name, ".prefs/");
+			final Preferences prefs = new KeptPreferences(
+					new LwjglFileHandle(new java.io.File(".prefs/", name), com.badlogic.gdx.Files.FileType.External).file());
 			this.preferences.put(name, prefs);
 			return prefs;
 		}

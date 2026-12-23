@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 
 public class ABConditionIsValidTarget extends ABCondition {
@@ -50,6 +51,10 @@ public class ABConditionIsValidTarget extends ABCondition {
 			return false;
 		}
 
+		if (widget instanceof CUnit) {
+			// Asked for what a missile meets on its way, not for the target of the order.
+			return ((CUnit) widget).canBeAreaTargetedBy(game, theCaster, CAreaTargetVisibility.VISIBLE, targetsAllowed);
+		}
 		return widget.canBeTargetedBy(game, theCaster, targetsAllowed);
 	}
 

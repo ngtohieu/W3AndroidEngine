@@ -78,6 +78,7 @@ public class CGameplayConstants {
 	private final boolean illusionsBestowAuras;
 	private final float unitSaleAggroRange;
 	private final boolean morphLandClosest;
+	private final boolean morphAlternateDisable;
 	private final float itemSaleAggroRange;
 	private final float abilSaleAggroRange;
 	private final boolean drainTransfersLife;
@@ -87,13 +88,20 @@ public class CGameplayConstants {
 	private final int tradingIncSmall;
 	private final int tradingIncLarge;
 	private final boolean illusionsCanRestoreLife;
+	private final boolean illusionsCanRestoreMana;
 	private final boolean illusionsGetMoveSpeedBonus;
 	private final boolean illusionsGetDefenseBonus;
+	private final boolean moveSpeedBonusesStack;
 	private final boolean animatedUnitsBestowAuras;
 	private final boolean invisibleUnitsBestowAuras;
 	private final boolean burrowedUnitsBestowAuras;
+	private final boolean polymorphedUnitsBestowAuras;
+	private final boolean illusionsGetAutocast;
+	private final boolean cycloneStasis;
+	private final boolean depCheckAlias;
 	private final float etherealHealBonus;
 	private final float reactionDelay;
+	private final boolean massTeleportCluster;
 
 	private final int heroMaxAwakenCostGold;
 	private final int heroMaxAwakenCostLumber;
@@ -334,6 +342,7 @@ public class CGameplayConstants {
 				: 600f;
 		this.morphLandClosest = !miscData.hasFieldValue("MorphLandClosest")
 				|| (miscData.getFieldValue("MorphLandClosest") != 0);
+		this.morphAlternateDisable = miscData.getFieldValue("MorphAlternateDisable") != 0;
 		this.itemSaleAggroRange = miscData.hasFieldValue("ItemSaleAggroRange")
 				? miscData.getFieldFloatValue("ItemSaleAggroRange")
 				: 0f;
@@ -355,19 +364,28 @@ public class CGameplayConstants {
 		// Measured: with 0, Heal and Healing Wave cannot be ordered on an illusion.
 		this.illusionsCanRestoreLife = !miscData.hasFieldValue("IllusionsCanRestoreLife")
 				|| (miscData.getFieldValue("IllusionsCanRestoreLife") != 0);
+		this.illusionsCanRestoreMana = !miscData.hasFieldValue("IllusionsCanRestoreMana")
+				|| (miscData.getFieldValue("IllusionsCanRestoreMana") != 0);
 		// Measured: with 0, an illusion takes no armor from Devotion Aura and no move speed from Unholy Aura. The
 		// attack and attack speed keys changed nothing in any case measured, so they are not read.
 		this.illusionsGetMoveSpeedBonus = !miscData.hasFieldValue("IllusionsGetMoveSpeedBonus")
 				|| (miscData.getFieldValue("IllusionsGetMoveSpeedBonus") != 0);
 		this.illusionsGetDefenseBonus = !miscData.hasFieldValue("IllusionsGetDefenseBonus")
 				|| (miscData.getFieldValue("IllusionsGetDefenseBonus") != 0);
+		this.moveSpeedBonusesStack = miscData.getFieldValue("MoveSpeedBonusesStack") != 0;
 		this.animatedUnitsBestowAuras = miscData.getFieldValue("AnimatedUnitsBestowAuras") != 0;
 		this.invisibleUnitsBestowAuras = miscData.getFieldValue("InvisibleUnitsBestowAuras") != 0;
 		this.burrowedUnitsBestowAuras = miscData.getFieldValue("BurrowedUnitsBestowAuras") != 0;
+		this.polymorphedUnitsBestowAuras = miscData.getFieldValue("PolymorphedUnitsBestowAuras") != 0;
+		this.illusionsGetAutocast = miscData.getFieldValue("IllusionsGetAutocast") != 0;
+		this.cycloneStasis = miscData.getFieldValue("CycloneStasis") != 0;
+		this.depCheckAlias = !miscData.hasFieldValue("DepCheckAlias") || (miscData.getFieldValue("DepCheckAlias") != 0);
 		this.etherealHealBonus = miscData.hasFieldValue("EtherealHealBonus")
 				? miscData.getFieldFloatValue("EtherealHealBonus")
 				: 1.0f;
 		this.reactionDelay = miscData.hasFieldValue("ReactionDelay") ? miscData.getFieldFloatValue("ReactionDelay") : 0.25f;
+		this.massTeleportCluster = !miscData.hasFieldValue("MassTeleportCluster")
+				|| (miscData.getFieldValue("MassTeleportCluster") != 0);
 
 		this.heroMaxAwakenCostGold = capField(miscData, "HeroMaxAwakenCostGold");
 		this.heroMaxAwakenCostLumber = capField(miscData, "HeroMaxAwakenCostLumber");
@@ -861,6 +879,10 @@ public class CGameplayConstants {
 		return this.illusionsCanRestoreLife;
 	}
 
+	public boolean isIllusionsCanRestoreMana() {
+		return this.illusionsCanRestoreMana;
+	}
+
 	public boolean isDrainTransfersLife() {
 		return this.drainTransfersLife;
 	}
@@ -889,6 +911,11 @@ public class CGameplayConstants {
 		return this.illusionsGetMoveSpeedBonus;
 	}
 
+	/** Whether the flat speed bonuses of several items (two pairs of boots) add up; otherwise the largest counts. */
+	public boolean isMoveSpeedBonusesStack() {
+		return this.moveSpeedBonusesStack;
+	}
+
 	public boolean isIllusionsGetDefenseBonus() {
 		return this.illusionsGetDefenseBonus;
 	}
@@ -896,6 +923,11 @@ public class CGameplayConstants {
 	/** Whether a unit ordered to land over ground it cannot stand on lands on the closest ground it can. */
 	public boolean isMorphLandClosest() {
 		return this.morphLandClosest;
+	}
+
+	/** Whether a hero in a changed form is without its Evasion, Immolation and Mana Burn until it changes back. */
+	public boolean isMorphAlternateDisable() {
+		return this.morphAlternateDisable;
 	}
 
 	public float getUnitSaleAggroRange() {
@@ -926,12 +958,35 @@ public class CGameplayConstants {
 		return this.burrowedUnitsBestowAuras;
 	}
 
+	public boolean isPolymorphedUnitsBestowAuras() {
+		return this.polymorphedUnitsBestowAuras;
+	}
+
+	public boolean isIllusionsGetAutocast() {
+		return this.illusionsGetAutocast;
+	}
+
+	/** Whether an ability's requirements are looked up by its own id, not by that of the ability it was made from. */
+	public boolean isDepCheckAlias() {
+		return this.depCheckAlias;
+	}
+
+	/** Whether no dispel ends a Cyclone, whatever the ability itself says. */
+	public boolean isCycloneStasis() {
+		return this.cycloneStasis;
+	}
+
 	public float getEtherealHealBonus() {
 		return this.etherealHealBonus;
 	}
 
 	public float getReactionDelay() {
 		return this.reactionDelay;
+	}
+
+	/** Off makes every Mass Teleport keep the units' places round the caster, whatever the ability's own data says. */
+	public boolean isMassTeleportCluster() {
+		return this.massTeleportCluster;
 	}
 
 	public int getHeroAwakenGoldCost(final int originalCost, final int level) {

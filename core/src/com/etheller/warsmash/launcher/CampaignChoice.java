@@ -32,16 +32,25 @@ public final class CampaignChoice {
 		public static final int SECTION = 1;
 		public static final int CAMPAIGN = 2;
 		public static final int COMING = 3;
+		/** A row of the folders the custom campaigns lie in. */
+		public static final int FOLDER = 4;
 
 		public final int kind;
 		/** The section of a header; the place among {@link #FORSAKEN_CAMPAIGNS} of a campaign to come. */
 		public final int index;
 		public final CampaignCatalog.Entry entry;
+		public final MapFolders.Row folder;
 
 		private ListLine(final int kind, final int index, final CampaignCatalog.Entry entry) {
+			this(kind, index, entry, null);
+		}
+
+		private ListLine(final int kind, final int index, final CampaignCatalog.Entry entry,
+				final MapFolders.Row folder) {
 			this.kind = kind;
 			this.index = index;
 			this.entry = entry;
+			this.folder = folder;
 		}
 	}
 
@@ -50,15 +59,19 @@ public final class CampaignChoice {
 		return entry.isExpansion() ? SECTION_FROZEN : SECTION_REIGN;
 	}
 
-	/** The custom campaigns' list: their header, then each campaign; empty without any. */
-	public static List<ListLine> customCampaignList(final List<CampaignCatalog.Entry> custom) {
+	/**
+	 * The custom campaigns' list: their header, then the rows of the open folder and each campaign in it; empty without
+	 * any.
+	 */
+	public static List<ListLine> customCampaignList(final FileFolders<CampaignCatalog.Entry> custom,
+			final String open) {
 		final List<ListLine> lines = new ArrayList<>();
-		if (custom.isEmpty()) {
-			return lines;
-		}
-		lines.add(new ListLine(ListLine.SECTION, SECTION_CUSTOM, null));
-		for (final CampaignCatalog.Entry entry : custom) {
-			lines.add(new ListLine(ListLine.CAMPAIGN, 0, entry));
+		for (final FileFolders.Row<CampaignCatalog.Entry> row : custom.view(open)) {
+			if (lines.isEmpty()) {
+				lines.add(new ListLine(ListLine.SECTION, SECTION_CUSTOM, null));
+			}
+			lines.add(row.folder != null ? new ListLine(ListLine.FOLDER, 0, null, row.folder)
+					: new ListLine(ListLine.CAMPAIGN, 0, row.item));
 		}
 		return lines;
 	}
@@ -185,14 +198,28 @@ public final class CampaignChoice {
 		return storedCustom == null ? null : campaigns.customCampaign(storedCustom);
 	}
 
-	/** The file name a custom campaign is chosen by in the launcher's settings; null for a game's campaign. */
-	public static String customChoice(final CampaignCatalog.Entry entry) {
-		return entry.isCustom() ? entry.getCustomFile().getName() : null;
+	/**
+	 * The file name of the custom campaign a mission's result is of, when it is not among the campaigns any more: it has
+	 * no page to show the result on or to go on from. Null for any other result.
+	 */
+	public static String goneCampaign(final GameCatalog.Campaigns campaigns, final GameResult result) {
+		final String custom = CampaignResult.returnsToCampaign(result) ? result.customCampaign : null;
+		return (custom == null) || (campaigns.customCampaign(custom) != null) ? null : MapSections.fileName(custom);
 	}
 
-	/** The custom campaign a result or a request names, as {@link #customChoice} keeps it; null for none. */
-	public static String customChoice(final String customCampaign) {
-		return customCampaign == null ? null : new java.io.File(customCampaign).getName();
+	/**
+	 * What a custom campaign is chosen by in the launcher's settings, and in a result or a request: its file, as two of
+	 * a name may lie in different folders. Null for a game's campaign.
+	 */
+	public static String customChoice(final CampaignCatalog.Entry entry) {
+		return entry.isCustom() ? entry.getCustomFile().getAbsolutePath() : null;
+	}
+
+	/** Whether another campaign than the one the settings name is chosen with this one. */
+	public static boolean choosesAnother(final GameCatalog.Campaigns campaigns, final CampaignCatalog.Entry entry,
+			final int stored, final String storedCustom) {
+		return (stored != entry.getNumber())
+				|| (entry.isCustom() && (chosenCustomCampaign(campaigns, storedCustom) != entry));
 	}
 
 	public static CampaignCatalog.Entry chosenCampaign(final CampaignCatalog catalog,
@@ -400,14 +427,19 @@ public final class CampaignChoice {
 		return players;
 	}
 
-	/** The chosen map while the list has it, else the first. */
+	/** The chosen map while the list has it, else the first that can be played; null when there is none. */
 	public static String chosenMap(final String stored, final List<GameCatalog.MapEntry> maps) {
 		for (final GameCatalog.MapEntry entry : maps) {
 			if (entry.path.equals(stored)) {
 				return stored;
 			}
 		}
-		return maps.isEmpty() ? null : maps.get(0).path;
+		for (final GameCatalog.MapEntry entry : maps) {
+			if (entry.issue == MapIssue.NONE) {
+				return entry.path;
+			}
+		}
+		return null;
 	}
 
 	/** A game time as the load page shows it. */

@@ -1,7 +1,5 @@
 package com.etheller.interpreter.ast.execution.instruction;
 
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 import com.etheller.interpreter.ast.execution.JassThread;
@@ -11,6 +9,7 @@ import com.etheller.interpreter.ast.value.JassValue;
 
 public class NativeInstruction implements JassInstruction {
 	private final int nativeId;
+	/** Part of what a saved game hashes of the function. */
 	private final int argumentCount;
 
 	public NativeInstruction(final int nativeId, final int argumentCount) {
@@ -18,20 +17,15 @@ public class NativeInstruction implements JassInstruction {
 		this.argumentCount = argumentCount;
 	}
 
+	public int getNativeId() {
+		return this.nativeId;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
 		final NativeJassFunction nativeFromId = thread.globalScope.getNativeById(this.nativeId);
-		final List<JassValue> arguments;
-		if (this.argumentCount == 0) {
-			arguments = Collections.emptyList();
-		}
-		else {
-			final JassValue[] values = new JassValue[this.argumentCount];
-			for (int i = this.argumentCount - 1; i >= 0; i--) {
-				values[i] = thread.stackFrame.pop();
-			}
-			arguments = Arrays.asList(values);
-		}
+		// The call moved the arguments, and nothing else, into a frame of their own, which nobody uses until the return.
+		final List<JassValue> arguments = thread.stackFrame.contents;
 		if (JassProfiler.ENABLED) {
 			JassProfiler.enterNative(thread, nativeFromId.getName(), arguments);
 		}

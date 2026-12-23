@@ -22,6 +22,7 @@ import java.io.InputStream;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.GdxRuntimeException;
+import com.badlogic.gdx.utils.StreamUtils;
 
 import javazoom.jl.decoder.Bitstream;
 import javazoom.jl.decoder.BitstreamException;
@@ -131,6 +132,15 @@ public class Mp3 {
 
 	static OggPcm decode(final InputStream source) {
 		final BufferedInputStream stream = new BufferedInputStream(source);
+		try {
+			return decodeStream(stream);
+		}
+		finally {
+			StreamUtils.closeQuietly(stream);
+		}
+	}
+
+	private static OggPcm decodeStream(final BufferedInputStream stream) {
 		final OggPcm other = AudioContent.decodeOther(stream, AudioContent.MP3);
 		if (other != null) {
 			return other;

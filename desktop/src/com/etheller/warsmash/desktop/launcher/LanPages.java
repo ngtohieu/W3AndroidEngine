@@ -54,6 +54,9 @@ final class LanPages {
 	private String noticeTitle = "";
 	private String noticeLine = "";
 	private boolean blockedHosting;
+	/** The player the host is asked about. */
+	private int kicked;
+	private String kickedName = "";
 	/** The start a guarded launch asked for; it goes on once the lobby that was in the way is left. */
 	private Runnable blockedProceed;
 	private Runnable afterLeave;
@@ -158,6 +161,25 @@ final class LanPages {
 		}
 
 		@Override
+		public void mapSeats(final File map, final java.util.function.Consumer<net.warsmash.lan.maps.MapSeats> done) {
+			if ((map == null) || (LanPages.this.s.catalog == null)) {
+				done.accept(null);
+				return;
+			}
+			LanPages.this.s.catalog.mapSeats(map.getAbsolutePath(), done);
+		}
+
+		@Override
+		public void hostedMap(final File map, final java.util.function.Consumer<LanLauncherModel.CreateSettings> done) {
+			if ((map == null) || (LanPages.this.s.catalog == null)) {
+				done.accept(null);
+				return;
+			}
+			LanPages.this.s.catalog.lanMap(map.getAbsolutePath(), mapIndex(),
+					shared -> done.accept(GameCatalog.LanMap.settings(shared)));
+		}
+
+		@Override
 		public boolean hasMapNamed(final String name) {
 			final List<GameCatalog.MapEntry> maps = LanPages.this.s.maps;
 			if (maps == null) {
@@ -239,10 +261,7 @@ final class LanPages {
 	}
 
 	void dispose() {
-		if (this.model.inSession()) {
-			this.model.leave();
-		}
-		this.model.pageHidden();
+		this.model.launcherClosed();
 	}
 
 	/** A game started from the lobby ended. */
@@ -587,12 +606,12 @@ final class LanPages {
 			final float fx = rx + pf + 330;
 			final float fw = rw - (2 * pf) - 340;
 			g.text(LauncherText.get("lan_game_settings"), lx, sy + pf - 4, 600, 50, 30, g.palette.gold, Align.left);
-			g.text(LauncherText.get("lan_game_name"), lx, sy + pf + 48, 300, 80, 28, g.palette.text, Align.left);
+			g.fittedText(LauncherText.get("lan_game_name"), lx, sy + pf + 48, 300, 80, 28, g.palette.text, Align.left);
 			gameNameField("lanName", fx, sy + pf + 48, fw, 80, 28);
-			g.text(LauncherText.get("lan_game_speed"), lx, sy + pf + 146, 300, 80, 28, g.palette.text, Align.left);
+			g.fittedText(LauncherText.get("lan_game_speed"), lx, sy + pf + 146, 300, 80, 28, g.palette.text, Align.left);
 			g.dropdown("lanSpeed", speeds, this.speed, fx, sy + pf + 146, 420, 80, 28, true, null,
 					choice -> this.speed = choice);
-			g.text(LauncherText.get("lan_observers"), lx, sy + pf + 238, 300, 80, 28, g.palette.text, Align.left);
+			g.fittedText(LauncherText.get("lan_observers"), lx, sy + pf + 238, 300, 80, 28, g.palette.text, Align.left);
 			g.dropdown("lanObservers", observerModes, this.observers, fx, sy + pf + 238, 420, 80, 28, true, null,
 					choice -> this.observers = choice);
 			g.text(this.s.glue("ADVANCED_OPTIONS"), lx, sy + pf + 340, 600, 50, 28, g.palette.gold, Align.left);
@@ -605,16 +624,16 @@ final class LanPages {
 						| ((g.hit("lanOptL" + i, ox + 60, oy, colw - 70, 46) & Gui.CLICK) != 0)) {
 					this.options[i] = !this.options[i];
 				}
-				g.text(labels[i], ox + 60, oy, colw - 70, 46, 26, g.palette.text, Align.left);
+				g.fittedText(labels[i], ox + 60, oy, colw - 70, 46, 26, g.palette.text, Align.left);
 			}
 		}
 		else {
-			g.text(LauncherText.get("lan_game_name"), lx, sy + pf - 8, 140, 56, 18, g.palette.gold, Align.left);
+			g.fittedText(LauncherText.get("lan_game_name"), lx, sy + pf - 8, 140, 56, 18, g.palette.gold, Align.left);
 			gameNameField("lanName", rx + pf + 150, sy + pf - 8, rw - (2 * pf) - 160, 56, 20);
-			g.text(LauncherText.get("lan_speed"), lx, sy + pf + 54, 140, 56, 18, g.palette.gold, Align.left);
+			g.fittedText(LauncherText.get("lan_speed"), lx, sy + pf + 54, 140, 56, 18, g.palette.gold, Align.left);
 			g.dropdown("lanSpeed", speeds, this.speed, rx + pf + 150, sy + pf + 54, 200, 56, 20, true, null,
 					choice -> this.speed = choice);
-			g.text(LauncherText.get("lan_observers"), rx + pf + 372, sy + pf + 54, 110, 56, 18, g.palette.gold, Align.left);
+			g.fittedText(LauncherText.get("lan_observers"), rx + pf + 372, sy + pf + 54, 110, 56, 18, g.palette.gold, Align.left);
 			g.dropdown("lanObservers", observerModes, this.observers, rx + pf + 480, sy + pf + 54,
 					rw - (2 * pf) - 490, 56, 20, true, null, choice -> this.observers = choice);
 		}
@@ -753,15 +772,14 @@ final class LanPages {
 							});
 				}
 				else {
-					g.text(w.name + (w.you ? " (you)" : ""), x1, y + (rowH * 0.1f), nameW * 2, rowH * 0.4f,
+					g.text(LanText.watcherName(w.name, w.you), x1, y + (rowH * 0.1f), nameW * 2, rowH * 0.4f,
 							t ? 34 : 19, g.palette.text, Align.left);
 				}
 				if (w.keyboardAndMouse) {
 					kbm(g, w.kickable ? x1 + nameW : x1 + Math.min(nameW * 1.8f, g.width(w.name, t ? 34 : 19) + kbmGap(t ? 36 : 24)),
 							y + (rowH * 0.12f), t ? 36 : 24, "lanKbmW" + w.participantId);
 				}
-				g.text(LanText.role(w.role) + (w.role == LanProtocol.ROLE_REFEREE ? " · can pause, chats with all" : ""),
-						x1, y + (rowH * 0.52f), nameW * 3, rowH * 0.36f, t ? 22 : 14, g.palette.gold, Align.left);
+				g.text(LanText.watcherRole(w.role), x1, y + (rowH * 0.52f), nameW * 3, rowH * 0.36f, t ? 22 : 14, g.palette.gold, Align.left);
 				y += rowH + gp;
 			}
 			if (view.canWatch && (view.myRole == LanProtocol.ROLE_PLAYER)) {
@@ -956,10 +974,16 @@ final class LanPages {
 			return;
 		}
 		else {
+			if (row.kickable && g.rightReleased && g.over(x0, y, ((x1 - x0) + nameW) - 8, rowH)) {
+				this.s.playClick();
+				this.kicked = row.participantId;
+				this.kickedName = row.name;
+				this.s.dialog = LauncherScreen.Dialog.LAN_KICK;
+			}
 			final boolean kbmShown = row.keyboardAndMouse;
 			final float markSize = t ? 36 : 24;
 			final float nameMax = nameW - 8 - (kbmShown ? (markSize * 1.5f) + kbmGap(markSize) : 0);
-			final String tag = row.host && row.you ? "HOST · you" : row.host ? "HOST" : row.you ? "you" : "";
+			final String tag = LanText.tag(row.host, row.you);
 			// Without the line under it the name stands in the middle of the portrait.
 			final float ny = tag.isEmpty() ? (rowH * 0.27f) : (rowH * 0.08f);
 			g.text(row.name, x1, y + ny, nameMax, rowH * 0.46f, t ? 34 : 19,
@@ -969,7 +993,7 @@ final class LanPages {
 				kbm(g, kx, y + ny + (rowH * 0.04f), markSize, "lanKbm" + slot);
 			}
 			if (!tag.isEmpty()) {
-				g.text(tag, x1, y + (rowH * 0.56f), nameMax, rowH * 0.34f, t ? 22 : 14, g.palette.gold, Align.left);
+				g.fittedText(tag, x1, y + (rowH * 0.56f), nameMax, rowH * 0.34f, t ? 22 : 14, g.palette.gold, Align.left);
 			}
 		}
 		if (!player) {
@@ -1095,6 +1119,14 @@ final class LanPages {
 			break;
 		case LAN_MAP:
 			mapDialog();
+			break;
+		case LAN_KICK:
+			this.s.question(this.kickedName, "", new String[] { this.s.glue("CANCEL"), LauncherText.get("lan_kick") },
+					choice -> {
+						if (choice == 1) {
+							this.model.kickPlayer(this.kicked);
+						}
+					}, 0);
 			break;
 		case LAN_LEAVE:
 			this.s.question(LanText.leaveTitle(), this.model.leaveConfirmation() == null ? "" : this.model.leaveConfirmation(),

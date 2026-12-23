@@ -49,6 +49,10 @@ import net.warsmash.lan.transport.LanFaultInjector;
  * <li>-Dwarsmash.lan.feed=&lt;replay&gt;[#player]: the commands of that player of the replay (default the local one)
  * are this player's input, each sent when the game reaches its step;</li>
  * <li>-Dwarsmash.lan.bot=&lt;steps&gt;: every that many steps a unit of the player is sent to a random place;</li>
+ * <li>-Dwarsmash.lan.select=&lt;step&gt;:&lt;rawcode&gt;[:&lt;times&gt;][,...]: at that step the player selects the
+ * living unit of that type with the lowest handle id, whoever owns it, in place of the one this option selected before;
+ * with times 2 it is selected again 4 steps later, as a double click does (maps that let a player pick a hero by
+ * selecting it);</li>
  * <li>-Dwarsmash.lan.pauses=&lt;step,step,...&gt;: the player pauses the game at these steps and ends each pause after
  * -Dwarsmash.lan.pausems (default 800) of waiting;</li>
  * <li>-Dwarsmash.lan.leave=&lt;step&gt;: the player leaves the game at that step; .crash=&lt;step&gt;: the program dies
@@ -94,6 +98,7 @@ public final class LanHeadless {
 	private int feedNext;
 	private int feedPlayer = -1;
 	private int botInterval;
+	private LanSelectScript select;
 	private Random botRandom;
 	private int ticks;
 	private int stopAt;
@@ -250,6 +255,10 @@ public final class LanHeadless {
 			loadFeed(feedSpec);
 		}
 		this.botInterval = Integer.getInteger("warsmash.lan.bot", 0);
+		final String selections = System.getProperty("warsmash.lan.select", "");
+		if (!selections.isEmpty()) {
+			this.select = LanSelectScript.parse(selections);
+		}
 		this.session.addListener(new Events());
 		final int port;
 		if (this.hosting) {
@@ -271,7 +280,13 @@ public final class LanHeadless {
 			}
 		}
 		else {
-			this.session.setHostTemplate(baseHostConfig());
+			final LanHost.Config template = baseHostConfig();
+			if (this.mapFile != null) {
+				final LanGameStart.MapDetails details = LanGameStart.mapDetails(this.data, this.mapFile);
+				template.playerMask = details.playerMask;
+				template.seats = details.seats;
+			}
+			this.session.setHostTemplate(template);
 			final String join = System.getProperty("warsmash.lan.join");
 			if (join.startsWith("search")) {
 				searchAndJoin(join.length() > 7 ? join.substring(7) : "");
@@ -303,8 +318,8 @@ public final class LanHeadless {
 		hc.buildCommit = LanGameStart.localCommit();
 		hc.officialBuild = LanGameStart.localOfficial();
 		hc.dataChecksum = LanGameStart.dataChecksum(this.data);
-		hc.turnIntervalMs = Integer.getInteger("warsmash.lan.turnms", 100);
-		hc.syncLimit = Integer.getInteger("warsmash.lan.synclimit", 10);
+		hc.turnIntervalMs = Integer.getInteger("warsmash.lan.turnms", hc.turnIntervalMs);
+		hc.syncLimit = Integer.getInteger("warsmash.lan.synclimit", hc.syncLimit);
 		hc.countdownMs = Integer.getInteger("warsmash.lan.countdown", this.auto ? 0 : 5000);
 		hc.commandValidator = new LanCommandValidator();
 		hc.header = new java.util.function.Supplier<byte[]>() {
@@ -457,9 +472,6 @@ public final class LanHeadless {
 		@Override
 		public void onGo() {
 			Log.warn("LAN: go");
-			if (LanHeadless.this.start != null) {
-				LanHeadless.this.start.onGo();
-			}
 		}
 
 		@Override
@@ -642,6 +654,7 @@ public final class LanHeadless {
 		this.start.setTickListener(this::onStep);
 		this.start.setPausedListener(this::onPausedFrame);
 		this.start.setRestarter(this::restartGame);
+		this.session.setGameListener(this.start.listener());
 		if (!this.menu.startLan(this.start)) {
 			fail("the game cannot be started");
 		}
@@ -784,6 +797,9 @@ public final class LanHeadless {
 		if (this.feed != null) {
 			feed(tick, replaying);
 		}
+		if ((this.select != null) && this.select.isDue(tick)) {
+			select(tick, replaying);
+		}
 		if ((this.botInterval > 0) && ((tick % this.botInterval) == 0) && (tick > 0) && !replaying) {
 			bot();
 		}
@@ -860,6 +876,19 @@ public final class LanHeadless {
 				this.session.client().sendCommand(command.getBytes());
 			}
 		}
+	}
+
+	private void select(final int tick, final boolean replaying) {
+		if (this.start.localSlot() < 0) {
+			return;
+		}
+		// Played through again the script still notes what it selected the first time, but sends nothing.
+		final CPlayerUnitOrderListener sender = this.start.commandSender();
+		this.select.step(tick, this.start.turnManager().simulation().getUnits(), (deselected, selected) -> {
+			if (!replaying) {
+				sender.selectUnits(deselected, selected);
+			}
+		});
 	}
 
 	/** Sends one of the player's units that can move to a place near it. */

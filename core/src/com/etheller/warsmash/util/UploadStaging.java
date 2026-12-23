@@ -24,10 +24,15 @@ public final class UploadStaging {
 	 * together.
 	 */
 	public static ByteBuffer of(final byte[] data) {
+		return of(data, 0, data.length);
+	}
+
+	/** The same for a part of an array. */
+	public static ByteBuffer of(final byte[] data, final int offset, final int length) {
 		final OffHeapBlock block;
-		if (data.length > KEPT_BYTES) {
+		if (length > KEPT_BYTES) {
 			done();
-			oversized = OffHeapBlock.allocate(data.length);
+			oversized = OffHeapBlock.allocate(length);
 			block = oversized;
 		}
 		else {
@@ -38,7 +43,7 @@ public final class UploadStaging {
 		}
 		final ByteBuffer buffer = block.buffer();
 		buffer.clear();
-		buffer.put(data);
+		buffer.put(data, offset, length);
 		buffer.flip();
 		return buffer.order(ByteOrder.nativeOrder());
 	}

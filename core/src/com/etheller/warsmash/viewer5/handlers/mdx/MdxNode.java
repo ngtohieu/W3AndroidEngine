@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
 import com.badlogic.gdx.math.Quaternion;
+import com.etheller.warsmash.viewer5.GenericNode;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.SkeletalNode;
 
@@ -12,6 +13,18 @@ public class MdxNode extends SkeletalNode {
 
 	public MdxNode(final float[] matrices, final int matrixBase, final float[] extras, final int extraBase) {
 		super(matrices, matrixBase, extras, extraBase);
+	}
+
+	@Override
+	public void setOverrideWorldRotation(final Quaternion overrideLocalRotation) {
+		super.setOverrideWorldRotation(overrideLocalRotation);
+		GenericNode root = this.parent;
+		while (root instanceof MdxNode) {
+			root = root.parent;
+		}
+		if (root instanceof MdxComplexInstance) {
+			((MdxComplexInstance) root).unsettle();
+		}
 	}
 
 	@Override

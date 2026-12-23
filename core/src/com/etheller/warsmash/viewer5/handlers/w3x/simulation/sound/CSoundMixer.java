@@ -52,11 +52,13 @@ public final class CSoundMixer {
 		for (int i = 0; i < this.groupScales.length; i++) {
 			this.groupScales[i] = 1f;
 		}
+		rescaleLoops();
 		notifyMusic();
 	}
 
 	public void setGroupScale(final CSoundVolumeGroup group, final float scale) {
 		this.groupScales[group.ordinal()] = Math.max(0f, Math.min(1f, scale));
+		rescaleLoops();
 		if (group == CSoundVolumeGroup.MUSIC) {
 			notifyMusic();
 		}
@@ -117,9 +119,12 @@ public final class CSoundMixer {
 		ambientOption = ambient;
 		movementOption = movement;
 		unitOption = unit;
-		final CSoundMixer mixer = audible;
-		for (final PlayingLoop loop : mixer.playingLoops) {
-			loop.sound.setVolume(loop.id, loop.volume * mixer.channelScale(loop.channel));
+		audible.rescaleLoops();
+	}
+
+	private void rescaleLoops() {
+		for (final PlayingLoop loop : this.playingLoops) {
+			loop.sound.setVolume(loop.id, loop.volume * channelScale(loop.channel));
 		}
 	}
 
@@ -128,8 +133,8 @@ public final class CSoundMixer {
 	}
 
 	/**
-	 * A one shot sound keeps the volume it started with, but a loop has to follow a change of the settings. It is
-	 * followed until it is reported stopped.
+	 * A one shot sound keeps the volume it started with, but a loop has to follow a change of the settings and
+	 * of the groups. It is followed until it is reported stopped.
 	 */
 	public void loopStarted(final Sound sound, final long id, final float volume, final int channel) {
 		if (this.playingLoops.size() >= MAX_TRACKED_LOOPS) {

@@ -18,6 +18,12 @@ public class CBehaviorOrcBuild extends AbstractCBehaviorBuild {
 		this.constructedStructure = null;
 	}
 
+	/** A worker inside its building has arrived, wherever it went in: older saves have it at the edge of the site. */
+	@Override
+	public boolean isWithinRange(final CSimulation simulation) {
+		return (this.constructedStructure != null) || super.isWithinRange(simulation);
+	}
+
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (this.constructedStructure == null) {
@@ -26,7 +32,8 @@ public class CBehaviorOrcBuild extends AbstractCBehaviorBuild {
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
 		}
-		if (this.constructedStructure.isConstructing()) {
+		if (this.constructedStructure.isConstructing() && !this.constructedStructure.isDead()
+				&& !this.constructedStructure.isRemovedFromGame()) {
 			return this;
 		}
 		else {

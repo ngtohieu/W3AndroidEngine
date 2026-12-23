@@ -38,6 +38,10 @@ public class CBehaviorPatrol implements CRangedBehavior {
 		return this;
 	}
 	
+	public int getPointCount() {
+		return this.targets.size();
+	}
+
 	public void addPatrolPoint(final AbilityTarget target) {
 		CItem tarItem = target.visit(AbilityTargetVisitor.ITEM);
 		if (tarItem != null) {
@@ -60,8 +64,8 @@ public class CBehaviorPatrol implements CRangedBehavior {
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
 		final int tick = simulation.getGameTurnTick();
-		this.justAutoAttacked = false;
-		if ((tick >= this.nextScanTick) && this.unit.hasMadeFirstLook(tick)) {
+		this.justAutoAttacked = this.unit.lookForDueAutocast(simulation, false);
+		if (!this.justAutoAttacked && (tick >= this.nextScanTick) && this.unit.hasMadeFirstLook(tick)) {
 			this.nextScanTick = tick + CBehaviorAttackMove.SCAN_TICKS;
 			this.justAutoAttacked = this.unit.autoAcquireTargets(simulation, false);
 		}
@@ -87,7 +91,7 @@ public class CBehaviorPatrol implements CRangedBehavior {
 		CUnit tarUnit = this.targets.get(iter).visit(AbilityTargetVisitor.UNIT);
 		if (tarUnit != null) {
 			if (simulation.getPlayer(unit.getPlayerIndex()).hasAlliance(tarUnit.getPlayerIndex(), CAllianceType.PASSIVE)) {
-				unit.getOrderQueue().clear();
+				unit.clearQueuedOrders(simulation);
 				return unit.getFollowBehavior().reset(simulation, this.getHighlightOrderId(), tarUnit);
 			} else {
 				AbilityPointTarget newTar = new AbilityPointTarget(tarUnit.getX(), tarUnit.getY());

@@ -2,7 +2,9 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -11,6 +13,7 @@ import java.util.TreeMap;
 
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
@@ -46,8 +49,11 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.launcher.lan.LanText;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.Resource;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
@@ -63,8 +69,6 @@ import net.warsmash.uberserver.LobbyPlayerType;
  * once the map is loaded.
  */
 final class MenuLoadingScreen {
-	private static final String TAP_TO_CONTINUE = "TAP TO CONTINUE";
-	private static final String PRESS_TO_CONTINUE = "PRESS ANY KEY TO CONTINUE";
 	private static final float TAP_PULSE_SECONDS = 1.2f;
 	private static final float PREVIEW_BAR_SHARE = 0.25f;
 	private final MenuUI menu;
@@ -92,9 +96,13 @@ final class MenuLoadingScreen {
 	private Color loadingBarTextColor;
 	private SpriteFrame loadingBar;
 	private SpriteFrame loadingBackground;
+	/** The map's own model on {@link #loadingBackground}, with its textures; empty for a model of the game's data. */
+	private final List<Resource> mapModelResources = new ArrayList<>();
 	private boolean waitForTap;
 	/** The profile a launcher plays with, named before the menu takes it on. */
 	private String startupProfile;
+	/** The saved game a launcher loads, whose players the preview lists; null for any other game. */
+	private FileHandle startupSave;
 	/** The loading screen of the map a launcher starts, shown while the menu is still being built. */
 	private boolean previewingLoading;
 	/** The melee backdrop model of the previewed screen, null for a campaign one. */
@@ -158,6 +166,34 @@ final class MenuLoadingScreen {
 
 	void setStartupProfile(final String profile) {
 		this.startupProfile = (profile == null) || profile.isEmpty() ? null : profile;
+	}
+
+	/** The save the previewed map is started for, or null; named before the preview, which forgets it. */
+	void setStartupSave(final FileHandle savedGame) {
+		this.startupSave = savedGame;
+	}
+
+	/**
+	 * The players of the save about to be loaded; empty for any other game, a save without them and one that cannot be
+	 * read. The header is read once, as it can be close to a megabyte.
+	 */
+	List<SavedLoadingPlayers.Row> takeSavedPlayers() {
+		final FileHandle savedGame = this.startupSave;
+		this.startupSave = null;
+		if (savedGame == null) {
+			return Collections.emptyList();
+		}
+		CSaveStorage.finishBackgroundWrites();
+		try {
+			final SavedGame.Header header = SavedGame.readHeader(savedGame);
+			return SavedLoadingPlayers.rows(header.playerSlots, header.localPlayerIndex, WarsmashConstants.MAX_PLAYERS,
+					WarsmashConstants.RACE_MANAGER);
+		}
+		catch (final IOException | RuntimeException e) {
+			// Loading itself tells why the save cannot be read.
+			Log.warn("The loading screen lists the map's players, the save is not read: " + e);
+			return Collections.emptyList();
+		}
 	}
 
 	/** The LAN layer of the screen: each player's load state beside the race, "Waiting for players" under the bar. */
@@ -233,39 +269,61 @@ final class MenuLoadingScreen {
 	boolean preview(final String mapFilename, final String startupSlots) {
 		try {
 			final War3Map map = War3MapViewer.beginLoadingMap(this.menu.dataSource, mapFilename);
-			final War3MapW3i mapInfo = map.readMapInformation();
-			final int campaignBackground = mapInfo.getCampaignBackground();
-			final WTS wts = Warcraft3MapObjectData.loadWTS(map);
-			create();
-			final String mapModel = mapLoadingModel(mapInfo);
-			if (mapModel != null) {
-				this.previewedBackground = mapModel;
-				fillLoadingScreen(mapModel, 0, mapInfo, wts, map);
-				fillMapLoadingPanels(map, mapInfo, wts);
-				fillReforgedModelLoadingScreen(mapInfo, wts, previewRace(mapInfo, startupSlots));
+			try {
+				preview(map, startupSlots);
 			}
-			else if (campaignBackground < 0) {
-				this.previewedBackground = meleeLoadingBackground(map, previewSkinKey(mapInfo, startupSlots));
-				fillLoadingScreen(this.previewedBackground, 0, mapInfo, wts);
-				fillMapLoadingPanels(map, mapInfo, wts);
-				fillReforgedMapLoadingScreen(map, mapInfo, wts, -1);
-				if (this.reforgedLoading != null) {
-					this.reforgedLoading.setTeams(previewLoadingTeams(mapInfo, wts, startupSlots));
-				}
+			finally {
+				map.close();
 			}
-			else {
-				final DataTable worldEditData = new StandardObjectData(map).getWorldEditData();
-				fillCampaignLoadingScreen(worldEditData, campaignBackground, mapInfo, wts);
-			}
-			this.loadingFrame.setVisible(true);
-			this.loadingBar.setVisible(this.reforgedLoading == null);
-			this.previewingLoading = true;
 			return true;
 		}
 		catch (final IOException | RuntimeException e) {
 			Log.error(e);
 			return false;
 		}
+		finally {
+			// A campaign screen lists no players and a failed preview may not get that far; the save is this start's only.
+			this.startupSave = null;
+		}
+	}
+
+	/** Shows the map's loading screen; the menu's viewer loads its model and pictures at once, not on helper threads. */
+	private void preview(final War3Map map, final String startupSlots) throws IOException {
+		final War3MapW3i mapInfo = map.readMapInformation();
+		final int campaignBackground = mapInfo.getCampaignBackground();
+		final WTS wts = Warcraft3MapObjectData.loadWTS(map);
+		create();
+		final String mapModel = mapLoadingModel(mapInfo);
+		if (mapModel != null) {
+			this.previewedBackground = mapModel;
+			fillLoadingScreen(mapModel, 0, mapInfo, wts, map);
+			fillMapLoadingPanels(map, mapInfo, wts);
+			final SavedLoadingPlayers.Row savedLocal = SavedLoadingPlayers.local(takeSavedPlayers());
+			fillReforgedModelLoadingScreen(mapInfo, wts, savedLocal == null ? previewRace(mapInfo, startupSlots)
+					: raceId(raceStringKey(savedLocal.raceKey), localRace(mapInfo)));
+		}
+		else if (campaignBackground < 0) {
+			final List<SavedLoadingPlayers.Row> savedPlayers = takeSavedPlayers();
+			final SavedLoadingPlayers.Row savedLocal = SavedLoadingPlayers.local(savedPlayers);
+			this.previewedBackground = meleeLoadingBackground(map,
+					savedLocal == null ? previewSkinKey(mapInfo, startupSlots)
+							: savedLocal.raceKey == null ? "Default" : savedLocal.raceKey);
+			fillLoadingScreen(this.previewedBackground, 0, mapInfo, wts);
+			fillMapLoadingPanels(map, mapInfo, wts);
+			fillReforgedMapLoadingScreen(map, mapInfo, wts, -1);
+			if (this.reforgedLoading != null) {
+				this.reforgedLoading.setTeams(savedPlayers.isEmpty()
+						? previewLoadingTeams(mapInfo, wts, startupSlots)
+						: savedLoadingTeams(savedPlayers));
+			}
+		}
+		else {
+			final DataTable worldEditData = new StandardObjectData(map).getWorldEditData();
+			fillCampaignLoadingScreen(worldEditData, campaignBackground, mapInfo, wts);
+		}
+		this.loadingFrame.setVisible(true);
+		this.loadingBar.setVisible(this.reforgedLoading == null);
+		this.previewingLoading = true;
 	}
 
 	void setPreviewProgress(final float ratio) {
@@ -292,11 +350,11 @@ final class MenuLoadingScreen {
 	/** With a keyboard and mouse the game's own line, Press any key to continue, instead of the touch one. */
 	private String continueText() {
 		if (Gdx.app.getType() != Application.ApplicationType.Desktop) {
-			return this.menu.rootFrame.smashString("SMASH_TAP_TO_CONTINUE", TAP_TO_CONTINUE);
+			return this.menu.rootFrame.smashString("SMASH_TAP_TO_CONTINUE", "TAP TO CONTINUE");
 		}
 		final String glue = this.menu.rootFrame.getTemplates().getDecoratedString("LOADING_PRESS_A_KEY");
 		return (glue == null) || glue.isEmpty() || "LOADING_PRESS_A_KEY".equals(glue)
-				? this.menu.rootFrame.smashString("SMASH_PRESS_TO_CONTINUE", PRESS_TO_CONTINUE)
+				? this.menu.rootFrame.smashString("SMASH_PRESS_TO_CONTINUE", "PRESS ANY KEY TO CONTINUE")
 				: glue.toUpperCase(Locale.ROOT);
 	}
 
@@ -325,6 +383,7 @@ final class MenuLoadingScreen {
 	/** The game has taken over the screen: what the loading screen drew with is freed. */
 	void releaseTextures() {
 		clearReforgedLoading();
+		releaseMapModel();
 		if (this.loadingMinimapUnmanagedTexture != null) {
 			this.loadingMinimapTexture.setTexture((Texture) null);
 			this.loadingMinimapUnmanagedTexture.dispose();
@@ -429,7 +488,8 @@ final class MenuLoadingScreen {
 		if (mapModel != null) {
 			if (this.reforgedLoading == null) {
 				fillReforgedModelLoadingScreen(mapInfo, wts,
-						raceId(this.menu.currentMapConfig.getPlayer(localPlayerIndex), localRace(mapInfo)));
+						raceId(getRaceStringKey(this.menu.currentMapConfig.getPlayer(localPlayerIndex)),
+								localRace(mapInfo)));
 			}
 		}
 		else if (campaignBackground == -1) {
@@ -448,6 +508,7 @@ final class MenuLoadingScreen {
 			this.loadingFrame.setVisible(false);
 			this.loadingBar.setVisible(false);
 			this.loadingBackground.setVisible(false);
+			releaseMapModel();
 		}
 		clearReforgedLoading();
 	}
@@ -571,13 +632,13 @@ final class MenuLoadingScreen {
 	private String reforgedLoadingString() {
 		// A language pack made for older data has the English words under this key; the engine's own translation wins.
 		final String own = this.menu.rootFrame.smashLanguageString("SMASH_LOADING");
-		return own != null ? own : decoratedString("LOADING_STRING_0", "Loading...");
+		return own != null ? own : decoratedString("LOADING_STRING_0", "SMASH_LOADING_STRING", "Loading...");
 	}
 
-	/** A string of the game's string tables, or the given text when the data does not have it. */
-	private String decoratedString(final String key, final String missing) {
+	/** A string of the game's string tables, or the engine's own one when the data does not have it. */
+	private String decoratedString(final String key, final String own, final String english) {
 		final String text = this.menu.rootFrame.getTemplates().getDecoratedString(key);
-		return key.equals(text) ? missing : text;
+		return key.equals(text) ? this.menu.rootFrame.smashString(own, english) : text;
 	}
 
 	/**
@@ -600,7 +661,7 @@ final class MenuLoadingScreen {
 			this.reforgedLoading = ReforgedLoadingScreen.createForMap(this.menu.dataSource,
 					this.menu.rootFrame.getFontGenerator(), getStringWithWTS(wts, mapInfo.getName()),
 					getStringWithWTS(wts, mapInfo.getAuthor()),
-					decoratedString("LOADING_MAP_CREATED_BY", "Map Created By:"), this.loadingPreviewTexture,
+					decoratedString("LOADING_MAP_CREATED_BY", "SMASH_MAP_CREATED_BY", "Map Created By:"), this.loadingPreviewTexture,
 					this.reforgedPortrait);
 			if (this.reforgedLoading == null) {
 				return;
@@ -653,6 +714,28 @@ final class MenuLoadingScreen {
 							i == localPlayerIndex, i));
 		}
 		return reforgedTeams(players);
+	}
+
+	/** The players of a saved game before the game is set up, listed as {@link #reforgedLoadingTeams} lists them after. */
+	private List<ReforgedLoadingScreen.Team> savedLoadingTeams(final List<SavedLoadingPlayers.Row> rows) {
+		final GameUI rootFrame = this.menu.rootFrame;
+		final Map<Integer, List<ReforgedLoadingScreen.Player>> players = new TreeMap<>();
+		for (final SavedLoadingPlayers.Row row : rows) {
+			final String raceKey = raceStringKey(row.raceKey);
+			final String name = row.computer
+					? rootFrame.getTemplates().getDecoratedString(getComputerSlotKey(row.aiDifficulty))
+					: savedPlayerName(row);
+			players.computeIfAbsent(row.team, team -> new ArrayList<>())
+					.add(new ReforgedLoadingScreen.Player(name, row.color,
+							rootFrame.getTemplates().getDecoratedString(raceKey), reforgedRaceIcon(raceKey), row.local,
+							row.slot));
+		}
+		return reforgedTeams(players);
+	}
+
+	/** The start names the local player after the profile, which may have another name than when the game was saved. */
+	String savedPlayerName(final SavedLoadingPlayers.Row row) {
+		return row.local && (this.startupProfile != null) ? this.startupProfile : row.name;
 	}
 
 	/**
@@ -765,7 +848,7 @@ final class MenuLoadingScreen {
 
 	private List<ReforgedLoadingScreen.Team> reforgedTeams(
 			final Map<Integer, List<ReforgedLoadingScreen.Player>> players) {
-		final String teamName = decoratedString("LOADING_TEAM_NAME", "Team %d");
+		final String teamName = decoratedString("LOADING_TEAM_NAME", "SMASH_TEAM_NAME", "Team %d");
 		final List<ReforgedLoadingScreen.Team> teams = new ArrayList<>();
 		for (final Map.Entry<Integer, List<ReforgedLoadingScreen.Player>> team : players.entrySet()) {
 			teams.add(new ReforgedLoadingScreen.Team(teamName.replace("%d", Integer.toString(team.getKey() + 1)),
@@ -801,10 +884,13 @@ final class MenuLoadingScreen {
 	/**
 	 * Loads a model with its textures from the given data source (a map over the game's data). The menu keeps its
 	 * models by file name, so the map's files are not kept: another map may have other files under the same names.
+	 * They go with {@link #releaseMapModel()}.
 	 */
 	private void setSpriteFrameModelFrom(final DataSource modelSource, final SpriteFrame frame, final String model) {
 		final DataSource gameData = this.menu.viewer.dataSource;
 		final Set<String> kept = new HashSet<>(this.menu.viewer.fetchCache.keySet());
+		final Set<Resource> before = Collections.newSetFromMap(new IdentityHashMap<>());
+		before.addAll(this.menu.viewer.resources);
 		this.menu.viewer.setDataSource(modelSource);
 		try {
 			this.menu.rootFrame.setSpriteFrameModel(frame, model);
@@ -816,7 +902,24 @@ final class MenuLoadingScreen {
 		finally {
 			this.menu.viewer.setDataSource(gameData);
 			this.menu.viewer.fetchCache.keySet().retainAll(kept);
+			for (final Resource resource : this.menu.viewer.resources) {
+				if (!before.contains(resource)) {
+					this.mapModelResources.add(resource);
+				}
+			}
 		}
+	}
+
+	/** Takes a map's own model off the screen and frees it, with its textures. */
+	private void releaseMapModel() {
+		if (this.mapModelResources.isEmpty()) {
+			return;
+		}
+		this.loadingBackground.setModel(null);
+		for (final Resource resource : this.mapModelResources) {
+			this.menu.viewer.discard(resource);
+		}
+		this.mapModelResources.clear();
 	}
 
 	/**
@@ -844,9 +947,9 @@ final class MenuLoadingScreen {
 		return LauncherSlot.orMap(user == null ? LauncherSlot.MAP_VALUE : user.race, localRace(mapInfo));
 	}
 
-	/** A player's chosen race as the map information numbers races; the given one for a random race. */
-	private static int raceId(final CBasePlayer player, final int random) {
-		switch (getRaceStringKey(player)) {
+	/** The race of a race string as the map information numbers races; the given one for a random race. */
+	private static int raceId(final String raceStringKey, final int random) {
+		switch (raceStringKey) {
 		case "HUMAN":
 			return 1;
 		case "ORC":
@@ -870,6 +973,7 @@ final class MenuLoadingScreen {
 			final WTS wts, final DataSource modelSource) {
 		final GameUI rootFrame = this.menu.rootFrame;
 		clearReforgedLoading();
+		releaseMapModel();
 		this.menu.menuScreen.setModel(null, null);
 		if (modelSource == null) {
 			rootFrame.setSpriteFrameModel(this.loadingBackground, screenModel);
@@ -980,21 +1084,29 @@ final class MenuLoadingScreen {
 		for (int i = 0; i < WarsmashConstants.RACE_MANAGER.getEntryCount(); i++) {
 			final CRaceManagerEntry entry = WarsmashConstants.RACE_MANAGER.get(i);
 			if (player.isRacePrefSet(WarsmashConstants.RACE_MANAGER.getRacePreferenceById(entry.getRacePrefId()))) {
-				switch (entry.getKey()) {
-				case "Human":
-					return "HUMAN";
-				case "Orc":
-					return "ORC";
-				case "Undead":
-					return "UNDEAD";
-				case "NightElf":
-					return "NIGHT_ELF";
-				default:
-					return entry.getKey();
-				}
+				return raceStringKey(entry.getKey());
 			}
 		}
 		return "RANDOM";
+	}
+
+	/** The race string of a race as the race manager names it; null for random. */
+	private static String raceStringKey(final String raceManagerKey) {
+		if (raceManagerKey == null) {
+			return "RANDOM";
+		}
+		switch (raceManagerKey) {
+		case "Human":
+			return "HUMAN";
+		case "Orc":
+			return "ORC";
+		case "Undead":
+			return "UNDEAD";
+		case "NightElf":
+			return "NIGHT_ELF";
+		default:
+			return raceManagerKey;
+		}
 	}
 
 	private void setLoadingMinimap(final War3Map map, final War3MapW3i mapInfo) {

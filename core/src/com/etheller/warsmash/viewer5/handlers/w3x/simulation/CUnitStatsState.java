@@ -23,6 +23,14 @@ final class CUnitStatsState {
 	float lifeAfterRegen;
 	float manaRegenGiven;
 	float manaAfterRegen;
+	/**
+	 * The exact game time a new unit's life and mana grow from (when it was made, or a script last wrote them) until it
+	 * joins the unit list and gets its share for the time so far; NaN from then on.
+	 */
+	@SavedDefault("NaN")
+	double newLifeRegenFrom = Double.NaN;
+	@SavedDefault("NaN")
+	double newManaRegenFrom = Double.NaN;
 	int baseMaximumLife;
 	int maximumLife;
 	float lifeRegen;
@@ -33,10 +41,14 @@ final class CUnitStatsState {
 	float manaRegenBonus;
 	int baseMaximumMana;
 	int maximumMana;
-	int maxSpeed;
-	int minSpeed;
-	int baseSpeed;
-	int speedBonus;
+	float maxSpeed;
+	float minSpeed;
+	float baseSpeed;
+	/** How many spells hold the unit in a form with a speed of its own (Polymorph, Hex). */
+	int formSpeeds;
+	/** What the unit's own base speed has over the one of that form. */
+	float speedOverForm;
+	float speedBonus;
 	float baseLifeRegenPerTick;
 	float currentLifeRegenPerTick;
 	float currentManaRegenPerTick;

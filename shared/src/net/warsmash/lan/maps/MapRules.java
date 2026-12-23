@@ -44,7 +44,8 @@ public final class MapRules {
 		if (!lower.endsWith(".w3x") && !lower.endsWith(".w3m")) {
 			return "not a map file";
 		}
-		final String stem = name.substring(0, name.lastIndexOf('.')).toUpperCase(Locale.ROOT);
+		// Windows takes a name for the device whatever follows the first dot.
+		final String stem = name.substring(0, name.indexOf('.')).trim().toUpperCase(Locale.ROOT);
 		for (final String r : RESERVED) {
 			if (stem.equals(r)) {
 				return "reserved name";

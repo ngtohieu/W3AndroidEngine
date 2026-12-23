@@ -1,10 +1,20 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.etheller.warsmash.viewer5.FogSettings;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CSoundVolumeGroup;
 
 /**
@@ -19,17 +29,24 @@ final class MapViewerSaves {
 	 * between two simulation steps.
 	 */
 	static void requestSaveGame(final War3MapViewer viewer, final FileHandle file) {
-		viewer.pendingSave = file;
+		if (!viewer.pendingSaves.contains(file)) {
+			viewer.pendingSaves.add(file);
+		}
 	}
 
 	static void requestLoadGame(final War3MapViewer viewer, final FileHandle file) {
-		requestLoadGame(viewer, file, false);
+		requestLoadGame(viewer, file, false, false);
 	}
 
-	/** byScript: a map's LoadGame (zone travel), which the loaded map tells apart from a player's load. */
-	static void requestLoadGame(final War3MapViewer viewer, final FileHandle file, final boolean byScript) {
+	/**
+	 * byScript: a map's LoadGame (zone travel), which the loaded map tells apart from a player's load; it says too
+	 * whether the score screen comes before the load.
+	 */
+	static void requestLoadGame(final War3MapViewer viewer, final FileHandle file, final boolean byScript,
+			final boolean showScoreScreen) {
 		viewer.pendingLoad = file;
 		viewer.pendingLoadByScript = byScript;
+		viewer.pendingLoadScoreScreen = showScoreScreen;
 	}
 
 	/**
@@ -37,7 +54,7 @@ final class MapViewerSaves {
 	 * still waiting for the end of the step, so the level changes after it is written.
 	 */
 	static void runAfterPendingSave(final War3MapViewer viewer, final Runnable action) {
-		if (viewer.pendingSave == null) {
+		if (viewer.pendingSaves.isEmpty()) {
 			action.run();
 		}
 		else {
@@ -46,25 +63,25 @@ final class MapViewerSaves {
 	}
 
 	static void runPendingSaveRequests(final War3MapViewer viewer) {
-		if (viewer.pendingSave != null) {
-			final FileHandle file = viewer.pendingSave;
-			viewer.pendingSave = null;
+		for (FileHandle file = viewer.pendingSaves.poll(); file != null; file = viewer.pendingSaves.poll()) {
 			// The recorded game made this save; a playback goes on as if it had, without writing over the player's.
 			final boolean saved = viewer.isReplayPlayback() || SavedGame.save(viewer, file);
 			if (viewer.saveGameListener != null) {
 				viewer.saveGameListener.saveFinished(file, saved);
 			}
-			if (viewer.afterPendingSave != null) {
-				final Runnable action = viewer.afterPendingSave;
-				viewer.afterPendingSave = null;
-				action.run();
-				return;
-			}
+		}
+		if (viewer.afterPendingSave != null) {
+			final Runnable action = viewer.afterPendingSave;
+			viewer.afterPendingSave = null;
+			action.run();
+			return;
 		}
 		if ((viewer.pendingLoad != null) && (viewer.loadGameListener != null)) {
 			final FileHandle file = viewer.pendingLoad;
 			viewer.pendingLoad = null;
-			viewer.loadGameListener.loadRequested(file, viewer.pendingLoadByScript);
+			// The script may load what it saved in the same step, and the file is not there before it is written.
+			CSaveStorage.finishBackgroundWrites();
+			viewer.loadGameListener.loadRequested(file, viewer.pendingLoadByScript, viewer.pendingLoadScoreScreen);
 		}
 	}
 
@@ -94,11 +111,83 @@ final class MapViewerSaves {
 		state.waterDeforms = viewer.viewSettings.waterDeforms;
 		state.restartMissionDisabled = viewer.restartMissionDisabled;
 		state.altMinimapIcon = viewer.altMinimapIcon;
+		state.portraitLight = viewer.portraitLight;
+		state.minimapIcons = new ArrayList<>(viewer.getScriptMinimapIcons());
+		viewer.scriptUiState.capture(state);
+		captureSound(viewer.soundMixer, state);
+		state.looks = captureLooks(viewer.doodads, viewer.widgets.destructables);
+		state.unitLooks = captureUnitLooks(viewer.units);
+		return state;
+	}
+
+	static List<SavedLook> captureLooks(final List<RenderDoodad> doodads,
+			final List<RenderDestructable> destructables) {
+		final List<SavedLook> looks = new ArrayList<>();
+		for (int i = 0; i < doodads.size(); i++) {
+			final SavedLook look = doodads.get(i).captureLook();
+			if (look != null) {
+				look.doodad = i;
+				looks.add(look);
+			}
+		}
+		for (final RenderDestructable destructable : destructables) {
+			// One the game has removed can still be drawn for a moment.
+			final SavedLook look = destructable.getSimulationDestructable().isRemovedFromGame() ? null
+					: destructable.captureLook();
+			if (look != null) {
+				looks.add(look);
+			}
+		}
+		return looks;
+	}
+
+	static void restoreLooks(final War3MapViewer viewer, final List<SavedLook> looks) {
+		for (final SavedLook look : looks) {
+			if (look.destructable != null) {
+				viewer.getRenderPeer(look.destructable).restoreLook(look);
+			}
+			// A map whose doodads are not those of the save keeps its own looks.
+			else if ((look.doodad < viewer.doodads.size())
+					&& viewer.doodads.get(look.doodad).getTypeName().equals(look.type)) {
+				viewer.doodads.get(look.doodad).restoreLook(look);
+			}
+		}
+	}
+
+	static void captureSound(final CSoundMixer mixer, final SavedInterfaceState state) {
 		state.volumeGroupScales = new float[CSoundVolumeGroup.VALUES.length];
 		for (final CSoundVolumeGroup group : CSoundVolumeGroup.VALUES) {
-			state.volumeGroupScales[group.ordinal()] = viewer.soundMixer.getGroupScale(group);
+			state.volumeGroupScales[group.ordinal()] = mixer.getGroupScale(group);
 		}
-		return state;
+		state.soundEnvironment = mixer.getEnvironment();
+		state.cinematicAudio = mixer.isCinematicAudio();
+	}
+
+	static void restoreSound(final CSoundMixer mixer, final SavedInterfaceState state) {
+		final float[] scales = state.volumeGroupScales;
+		for (final CSoundVolumeGroup group : CSoundVolumeGroup.VALUES) {
+			mixer.setGroupScale(group,
+					(scales != null) && (group.ordinal() < scales.length) ? scales[group.ordinal()] : 1f);
+		}
+		mixer.setEnvironment(state.soundEnvironment);
+		mixer.setCinematicAudio(state.cinematicAudio);
+	}
+
+	static List<SavedUnitLook> captureUnitLooks(final List<RenderUnit> units) {
+		final List<SavedUnitLook> looks = new ArrayList<>();
+		for (final RenderUnit unit : units) {
+			final SavedUnitLook look = unit.captureLook();
+			if (look != null) {
+				looks.add(look);
+			}
+		}
+		return looks;
+	}
+
+	static void restoreUnitLooks(final War3MapViewer viewer, final List<SavedUnitLook> looks) {
+		for (final SavedUnitLook look : looks) {
+			viewer.getRenderPeer(look.unit).restoreLook(viewer, look);
+		}
 	}
 
 	static void restoreInterfaceState(final War3MapViewer viewer, final SavedInterfaceState state) {
@@ -134,13 +223,22 @@ final class MapViewerSaves {
 		viewer.terrain.setWorldFogBoundary(state.worldFogBoundary);
 		viewer.restartMissionDisabled = state.restartMissionDisabled;
 		viewer.altMinimapIcon = state.altMinimapIcon;
-		final float[] scales = state.volumeGroupScales;
-		for (final CSoundVolumeGroup group : CSoundVolumeGroup.VALUES) {
-			viewer.soundMixer.setGroupScale(group,
-					(scales != null) && (group.ordinal() < scales.length) ? scales[group.ordinal()] : 1f);
+		if (state.portraitLight != null) {
+			viewer.setPortraitLight(state.portraitLight);
+		}
+		if (state.minimapIcons != null) {
+			viewer.getScriptMinimapIcons().addAll(state.minimapIcons);
+		}
+		viewer.scriptUiState.restore(state);
+		restoreSound(viewer.soundMixer, state);
+		if (state.looks != null) {
+			restoreLooks(viewer, state.looks);
+		}
+		if (state.unitLooks != null) {
+			restoreUnitLooks(viewer, state.unitLooks);
 		}
 		if (viewer.interfaceStateKeeper != null) {
 			viewer.interfaceStateKeeper.restoreInterfaceState(state);
 		}
-	}
+	}
 }

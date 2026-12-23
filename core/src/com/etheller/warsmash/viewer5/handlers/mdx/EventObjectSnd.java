@@ -26,7 +26,7 @@ public class EventObjectSnd extends EmittedObject<MdxComplexInstance, EventObjec
 		final Scene scene = instance.scene;
 
 		// Is audio enabled both viewer-wide and in this scene?
-		if (viewer.audioEnabled && scene.audioEnabled) {
+		if (viewer.audioEnabled && scene.audioEnabled && !instance.eventSoundsOff) {
 			final EventObjectEmitterObject emitterObject = emitter.emitterObject;
 			final MdxNode node = instance.nodes[emitterObject.index];
 			final AudioContext audioContext = scene.audioContext;
@@ -46,9 +46,10 @@ public class EventObjectSnd extends EmittedObject<MdxComplexInstance, EventObjec
 		}
 	}
 
-	private static void start(final AudioContext audioContext, final EventObjectEmitterObject emitterObject,
+	static void start(final AudioContext audioContext, final EventObjectEmitterObject emitterObject,
 			final Sound buffer, final float x, final float y, final float z) {
-		if (buffer == null) {
+		if ((buffer == null) || (emitterObject.pitch <= 0)) {
+			// at no pitch it would hold a voice of the sound device for good
 			return;
 		}
 		final AudioPanner panner = audioContext.createPanner();

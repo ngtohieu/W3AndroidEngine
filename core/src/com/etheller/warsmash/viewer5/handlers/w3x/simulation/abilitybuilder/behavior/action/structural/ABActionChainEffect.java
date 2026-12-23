@@ -18,14 +18,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.iterstructs.ABNearestUnitComparator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.iterstructs.ABUnitComparator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 public class ABActionChainEffect implements ABAction {
 
+	private static final float DEFAULT_LIGHTNING_SECONDS = 2f;
 	private static final Rectangle recycleRect = new Rectangle();
 	private List<ABAction> actions;
+	/** Run once, when no further target will be hit. */
+	private List<ABAction> onEnd;
 	private ABCondition condition;
 	private ABIntegerCallback sort;
 
@@ -34,6 +36,8 @@ public class ABActionChainEffect implements ABAction {
 	private ABBooleanCallback lightningFromCaster;
 	private ABIDCallback lightningId;
 	private ABIntegerCallback lightningIndex;
+	/** Seconds each lightning stays, counted from its own start; 2 when not given. */
+	private ABFloatCallback lightningDuration;
 
 	private ABFloatCallback range;
 	private ABIntegerCallback bounces;
@@ -50,6 +54,10 @@ public class ABActionChainEffect implements ABAction {
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
 		final CUnit originUnitTarget = this.target.callback(game, caster, localStore, castId);
+		if (originUnitTarget == null) {
+			// cast at something that is no unit: there is nothing to start from
+			return;
+		}
 		boolean multiBounce = game.getGameplayConstants().isAllowMultiBounce();
 		if (allowMultipleBouncesPerUnit != null) {
 			multiBounce = allowMultipleBouncesPerUnit.callback(game, caster, localStore, castId);
@@ -67,7 +75,7 @@ public class ABActionChainEffect implements ABAction {
 					lidx = lightningIndex.callback(game, caster, localStore, castId);
 				}
 				game.createAbilityLightning(caster, lightningId.callback(game, caster, localStore, castId), lidx,
-						originUnitTarget, 2f);
+						originUnitTarget, lightningSeconds(game, caster, localStore, castId));
 			}
 		}
 
@@ -83,10 +91,18 @@ public class ABActionChainEffect implements ABAction {
 			final boolean chainMultiBounce = multiBounce;
 			final CTimer runner = new CTimer() {
 				@Override
+				protected boolean isExactTiming() {
+					return true;
+				}
+
+				@Override
 				public void onFire(final CSimulation simulation) {
 					if (!originUnitTarget.isRemovedFromGame()) {
 						hitFirstTarget(game, caster, localStore, castId, originUnitTarget, chainMultiBounce,
 								chainHitUnits);
+					}
+					else {
+						endChain(game, caster, localStore, castId);
 					}
 				}
 			};
@@ -96,6 +112,12 @@ public class ABActionChainEffect implements ABAction {
 		else {
 			hitFirstTarget(game, caster, localStore, castId, originUnitTarget, multiBounce, hitUnits);
 		}
+	}
+
+	private Float lightningSeconds(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId) {
+		return this.lightningDuration == null ? Float.valueOf(DEFAULT_LIGHTNING_SECONDS)
+				: this.lightningDuration.callback(game, caster, localStore, castId);
 	}
 
 	private void hitFirstTarget(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
@@ -110,10 +132,27 @@ public class ABActionChainEffect implements ABAction {
 				bounces.callback(game, caster, localStore, castId));
 	}
 
+	private void endChain(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId) {
+		if (this.onEnd != null) {
+			for (final ABAction action : this.onEnd) {
+				action.runAction(game, caster, localStore, castId);
+			}
+		}
+	}
+
 	private void startPerformJump(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits,
 			final int remainingJumps) {
 		if (remainingJumps <= 0) {
+			endChain(game, caster, localStore, castId);
+			return;
+		}
+		// The next target is chosen, and its lightning drawn, at the hit before; its own hit comes after the delay.
+		final CUnit jumpUnit = chooseJumpTarget(game, caster, localStore, castId, originUnitTarget, multiBounce,
+				hitUnits);
+		if (jumpUnit == null) {
+			endChain(game, caster, localStore, castId);
 			return;
 		}
 		float delay = 0;
@@ -123,25 +162,37 @@ public class ABActionChainEffect implements ABAction {
 		if (delay > 0) {
 			CTimer runner = new CTimer() {
 				@Override
+				protected boolean isExactTiming() {
+					return true;
+				}
+
+				@Override
 				public void onFire(CSimulation simulation) {
-					performJump(game, caster, localStore, castId, originUnitTarget, multiBounce, hitUnits,
-							remainingJumps - 1);
+					CUnit nextUnit = jumpUnit;
+					if (nextUnit == null) {
+						// A jump on its way in a game saved when its target was chosen at the end of the delay.
+						nextUnit = chooseJumpTarget(game, caster, localStore, castId, originUnitTarget, multiBounce,
+								hitUnits);
+					}
+					if ((nextUnit != null) && !nextUnit.isRemovedFromGame()) {
+						performJump(game, caster, localStore, castId, nextUnit, multiBounce, hitUnits,
+								remainingJumps - 1);
+					}
+					else {
+						endChain(game, caster, localStore, castId);
+					}
 				}
 			};
 			runner.setTimeoutTime(delay);
 			runner.start(game);
 		} else {
-			performJump(game, caster, localStore, castId, originUnitTarget, multiBounce, hitUnits, remainingJumps - 1);
+			performJump(game, caster, localStore, castId, jumpUnit, multiBounce, hitUnits, remainingJumps - 1);
 		}
 	}
 
-	private void performJump(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
-			final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits,
-			final int remainingJumps) {
-		if (originUnitTarget == null) {
-			return;
-		}
-
+	/** The next target, its lightning drawn; null when there is none. */
+	private CUnit chooseJumpTarget(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits) {
 		final Float rangeVal = this.range.callback(game, caster, localStore, castId);
 
 		List<CUnit> foundUnits = new ArrayList<>();
@@ -162,18 +213,7 @@ public class ABActionChainEffect implements ABAction {
 		});
 		localStore.remove(ABLocalStoreKeys.MATCHINGUNIT + castId);
 
-		CUnit jumpUnit = null;
-		if (foundUnits.size() > 0) {
-			if (sort != null) {
-				ABUnitComparator comp = new ABUnitComparator(game, caster, localStore, castId, sort);
-				foundUnits.sort(comp);
-			} else {
-				foundUnits.sort(ABNearestUnitComparator.INSTANCE);
-			}
-
-			jumpUnit = foundUnits.get(0);
-		}
-
+		final CUnit jumpUnit = first(game, caster, localStore, castId, originUnitTarget, foundUnits);
 		if (jumpUnit != null) {
 			if (lightningId != null) {
 				int lidx = 0;
@@ -181,22 +221,44 @@ public class ABActionChainEffect implements ABAction {
 					lidx = lightningIndex.callback(game, caster, localStore, castId);
 				}
 				game.createAbilityLightning(originUnitTarget, lightningId.callback(game, caster, localStore, castId),
-						lidx, jumpUnit, 2f);
+						lidx, jumpUnit, lightningSeconds(game, caster, localStore, castId));
 			}
 
 			if (!multiBounce) {
 				hitUnits.add(jumpUnit);
 			}
-			localStore.put(ABLocalStoreKeys.CHAINUNIT + castId, jumpUnit);
-			for (ABAction iterationAction : actions) {
-				iterationAction.runAction(game, caster, localStore, castId);
-			}
-			localStore.remove(ABLocalStoreKeys.CHAINUNIT + castId);
 		}
+		return jumpUnit;
+	}
 
-		if (remainingJumps > 0) {
-			startPerformJump(game, caster, localStore, castId, jumpUnit, multiBounce, hitUnits, remainingJumps);
+	/** The unit the sort puts first; of equals, or without a sort, the one nearest to the last target. */
+	private CUnit first(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId, final CUnit originUnitTarget, final List<CUnit> foundUnits) {
+		final ABUnitComparator comparator = sort == null ? null
+				: new ABUnitComparator(game, caster, localStore, castId, sort);
+		CUnit best = null;
+		double bestDistance = 0;
+		for (final CUnit unit : foundUnits) {
+			final double distance = originUnitTarget.distance(unit);
+			final int order = (best == null) || (comparator == null) ? 0 : comparator.compare(unit, best);
+			if ((best == null) || (order < 0) || ((order == 0) && (distance < bestDistance))) {
+				best = unit;
+				bestDistance = distance;
+			}
 		}
+		return best;
+	}
+
+	private void performJump(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
+			final int castId, final CUnit jumpUnit, final boolean multiBounce, final Set<CUnit> hitUnits,
+			final int remainingJumps) {
+		localStore.put(ABLocalStoreKeys.CHAINUNIT + castId, jumpUnit);
+		for (ABAction iterationAction : actions) {
+			iterationAction.runAction(game, caster, localStore, castId);
+		}
+		localStore.remove(ABLocalStoreKeys.CHAINUNIT + castId);
+
+		startPerformJump(game, caster, localStore, castId, jumpUnit, multiBounce, hitUnits, remainingJumps);
 	}
 
 }

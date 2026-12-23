@@ -15,4 +15,11 @@ public class TriggerExecutionScope {
 		return this.triggeringTrigger;
 	}
 
+	/**
+	 * Said for whatever holds the scope for longer than the call it was given for (a thread, a command that runs
+	 * later): what the scope says must stay as it is.
+	 */
+	public void keep() {
+	}
+
 }

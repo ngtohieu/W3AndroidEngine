@@ -70,7 +70,8 @@ public class DataSourceFileHandle extends FileHandle {
 	 * format (3.0 tables say .flac while its Classic data has .ogg). The layer wins
 	 * over the extension, so a Classic .ogg is preferred to a .flac of a later layer.
 	 */
-	public static String resolveSoundPath(final DataSource dataSource, final String path) {
+	public static String resolveSoundPath(final DataSource dataSource, final String written) {
+		final String path = written.trim();
 		if (!isSoundPath(path)) {
 			return path;
 		}

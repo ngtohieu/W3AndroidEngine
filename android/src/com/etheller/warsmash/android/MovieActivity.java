@@ -79,6 +79,8 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	private float volume;
 	private boolean subtitles;
 	private boolean done;
+	private int movieWidth;
+	private int movieHeight;
 
 	@Override
 	protected void onCreate(final Bundle savedInstanceState) {
@@ -103,13 +105,21 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		this.captionView.setTextColor(Color.WHITE);
 		this.captionView.setGravity(Gravity.CENTER_HORIZONTAL);
 		this.captionView.setShadowLayer(6, 0, 2, Color.BLACK);
-		this.captionView.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDisplayMetrics().heightPixels / 24f);
 		final FrameLayout.LayoutParams captionLayout = new FrameLayout.LayoutParams(
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
 				Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-		captionLayout.bottomMargin = getResources().getDisplayMetrics().heightPixels / 16;
 		root.addView(this.captionView, captionLayout);
+		placeCaptions(getResources().getDisplayMetrics().heightPixels);
 		root.setOnClickListener(v -> skip());
+		root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+			if (((right - left) != (oldRight - oldLeft)) || ((bottom - top) != (oldBottom - oldTop))) {
+				// The window was folded, split or resized; its parts cannot be placed anew while it is laid out.
+				view.post(() -> {
+					placeCaptions(view.getHeight());
+					fit(this.movieWidth, this.movieHeight);
+				});
+			}
+		});
 		setContentView(root);
 		hideSystemBars();
 		if (this.videos.isEmpty()) {
@@ -230,7 +240,9 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 			playNext();
 			return;
 		}
-		fit(reader.getWidth(), reader.getHeight());
+		this.movieWidth = reader.getWidth();
+		this.movieHeight = reader.getHeight();
+		fit(this.movieWidth, this.movieHeight);
 		final String audio = this.audios.size() > index ? this.audios.get(index) : "";
 		final String captions = this.captionFiles.size() > index ? this.captionFiles.get(index) : "";
 		final MovieCaptions movieCaptions = MovieCaptions.read(captions.isEmpty() || !this.subtitles ? null : new File(captions));
@@ -240,6 +252,12 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		this.playing = new Playback(video, reader, audio.isEmpty() ? null : new File(audio), movieCaptions,
 				startMicros);
 		this.playing.start();
+	}
+
+	private void placeCaptions(final int screenH) {
+		this.captionView.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH / 24f);
+		((FrameLayout.LayoutParams) this.captionView.getLayoutParams()).bottomMargin = screenH / 16;
+		this.captionView.requestLayout();
 	}
 
 	/** The picture keeps its shape, as wide as the screen allows, with black above and below. */

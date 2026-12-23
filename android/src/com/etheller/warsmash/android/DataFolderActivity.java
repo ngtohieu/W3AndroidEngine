@@ -1,10 +1,9 @@
 package com.etheller.warsmash.android;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -234,6 +233,12 @@ public class DataFolderActivity extends Activity {
 
 	private static volatile ImportJob importJob;
 
+	/** Whether a data package is being written into the game data. */
+	static boolean importingPackage() {
+		final ImportJob job = importJob;
+		return (job != null) && !job.finished;
+	}
+
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private final Runnable importWatch = this::watchImport;
 	private UpdatePrompt updatePrompt;
@@ -356,6 +361,7 @@ public class DataFolderActivity extends Activity {
 			ProfileStorageAndroid.init(this);
 		}
 		final File appData = appDataFolder();
+		DataPackage.recover(appData);
 		// A removal of an old package's files that the system cut short goes on from the list it kept; a build that is
 		// under way is asked again when the removal gets its turn, not only now.
 		DataManifest.resumePackageRemovalInBackground(appData, line -> Log.i(TAG, line), () -> {
@@ -368,6 +374,10 @@ public class DataFolderActivity extends Activity {
 			saved = restoredDataFolder();
 		}
 		this.dataFolder = saved != null ? new File(saved) : appData;
+		if (!appData.equals(this.dataFolder)) {
+			// A graphics set or a language pack goes into the folder in use, wherever it is.
+			DataPackage.recover(this.dataFolder);
+		}
 		if ((saved == null) && (DataFolderCheck.detect(appData) == DataFolderCheck.Kind.NONE)) {
 			this.dataFolder = null;
 		}
@@ -734,8 +744,8 @@ public class DataFolderActivity extends Activity {
 				this.oldGameArchives = archives;
 				show(null);
 				if (importJob == null) {
-					// A chosen folder with a game in it: the window that shows the game opens.
-					if (this.setupPending && (oldGame != null)) {
+					// A folder with a game in it, chosen or saved: the window that shows the game opens.
+					if ((oldGame != null) && (this.setupPending || setupWindowIdle())) {
 						this.setupPending = false;
 						beginSetup(oldGame);
 					}
@@ -889,7 +899,8 @@ public class DataFolderActivity extends Activity {
 					: R.string.data_folder_extracted), this.description, false);
 		}
 		case FOUND_UNREADABLE:
-			return foundWindow(getString(R.string.data_folder_found_unreadable, this.readability.unreadable),
+			return foundWindow(getString(this.readability.unreadable == 1 ? R.string.data_folder_found_unreadable_one
+					: R.string.data_folder_found_unreadable, this.readability.unreadable),
 					getString(R.string.data_folder_found_unreadable_detail, this.description,
 							this.readability.firstNames()), true);
 		case FOUND_INCOMPLETE:
@@ -923,8 +934,9 @@ public class DataFolderActivity extends Activity {
 			final String title = getString(old ? R.string.data_folder_needs_storage : R.string.data_folder_needs_access);
 			final String text = status == Status.RESTORE_ACCESS ? getString(R.string.data_folder_restore_detail)
 					: !old ? getString(R.string.data_folder_needs_access_detail)
-							: getString(this.storageDenied ? R.string.data_folder_storage_denied
-									: R.string.data_folder_needs_storage_detail);
+							: this.storageDenied
+									? getString(R.string.data_folder_storage_denied, getString(R.string.data_folder_allow))
+									: getString(R.string.data_folder_needs_storage_detail);
 			final SetupWindow window = new SetupWindow(title, SetupWindow.Art.INSTALLED).icon()
 					.line(SetupWindow.Row.TEXT, text);
 			if (installed) {
@@ -960,7 +972,8 @@ public class DataFolderActivity extends Activity {
 		case UNREADABLE:
 			if (hasUnreadableFiles()) {
 				return problemWindow(getString(this.readability.partial ? R.string.data_folder_unreadable_files_more
-						: R.string.data_folder_unreadable_files, this.readability.unreadable),
+						: this.readability.unreadable == 1 ? R.string.data_folder_unreadable_files_one
+								: R.string.data_folder_unreadable_files, this.readability.unreadable),
 						getString(R.string.data_folder_unreadable_files_detail, this.readability.firstNames()), false,
 						false).link(SetupWindow.Act.CHOOSE_FOLDER, getString(R.string.setup_choose_other))
 								.right(SetupWindow.Act.IMPORT_FILE, getString(R.string.data_folder_import_file),
@@ -1112,14 +1125,6 @@ public class DataFolderActivity extends Activity {
 				final File target = dataPackage.addsToClassic() && (current != null) ? current : appTarget;
 				job.target = target;
 				job.update(0, dataPackage.totalBytes, 0, dataPackage.fileCount());
-				// A full DE / HD set is tens of gigabytes; the shortfall is said before any file is written.
-				final long free = DataPackage.freeBytesFor(target);
-				final long leftover = treeBytes(new File(target.getParentFile(), target.getName() + ".importing"))
-						+ treeBytes(new File(target.getParentFile(), target.getName() + ".old"));
-				if (free + leftover < dataPackage.neededBytes()) {
-					throw new DataPackage.ImportException(DataPackage.Problem.NO_SPACE,
-							(free + leftover) + " / " + dataPackage.neededBytes());
-				}
 				job.opened = true;
 				dataPackage.importInto(target, job, () -> job.cancelled);
 				SkinCache.invalidateAll(app);
@@ -1141,20 +1146,6 @@ public class DataFolderActivity extends Activity {
 			}
 		}, "DataImport").start();
 		watchImport();
-	}
-
-	private static long treeBytes(final File file) {
-		if (file.isFile()) {
-			return file.length();
-		}
-		final File[] children = file.listFiles();
-		long bytes = 0;
-		if (children != null) {
-			for (final File child : children) {
-				bytes += treeBytes(child);
-			}
-		}
-		return bytes;
 	}
 
 	/** Shows the import's progress while it runs and its outcome once it ends. */
@@ -1485,7 +1476,8 @@ public class DataFolderActivity extends Activity {
 				&& !Environment.isExternalStorageManager()) {
 			try {
 				if (isDownloadsRow(picked, tree)) {
-					return context.getString(R.string.data_folder_pick_downloads_all_files);
+					return context.getString(R.string.data_folder_pick_downloads_all_files,
+							context.getString(R.string.data_folder_allow));
 				}
 			}
 			catch (final IllegalArgumentException e) {
@@ -1606,7 +1598,7 @@ public class DataFolderActivity extends Activity {
 		final String root = Environment.getExternalStorageDirectory().getAbsolutePath();
 		final String path = folder.getAbsolutePath();
 		final String below = path.startsWith(root) ? path.substring(root.length()) : path;
-		final StringBuilder place = new StringBuilder(path.startsWith(root) ? "Internal storage" : "");
+		final StringBuilder place = new StringBuilder(path.startsWith(root) ? getString(R.string.data_folder_internal_storage) : "");
 		for (final String part : below.split("/")) {
 			if (!part.isEmpty()) {
 				place.append(place.length() == 0 ? "" : " › ").append(part);
@@ -2155,26 +2147,17 @@ final GameImport.Phase phase = importing ? runner.flow.phase() : GameImport.Phas
 	}
 
 	private void writeIni(final File iniFile, final String dataSources) throws IOException {
-		// The touch thresholds and the in-game graphics are the player's own (Options) and outlive a change of game data.
-		final String touch = EngineSettings.ownSections(iniFile);
-		// Written beside and renamed over, so a stop half way leaves the old ini instead of a cut one.
-		final File temp = new File(iniFile.getPath() + ".tmp");
-		try (InputStream template = getAssets().open(INI_TEMPLATE);
-				OutputStream out = new FileOutputStream(temp)) {
-			out.write(dataSources.getBytes(StandardCharsets.UTF_8));
-			out.write('\n');
+		final ByteArrayOutputStream configuration = new ByteArrayOutputStream();
+		configuration.write(dataSources.getBytes(StandardCharsets.UTF_8));
+		configuration.write('\n');
+		try (InputStream template = getAssets().open(INI_TEMPLATE)) {
 			final byte[] buffer = new byte[4096];
 			int read;
 			while ((read = template.read(buffer)) != -1) {
-				out.write(buffer, 0, read);
-			}
-			if (!touch.isEmpty()) {
-				out.write(("\n" + touch).getBytes(StandardCharsets.UTF_8));
+				configuration.write(buffer, 0, read);
 			}
 		}
-		if (!temp.renameTo(iniFile)) {
-			temp.delete();
-			throw new IOException("Unable to replace " + iniFile);
-		}
+		// The touch thresholds and the in-game graphics are the player's own (Options) and outlive a change of game data.
+		EngineSettings.replaceConfiguration(iniFile, configuration.toString("UTF-8"));
 	}
 }

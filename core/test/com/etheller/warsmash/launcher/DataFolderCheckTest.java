@@ -11,6 +11,9 @@ import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.units.DataTable;
+
 class DataFolderCheckTest {
 	@TempDir
 	File folder;
@@ -117,6 +120,47 @@ class DataFolderCheckTest {
 	void aLocalFilesInstallTakesItsLanguageFromItsLocaleLayer() throws IOException {
 		pack("eses");
 		assertEquals("esES", DataFolderCheck.locale(DataFolderCheck.Kind.LOCAL_FILES, this.folder));
+	}
+
+	private String playedIn(final DataFolderCheck.Kind kind) throws IOException {
+		final DataTable ini = new DataTable(null);
+		ini.readTXT(new java.io.ByteArrayInputStream(
+				DataFolderCheck.dataSourcesSection(kind, this.folder).getBytes(StandardCharsets.UTF_8)), true);
+		return GameLanguage.effective(ini);
+	}
+
+	private void gameFile(final String path) throws IOException {
+		final File file = new File(this.folder, path);
+		file.getParentFile().mkdirs();
+		Files.write(file.toPath(), new byte[] { 1 });
+	}
+
+	@Test
+	void aFolderOfTwoLanguagesIsPlayedInTheOneTheOptionsShow() throws IOException {
+		gameFile("ui/WorldEditGameStrings.txt");
+		gameFile("units/UnitData.slk");
+		Files.write(new File(this.folder, "config.txt").toPath(), "LANGID='esES'\n".getBytes(StandardCharsets.UTF_8));
+		pack("enus");
+		assertEquals("esES", DataFolderCheck.locale(DataFolderCheck.Kind.FOLDER, this.folder));
+		assertEquals("esES", playedIn(DataFolderCheck.Kind.FOLDER));
+	}
+
+	@Test
+	void aLocalFilesInstallOfTwoLanguagesIsPlayedInTheOneTheOptionsShow() throws IOException {
+		gameFile("units/UnitData.slk");
+		pack("dede");
+		pack("eses");
+		// the launchers ask as for any folder
+		assertEquals("deDE", DataFolderCheck.locale(DataFolderCheck.Kind.FOLDER, this.folder));
+		assertEquals(Arrays.asList("deDE", "esES"), DataFolderCheck.locales(DataFolderCheck.Kind.FOLDER, this.folder));
+		assertEquals("deDE", playedIn(DataFolderCheck.Kind.LOCAL_FILES));
+	}
+
+	@Test
+	void anInstallIsPlayedInTheLanguageOfItsPrefixes() throws IOException {
+		buildInfo("Windows x86_64 deDE? deDE speech?:deDE text?:Windows x86_64 frFR? frFR speech?:frFR text?");
+		assertEquals("deDE", DataFolderCheck.locale(DataFolderCheck.Kind.CASC, this.folder));
+		assertEquals("deDE", playedIn(DataFolderCheck.Kind.CASC));
 	}
 
 	private void buildInfoRows(final String... rows) throws IOException {

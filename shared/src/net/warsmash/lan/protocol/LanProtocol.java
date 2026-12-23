@@ -5,7 +5,7 @@ public final class LanProtocol {
 	}
 
 	public static final int MAGIC = 0x5733414C; // ASCII W3AL
-	public static final int PROTOCOL_VERSION = 5;
+	public static final int PROTOCOL_VERSION = 7;
 	public static final int DEFAULT_PORT = 6112;
 	public static final int PORT_TRIES = 8;
 
@@ -21,8 +21,16 @@ public final class LanProtocol {
 	public static final int MAX_SLOTS = 24;
 	public static final int MAX_PARTICIPANTS = 24;
 	public static final int MAX_CONNECTIONS = MAX_PARTICIPANTS + 8;
-	public static final int MAX_COMMAND_BYTES = 2048;
+	/**
+	 * The longest command a game makes: what a player typed into a frame, 512 bytes of text and 15 around them. A longer
+	 * one came from a changed client; reading it breaks the link of whoever sent it.
+	 */
+	public static final int MAX_COMMAND_BYTES = 527;
+	/** Parts of a checksum, each with a sum of its own. */
+	public static final int MAX_CHECKSUM_PARTS = 64;
 	public static final int MAX_COMMANDS_PER_TURN = 64;
+	/** What the host queues of one player while no turn can take it; a player that sends more loses its link. */
+	public static final int MAX_QUEUED_COMMANDS = 1024;
 	public static final int MAX_COMMAND_BYTES_PER_TURN = 8 * 1024;
 	public static final int MAX_TURN_BODY = 48 * 1024;
 	public static final int MAX_MAP_CHUNK = 16 * 1024;
@@ -79,6 +87,8 @@ public final class LanProtocol {
 	public static final int GAME_END = 51;
 	/** Host to a participant: its game differs from the others' and is to be played again; the participant answers with an ACK. */
 	public static final int RESYNC = 52;
+	/** Host to a participant: this command of it comes in no turn. */
+	public static final int CMD_LEFT_OUT = 53;
 	public static final int REJOIN = 60;
 	public static final int CAUGHT_UP = 61;
 	public static final int TURN_BLOCK = 62;

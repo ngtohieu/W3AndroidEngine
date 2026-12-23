@@ -31,8 +31,9 @@ public class TgaFile {
 	 * @throws IOException
 	 */
 	public static BufferedImage readTGA(final File file) throws FileNotFoundException, IOException {
-		return readTGA(file.getName(), new FileInputStream(file));
-
+		try (InputStream stream = new FileInputStream(file)) {
+			return readTGA(file.getName(), stream);
+		}
 	}
 
 	/**
@@ -80,7 +81,7 @@ public class TgaFile {
 		while (headerRead < header.length) {
 			final int n = stream.read(header, headerRead, header.length - headerRead);
 			if (n < 0) {
-				throw new IllegalStateException("Error " + name + " truncated header");
+				throw new IOException("Error " + name + " truncated header");
 			}
 			headerRead += n;
 		}
@@ -93,17 +94,17 @@ public class TgaFile {
 		final int colorMapType = header[1] & 0xFF;
 		final int imageType = header[2] & 0xFF;
 		if (colorMapType > 1) {
-			throw new IllegalStateException("Error " + name + " invalid color map type: " + colorMapType);
+			throw new IOException("Error " + name + " invalid color map type: " + colorMapType);
 		}
 		final boolean runLengthEncoded = imageType >= 9;
 		final int baseType = imageType & 7;
 		if (((imageType != 1) && (imageType != 2) && (imageType != 3) && (imageType != 9) && (imageType != 10)
 				&& (imageType != 11))) {
-			throw new IllegalStateException("Error " + name + " unsupported image type: " + imageType);
+			throw new IOException("Error " + name + " unsupported image type: " + imageType);
 		}
 		final boolean colorMapped = baseType == 1;
 		if (colorMapped && (colorMapType != 1)) {
-			throw new IllegalStateException("Error " + name + " color mapped image without a color map");
+			throw new IOException("Error " + name + " color mapped image without a color map");
 		}
 		int w = 0, h = 0;
 		w |= (header[12] & 0xFF) << 0;
@@ -126,7 +127,7 @@ public class TgaFile {
 			offset += colorMapLength * ((colorMapEntryBits + 7) / 8);
 		}
 		if (offset > data.length) {
-			throw new IllegalStateException("Error " + name + " not enaugh pixel data");
+			throw new IOException("Error " + name + " not enaugh pixel data");
 		}
 
 		// Bits per stored sample and, after the color map, per resulting pixel
@@ -134,19 +135,19 @@ public class TgaFile {
 		final int pixelBits = colorMapped ? colorMapEntryBits : depth;
 		if (colorMapped) {
 			if ((sampleBits != 8) && (sampleBits != 16)) {
-				throw new IllegalStateException("Error " + name + " invalid pixel depth: " + depth);
+				throw new IOException("Error " + name + " invalid pixel depth: " + depth);
 			}
 			if (!isColorBits(pixelBits)) {
-				throw new IllegalStateException("Error " + name + " invalid color map depth: " + pixelBits);
+				throw new IOException("Error " + name + " invalid color map depth: " + pixelBits);
 			}
 		}
 		else if (baseType == 3) {
 			if ((sampleBits != 8) && (sampleBits != 16)) {
-				throw new IllegalStateException("Error " + name + " invalid pixel depth: " + depth);
+				throw new IOException("Error " + name + " invalid pixel depth: " + depth);
 			}
 		}
 		else if (!isColorBits(sampleBits)) {
-			throw new IllegalStateException("Error " + name + " invalid pixel depth: " + depth);
+			throw new IOException("Error " + name + " invalid pixel depth: " + depth);
 		}
 		final boolean alpha;
 		if (colorMapped) {
@@ -163,7 +164,7 @@ public class TgaFile {
 
 		// a damaged header must not size the arrays below: 65535 x 65535 overflows an int
 		if ((w == 0) || (h == 0) || (((long) w * h) > MAX_PIXELS)) {
-			throw new IllegalStateException("Error " + name + " invalid size: " + w + "x" + h);
+			throw new IOException("Error " + name + " invalid size: " + w + "x" + h);
 		}
 		final int sampleBytes = (sampleBits + 7) / 8;
 		final int pixelCount = w * h;
@@ -174,7 +175,7 @@ public class TgaFile {
 		}
 		else {
 			if ((data.length - offset) < ((long) pixelCount * sampleBytes)) {
-				throw new IllegalStateException("Error " + name + " not enaugh pixel data");
+				throw new IOException("Error " + name + " not enaugh pixel data");
 			}
 			raw = data;
 		}
@@ -199,7 +200,7 @@ public class TgaFile {
 			if (colorMapped) {
 				final int index = sampleBytes == 1 ? (raw[p] & 0xFF) : ((raw[p] & 0xFF) | ((raw[p + 1] & 0xFF) << 8));
 				if (index >= palette.length) {
-					throw new IllegalStateException("Error " + name + " color map index out of range: " + index);
+					throw new IOException("Error " + name + " color map index out of range: " + index);
 				}
 				argb = palette[index];
 			}
@@ -266,28 +267,28 @@ public class TgaFile {
 	 * Expands TGA run-length packets into the same byte layout an uncompressed image has.
 	 */
 	private static byte[] decodeRunLength(final String name, final byte[] packed, final int start,
-			final int pixelCount, final int bytesPerPixel) {
+			final int pixelCount, final int bytesPerPixel) throws IOException {
 		// a packet of at most 128 pixels takes at least bytesPerPixel + 1 bytes, so a short file cannot fill a big image
 		if (((long) pixelCount * bytesPerPixel) > ((long) Math.max(0, packed.length - start) * 128 * bytesPerPixel
 				/ (bytesPerPixel + 1))) {
-			throw new IllegalStateException("Error " + name + " not enaugh pixel data");
+			throw new IOException("Error " + name + " not enaugh pixel data");
 		}
 		final byte[] raw = new byte[pixelCount * bytesPerPixel];
 		int in = start;
 		int out = 0;
 		while (out < raw.length) {
 			if (in >= packed.length) {
-				throw new IllegalStateException("Error " + name + " not enaugh pixel data");
+				throw new IOException("Error " + name + " not enaugh pixel data");
 			}
 			final int packetHeader = packed[in++] & 0xFF;
 			final int count = (packetHeader & 0x7F) + 1;
 			final int length = count * bytesPerPixel;
 			if ((out + length) > raw.length) {
-				throw new IllegalStateException("Error " + name + " run past the image end");
+				throw new IOException("Error " + name + " run past the image end");
 			}
 			if ((packetHeader & 0x80) != 0) {
 				if ((in + bytesPerPixel) > packed.length) {
-					throw new IllegalStateException("Error " + name + " not enaugh pixel data");
+					throw new IOException("Error " + name + " not enaugh pixel data");
 				}
 				for (int i = 0; i < count; i++) {
 					System.arraycopy(packed, in, raw, out, bytesPerPixel);
@@ -297,7 +298,7 @@ public class TgaFile {
 			}
 			else {
 				if ((in + length) > packed.length) {
-					throw new IllegalStateException("Error " + name + " not enaugh pixel data");
+					throw new IOException("Error " + name + " not enaugh pixel data");
 				}
 				System.arraycopy(packed, in, raw, out, length);
 				in += length;

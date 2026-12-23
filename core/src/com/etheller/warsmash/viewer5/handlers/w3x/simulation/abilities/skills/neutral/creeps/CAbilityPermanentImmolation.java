@@ -34,6 +34,8 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 	private CBuffSpellArt buff;
 	private int nextPulseTick;
 	private final boolean marksTargets;
+	/** The buff is off the unit while a script holds it paused. */
+	private boolean buffOff;
 
 	public CAbilityPermanentImmolation(final int handleId, final War3ID alias) {
 		this(handleId, alias, false);
@@ -53,20 +55,25 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 	}
 
-	@Override
-	public void onAdd(final CSimulation game, final CUnit unit) {
+	private void addBuff(final CSimulation game, final CUnit unit) {
 		// Measured on 1.29: the burning unit itself carries the buff (level 1), the units it hurts do not.
 		this.buff = new CBuffSpellArt(game.getHandleIdAllocator().createId(), this.buffId, true, true);
 		unit.add(game, this.buff);
+		this.buffOff = false;
+	}
+
+	@Override
+	public void onAdd(final CSimulation game, final CUnit unit) {
+		addBuff(game, unit);
 		this.nextPulseTick = game.getGameTurnTick();
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		if (this.buff != null) {
+		if ((this.buff != null) && !this.buffOff) {
 			unit.remove(game, this.buff);
-			this.buff = null;
 		}
+		this.buff = null;
 	}
 
 	@Override
@@ -76,7 +83,31 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit source) {
-		if (isDisabled() || source.isDead() || source.isHidden() || source.isPaused()) {
+		if (isDisabled() || source.isDead()) {
+			return;
+		}
+		if ((this.buff != null) && !this.buffId.equals(this.buff.getAlias())) {
+			// of another level
+			if (!this.buffOff) {
+				source.remove(game, this.buff);
+			}
+			this.buff = null;
+		}
+		if (this.buff == null) {
+			// Raised again after its buff ended with its death.
+			addBuff(game, source);
+		}
+		if (source.isPausedByScript() != this.buffOff) {
+			if (this.buffOff) {
+				source.add(game, this.buff);
+			}
+			else {
+				source.remove(game, this.buff);
+			}
+			this.buffOff = !this.buffOff;
+		}
+		// A unit hidden by a script burns on, one inside a transport or a mine does not.
+		if (source.isLoaded() || source.isPaused()) {
 			return;
 		}
 		final int tick = game.getGameTurnTick();

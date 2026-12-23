@@ -13,6 +13,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
@@ -21,6 +23,9 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.datasources.MapsFolderDataSource;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.MapListContainer;
+import com.google.common.io.LittleEndianDataOutputStream;
 import com.sun.net.httpserver.HttpServer;
 
 /** The maps the player takes from the map sites: names, what is accepted, the limits and the unpacking. */
@@ -371,5 +376,174 @@ class MapDownloadsTest {
 		assertTrue(CustomCampaigns.list(root).isEmpty());
 		final File[] left = new File(root, CustomCampaigns.FOLDER).listFiles();
 		assertTrue((left == null) || (left.length == 0));
+	}
+
+	/** The map information of the oldest format, with one player. */
+	static byte[] information() throws IOException {
+		return information("", "");
+	}
+
+	/** The same with a name and a title of the loading screen. */
+	static byte[] information(final String name, final String loadingTitle) throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final LittleEndianDataOutputStream out = new LittleEndianDataOutputStream(bytes);
+		out.writeInt(18);
+		out.write(new byte[8]);
+		out.write((name + "\0").getBytes(StandardCharsets.UTF_8));
+		out.write(new byte[3]); // author, description, players
+		out.write(new byte[(8 * 4) + (4 * 4) + (2 * 4) + 4]);
+		out.write('L');
+		out.write(new byte[4 + 1]);
+		out.write((loadingTitle + "\0").getBytes(StandardCharsets.UTF_8));
+		out.write(new byte[1 + 4 + 3]);
+		out.writeInt(1);
+		out.write(new byte[(4 * 4) + 1 + (4 * 4)]);
+		out.write(new byte[4 * 4]);
+		return bytes.toByteArray();
+	}
+
+	private File zip(final String name, final Object... entries) throws IOException {
+		final File zip = new File(this.temp, name);
+		try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zip.toPath()))) {
+			for (int i = 0; i < entries.length; i += 2) {
+				out.putNextEntry(new ZipEntry((String) entries[i]));
+				out.write(entries[i + 1] instanceof byte[] ? (byte[]) entries[i + 1]
+						: ((String) entries[i + 1]).getBytes(StandardCharsets.UTF_8));
+				out.closeEntry();
+			}
+		}
+		return zip;
+	}
+
+	private File content() {
+		final File root = new File(this.temp, "content");
+		assertTrue(root.isDirectory() || root.mkdirs());
+		return root;
+	}
+
+	private static String text(final File file) throws IOException {
+		return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+	}
+
+	private void assertDownloaded(final String... names) {
+		final String[] left = new File(content(), CustomContent.DOWNLOAD_FOLDER).list();
+		assertEquals(new HashSet<>(Arrays.asList(names)),
+				new HashSet<>(Arrays.asList(left == null ? new String[0] : left)));
+	}
+
+	@Test
+	void aMapKeptAsAFolderIsInstalledAsThatFolder() throws IOException {
+		final File zip = zip("pack.zip", "pack/A.w3x/war3map.j", "script", "pack/A.w3x/war3map.w3i", information(),
+				"pack\\A.w3x\\war3mapImported\\x.txt", "import", "pack\\A.w3x\\empty\\", "", "pack/readme.txt",
+				"read me");
+		final List<MapDownloads.Installed> made = MapDownloads.install(content(), zip, "pack.zip");
+		assertEquals(1, made.size());
+		assertFalse(made.get(0).campaign);
+		assertEquals("Maps\\Custom\\Downloaded\\A.w3x", made.get(0).gamePath());
+		assertDownloaded("A.w3x");
+		final File map = made.get(0).file;
+		assertEquals("script", text(new File(map, "war3map.j")));
+		assertEquals("import", text(new File(map, "war3mapImported/x.txt")));
+		assertEquals(3, map.list().length);
+
+		// The list of the custom games knows it by the path the launcher remembers.
+		final MapsFolderDataSource data = new MapsFolderDataSource(content().toPath());
+		assertTrue(MapListContainer.listedMaps(data).contains(made.get(0).gamePath()));
+		data.close();
+	}
+
+	@Test
+	void aNewCopyOfAMapFolderReplacesTheOldOneWhole() throws IOException {
+		MapDownloads.install(content(), zip("a.zip", "A.w3x/war3map.w3i", information(), "A.w3x/old.txt", "old"), "a.zip");
+		final File map = new File(content(), CustomContent.DOWNLOAD_FOLDER + "/A.w3x");
+		// A damaged one leaves the one that is there.
+		assertThrows(CustomContent.ImportException.class, () -> MapDownloads.install(content(),
+				zip("b.zip", "A.w3x/war3map.w3i", "damaged", "A.w3x/new.txt", "new"), "b.zip"));
+		assertEquals("old", text(new File(map, "old.txt")));
+		assertDownloaded("A.w3x");
+		MapDownloads.install(content(), zip("c.zip", "A.w3x/war3map.w3i", information(), "A.w3x/new.txt", "new"), "c.zip");
+		assertFalse(new File(map, "old.txt").exists());
+		assertEquals("new", text(new File(map, "new.txt")));
+		assertDownloaded("A.w3x");
+
+		// So does an archive of the name that proves to be no map.
+		final byte[] raw = new byte[2048];
+		System.arraycopy(new byte[] { 'M', 'P', 'Q', 0x1A }, 0, raw, 0, 4);
+		final File packed = new File(this.temp, "A.w3x");
+		Files.write(packed.toPath(), raw);
+		assertThrows(CustomContent.ImportException.class, () -> MapDownloads.install(content(), packed, "A.w3x"));
+		assertEquals("new", text(new File(map, "new.txt")));
+		assertDownloaded("A.w3x");
+	}
+
+	@Test
+	void theOldMapSurvivesAnInstallThatWasInterrupted() throws IOException {
+		final long daysAgo = System.currentTimeMillis() - (3L * 24 * 60 * 60 * 1000);
+		MapDownloads.install(content(), zip("a.zip", "A.w3x/war3map.w3i", information(), "A.w3x/old.txt", "old"), "a.zip");
+		final File map = new File(content(), CustomContent.DOWNLOAD_FOLDER + "/A.w3x");
+		assertTrue(map.setLastModified(daysAgo));
+		// The app is killed after the old map was set aside and before the new one took its place.
+		final File aside = MapDownloads.setAside(map);
+		assertFalse(map.exists());
+		final File damaged = zip("b.zip", "A.w3x/war3map.w3i", "damaged");
+		assertThrows(CustomContent.ImportException.class, () -> MapDownloads.install(content(), damaged, "b.zip"));
+		assertEquals("old", text(new File(aside, "old.txt")));
+
+		// Days later nobody can still be replacing it, so it goes back.
+		assertTrue(aside.setLastModified(daysAgo));
+		assertThrows(CustomContent.ImportException.class, () -> MapDownloads.install(content(), damaged, "b.zip"));
+		assertEquals("old", text(new File(map, "old.txt")));
+		assertDownloaded("A.w3x");
+
+		// Where a new map took its place it is rubbish.
+		final File replaced = MapDownloads.setAside(map);
+		MapDownloads.install(content(), zip("c.zip", "A.w3x/war3map.w3i", information(), "A.w3x/new.txt", "new"), "c.zip");
+		assertTrue(replaced.setLastModified(daysAgo));
+		MapDownloads.install(content(), zip("d.zip", "A.w3x/war3map.w3i", information(), "A.w3x/newer.txt", "new"), "d.zip");
+		assertTrue(new File(map, "newer.txt").exists());
+		assertDownloaded("A.w3x");
+	}
+
+	@Test
+	void aMapFolderWithAPathThatLeadsOutOfItIsRefusedWhole() throws IOException {
+		for (final String path : new String[] { "../x", "a/../../x", "/x", "a//x", "./x", "...", "1/2/3/4/5/6/7/8/9" }) {
+			final File zip = zip("bad.zip", "A.w3x/war3map.w3i", information(), "A.w3x/" + path, "x", "B.w3x/war3map.w3i",
+					information());
+			final List<MapDownloads.Installed> made = MapDownloads.install(content(), zip, "bad.zip");
+			assertEquals(1, made.size(), path);
+			assertEquals("B.w3x", made.get(0).name());
+			assertDownloaded("B.w3x");
+			assertFalse(new File(content(), "Maps/Custom/x").exists());
+			assertEquals(CustomContent.Problem.UNREADABLE,
+					assertThrows(CustomContent.ImportException.class, () -> MapDownloads.install(content(),
+							zip("only.zip", "A.w3x/war3map.w3i", information(), "A.w3x/" + path, "x"), "only.zip")).problem);
+		}
+		final File deep = zip("deep.zip", "A.w3x/war3map.w3i", information(), "A.w3x/1/2/3/4/5/6/7/8", "x");
+		assertEquals("A.w3x", MapDownloads.install(content(), deep, "deep.zip").get(0).name());
+	}
+
+	@Test
+	void theFilesOfAMapFolderCountForTheLimitOfTheArchive() throws IOException {
+		final File zip = zip("big.zip", "A.w3x/war3map.w3i", information(), "A.w3x/war3map.j", new byte[100_000]);
+		assertThrows(IOException.class, () -> MapDownloads.install(content(), zip, "big.zip", 100_000));
+		assertDownloaded();
+		assertEquals(1, MapDownloads.install(content(), zip, "big.zip", 200_000).size());
+	}
+
+	/** Without the map information a folder is only a folder, and the files in it are looked at by their names. */
+	@Test
+	void aFolderNamedLikeAMapWithoutItsInformationIsHandledByTheNamesInIt() throws IOException {
+		assertEquals(CustomContent.Problem.NOT_A_MAP_NAME, assertThrows(CustomContent.ImportException.class,
+				() -> MapDownloads.install(content(), zip("a.zip", "A.w3x/war3map.j", "script"), "a.zip")).problem);
+		assertEquals(CustomContent.Problem.UNREADABLE, assertThrows(CustomContent.ImportException.class,
+				() -> MapDownloads.install(content(), zip("b.zip", "A.w3x/B.w3x", "no map"), "b.zip")).problem);
+		assertDownloaded();
+	}
+
+	@Test
+	void aMapFolderOfAnArchiveInsideAnArchiveIsInstalled() throws IOException {
+		final File inner = zip("inner.zip", "A.w3m/war3map.w3i", information());
+		final File outer = zip("outer.zip", "inner.zip", Files.readAllBytes(inner.toPath()));
+		assertEquals("A.w3m", MapDownloads.install(content(), outer, "outer.zip").get(0).name());
 	}
 }

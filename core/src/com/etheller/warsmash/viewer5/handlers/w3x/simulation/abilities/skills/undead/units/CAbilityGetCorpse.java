@@ -57,11 +57,25 @@ public class CAbilityGetCorpse extends CAbilityTargetSpellBase implements CAutoc
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.corpseBehavior = new CBehaviorTargetSpellBase(unit, this) {
 			@Override
-			protected boolean checkTargetStillValid(final CSimulation simulation) {
+			protected boolean isTargetValid(final CSimulation simulation) {
 				final CUnit corpse = this.target.visit(AbilityTargetVisitor.UNIT);
-				return (corpse != null) && corpse.isDead() && !corpse.isHidden();
+				return isCorpseThere(corpse);
 			}
 		};
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		super.onUnitRemovedFromGame(game, unit);
+		if (unit.isDead() && (this.corpseBehavior != null)) {
+			this.corpseBehavior.forgetTarget();
+		}
+	}
+
+	/** One that has decayed leaves the game without being hidden. */
+	private static boolean isCorpseThere(final CUnit corpse) {
+		return (corpse != null) && corpse.isDead() && !corpse.isHidden() && !corpse.isRemovedFromGame()
+				&& !corpse.isRemovalPending();
 	}
 
 	@Override
@@ -145,7 +159,7 @@ public class CAbilityGetCorpse extends CAbilityTargetSpellBase implements CAutoc
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit corpse = target.visit(AbilityTargetVisitor.UNIT);
 		final CAbilityCargoHoldCorpses hold = getHold(caster);
-		if ((corpse != null) && (hold != null) && !hold.isFull() && corpse.isDead() && !corpse.isHidden()) {
+		if (isCorpseThere(corpse) && (hold != null) && !hold.isFull()) {
 			simulation.unitSoundEffectEvent(caster, hold.getAlias());
 			hold.addCorpse(simulation, caster, corpse);
 		}

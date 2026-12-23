@@ -37,4 +37,16 @@ class LauncherSettingsMirrorTest {
 		Files.write(file.toPath(), "version=1\n".getBytes("UTF-8"));
 		assertNull(LauncherSettingsMirror.readDataFolder(file));
 	}
+
+	@Test
+	public void theCopyOfALaterVersionStaysAsItIs() throws Exception {
+		final File file = LauncherSettingsMirror.file(Files.createTempDirectory("storage").toFile());
+		file.getParentFile().mkdirs();
+		final byte[] later = "version=2\ndataFolder=/x\nother=1\n".getBytes("UTF-8");
+		Files.write(file.toPath(), later);
+		assertFalse(LauncherSettingsMirror.writeDataFolder(file, "/y"));
+		org.junit.jupiter.api.Assertions.assertArrayEquals(later, Files.readAllBytes(file.toPath()));
+		Files.write(file.toPath(), "version=\n".getBytes("UTF-8"));
+		assertTrue(LauncherSettingsMirror.writeDataFolder(file, "/y"));
+	}
 }

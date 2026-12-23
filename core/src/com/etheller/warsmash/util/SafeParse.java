@@ -5,6 +5,9 @@ package com.etheller.warsmash.util;
  * those read as zero like an unset field in the editor, and never throw.
  */
 public final class SafeParse {
+	/** Far beyond every value of the game; a sum of many of them is still a number, a product of two is not. */
+	private static final float LARGEST = 1e30f;
+
 	private SafeParse() {
 	}
 
@@ -21,11 +24,18 @@ public final class SafeParse {
 			return fallback;
 		}
 		try {
-			return Float.parseFloat(text.trim());
+			final float value = Float.parseFloat(text.trim());
+			// "NaN" is no number for the game: one would spread through every sum it gets into.
+			return Float.isNaN(value) ? fallback : Math.max(-LARGEST, Math.min(LARGEST, value));
 		}
 		catch (final NumberFormatException e) {
 			return fallback;
 		}
+	}
+
+	/** Whether a number is one the text held, not one brought back from beyond the largest. */
+	public static boolean isInRange(final float number) {
+		return Math.abs(number) < LARGEST;
 	}
 
 	public static int parseInt(final String text) {

@@ -31,6 +31,14 @@ public interface CAbilityView extends CHandle {
 	}
 
 	/**
+	 * The target the button of this order carries itself, so that the player is not asked for one (the dead hero of an
+	 * altar's button); null for every other order.
+	 */
+	default CWidget getCommandCardTarget(final CSimulation game, final CUnit unit, final int orderId) {
+		return null;
+	}
+
+	/**
 	 * Whether this order is given to the ability with a unit or point target. A script's immediate order for it is
 	 * accepted when the ability is usable, although nothing happens without a target.
 	 */

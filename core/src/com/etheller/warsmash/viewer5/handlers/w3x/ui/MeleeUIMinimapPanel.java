@@ -1,43 +1,47 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.SafeParse;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.mdx.ReplaceableIds;
 import com.etheller.warsmash.viewer5.handlers.tga.TgaFile;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
+import com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
@@ -69,16 +73,15 @@ final class MeleeUIMinimapPanel {
 	};
 	private final List<SpriteFrame> creepCampFrames = new ArrayList<>();
 	private final List<String> creepCampModels = new ArrayList<>();
-	/** The creep camps as the local player last saw them: x, y, level sum. */
-	private final List<float[]> knownCreepCamps = new ArrayList<>();
-	/** Creeps that existed at the start or were already grouped; only units made later can start a new camp. */
-	private final Set<CUnit> accountedCreeps = new HashSet<>();
-	// as accountedCreeps, by handle and creation serial (handles are reused), where the game is shown from frames
-	private final Set<Long> accountedCreepHandles = new HashSet<>();
+	/** The creep camps as the local player last saw them. */
+	private final CreepCamps creepCamps = new CreepCamps();
 	private boolean creepCampsStarted;
 	private long creepCampsRefreshMillis;
+	/** The minimap's place the marks of the camps were last laid out for. */
+	private final Rectangle creepCampsArea = new Rectangle();
 
-	private final Vector3 minimapCornerTemp = new Vector3();
+	private final Vector2 cornerPoint = new Vector2();
+	private final float[] cornerRay = new float[6];
 
 	private final Map<Integer, Float> lastAttackAlertTimes = new HashMap<>();
 	private float attackNotifyDelay = -1;
@@ -107,24 +110,28 @@ final class MeleeUIMinimapPanel {
 		this.ui = ui;
 	}
 
+	/** The picture the map has for its minimap; null when it has none or one that does not read. */
+	static Texture mapPicture(final DataSource data) {
+		final String path = data.has("war3mapMap.tga") ? "war3mapMap.tga" : "war3mapMap.blp";
+		try (InputStream stream = data.getResourceAsStream(path)) {
+			if (stream == null) {
+				return null;
+			}
+			return path.endsWith(".blp") ? ImageUtils.getAnyExtensionTexture(data, path)
+					: ImageUtils.getTextureNoColorCorrection(TgaFile.readTGAPixels(path, stream));
+		}
+		catch (final IOException e) {
+			Log.error("Could not load the minimap file " + path);
+			Log.error(e);
+			return null;
+		}
+	}
+
 	MeleeUIMinimap createMinimap(final War3MapViewer war3MapViewer) {
 		final Rectangle minimapDisplayArea = new Rectangle(18.75f * this.ui.widthRatioCorrection,
 				13.75f * this.ui.heightRatioCorrection, 278.75f * this.ui.widthRatioCorrection,
 				276.25f * this.ui.heightRatioCorrection);
-		Texture minimapTexture = null;
-		if (war3MapViewer.dataSource.has("war3mapMap.tga")) {
-			try {
-				minimapTexture = ImageUtils.getTextureNoColorCorrection(TgaFile.readTGAPixels("war3mapMap.tga",
-						war3MapViewer.dataSource.getResourceAsStream("war3mapMap.tga")));
-			}
-			catch (final IOException e) {
-				Log.error("Could not load minimap TGA file");
-				Log.error(e);
-			}
-		}
-		else if (war3MapViewer.dataSource.has("war3mapMap.blp")) {
-			minimapTexture = ImageUtils.getAnyExtensionTexture(war3MapViewer.dataSource, "war3mapMap.blp");
-		}
+		final Texture minimapTexture = mapPicture(war3MapViewer.dataSource);
 		final Texture[] teamColors = new Texture[Math.max(this.ui.war3MapViewer.getGameData().getMaxPlayers(), 28)];
 		for (int i = 0; i < teamColors.length; i++) {
 			teamColors[i] = ImageUtils.getAnyExtensionTexture(war3MapViewer.dataSource,
@@ -144,6 +151,8 @@ final class MeleeUIMinimapPanel {
 		final Rectangle playableMapArea = war3MapViewer.terrain.getPlayableMapArea();
 		final MeleeUIMinimap minimap = new MeleeUIMinimap(minimapDisplayArea, playableMapArea, minimapTexture, teamColors,
 				specialIcons);
+		minimap.setInterfaceUnit(GameUI.convertX(this.ui.uiViewport, 1f), GameUI.convertY(this.ui.uiViewport, 1f));
+		minimap.setBorderColor(minimapBorderColor(war3MapViewer.miscData));
 		minimap.setMaskedAreasPartiallyVisible(war3MapViewer.isMaskedAreasPartiallyVisible());
 		minimap.setFrameSource(war3MapViewer::getPresentation, war3MapViewer::uiFrameSource);
 		final Element fogOfWar = war3MapViewer.miscData == null ? null : war3MapViewer.miscData.get("FogOfWar");
@@ -151,6 +160,18 @@ final class MeleeUIMinimapPanel {
 			minimap.setCreepColors(rgb(fogOfWar, "FogColorCreepNormal", 50), rgb(fogOfWar, "FogColorCreepAllied", 50));
 		}
 		return minimap;
+	}
+
+	/** The line beside a map that is not square, from the data alone: without the entry there is none. */
+	private static Color minimapBorderColor(final DataTable miscData) {
+		for (final String section : new String[] { "Minimap", "FogOfWar" }) {
+			final Color color = miscData == null ? null
+					: minimapColor(miscData.get(section), "MinimapColorBorder", null);
+			if (color != null) {
+				return color;
+			}
+		}
+		return null;
 	}
 
 	/** An "a,r,g,b" MiscData color as red, green and blue; a missing entry is the 1.29 and Reforged dark navy. */
@@ -178,7 +199,7 @@ final class MeleeUIMinimapPanel {
 		setupMinimapToggle("MiniMapAllyButton", allyColorFilter::getState,
 				this::setAllyColorFilterByPlayer, allyColorFilter::addListener,
 				"MiniMapAllyButtonOff", "MiniMapAllyButtonInactive", "MiniMapAllyButtonActive");
-		setupMinimapToggle("MiniMapCreepButton", () -> options.isMinimapCreeps() ? 0 : 1,
+		setupMinimapToggle("MiniMapCreepButton", () -> isCreepCampsOn() ? 0 : 1,
 				(state) -> setMinimapCreeps(state == 0), (listener) -> this.minimapCreepRedraw = listener,
 				"MiniMapCreepButtonActive", "MiniMapCreepButtonInactive");
 		setupMinimapToggle("FormationButton", () -> options.isFormationMovement() ? 0 : 1,
@@ -270,6 +291,19 @@ final class MeleeUIMinimapPanel {
 		applyFilterButtonsEnabled();
 	}
 
+	void captureFilters(final SavedInterfaceState state) {
+		state.allyFilterButtonEnabled = this.allyFilterEnabled;
+		state.creepFilterButtonEnabled = this.creepFilterEnabled;
+		state.creepCampsByScript = this.creepCampsByScript;
+	}
+
+	void restoreFilters(final SavedInterfaceState state) {
+		enableFilterButtons(state.allyFilterButtonEnabled, state.creepFilterButtonEnabled);
+		if (state.creepCampsByScript != null) {
+			setCreepCampFilterState(state.creepCampsByScript);
+		}
+	}
+
 	void applyFilterButtonsEnabled() {
 		setButtonEnabled("MiniMapAllyButton", this.allyFilterEnabled);
 		setButtonEnabled("MiniMapCreepButton", this.creepFilterEnabled);
@@ -282,14 +316,22 @@ final class MeleeUIMinimapPanel {
 		}
 	}
 
+	/** The state a script gave the creep button in this game; null while it is the player's own choice. */
+	private Boolean creepCampsByScript;
+
+	boolean isCreepCampsOn() {
+		return this.creepCampsByScript == null ? GameOptions.get().isMinimapCreeps() : this.creepCampsByScript;
+	}
+
 	/** SetCreepCampFilterState: the creep button's state, without keeping it as the player's own choice. */
 	void setCreepCampFilterState(final boolean shown) {
-		GameOptions.get().setMinimapCreeps(shown);
+		this.creepCampsByScript = shown;
 		this.creepCampsRefreshMillis = 0;
 		this.minimapCreepRedraw.run();
 	}
 
 	void setMinimapCreeps(final boolean shown) {
+		this.creepCampsByScript = null;
 		GameOptions.get().setMinimapCreeps(shown);
 		GameOptions.get().save();
 		this.creepCampsRefreshMillis = 0;
@@ -310,23 +352,25 @@ final class MeleeUIMinimapPanel {
 
 	/**
 	 * Creep camps on the minimap: neutral hostile units within CreepCampPathingCellDistance pathing cells of each
-	 * other form one camp, drawn at its centre and sized and colored by the camp's total level.
+	 * other form camps, drawn where the first of them stood and sized and colored by the camp's total level.
 	 */
 	void updateCreepCamps(final long currentMillis) {
 		// Measured on 1.29: melee maps show creep camps; on campaign maps the minimap has none, even for creeps in
 		// sight. A custom map with masked areas partially visible but not marked as a melee map shows none either
 		// (Reforged, a custom RPG whose script makes all its creeps).
-		final boolean shown = GameOptions.get().isMinimapCreeps() && this.ui.meleeUIMinimap.isVisible()
+		final boolean shown = isCreepCampsOn() && this.ui.meleeUIMinimap.isVisible()
 				&& !this.ui.scoreScreen.isVisible() && this.ui.war3MapViewer.isMeleeMap()
 				&& this.ui.war3MapViewer.isMaskedAreasPartiallyVisible();
 		if (!shown) {
-			for (final SpriteFrame frame : this.creepCampFrames) {
-				frame.setVisible(false);
+			for (int i = 0; i < this.creepCampFrames.size(); i++) {
+				this.creepCampFrames.get(i).setVisible(false);
 			}
 			return;
 		}
-		if (currentMillis < this.creepCampsRefreshMillis) {
-			for (final SpriteFrame frame : this.creepCampFrames) {
+		final Rectangle area = this.ui.meleeUIMinimap.getDisplayArea();
+		if ((currentMillis < this.creepCampsRefreshMillis) && area.equals(this.creepCampsArea)) {
+			for (int i = 0; i < this.creepCampFrames.size(); i++) {
+				final SpriteFrame frame = this.creepCampFrames.get(i);
 				if (frame.isVisible() && frame.isSequenceEnded()) {
 					frame.setSequence(0);
 				}
@@ -350,41 +394,35 @@ final class MeleeUIMinimapPanel {
 			return;
 		}
 		this.creepCampsRefreshMillis = currentMillis + CREEP_CAMPS_REFRESH_MILLIS;
+		this.creepCampsArea.set(area);
 		final Element misc = this.ui.war3MapViewer.miscData.get("Misc");
 		final Element minimap = this.ui.war3MapViewer.miscData.get("Minimap");
 		final float linkDistance = (misc != null) && misc.hasField("CreepCampPathingCellDistance")
 				? misc.getFieldFloatValue("CreepCampPathingCellDistance") * 32
 				: 26 * 32;
-		final float linkDistanceSq = linkDistance * linkDistance;
-		final boolean observer = this.ui.war3MapViewer.isObserverView();
-		final List<CUnit> creeps = new ArrayList<>();
-		final List<Long> creepHandles = new ArrayList<>();
-		final List<float[]> creepPoints = new ArrayList<>();
+		final List<CreepCamps.Creep> creeps = new ArrayList<>();
 		if (simFrame != null) {
 			final UnitFrameState units = simFrame.units;
 			for (int row = 0; row < units.count; row++) {
 				final int flags = units.flags[row];
-				if (((flags & (UnitFrameState.DEAD | UnitFrameState.HIDDEN | UnitFrameState.BUILDING)) == 0)
+				if (((flags & (UnitFrameState.DEAD | UnitFrameState.BUILDING)) == 0)
 						&& ((flags & UnitFrameState.CREEP) != 0)) {
-					creepHandles.add(unitKey(units.handle[row], units.serial[row]));
-					creepPoints.add(new float[] { units.x[row], units.y[row], units.level[row],
-							(observer || ((flags & UnitFrameState.VISIBLE_TO_LOCAL) != 0)) ? 1 : 0 });
+					creeps.add(new CreepCamps.Creep(units.handle[row], units.serial[row], units.x[row], units.y[row],
+							units.level[row], (flags & UnitFrameState.HIDDEN) != 0));
 				}
 			}
 		}
 		else {
-			final int localPlayer = this.ui.war3MapViewer.getLocalPlayerIndex();
 			for (final CUnit unit : simulation.getUnits()) {
-				if (!unit.isDead() && !unit.isHidden() && !unit.isBuilding()
-						&& simulation.isNeutralAggressive(unit.getPlayerIndex())) {
-					creeps.add(unit);
-					creepPoints.add(new float[] { unit.getX(), unit.getY(), unit.getUnitType().getLevel(),
-							(observer || unit.isVisible(simulation, localPlayer)) ? 1 : 0 });
+				if (!unit.isDead() && !unit.isBuilding() && simulation.isNeutralAggressive(unit.getPlayerIndex())) {
+					creeps.add(new CreepCamps.Creep(unit.getHandleId(), unit.getCreationSerial(), unit.getX(),
+							unit.getY(), unit.getUnitType().getLevel(), unit.isHidden()));
 				}
 			}
 		}
 		final float middleThreshold = minimapField(minimap, "MinimapMiddleCampThreshold", 10);
 		final float toughThreshold = minimapField(minimap, "MinimapToughCampThreshold", 20);
+		final float pulseSpeed = creepCampPulseSpeed(minimap);
 		final float middleScale = minimapField(minimap, "MinimapMiddleCampScale", 1.3f);
 		final Color weakColor = minimapColor(minimap, "MinimapWeakCampColor", new Color(0, 200 / 255f, 0, 1));
 		final Color middleColor = minimapColor(minimap, "MinimapMiddleCampColor",
@@ -393,68 +431,29 @@ final class MeleeUIMinimapPanel {
 		// Measured on 1.29: the camps on the minimap at the start are those the map placed, also the ones the melee
 		// setup removes at the start locations, so that the minimap does not tell which start locations are taken.
 		// After that a known camp keeps its place and level whatever happens to its creeps (creeps killed in the fog
-		// or the mask, seen killed, or made into it) and is forgotten only when its place is visible and empty;
-		// creeps made where no camp is known show as a new camp at once, always as a weak one whatever their levels.
+		// or the mask, seen killed, or made into it), and creeps made where no camp is known show as a new camp at
+		// once, always as a weak one whatever their levels. That a camp is forgotten once its place is visible and
+		// empty is measured too; that empty means none of its own creeps lives, wherever they are, is not measured,
+		// it is how the game is written, like the twelve creeps of a camp and the mark at its first creep.
 		if (!this.creepCampsStarted) {
 			this.creepCampsStarted = true;
-			final List<float[]> initialCreeps = this.ui.war3MapViewer.takeInitialCreeps();
+			final List<CreepCamps.Creep> initialCreeps = this.ui.war3MapViewer.takeInitialCreeps();
 			// A loaded game has no record of the placed creeps: its camps start from the creeps there are.
-			final List<float[]> startPoints = new ArrayList<>();
-			for (final float[] creep : initialCreeps.isEmpty() ? creepPoints : initialCreeps) {
-				startPoints.add(new float[] { creep[0], creep[1], creep[2], 1 });
-			}
-			this.knownCreepCamps.addAll(groupCreepCamps(startPoints, linkDistanceSq));
+			this.creepCamps.start(initialCreeps.isEmpty() ? creeps : initialCreeps, linkDistance);
 		}
 		// Creeps that chase or wander away from their camp must not show as a new camp: the player would see
 		// movement in the fog.
-		final List<float[]> newCreepPoints = new ArrayList<>();
-		for (int i = 0; i < creepPoints.size(); i++) {
-			if (simFrame != null ? this.accountedCreepHandles.add(creepHandles.get(i))
-					: this.accountedCreeps.add(creeps.get(i))) {
-				newCreepPoints.add(creepPoints.get(i));
-			}
-		}
-		if (simFrame != null) {
-			this.accountedCreepHandles.removeIf((key) -> {
-				final int row = simFrame.units.indexOf((int) (key >>> 32), (int) key.longValue());
-				return (row < 0) || ((simFrame.units.flags[row] & UnitFrameState.DEAD) != 0);
-			});
-		}
-		else {
-			this.accountedCreeps.removeIf(CUnit::isDead);
-		}
-		for (final float[] camp : groupCreepCamps(newCreepPoints, linkDistanceSq)) {
-			if (!isKnownCreepCamp(camp, linkDistanceSq)) {
-				camp[2] = 0;
-				this.knownCreepCamps.add(camp);
-			}
-		}
+		this.creepCamps.update(creeps, linkDistance);
 		final CPlayerFogOfWar fogOfWar = this.ui.meleeUIMinimap.getFogOfWar();
 		final PathingGrid pathingGrid = simulation.getPathingGrid();
-		final java.util.Iterator<float[]> knownIterator = this.knownCreepCamps.iterator();
-		while (knownIterator.hasNext()) {
-			final float[] known = knownIterator.next();
-			if ((fogOfWar != null) && CFogState.VISIBLE.equals(fogOfWar.getFogState(simulation,
-					pathingGrid.getFogOfWarIndexX(known[0]), pathingGrid.getFogOfWarIndexY(known[1])))) {
-				boolean present = false;
-				for (final float[] creep : creepPoints) {
-					if (distanceSquared(known, creep[0], creep[1]) <= linkDistanceSq) {
-						present = true;
-						break;
-					}
-				}
-				if (!present) {
-					knownIterator.remove();
-				}
+		this.creepCamps.forgetEmpty((camp) -> CFogState.VISIBLE.equals(fogOfWar.getFogState(simulation,
+				pathingGrid.getFogOfWarIndexX(camp.x), pathingGrid.getFogOfWarIndexY(camp.y))));
+		int c = 0;
+		for (final CreepCamps.Camp camp : this.creepCamps.getCamps()) {
+			if (!this.ui.meleeUIMinimap.showsPoint(camp.x, camp.y)) {
+				continue;
 			}
-		}
-		final int campCount = this.knownCreepCamps.size();
-		for (int c = 0; c < campCount; c++) {
-			final float[] known = this.knownCreepCamps.get(c);
-			final float sumX = known[0];
-			final float sumY = known[1];
-			final int members = 1;
-			final int levels = (int) known[2];
+			final int levels = camp.getLevels();
 			while (this.creepCampFrames.size() <= c) {
 				final SpriteFrame frame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
 						"SmashMinimapCreepCamp", this.ui.rootFrame, "", 0);
@@ -467,75 +466,34 @@ final class MeleeUIMinimapPanel {
 			final String model = this.ui.rootFrame.getSkinField(tough ? "MinimapCreepCampTough" : "MinimapCreepCamp");
 			if (!model.equals(this.creepCampModels.get(c))) {
 				this.ui.rootFrame.setSpriteFrameModel(frame, model);
+				startPulse(frame, pulseSpeed);
 				this.creepCampModels.set(c, model);
 			}
 			final boolean middle = !tough && (levels >= middleThreshold);
 			frame.setModelScale(MINIMAP_CREEP_CAMP_SCALE * (middle ? middleScale : 1));
 			frame.setVertexColor(tough ? toughColor : (middle ? middleColor : weakColor));
-			frame.setFramePointX(FramePoint.LEFT, this.ui.meleeUIMinimap.toMinimapX(sumX / members));
-			frame.setFramePointY(FramePoint.BOTTOM, this.ui.meleeUIMinimap.toMinimapY(sumY / members));
+			frame.setFramePointX(FramePoint.LEFT, this.ui.meleeUIMinimap.toMinimapX(camp.x));
+			frame.setFramePointY(FramePoint.BOTTOM, this.ui.meleeUIMinimap.toMinimapY(camp.y));
 			if (!frame.isVisible()) {
 				frame.setSequence(0);
 				frame.setVisible(true);
 			}
+			c++;
 		}
-		for (int c = campCount; c < this.creepCampFrames.size(); c++) {
+		for (; c < this.creepCampFrames.size(); c++) {
 			this.creepCampFrames.get(c).setVisible(false);
 		}
 	}
 
-	/**
-	 * Groups creeps (x, y, level, seen) within the link distance of each other into camps: centre x, y, level sum and
-	 * whether any of them is seen.
-	 */
-	private static List<float[]> groupCreepCamps(final List<float[]> creeps, final float linkDistanceSq) {
-		final List<float[]> camps = new ArrayList<>();
-		final int[] camp = new int[creeps.size()];
-		Arrays.fill(camp, -1);
-		final ArrayDeque<Integer> open = new ArrayDeque<>();
-		for (int i = 0; i < creeps.size(); i++) {
-			if (camp[i] != -1) {
-				continue;
-			}
-			camp[i] = camps.size();
-			open.add(i);
-			float sumX = 0;
-			float sumY = 0;
-			int members = 0;
-			float levels = 0;
-			float seen = 0;
-			while (!open.isEmpty()) {
-				final float[] member = creeps.get(open.poll());
-				sumX += member[0];
-				sumY += member[1];
-				members++;
-				levels += member[2];
-				seen = Math.max(seen, member[3]);
-				for (int j = 0; j < creeps.size(); j++) {
-					if ((camp[j] == -1) && (distanceSquared(member, creeps.get(j)[0], creeps.get(j)[1]) <= linkDistanceSq)) {
-						camp[j] = camps.size();
-						open.add(j);
-					}
-				}
-			}
-			camps.add(new float[] { sumX / members, sumY / members, levels, seen });
-		}
-		return camps;
+	/** A new model stands still at its own speed, also in a frame that is shown already. */
+	static void startPulse(final SpriteFrame frame, final float speed) {
+		frame.setAnimationSpeed(speed);
+		frame.setSequence(0);
 	}
 
-	private boolean isKnownCreepCamp(final float[] camp, final float linkDistanceSq) {
-		for (final float[] known : this.knownCreepCamps) {
-			if (distanceSquared(known, camp[0], camp[1]) <= linkDistanceSq) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static float distanceSquared(final float[] camp, final float x, final float y) {
-		final float dx = camp[0] - x;
-		final float dy = camp[1] - y;
-		return (dx * dx) + (dy * dy);
+	/** The marks of the camps pulse by their model's animation, slowed down or sped up by the data. */
+	static float creepCampPulseSpeed(final Element minimap) {
+		return Math.max(0, Math.min(2, minimapField(minimap, "MinimapCampPulseScale", 0.5f)));
 	}
 
 	private static float minimapField(final Element minimap, final String field, final float fallback) {
@@ -592,23 +550,40 @@ final class MeleeUIMinimapPanel {
 		return texture;
 	}
 
-	/** The minimap outlines the ground the camera sees, as in the original game: the screen corners cast onto the
-	 * ground at the camera target's height. */
-	void updateMinimapCameraFootprint() {
-		final float[] footprint = this.ui.meleeUIMinimap.getCameraFootprint();
-		final int width = Gdx.graphics.getWidth();
-		final int height = Gdx.graphics.getHeight();
+	void updateMinimapCameraFrame() {
+		final ExtendViewport viewport = this.ui.uiViewport;
+		this.ui.meleeUIMinimap.setScreenPixel(viewport.getWorldWidth() / viewport.getScreenWidth(),
+				viewport.getWorldHeight() / viewport.getScreenHeight());
+		frameView(this.ui.meleeUIMinimap, this.ui.war3MapViewer.worldScene.camera,
+				this.ui.cameraManager.getShownTarget(), this.cornerPoint, this.cornerRay);
+	}
+
+	/**
+	 * The minimap frames as much ground as the camera sees at the height of its target: an upright box round the
+	 * target, as wide and high as the corners of the view lie apart there.
+	 */
+	static void frameView(final MeleeUIMinimap minimap, final Camera camera, final Vector3 target, final Vector2 corner,
+			final float[] ray) {
+		float minX = Float.MAX_VALUE;
+		float minY = Float.MAX_VALUE;
+		float maxX = -Float.MAX_VALUE;
+		float maxY = -Float.MAX_VALUE;
+		final Rectangle view = camera.rect;
 		for (int i = 0; i < 4; i++) {
-			// Corners in the order (0, 0), (width, 0), (width, height), (0, height).
-			final int cornerX = (i == 1) || (i == 2) ? width : 0;
-			final int cornerY = i >= 2 ? height : 0;
-			if (!this.ui.war3MapViewer.getClickLocationOnZPlane(this.minimapCornerTemp, cornerX, cornerY,
-					this.ui.cameraManager.target.z)) {
-				continue;
-			}
-			footprint[i * 2] = this.minimapCornerTemp.x;
-			footprint[(i * 2) + 1] = this.minimapCornerTemp.y;
+			corner.set((i & 1) == 0 ? view.x : view.x + view.width, (i & 2) == 0 ? view.y : view.y + view.height);
+			camera.screenToWorldRay(ray, corner);
+			// The edge of the view ends at its far corner where it does not reach that height before.
+			final float fall = ray[5] - ray[2];
+			final float along = fall == 0 ? 1 : (target.z - ray[2]) / fall;
+			final float cut = (along >= 0) && (along <= 1) ? along : 1;
+			final float x = ray[0] + (cut * (ray[3] - ray[0]));
+			final float y = ray[1] + (cut * (ray[4] - ray[1]));
+			minX = Math.min(minX, x);
+			minY = Math.min(minY, y);
+			maxX = Math.max(maxX, x);
+			maxY = Math.max(maxY, y);
 		}
+		minimap.setCameraFrame(target.x, target.y, (maxX - minX) / 2, (maxY - minY) / 2);
 	}
 
 	/** Space goes to where the last alert of the local player happened (unit ready, building or research done). */
@@ -668,10 +643,6 @@ final class MeleeUIMinimapPanel {
 		}
 		raiseAttackAlert(owner, ownerPlayer.getName(), own, unit.isBuilding(), unit.getX(), unit.getY(),
 				simulation.getGameTurnTick());
-	}
-
-	private static long unitKey(final int handle, final int serial) {
-		return ((long) handle << 32) | (serial & 0xFFFFFFFFL);
 	}
 
 	private void unitAttackedFromFrame(final PresentationClock clock, final int unitHandle, final int unitSerial,
@@ -758,9 +729,10 @@ final class MeleeUIMinimapPanel {
 
 	private boolean isOnScreen(final float x, final float y) {
 		MeleeUI.clickLocationTemp.set(x, y, this.ui.war3MapViewer.terrain.getGroundHeight(x, y));
-		this.ui.war3MapViewer.worldScene.camera.worldToScreen(MeleeUI.screenCoordsVector, MeleeUI.clickLocationTemp);
-		return (MeleeUI.screenCoordsVector.x >= 0) && (MeleeUI.screenCoordsVector.x <= Gdx.graphics.getWidth())
-				&& (MeleeUI.screenCoordsVector.y >= 0) && (MeleeUI.screenCoordsVector.y <= Gdx.graphics.getHeight());
+		final Camera camera = this.ui.war3MapViewer.worldScene.camera;
+		camera.worldToScreen(MeleeUI.screenCoordsVector, MeleeUI.clickLocationTemp);
+		return WorldViewRect.contains(camera.rect, Gdx.graphics.getHeight(), MeleeUI.screenCoordsVector.x,
+				MeleeUI.screenCoordsVector.y);
 	}
 
 	private void readAttackNotifySettings() {
@@ -809,6 +781,26 @@ final class MeleeUIMinimapPanel {
 			final int blue, final int firstSequence, final int sequence, final int deathSequence) {
 		if (Gdx.app.getType() == Application.ApplicationType.HeadlessDesktop) {
 			// Nothing draws or animates the ping there, so it would never end and be given back.
+			return;
+		}
+		final War3MapViewer viewer = this.ui.war3MapViewer;
+		if (viewer.isFastForwarding()) {
+			final int start = viewer.getSkipTick();
+			viewer.getSkippedMoments().hold(new Object(), new SkippedMoments.Moment() {
+				private float left(final int tick) {
+					return duration - ((tick - start) * WarsmashConstants.SIMULATION_STEP_TIME);
+				}
+
+				@Override
+				public boolean isOver(final int tick) {
+					return left(tick) <= 0;
+				}
+
+				@Override
+				public void show(final int tick) {
+					pingMinimap(x, y, left(tick), red, green, blue, sequence, sequence, deathSequence);
+				}
+			}, start);
 			return;
 		}
 		SpriteFrame frame = this.freeMinimapPings.pollFirst();
@@ -878,15 +870,15 @@ final class MeleeUIMinimapPanel {
 		if (this.pingScene != null) {
 			placePingScene();
 		}
-		for (final Iterator<MinimapPing> iterator = this.minimapPings.iterator(); iterator.hasNext();) {
-			final MinimapPing ping = iterator.next();
+		for (int i = 0; i < this.minimapPings.size(); i++) {
+			final MinimapPing ping = this.minimapPings.get(i);
 			// A new layout of the interface moves the minimap, and takes a frame without points to its corner.
 			placePing(ping);
 			if (ping.dying) {
 				if (ping.frame.isSequenceEnded()) {
 					ping.frame.setVisible(false);
 					this.freeMinimapPings.add(ping.frame);
-					iterator.remove();
+					this.minimapPings.remove(i--);
 				}
 			}
 			else if (currentMillis >= ping.expireMillis) {

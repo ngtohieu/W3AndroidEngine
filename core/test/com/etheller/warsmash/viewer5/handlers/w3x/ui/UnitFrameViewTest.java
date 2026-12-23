@@ -9,6 +9,7 @@ import java.lang.reflect.Proxy;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
@@ -43,6 +44,15 @@ class UnitFrameViewTest {
 	private static Class<?> statsType() {
 		try {
 			return CUnit.class.getDeclaredField("stats").getType();
+		}
+		catch (final NoSuchFieldException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	private static Class<?> productionType() {
+		try {
+			return CUnit.class.getDeclaredField("production").getType();
 		}
 		catch (final NoSuchFieldException e) {
 			throw new IllegalStateException(e);
@@ -88,7 +98,7 @@ class UnitFrameViewTest {
 
 	@Test
 	void theFrameAnswersFromItsFlagsAndFractions() {
-		final int flags = UnitFrameState.DEAD | UnitFrameState.BUILDING | UnitFrameState.RISING
+		final int flags = UnitFrameState.DEAD | UnitFrameState.BUILDING | UnitFrameState.CONSTRUCTING
 				| UnitFrameState.HERO_BAR | UnitFrameState.HAS_MANA | UnitFrameState.SELECTABLE
 				| UnitFrameState.VISIBLE_TO_LOCAL | UnitFrameState.UNTARGETABLE_BY_LOCAL
 				| UnitFrameState.CONTROL_SHARED | UnitFrameState.TEAM_ALLIED;
@@ -97,7 +107,7 @@ class UnitFrameViewTest {
 		assertTrue(view.unit(renderUnit(10, 5, 1, 1)));
 		assertTrue(view.isDead());
 		assertTrue(view.isBuilding());
-		assertTrue(view.isRising());
+		assertTrue(view.isConstructingOrUpgrading());
 		assertTrue(view.isHeroForBar());
 		assertTrue(view.hasMana());
 		assertTrue(view.isSelectableByLocal());
@@ -139,6 +149,22 @@ class UnitFrameViewTest {
 		final RenderUnit dead = renderUnit(11, 3, 0, 100);
 		assertTrue(view.unit(dead));
 		assertTrue(view.isDead());
+	}
+
+	/** Such a building answers its selection with the sound of building. */
+	@Test
+	void anUpgradingBuildingIsUnderConstructionInBoth() {
+		final RenderUnit unit = renderUnit(10, 3, 100, 100);
+		final Object upgrading = TestObjects.allocate(productionType());
+		TestObjects.set(upgrading, "constructing", true);
+		TestObjects.set(upgrading, "upgradeIdType", War3ID.fromString("hkee"));
+		TestObjects.set(unit.getSimulationUnit(), "production", upgrading);
+		final UnitFrameView live = new UnitFrameView(viewer(null));
+		final UnitFrameView framed = new UnitFrameView(viewer(frameWith(10, 3, UnitFrameState.CONSTRUCTING, 0, 1f)));
+		assertTrue(live.unit(unit));
+		assertTrue(framed.unit(unit));
+		assertTrue(live.isConstructingOrUpgrading());
+		assertTrue(framed.isConstructingOrUpgrading());
 	}
 
 	@Test

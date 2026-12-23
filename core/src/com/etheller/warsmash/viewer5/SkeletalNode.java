@@ -40,6 +40,8 @@ public abstract class SkeletalNode extends GenericNode {
 
 	public Quaternion overrideWorldRotation;
 	public Quaternion preOverrideLocalRotation;
+	/** Whether the rotation was set by hand until now. */
+	public boolean letGo;
 
 	private final float[] matrices;
 	private final int matrixBase;
@@ -57,11 +59,41 @@ public abstract class SkeletalNode extends GenericNode {
 		this.matrixBase = matrixBase;
 		this.extras = extras;
 		this.extraBase = extraBase;
-		initWorld(matrices, matrixBase, extras, extraBase);
 		this.pivot = new Vector3();
 		this.localLocation = new Vector3();
 		this.localRotation = new Quaternion(0, 0, 0, 1);
 		this.localScale = new Vector3(1, 1, 1);
+		start();
+	}
+
+	/**
+	 * Puts the node back as it was made, for another instance of the model: the arrays it keeps its world transform in
+	 * are zero again, and its parent, object and shared poses are given to it anew.
+	 */
+	public void renew() {
+		this.parent = null;
+		this.children = null;
+		// A pose shared with every node that has none is not this one's to write to.
+		if (this.localLocation != NO_TRANSLATION) {
+			this.localLocation.setZero();
+		}
+		if (this.localRotation != NO_ROTATION) {
+			this.localRotation.idt();
+		}
+		if (this.localScale != NO_SCALING) {
+			this.localScale.set(1, 1, 1);
+		}
+		this.localBlendRotation = null;
+		this.localBlendScale = null;
+		this.overrideWorldRotation = null;
+		this.preOverrideLocalRotation = null;
+		this.letGo = false;
+		this.placed = false;
+		start();
+	}
+
+	private void start() {
+		initWorld(this.matrices, this.matrixBase, this.extras, this.extraBase);
 		this.dontInheritTranslation = false;
 		this.dontInheritRotation = false;
 		this.dontInheritScaling = false;
@@ -75,10 +107,6 @@ public abstract class SkeletalNode extends GenericNode {
 		 * @member {?}
 		 */
 		this.object = null;
-
-		this.localRotation.w = 1;
-
-		this.localScale.set(1, 1, 1);
 
 		this.dirty = true;
 
@@ -433,6 +461,7 @@ public abstract class SkeletalNode extends GenericNode {
 	public void setOverrideWorldRotation(final Quaternion overrideLocalRotation) {
 		ownLocalPose();
 		this.overrideWorldRotation = overrideLocalRotation;
+		this.letGo = overrideLocalRotation == null;
 		this.preOverrideLocalRotation = new Quaternion();
 		this.preOverrideLocalRotation.set(this.localRotation);
 	}

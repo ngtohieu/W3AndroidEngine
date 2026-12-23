@@ -23,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.Moveme
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedObjectGraph;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 
@@ -135,6 +136,7 @@ class CPathfindingSaveTest {
 		final PathingGrid grid = grid();
 		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, SIZE * CELL, SIZE * CELL), 64f);
 		final CSimulation simulation = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(simulation, "wayGates", new CWayGates());
 		final Holder live = new Holder();
 		live.graph = new CPathfindingProcessor.SharedGraph();
 		live.processor = new CPathfindingProcessor(grid, collision, live.graph);

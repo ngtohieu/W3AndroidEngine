@@ -91,6 +91,11 @@ final class CReplayCommands implements CPlayerUnitOrderListener {
 	}
 
 	@Override
+	public void setAlliedVictory(final boolean value) {
+		this.executor.setAlliedVictory(value);
+	}
+
+	@Override
 	public void transferResources(final int otherPlayerIndex, final int gold, final int lumber) {
 		this.executor.transferResources(otherPlayerIndex, gold, lumber);
 	}

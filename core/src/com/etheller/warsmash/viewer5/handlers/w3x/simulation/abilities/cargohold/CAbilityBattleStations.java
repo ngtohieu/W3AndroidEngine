@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorBoardTransport;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
@@ -96,14 +97,23 @@ public class CAbilityBattleStations extends CAbilityNoTargetSpellBase {
 	}
 
 	private static boolean isRunningToAnyBurrow(final CUnit worker) {
-		final CBehaviorBoardTransport board = worker.getBoardTransportBehavior();
-		return (board != null) && (worker.getCurrentBehavior() == board) && (board.getTarget() instanceof CUnit)
-				&& (((CUnit) board.getTarget()).getFirstAbilityOfType(CAbilityCargoHoldBurrow.class) != null);
+		final AbilityTarget target = boardingTarget(worker);
+		return (target instanceof CUnit)
+				&& (((CUnit) target).getFirstAbilityOfType(CAbilityCargoHoldBurrow.class) != null);
 	}
 
 	private static boolean isRunningTo(final CUnit worker, final CUnit burrow) {
-		final CBehaviorBoardTransport board = worker.getBoardTransportBehavior();
-		return (board != null) && (worker.getCurrentBehavior() == board) && (board.getTarget() == burrow);
+		return boardingTarget(worker) == burrow;
+	}
+
+	/** What the worker is about to go into, null for one that does something else. */
+	private static AbilityTarget boardingTarget(final CUnit worker) {
+		CBehavior behavior = worker.getCurrentBehavior();
+		if (behavior instanceof CBehaviorMove) {
+			// On the way there it is the walk that runs, for the sake of the boarding.
+			behavior = ((CBehaviorMove) behavior).getRangedBehavior();
+		}
+		return behavior instanceof CBehaviorBoardTransport ? ((CBehaviorBoardTransport) behavior).getTarget() : null;
 	}
 
 	@Override

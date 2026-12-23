@@ -12,6 +12,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
+
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -118,9 +120,17 @@ final class EngineResources {
 		final List<String> lines = new ArrayList<>();
 		lines.add(stamp);
 		lines.addAll(shipped);
-		final File partial = new File(appFolder, MANIFEST + ".part");
-		Files.write(partial.toPath(), lines, StandardCharsets.UTF_8);
+		AtomicFileWrite.sweep(manifest, ".part");
+		final File partial = AtomicFileWrite.temporary(manifest, ".part");
+		try {
+			Files.write(partial.toPath(), lines, StandardCharsets.UTF_8);
+		}
+		catch (final IOException e) {
+			partial.delete();
+			throw e;
+		}
 		if (!partial.renameTo(manifest)) {
+			partial.delete();
 			throw new IOException("Unable to store " + manifest);
 		}
 		Log.i(TAG, "Engine resources unpacked for " + stamp + ": " + shipped.size() + " files, " + stale.size()

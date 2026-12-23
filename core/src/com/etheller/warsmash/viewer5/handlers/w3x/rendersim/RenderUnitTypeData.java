@@ -40,6 +40,7 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 	private static final String UNIT_SOUNDSET = "unitSound"; // replaced from 'usnd'
 	private static final String UBER_SPLAT = "uberSplat"; // replaced from 'uubs'
 	private static final String ELEVATION_SAMPLE_RADIUS = "elevRad"; // replaced from 'uerd'
+	private static final String ELEVATION_POINTS = "elevPts"; // replaced from 'uept'
 	private static final String MAX_PITCH = "maxPitch"; // replaced from 'umxp'
 	private static final String ALLOW_CUSTOM_TEAM_COLOR = "customTeamColor"; // replaced from 'utcc'
 	private static final String TEAM_COLOR = "teamColor"; // replaced from 'utco'
@@ -125,10 +126,14 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 	 * @return the number of models let go
 	 */
 	public int evictIdleModels(final ModelViewer viewer, final long nowNanos) {
+		return evictIdleModels(viewer, nowNanos, isMemoryTight());
+	}
+
+	/** @param tight whether the memory is short, so that fewer idle models are kept */
+	public int evictIdleModels(final ModelViewer viewer, final long nowNanos, final boolean tight) {
 		if (Boolean.getBoolean(KEEP_MODELS_PROPERTY)) {
 			return 0;
 		}
-		final boolean tight = isMemoryTight();
 		final long minIdle = tight ? TIGHT_MIN_IDLE_NANOS : MIN_IDLE_NANOS;
 		final int keep = tight ? TIGHT_KEEP_IDLE_TYPES : KEEP_IDLE_TYPES;
 		List<RenderUnitType> idle = null;
@@ -164,6 +169,17 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 		return released;
 	}
 
+	/** {@link UnitSound#releaseUnplayedFor} of every type's answers. */
+	public int releaseSoundsUnplayedFor(final long idleMillis) {
+		int released = 0;
+		for (final UnitSoundset soundset : this.soundsetNameToSoundset.values()) {
+			if (soundset != null) {
+				released += soundset.releaseUnplayedFor(idleMillis);
+			}
+		}
+		return released;
+	}
+
 	private static boolean isMemoryTight() {
 		if (FORCE_TIGHT) {
 			return true;
@@ -173,11 +189,7 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 	}
 
 	private static String modelBasePath(final GameObject row) {
-		String path = row.getFieldAsString(UNIT_FILE, 0);
-		if (path.toLowerCase(Locale.ROOT).endsWith(".mdl") || path.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
-			path = path.substring(0, path.length() - 4);
-		}
-		return path;
+		return AssetPathFallback.withoutModelExtension(row.getFieldAsString(UNIT_FILE, 0));
 	}
 
 	private String versionedModelPath(String path, final int fileVerFlags) {
@@ -204,10 +216,7 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 				if ((classicPath == null) || classicPath.isEmpty()) {
 					continue;
 				}
-				if (classicPath.toLowerCase(Locale.ROOT).endsWith(".mdl") || classicPath.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
-					classicPath = classicPath.substring(0, classicPath.length() - 4);
-				}
-				classicPath += ".mdx";
+				classicPath = AssetPathFallback.withoutModelExtension(classicPath) + ".mdx";
 				if (hasModel(classicPath)) {
 					return classicPath;
 				}
@@ -381,21 +390,30 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 		made[0] = new RenderUnitType(model, () -> loadModelAgain(path),
 				() -> loadPortraitModel(path, () -> made[0].getModel()), specialArtModel,
 				buildingPathingPixelMap, row.getFieldAsFloat(MAX_PITCH, 0), row.getFieldAsFloat(MAX_ROLL, 0),
-				row.getFieldAsFloat(ELEVATION_SAMPLE_RADIUS, 0), row.getFieldAsBoolean(ALLOW_CUSTOM_TEAM_COLOR, 0),
+				row.getFieldAsFloat(ELEVATION_SAMPLE_RADIUS, 0), row.getFieldAsInteger(ELEVATION_POINTS, 0),
+				row.getFieldAsBoolean(ALLOW_CUSTOM_TEAM_COLOR, 0),
 				row.getFieldAsInteger(TEAM_COLOR, 0), row.getFieldAsFloat(ANIMATION_RUN_SPEED, 0),
 				row.getFieldAsFloat(ANIMATION_WALK_SPEED, 0), row.getFieldAsFloat(MODEL_SCALE, 0), buildingShadow,
 				uberSplatTexturePath, uberSplatScaleValue, requiredAnimationNamesForAttachments, requiredAnimationNames,
 				renderShadowType, soundset, new Vector3(red, green, blue), selectScale, selectHeight,
 				orientationInterpolation, blendTime);
+		final GameObject shared = row.getClassic();
+		if (shared != row) {
+			made[0].setSimulationTint(new Vector3(shared.getFieldAsInteger(RED, 0) / 255f,
+					shared.getFieldAsInteger(GREEN, 0) / 255f, shared.getFieldAsInteger(BLUE, 0) / 255f));
+		}
 		made[0].setFireArts(UnitFire.artsOf(row.getFieldAsBoolean(IS_BUILDING, 0), row.getField(CLASSIFICATION),
 				row.getField(RACE)));
 		return made[0];
 	}
 
-	private EnumSet<SecondaryTag> parseSecondaryTags(final String requiredAnimationNamesForAttachmentsString) {
+	static EnumSet<SecondaryTag> parseSecondaryTags(final String requiredAnimationNamesForAttachmentsString) {
 		final EnumSet<SecondaryTag> requiredAnimationNamesForAttachments = EnumSet.noneOf(SecondaryTag.class);
+		if (requiredAnimationNamesForAttachmentsString == null) {
+			return requiredAnimationNamesForAttachments;
+		}
 		TokenLoop: for (final String animationName : requiredAnimationNamesForAttachmentsString.split(",")) {
-			final String upperCaseToken = animationName.toUpperCase(Locale.ROOT);
+			final String upperCaseToken = animationName.trim().toUpperCase(Locale.ROOT);
 			for (final SecondaryTag secondaryTag : SecondaryTag.VALUES) {
 				if (upperCaseToken.equals(secondaryTag.name())) {
 					requiredAnimationNamesForAttachments.add(secondaryTag);

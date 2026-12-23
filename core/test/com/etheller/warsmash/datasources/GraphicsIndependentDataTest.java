@@ -17,6 +17,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.TerrainTables;
 
 /**
  * What the simulation reads comes from the data without the graphics packages, so every graphics set plays by the
@@ -84,6 +85,28 @@ class GraphicsIndependentDataTest {
 		// 22050 Hz mono 16 bit: the Classic file is one second, the package's two.
 		assertEquals(1f, UnitSound.fileDuration(layered, "Sound\\Interface\\Hello.wav"), 0.001f);
 		assertEquals(1f, UnitSound.fileDuration(installed(), "Sound\\Interface\\Hello.wav"), 0.001f);
+	}
+
+	@Test
+	void theSimulationSharesTheTerrainTablesUnlessAPackageHasOthers() throws Exception {
+		final Map<String, byte[]> files = new HashMap<>();
+		for (final String table : new String[] { "terrain", "clifftypes", "water" }) {
+			files.put("terrainart\\" + table + ".slk", slk("90"));
+		}
+		files.put("_hd.w3mod\\" + WATER, slk("50"));
+		files.put("_hd.w3mod\\" + FOOTMAN, bytes("hd"));
+		final TerrainTables classic = TerrainTables.read(new Files(files), null);
+		assertSame(classic, classic.forSimulation(null));
+
+		final TerrainTables layered = TerrainTables
+				.read(LayeredDataSource.wrap(new Files(files), GraphicsSet.REFORGED, "enus"), null);
+		assertEquals("50", layered.water.get("LSha").getField("height"));
+		assertEquals("90", layered.forSimulation(null).water.get("LSha").getField("height"));
+	}
+
+	private static byte[] slk(final String height) {
+		return bytes("ID;PWXL;N;E\nB;X2;Y2;D0\nC;X1;Y1;K\"waterID\"\nC;X2;K\"height\"\nC;X1;Y2;K\"LSha\"\nC;X2;K"
+				+ height + "\nE\n");
 	}
 
 	private static DataSource installed() {

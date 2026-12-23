@@ -58,10 +58,8 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 	@Override
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
-		CUnit theSource = caster;
-		if (source != null) {
-			theSource = this.source.callback(game, caster, localStore, castId);
-		}
+		final CUnit theSource = (this.source == null) ? caster
+				: this.source.callback(game, caster, localStore, castId);
 		AbilityTarget sourceLocation = theSource;
 
 		if (this.sourceLoc != null) {
@@ -115,7 +113,7 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 					localStore.remove(ABLocalStoreKeys.THISPROJECTILE + castId);
 					localStore.remove(ABLocalStoreKeys.PROJECTILECURRENTLOC + castId);
 				}
-				startPerformJump(game, caster, localStore, castId, theTarget, multiBounce, hitUnits,
+				startPerformJump(game, caster, theSource, localStore, castId, theTarget, multiBounce, hitUnits,
 						bounces.callback(game, caster, localStore, castId));
 			}
 		};
@@ -140,11 +138,11 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 					(float) AbilityTarget.angleBetween(sourceLocation, theTarget), theTarget, listener);
 		}
 
-		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE + castId, proj);
+		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE, proj);
 	}
 
-	private void startPerformJump(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
-			final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits,
+	private void startPerformJump(final CSimulation game, final CUnit caster, final CUnit theSource,
+			final Map<String, Object> localStore, final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits,
 			final int remainingJumps) {
 		if (remainingJumps <= 0) {
 			return;
@@ -157,20 +155,20 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 			CTimer runner = new CTimer() {
 				@Override
 				public void onFire(CSimulation simulation) {
-					performJump(game, caster, localStore, castId, originUnitTarget, multiBounce, hitUnits,
+					performJump(game, caster, theSource, localStore, castId, originUnitTarget, multiBounce, hitUnits,
 							remainingJumps);
 				}
 			};
 			runner.setTimeoutTime(delay);
 			runner.start(game);
 		} else {
-			performJump(game, caster, localStore, castId, originUnitTarget, multiBounce, hitUnits,
+			performJump(game, caster, theSource, localStore, castId, originUnitTarget, multiBounce, hitUnits,
 					remainingJumps);
 		}
 	}
 
-	private void performJump(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
-			final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits,
+	private void performJump(final CSimulation game, final CUnit caster, final CUnit theSource,
+			final Map<String, Object> localStore, final int castId, final CUnit originUnitTarget, final boolean multiBounce, final Set<CUnit> hitUnits,
 			final int remainingJumps) {
 		if (originUnitTarget == null) {
 			return;
@@ -184,7 +182,8 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 		game.getWorldCollision().enumUnitsInRect(recycleRect, new CUnitEnumFunction() {
 			@Override
 			public boolean call(final CUnit enumUnit) {
-				if (originUnitTarget.canReach(enumUnit, rangeVal) && (multiBounce || !hitUnits.contains(enumUnit))) {
+				if ((originUnitTarget != enumUnit) && originUnitTarget.canReach(enumUnit, rangeVal)
+						&& (multiBounce || !hitUnits.contains(enumUnit))) {
 					localStore.put(ABLocalStoreKeys.MATCHINGUNIT + castId, enumUnit);
 					if (condition == null || condition.callback(game, caster, localStore, castId)) {
 						foundUnits.add(enumUnit);
@@ -199,9 +198,9 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 		if (foundUnits.size() > 0) {
 			if (sort != null) {
 				ABUnitComparator comp = new ABUnitComparator(game, caster, localStore, castId, sort);
-				foundUnits.sort(comp);
+				comp.sort(foundUnits);
 			} else {
-				foundUnits.sort(ABNearestUnitComparator.INSTANCE);
+				foundUnits.sort(new ABNearestUnitComparator(originUnitTarget));
 			}
 
 			jumpUnit = foundUnits.get(0);
@@ -246,8 +245,8 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 						localStore.remove(ABLocalStoreKeys.THISPROJECTILE + castId);
 						localStore.remove(ABLocalStoreKeys.PROJECTILECURRENTLOC + castId);
 					}
-					startPerformJump(game, caster, localStore, castId, jumpUnit, multiBounce, hitUnits,
-							bounces.callback(game, caster, localStore, castId));
+					startPerformJump(game, caster, theSource, localStore, castId, jumpUnit, multiBounce, hitUnits,
+							remainingJumps - 1);
 				}
 			};
 
@@ -261,17 +260,17 @@ public class ABActionCreateUnitTargetedBouncingProjectile implements ABAction {
 				if (this.homing != null) {
 					isHoming = this.homing.callback(game, caster, localStore, castId);
 				}
-				proj = game.createProjectile(caster, this.id.callback(game, caster, localStore, castId),
+				proj = game.createProjectile(theSource, this.id.callback(game, caster, localStore, castId),
 						originUnitTarget.getX(), originUnitTarget.getY(),
 						(float) AbilityTarget.angleBetween(originUnitTarget, jumpUnit), theSpeed, isHoming, jumpUnit,
 						listener);
 			} else if (settings != null) {
-				proj = game.createProjectile(caster, this.settings.callback(game, caster, localStore, castId),
+				proj = game.createProjectile(theSource, this.settings.callback(game, caster, localStore, castId),
 						originUnitTarget.getX(), originUnitTarget.getY(),
 						(float) AbilityTarget.angleBetween(originUnitTarget, jumpUnit), jumpUnit, listener);
 			}
 
-			localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE + castId, proj);
+			localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE, proj);
 		}
 
 	}

@@ -14,17 +14,11 @@ public class CUpgradeEffectManaPoints implements CUpgradeEffect {
 
 	@Override
 	public void apply(CSimulation simulation, CUnit unit, int level) {
-		float mana = unit.getMana();
-		int maximumMana = unit.getMaximumMana();
-		unit.setMaximumMana(maximumMana + Util.levelValue(base, mod, level - 1));
-		unit.setMana((mana / maximumMana) * unit.getMaximumMana());
+		unit.addMaxManaRelative(Util.levelValue(base, mod, level - 1));
 	}
 
 	@Override
 	public void unapply(CSimulation simulation, CUnit unit, int level) {
-		float mana = unit.getMana();
-		int maximumMana = unit.getMaximumMana();
-		unit.setMaximumMana(maximumMana - Util.levelValue(base, mod, level - 1));
-		unit.setMana((mana / maximumMana) * unit.getMaximumMana());
+		unit.addMaxManaRelative(-Util.levelValue(base, mod, level - 1));
 	}
 }

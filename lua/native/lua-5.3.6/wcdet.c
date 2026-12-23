@@ -9,13 +9,14 @@
 #include "lauxlib.h"
 #include "lstate.h"
 #include "ldo.h"
+#include "ltable.h"
 
 static void default_print(lua_State *L, const char *s, size_t l) {
   (void)L;
   fwrite(s, sizeof(char), l, stdout);
 }
 
-static wc_ctx default_ctx = {NULL, 0x9e3779b97f4a7c15ULL, default_print, 0, 0.0, 0, 0};
+static wc_ctx default_ctx = {NULL, 0x9e3779b97f4a7c15ULL, default_print, 0, 0.0, 0};
 
 void wc_ctx_init(wc_ctx *ctx) {
   ctx->random_hook = NULL;
@@ -23,7 +24,6 @@ void wc_ctx_init(wc_ctx *ctx) {
   ctx->print = default_print;
   ctx->time_seconds = 0;
   ctx->clock_seconds = 0.0;
-  ctx->next_objid = 0;
   ctx->zone_offset_seconds = 0;
 }
 
@@ -227,6 +227,52 @@ int wc_protect (lua_State *L, wc_pfn f, void *ud) {
   return luaD_rawrunprotected(L, protect_call, &pd);
 }
 
+unsigned int wc_objects (lua_State *L) {
+  return G(L)->wcobjects;
+}
+
+/* WC-PERSIST: saving looks every object up in tables of its own; the game that goes on must number the objects of the
+** script as one that was not saved does */
+void wc_forgetobjects (lua_State *L, unsigned int count) {
+  global_State *g = G(L);
+  GCObject *lists[4];
+  int i;
+  if (g->wcobjects <= count) return;
+  lists[0] = g->allgc;
+  lists[1] = g->finobj;
+  lists[2] = g->tobefnz;
+  lists[3] = g->fixedgc;
+  for (i = 0; i < 4; i++) {
+    GCObject *o;
+    for (o = lists[i]; o != NULL; o = o->next) {
+      if (o->wcid > count) o->wcid = 0;
+    }
+  }
+  if (g->mainthread->wcid > count) g->mainthread->wcid = 0;
+  g->wcobjects = count;
+}
+
+void wc_saveobjects (lua_State *L, unsigned int count) {
+  G(L)->wcsaved = count;
+}
+
+void wc_copytable (lua_State *L, int idx) {
+  Table *from, *to;
+  idx = lua_absindex(L, idx);
+  luaL_checktype(L, idx, LUA_TTABLE);
+  lua_newtable(L);
+  from = (Table *)lua_topointer(L, idx);
+  to = (Table *)lua_topointer(L, -1);
+  luaH_copyinto(L, to, from);
+  if (lua_getmetatable(L, idx)) lua_setmetatable(L, -2);
+}
+
+void wc_exchangetables (lua_State *L, int a, int b) {
+  luaL_checktype(L, a, LUA_TTABLE);
+  luaL_checktype(L, b, LUA_TTABLE);
+  luaH_exchange(L, (Table *)lua_topointer(L, a), (Table *)lua_topointer(L, b));
+}
+
 /* WC-PERSIST: the names of the functions of the loaded standard libraries ("__wc.lib.<library>.<function>") */
 static void permfunctions(lua_State *L, int perms, const char *libname, int forUnpersist) {
   int lib = lua_gettop(L);
@@ -264,6 +310,7 @@ void wc_populateperms (lua_State *L, int forUnpersist) {
   wc_permbaselib(L, forUnpersist);
   wc_permcorolib(L, forUnpersist);
   wc_permstrlib(L, forUnpersist);
+  wc_permutf8lib(L, forUnpersist);
   if (lua_getfield(L, LUA_REGISTRYINDEX, "_LOADED") != LUA_TTABLE) {
     lua_pop(L, 1);
     return;

@@ -1,5 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -10,6 +13,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
@@ -19,6 +23,8 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 	private static final int MAX_RETARGETS = 4;
 	private int lastIncomeTick;
 	private int retargets;
+	/** The trees it found closed in since its order or its last harvest, or null; it does not walk to them again. */
+	private List<CDestructable> closedInTrees;
 	private final CAbilityWispHarvest abilityWispHarvest;
 	private boolean harvesting = false;
 	private SimulationRenderComponent spellEffectOverDestructable;
@@ -30,6 +36,12 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 
 	public CBehavior reset(final CSimulation game, final CWidget target) {
 		this.retargets = 0;
+		this.closedInTrees = null;
+		if (this.harvesting && (target != this.target)) {
+			// The tree left behind is only known until the new target takes its place.
+			onStopHarvesting(game);
+			this.harvesting = false;
+		}
 		return innerReset(game, target, false);
 	}
 
@@ -51,9 +63,13 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 		if (this.retargets >= MAX_RETARGETS) {
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
-		CDestructable next = nearestFreeTree(simulation, (CDestructable) this.target, true);
+		if (this.closedInTrees == null) {
+			this.closedInTrees = new ArrayList<>();
+		}
+		this.closedInTrees.add((CDestructable) this.target);
+		CDestructable next = nearestFreeTree(simulation, true);
 		if (next == null) {
-			next = nearestFreeTree(simulation, (CDestructable) this.target, false);
+			next = nearestFreeTree(simulation, false);
 		}
 		if (next == null) {
 			return this.unit.pollNextOrderBehavior(simulation);
@@ -61,8 +77,7 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 		return retarget(simulation, next);
 	}
 
-	private CDestructable nearestFreeTree(final CSimulation simulation, final CDestructable exclude,
-			final boolean withinReachOnly) {
+	private CDestructable nearestFreeTree(final CSimulation simulation, final boolean withinReachOnly) {
 		CDestructable nearest = null;
 		double nearestDistance = this.abilityWispHarvest.getCastRange() * this.abilityWispHarvest.getCastRange();
 		for (final CDestructable tree : simulation.getDestructables()) {
@@ -70,9 +85,9 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 			// Measured on 1.29: of two trees equally near, the Wisp takes the southern one.
 			if (((distance < nearestDistance)
 					|| ((distance == nearestDistance) && (nearest != null) && (tree.getY() < nearest.getY())))
-					&& (tree != exclude) && !tree.isDead() && !simulation.isTreeOwned(tree)
+					&& (tree != this.target) && !tree.isDead() && !simulation.isTreeOwned(tree)
 					&& tree.canBeTargetedBy(simulation, this.unit, CAbilityWispHarvest.TREE_ALIVE_TYPE_ONLY)
-					&& (!withinReachOnly || this.unit.canReach(tree, 0))) {
+					&& (withinReachOnly ? this.unit.canReach(tree, 0) : !this.closedInTrees.contains(tree))) {
 				nearestDistance = distance;
 				nearest = tree;
 			}
@@ -95,15 +110,22 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 		if ((gameTurnTick - this.lastIncomeTick) >= this.abilityWispHarvest.getPeriodicIntervalLengthTicks()) {
 			this.lastIncomeTick = gameTurnTick;
 			final CPlayer player = simulation.getPlayer(this.unit.getPlayerIndex());
+			final CBehavior behaviorBefore = this.unit.getCurrentBehavior();
+			final COrder orderBefore = this.unit.getCurrentOrder();
 			player.addHarvestedLumber(simulation, this.abilityWispHarvest.getLumberPerInterval());
 			simulation.unitGainResourceEvent(this.unit, player.getId(), ResourceType.LUMBER,
 					abilityWispHarvest.getLumberPerInterval());
+			if ((this.unit.getCurrentBehavior() != behaviorBefore) || (this.unit.getCurrentOrder() != orderBefore)) {
+				// A trigger on the payment killed the Wisp or gave it another order.
+				return this.unit.getCurrentBehavior();
+			}
 			this.unit.fireBehaviorChangeEvent(simulation, this, true);
 		}
 		if (!this.harvesting) {
 			onStartHarvesting(simulation);
 			this.harvesting = true;
 			this.retargets = 0;
+			this.closedInTrees = null;
 		}
 		return this;
 	}
@@ -141,8 +163,8 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 				onStopHarvesting(simulation);
 				this.harvesting = false;
 			}
-			final CDestructable nearestTree = findNearestTree(this.unit, this.abilityWispHarvest, simulation,
-					this.unit);
+			final CDestructable nearestTree = this.abilityWispHarvest.isLost() ? null
+					: findNearestTree(this.unit, this.abilityWispHarvest, simulation, this.unit);
 			if (nearestTree != null) {
 				return retarget(simulation, nearestTree);
 			}
@@ -151,7 +173,15 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 	}
 
 	@Override
+	public boolean isTargetTaken(final CSimulation simulation) {
+		return this.abilityWispHarvest.isLost();
+	}
+
+	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
+		if (this.abilityWispHarvest.isLost()) {
+			return false;
+		}
 		if (this.target instanceof CDestructable) {
 			if (!this.harvesting && simulation.isTreeOwned((CDestructable) this.target)) {
 				return false;
@@ -181,6 +211,11 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 	@Override
 	public void begin(final CSimulation game) {
 
+	}
+
+	@Override
+	public boolean endsOnRemoval() {
+		return true;
 	}
 
 	@Override

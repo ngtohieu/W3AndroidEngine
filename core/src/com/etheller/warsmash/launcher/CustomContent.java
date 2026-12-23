@@ -3,13 +3,21 @@ package com.etheller.warsmash.launcher;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
@@ -18,6 +26,10 @@ import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.HiddenFiles;
+import com.etheller.warsmash.util.StoredName;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.MapListContainer;
 
 /**
  * The player's own content folder. Its Maps folder is read as part of the game data, so the maps in it are listed with
@@ -35,7 +47,10 @@ public final class CustomContent {
 	public static final String IMPORT_FOLDER = "Maps/Custom";
 	/** Where maps downloaded from the map sites are kept: a folder of its own in the custom maps. */
 	public static final String DOWNLOAD_FOLDER = "Maps/Custom/Downloaded";
+	/** Names that Windows takes for a device whatever follows the first dot. */
+	private static final Pattern DEVICE = Pattern.compile("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])\\s*(\\..*)?");
 	private static final int MAX_NAME = 120;
+	private static final int MAX_NAME_BYTES = 255;
 
 	/** Why a map was not imported. */
 	public enum Problem {
@@ -111,12 +126,34 @@ public final class CustomContent {
 	}
 
 	/**
+	 * How many numbers of the data sources of a configuration are to be looked at: one more than the highest NN
+	 * of a field (TypeNN, PathNN, PrefixesNN) with a value, as numbers may be left out. The element's size counts its
+	 * fields, so it is no source count: more than there are, or fewer when many numbers are left out.
+	 */
+	public static int sourceCount(final Element sources) {
+		int count = 0;
+		for (final String field : sources.keySet()) {
+			final int name = field.length() - 2;
+			if ((name > 0) && !isDigit(field.charAt(name - 1)) && isDigit(field.charAt(name))
+					&& isDigit(field.charAt(name + 1)) && !sources.getField(field).isEmpty()) {
+				count = Math.max(count, Integer.parseInt(field.substring(name)) + 1);
+			}
+		}
+		return count;
+	}
+
+	private static boolean isDigit(final char c) {
+		return (c >= '0') && (c <= '9');
+	}
+
+	/**
 	 * The game data sources of a configuration as a cache key: type and path of each, without the player's maps source
-	 * and without the empty slots. The element's size counts its fields (type, path, count), so it is no source count.
+	 * and without the empty slots.
 	 */
 	public static String gameSourcesKey(final Element sources) {
 		final StringBuilder key = new StringBuilder();
-		for (int i = 0; i < sources.size(); i++) {
+		final int count = sourceCount(sources);
+		for (int i = 0; i < count; i++) {
 			final String id = String.format(Locale.ROOT, "%02d", i);
 			final String type = sources.getField("Type" + id);
 			if (type.isEmpty() || SOURCE_TYPE.equals(type)) {
@@ -138,14 +175,10 @@ public final class CustomContent {
 			return;
 		}
 		ensureStructure(root);
-		int count = 0;
-		for (int i = 0; i < sources.size(); i++) {
-			final String id = String.format(Locale.ROOT, "%02d", i);
-			if (!sources.getField("Type" + id).isEmpty()) {
-				count = i + 1;
-				if (SOURCE_TYPE.equals(sources.getField("Type" + id))) {
-					return;
-				}
+		final int count = sourceCount(sources);
+		for (int i = 0; i < count; i++) {
+			if (SOURCE_TYPE.equals(sources.getField(String.format(Locale.ROOT, "Type%02d", i)))) {
+				return;
 			}
 		}
 		final String id = String.format(Locale.ROOT, "%02d", count);
@@ -176,16 +209,11 @@ public final class CustomContent {
 		section.setField(KEY_FOLDER, folder == null ? "" : folder.getAbsolutePath());
 		final Element sources = ini.get("DataSources");
 		if (sources != null) {
-			int count = 0;
+			final int count = sourceCount(sources);
 			int found = -1;
-			for (int i = 0; i < sources.size(); i++) {
-				final String id = String.format(Locale.ROOT, "%02d", i);
-				final String type = sources.getField("Type" + id);
-				if (!type.isEmpty()) {
-					count = i + 1;
-					if (SOURCE_TYPE.equals(type)) {
-						found = i;
-					}
+			for (int i = 0; i < count; i++) {
+				if (SOURCE_TYPE.equals(sources.getField(String.format(Locale.ROOT, "Type%02d", i)))) {
+					found = i;
 				}
 			}
 			if (found >= 0) {
@@ -259,20 +287,41 @@ public final class CustomContent {
 		if (displayName == null) {
 			return null;
 		}
-		String name = displayName.replace('\\', '/');
-		name = name.substring(name.lastIndexOf('/') + 1);
-		final StringBuilder clean = new StringBuilder();
-		for (int i = 0; i < name.length(); i++) {
-			final char c = name.charAt(i);
-			clean.append((c < ' ') || ("<>:\"|?*".indexOf(c) >= 0) ? '_' : c);
-		}
-		name = clean.toString().trim();
+		final String name = safeName(displayName);
 		final String lower = name.toLowerCase(Locale.ROOT);
-		if (((name.length() - 4) < 1) || (name.length() > MAX_NAME) || !(lower.endsWith(".w3x") || lower.endsWith(".w3m"))
+		if (((name.length() - 4) < 1) || !fitsFileSystem(name) || !(lower.endsWith(".w3x") || lower.endsWith(".w3m"))
 				|| name.startsWith(".")) {
 			return null;
 		}
 		return name;
+	}
+
+	/**
+	 * The last part of a path as a name every file system of the engine takes: what Windows and a phone's shared
+	 * storage refuse in a name, and half of a letter that takes two, becomes an underscore, and a name that Windows
+	 * keeps for a device ("aux.w3x") gets one before it.
+	 */
+	static String safeName(final String path) {
+		final String given = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+		final StringBuilder safe = new StringBuilder();
+		for (int i = 0; i < given.length(); i++) {
+			final char c = given.charAt(i);
+			if (Character.isHighSurrogate(c) && ((i + 1) < given.length())
+					&& Character.isLowSurrogate(given.charAt(i + 1))) {
+				safe.append(c).append(given.charAt(++i));
+			}
+			else {
+				safe.append((c < ' ') || (c == 0x7F) || Character.isSurrogate(c) || ("<>:\"|?*".indexOf(c) >= 0) ? '_'
+						: c);
+			}
+		}
+		final String name = safe.toString().trim();
+		return DEVICE.matcher(name).matches() ? "_" + name : name;
+	}
+
+	/** Whether a file can have the name: 120 letters are a legal name, and in Asian writing more bytes than a name has. */
+	static boolean fitsFileSystem(final String name) {
+		return (name.length() <= MAX_NAME) && (name.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES);
 	}
 
 	/** Free space a copy of unknown size is expected to leave; with less, a failed copy is told as lack of space. */
@@ -286,13 +335,91 @@ public final class CustomContent {
 	/** The file a map of the picked name is kept as in the folder, or null when the name is not a map's. */
 	public static File importedFile(final File root, final String displayName) {
 		final String name = mapFileName(displayName);
-		return (name == null) || (root == null) ? null : new File(new File(root, IMPORT_FOLDER), name);
+		if ((name == null) || (root == null)) {
+			return null;
+		}
+		final File folder = new File(root, IMPORT_FOLDER);
+		return new File(folder, StoredName.of(folder, name));
+	}
+
+	/** The path the custom games list knows an imported map by; its file can be spelled in other case than the picked one. */
+	public static String gamePath(final File imported) {
+		return "Maps\\Custom\\" + imported.getName();
 	}
 
 	/** Whether importing the picked name would replace a map already in the folder. */
 	public static boolean wouldReplace(final File root, final String displayName) {
+		// A map that is kept unpacked is a folder.
 		final File file = importedFile(root, displayName);
-		return (file != null) && file.isFile();
+		return (file != null) && file.exists();
+	}
+
+	/** Opens a picked file, each time from its start. */
+	public interface Source {
+		InputStream open() throws IOException;
+	}
+
+	/**
+	 * The path the custom games list knows a map of the content folder by that is the picked file: the one an import
+	 * would replace, else the first of another name. Null without one, and for a picked name the import then asks about
+	 * or refuses. The picked file is only read when a map of its size is there.
+	 *
+	 * @param size the size of the picked file, negative when not known
+	 */
+	public static String sameMap(final File root, final String displayName, final Source picked, final long size)
+			throws IOException {
+		final File own = importedFile(root, displayName);
+		if (own == null) {
+			return null;
+		}
+		final List<File> maps = new ArrayList<>();
+		addMaps(new File(root, "Maps"), maps);
+		maps.removeIf(map -> ((size >= 0) && (map.length() != size))
+				|| !MapListContainer.isListedMap(pathOf(root, map)));
+		if (maps.isEmpty()) {
+			return null;
+		}
+		maps.sort(Comparator.comparing((File map) -> !map.equals(own)).thenComparing(Comparator.naturalOrder()));
+		final byte[] content = digest(picked.open());
+		for (final File map : maps) {
+			if (Arrays.equals(content, digest(Files.newInputStream(map.toPath())))) {
+				return pathOf(root, map);
+			}
+		}
+		return null;
+	}
+
+	private static String pathOf(final File root, final File map) {
+		return root.toPath().relativize(map.toPath()).toString().replace(File.separatorChar, '\\');
+	}
+
+	private static void addMaps(final File folder, final List<File> maps) {
+		final File[] files = folder.listFiles();
+		if (files != null) {
+			for (final File file : files) {
+				if (file.isFile() && (mapFileName(file.getName()) != null)) {
+					maps.add(file);
+				}
+				else if (!HiddenFiles.isHidden(file.getName())) {
+					addMaps(file, maps);
+				}
+			}
+		}
+	}
+
+	private static byte[] digest(final InputStream opened) throws IOException {
+		final MessageDigest digest;
+		try (InputStream in = opened) {
+			digest = MessageDigest.getInstance("SHA-256");
+			final byte[] buffer = new byte[1 << 16];
+			for (int read = in.read(buffer); read >= 0; read = in.read(buffer)) {
+				digest.update(buffer, 0, read);
+			}
+		}
+		catch (final NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+		return digest.digest();
 	}
 
 	public static File importMap(final File root, final String displayName, final InputStream in)
@@ -317,8 +444,8 @@ public final class CustomContent {
 	/** Like {@link #importMap(File, String, InputStream, long)}, into another folder of the content folder. */
 	public static File importMap(final File root, final String into, final String displayName, final InputStream in,
 			final long size) throws ImportException {
-		final String name = mapFileName(displayName);
-		if (name == null) {
+		final String picked = mapFileName(displayName);
+		if (picked == null) {
 			throw new ImportException(Problem.NOT_A_MAP_NAME, null);
 		}
 		if (!ensureStructure(root)) {
@@ -328,19 +455,23 @@ public final class CustomContent {
 		if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory()) {
 			throw new ImportException(Problem.NO_FOLDER, null);
 		}
+		// The map that the question before it named (wouldReplace), also where the disk tells names by their case.
+		final String name = StoredName.of(folder, picked);
 		final long free = folder.getUsableSpace();
 		if (!fits(size, free)) {
 			throw new ImportException(Problem.NO_SPACE, null, size, free);
 		}
 		// Not named like a map until it is checked, so that a list made meanwhile never offers half a file.
-		final File partial = new File(folder, name + ".part");
+		final File partial = AtomicFileWrite.temporary(new File(folder, name), ".part");
+		AtomicFileWrite.sweep(new File(folder, name), ".part");
 		try {
+			MapDownloads.restoreAside(new File(folder, name));
 			try (InputStream source = in) {
 				Files.copy(source, partial.toPath(), StandardCopyOption.REPLACE_EXISTING);
 			}
 			check(partial);
 			final File map = new File(folder, name);
-			Files.move(partial.toPath(), map.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			putInPlace(partial, map);
 			return map;
 		}
 		catch (final ImportException e) {
@@ -348,13 +479,41 @@ public final class CustomContent {
 			throw e;
 		}
 		catch (final IOException | RuntimeException e) {
+			final ImportException failure = failure(e, partial, size);
 			partial.delete();
-			final long left = folder.getUsableSpace();
-			if ((size < 0) && (left < MIN_FREE_UNKNOWN)) {
-				throw new ImportException(Problem.NO_SPACE, e, 0, left);
-			}
-			throw new ImportException(Problem.IO, e);
+			throw failure;
 		}
+	}
+
+	/** Puts a checked copy in the place of the file of its name, which is there until the copy is. */
+	static void putInPlace(final File partial, final File file) throws IOException {
+		if (file.isDirectory()) {
+			// A file cannot be moved over the folder of a map that is kept unpacked.
+			final File before = MapDownloads.setAside(file);
+			try {
+				Files.move(partial.toPath(), file.toPath());
+			}
+			finally {
+				MapDownloads.dropOrRestore(before, file);
+			}
+			return;
+		}
+		if (file.exists()) {
+			// It may be the player's only one, so the copy is on the disk before it goes.
+			try (FileChannel copy = FileChannel.open(partial.toPath(), StandardOpenOption.WRITE)) {
+				copy.force(true);
+			}
+		}
+		AtomicFileWrite.replace(partial, file);
+	}
+
+	/** Why a copy ended: the storage is full, also when there was room for a file of the size before, or it failed. */
+	static ImportException failure(final Exception e, final File partial, final long size) {
+		final long left = partial.getAbsoluteFile().getParentFile().getUsableSpace();
+		if (left < (size < 0 ? MIN_FREE_UNKNOWN : size - partial.length())) {
+			return new ImportException(Problem.NO_SPACE, e, Math.max(0, size), left + partial.length());
+		}
+		return new ImportException(Problem.IO, e);
 	}
 
 	/** The maps put into the content folder's Maps/Custom by importing, the files directly in it named like maps. */

@@ -35,13 +35,22 @@ public class CBuffShadowSight extends AbstractCBuff {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		if (this.vision != null) {
-			game.getPlayer(this.revealedToPlayer).removeFogModifer(game, this.vision);
-			this.vision = null;
-		}
+		endVision(game);
 		if (this.fx != null) {
 			this.fx.remove();
 			this.fx = null;
+		}
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		endVision(game);
+	}
+
+	private void endVision(final CSimulation game) {
+		if (this.vision != null) {
+			game.getPlayer(this.revealedToPlayer).removeFogModifer(game, this.vision);
+			this.vision = null;
 		}
 	}
 

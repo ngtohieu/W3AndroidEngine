@@ -26,7 +26,8 @@ class PinchZoomTest {
 						this.zoomed[0] += (Float) args[0];
 						this.zoomCalls++;
 					}
-					return method.getReturnType() == float.class ? 1f : null;
+					return method.getReturnType() == float.class ? 1f
+							: method.getReturnType() == boolean.class ? (Object) method.getName().equals("secondFingerJoins") : null;
 				});
 		this.recognizer = new GestureRecognizer(this.settings, listener);
 	}

@@ -32,6 +32,8 @@ public class Particle extends EmittedObject<MdxComplexInstance, ParticleEmitter>
 		final ParticleEmitterObject emitterObject = emitter.emitterObject;
 
 		this.internalInstance = (MdxComplexInstance) emitterObject.internalModel.addInstance();
+		// An emitter that names its own model, or one that names it back, would multiply without end.
+		this.internalInstance.emitted = true;
 	}
 
 	@Override

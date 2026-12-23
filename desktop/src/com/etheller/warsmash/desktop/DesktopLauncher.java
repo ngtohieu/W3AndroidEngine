@@ -5,10 +5,10 @@ import static org.lwjgl.openal.AL10.AL_POSITION;
 import static org.lwjgl.openal.AL10.alListener;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
@@ -32,12 +32,14 @@ import com.badlogic.gdx.backends.lwjgl.LwjglApplication;
 import com.badlogic.gdx.backends.lwjgl.LwjglApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl.LwjglNativesLoader;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.etheller.warsmash.launcher.EngineSettings;
 import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.WarsmashGdxFDFTestRenderScreen;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
+import com.etheller.warsmash.datasources.FolderIndexStore;
 import com.etheller.warsmash.audio.OpenALAudio;
 import com.etheller.warsmash.audio.OpenALSound;
 import com.etheller.warsmash.input.touch.ControlScheme;
@@ -81,7 +83,8 @@ public class DesktopLauncher {
 		}
 	}
 
-	public static void main(final String[] arg) {
+	public static void main(final String[] arguments) {
+		final String[] arg = LaunchArguments.of(arguments);
 		Log.info("Warsmash engine is starting...");
 		CCampaignProgress.setAllMissionsOpen(Boolean.getBoolean("warsmash.allMissions"));
 		DebugPaths.fromProperty();
@@ -194,11 +197,7 @@ public class DesktopLauncher {
 		final DataTable warsmashIni = loadWarsmashIni(iniPath);
 		final Element emulatorConstants = warsmashIni.get("Emulator");
 		WarsmashConstants.loadConstants(emulatorConstants, warsmashIni);
-		// Always installed: the Options page can switch to the touch scheme without a restart.
-		final Element touchSettings = warsmashIni.get("Touch");
-		TouchInputRouter.install(new TouchInputRouter(
-				TouchSettings.fromIni(touchSettings, screenDensity(), ControlScheme.MOUSE_KEYBOARD), TimeUtils::millis,
-				(touchSettings != null) && (touchSettings.getFieldValue("ShowTouchDebug") != 0)));
+		installTouchInput(warsmashIni);
 
 		if (fileToLoad != null) {
 			Log.info("About to run loading file: " + fileToLoad);
@@ -279,10 +278,24 @@ public class DesktopLauncher {
 		});
 	}
 
+	/** Always installed: the Options page can switch to the touch scheme without a restart. */
+	public static void installTouchInput(final DataTable warsmashIni) {
+		final Element touchSettings = warsmashIni.get("Touch");
+		TouchInputRouter.install(new TouchInputRouter(
+				TouchSettings.fromIni(touchSettings, screenDensity(), ControlScheme.MOUSE_KEYBOARD), TimeUtils::millis,
+				(touchSettings != null) && (touchSettings.getFieldValue("ShowTouchDebug") != 0)));
+	}
+
 	/** The skin the launcher was left on: the player's choice, else the one it last showed for the data. */
 	private static String shownSkin(final Preferences launcher) {
 		final String chosen = launcher.getString(LauncherKeys.KEY_SKIN, null);
 		return SkinChoice.isChosen(chosen) ? chosen : launcher.getString(LauncherKeys.KEY_SKIN_SHOWN, null);
+	}
+
+	/** Where the lists of maps and of the files of large data folders are kept for the next start. */
+	static void keepListsIn(final File mapList) {
+		MapListCache.setShared(mapList);
+		FolderIndexStore.use(new File(mapList.getAbsoluteFile().getParentFile(), "folder-index"));
 	}
 
 	public static DataTable loadWarsmashIni(final String iniPath) {
@@ -291,7 +304,7 @@ public class DesktopLauncher {
 		if ((iniPath != null) && defaultIniFile.isFile() && !sameFile(new File(iniPath), defaultIniFile)) {
 			addMissingSettings(warsmashIni, readIni(defaultIniFile));
 		}
-		MapListCache.setShared(new File(MAP_LIST_FILE));
+		keepListsIn(new File(MAP_LIST_FILE));
 		CustomFolderChooser.Holder.install(
 				new com.etheller.warsmash.desktop.launcher.DesktopCustomFolder(iniPath != null ? new File(iniPath) : defaultIniFile));
 		RenderScaleStore.Holder.install(new com.etheller.warsmash.desktop.launcher.DesktopRenderScale());
@@ -350,11 +363,8 @@ public class DesktopLauncher {
 
 	private static DataTable readIni(final File iniFile) {
 		final DataTable warsmashIni = new DataTable(StringBundle.EMPTY);
-		try (FileInputStream warsmashIniInputStream = new FileInputStream(iniFile)) {
+		try (InputStream warsmashIniInputStream = EngineSettings.open(iniFile)) {
 			warsmashIni.readTXT(warsmashIniInputStream, true);
-		}
-		catch (final FileNotFoundException e) {
-			throw new RuntimeException(e);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);

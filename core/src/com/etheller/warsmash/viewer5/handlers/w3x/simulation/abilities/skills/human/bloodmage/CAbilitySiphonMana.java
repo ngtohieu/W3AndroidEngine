@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.h
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -12,6 +13,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
@@ -25,7 +27,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
  * Channeled drain shared by the drain abilities: every interval it takes life and mana from an enemy target and
  * gives the caster what it took, or gives the caster's life and mana to a friendly target. What the caster gets while already
  * at its maximum is kept as a bonus above it (up to the bonus factor of the maximum) that decays after the channel.
- * The channel breaks when the target dies or moves beyond the break distance.
+ * The channel breaks when the target dies or changes to the other side, and after an interval that leaves the target
+ * beyond the break distance or one the drain could not be ordered on.
  */
 public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 	private static final int KIND_BOTH = 0;
@@ -34,7 +37,18 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 	// The buff list holds the caster, target and bonus buffs, each for life and mana, life only and mana only.
 	private static final int TARGET_BUFF_OFFSET = 3;
 	private static final int BONUS_BUFF_OFFSET = 6;
+	private static final int SIDE_FRIENDLY = 1;
+	private static final int SIDE_HOSTILE = 2;
 
+	private static final float SHORTEST_INTERVAL = 0.001f;
+	private static final float SECONDS_BETWEEN_ATTACK_NOTICES = 1f;
+	private static final CSpellDamageFlags GIVEN_LIFE_FLAGS = new CSpellDamageFlags();
+	static {
+		// The caster keeps 1 life of what it gives.
+		GIVEN_LIFE_FLAGS.setNonlethal(true);
+	}
+
+	// The four amounts are those of one interval, whatever its length.
 	private float lifeDrainedPerSecond;
 	private float manaDrainedPerSecond;
 	private float interval;
@@ -49,12 +63,18 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 
 	private int channelEndTick;
 	private SimulationRenderComponentLightning beam;
+	/** The channel has its own; this is only the one a game saved in a drain of an earlier version may still hold. */
 	private SimulationRenderComponent loopSound;
 	private int nextDrainTick;
+	/** How long after its exact time the next drain comes, for an interval that is not a number of whole steps. */
+	private float nextDrainDelay;
+	private int nextAttackNoticeTick;
 	private CBuffSpellArt casterBuff;
 	private CBuffSpellArt targetBuff;
 	private CUnit buffedTarget;
 	private CBuffDrainBonus bonus;
+	/** The side the target was on when the channel began, 0 in a game saved before this was kept. */
+	private int targetSide;
 
 	public CAbilitySiphonMana(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -69,7 +89,9 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.lifeDrainedPerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
 		this.manaDrainedPerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
-		this.interval = Math.max(0.1f, worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0));
+		final float drainInterval = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0);
+		// As short as the data has it, but no interval at all would never let a step end.
+		this.interval = drainInterval >= SHORTEST_INTERVAL ? drainInterval : WarsmashConstants.SIMULATION_STEP_TIME;
 		this.lifeTransferredPerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
 		this.manaTransferredPerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_E + level, 0);
 		this.bonusLifeFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_F + level, 0);
@@ -86,17 +108,38 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 	protected void innerCheckCanTargetSpell(final CSimulation game, final CUnit unit, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
-		if ((targetUnit != null) && isFriendly(game, unit, targetUnit)) {
-			if (!transfersLife(game) && !transfersMana(game)) {
-				receiver.targetCheckFailed(CommandStringErrorKeys.UNABLE_TO_TARGET_THIS_UNIT);
-				return;
-			}
-			if (isFullForTransfer(targetUnit)) {
-				receiver.targetCheckFailed(CommandStringErrorKeys.ALREADY_AT_FULL_MANA);
-				return;
-			}
+		final String refusal = targetUnit == null ? null : getRefusal(game, unit, targetUnit);
+		if (refusal != null) {
+			receiver.targetCheckFailed(refusal);
+			return;
 		}
 		super.innerCheckCanTargetSpell(game, unit, orderId, target, receiver);
+	}
+
+	/**
+	 * Why the drain cannot go on with the target, or null. A drain of one resource needs some of it to take and, on an
+	 * ally, room for it; one that moves both is never refused for what the units have.
+	 */
+	private String getRefusal(final CSimulation game, final CUnit caster, final CUnit target) {
+		if (!isFriendly(game, caster, target)) {
+			return (drainKind() == KIND_MANA) && (this.manaDrainedPerSecond > 0) && (target.getMana() <= 0)
+					? CommandStringErrorKeys.MUST_TARGET_A_UNIT_WITH_MANA : null;
+		}
+		final boolean life = transfersLife(game);
+		final boolean mana = transfersMana(game);
+		if (life == mana) {
+			return life ? null : CommandStringErrorKeys.UNABLE_TO_TARGET_FRIENDLY_UNITS;
+		}
+		if (mana) {
+			if ((target.getMaximumMana() - target.getMana()) < 1) {
+				return CommandStringErrorKeys.ALREADY_AT_FULL_MANA;
+			}
+			return caster.getMana() < 1 ? CommandStringErrorKeys.NOT_ENOUGH_MANA : null;
+		}
+		if ((target.getMaximumLife() - target.getLife()) < 1) {
+			return CommandStringErrorKeys.ALREADY_AT_FULL_HEALTH;
+		}
+		return caster.getLife() < 1 ? CommandStringErrorKeys.UNABLE_TO_TARGET_THIS_UNIT : null;
 	}
 
 	@Override
@@ -107,8 +150,11 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 		}
 		final int tick = simulation.getGameTurnTick();
 		this.channelEndTick = tick + ticks(getDurationForTarget(targetUnit));
-		this.nextDrainTick = tick + ticks(this.interval);
+		this.nextDrainDelay = 0;
+		scheduleNextDrain(tick);
+		this.nextAttackNoticeTick = tick + ticks(SECONDS_BETWEEN_ATTACK_NOTICES);
 		final boolean friendly = isFriendly(simulation, caster, targetUnit);
+		this.targetSide = friendly ? SIDE_FRIENDLY : SIDE_HOSTILE;
 		final int kind = friendly ? transferKind() : drainKind();
 		removeBuffs(simulation, caster);
 		this.casterBuff = addArtBuff(simulation, caster, this.buffIds[kind], true);
@@ -123,7 +169,6 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 		removeBeam();
 		// A negative duration keeps the beam until the channel ends instead of the lightning type's own duration.
 		this.beam = simulation.createAbilityLightning(caster, getAlias(), kind, targetUnit, -1f);
-		this.loopSound = simulation.unitLoopSoundEffectEvent(caster, getAlias());
 		return true;
 	}
 
@@ -199,53 +244,104 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 				|| targetUnit.isHidden()) {
 			return false;
 		}
+		final boolean friendly = isFriendly(simulation, caster, targetUnit);
+		if (this.targetSide == (friendly ? SIDE_HOSTILE : SIDE_FRIENDLY)) {
+			return false;
+		}
 		final int tick = simulation.getGameTurnTick();
-		if (tick >= this.nextDrainTick) {
-			this.nextDrainTick = tick + ticks(this.interval);
-			if (isFriendly(simulation, caster, targetUnit)) {
-				if (transfersMana(simulation)) {
-					final float given = Math.min(caster.getMana(), this.manaTransferredPerSecond * this.interval);
-					caster.setMana(caster.getMana() - given);
-					targetUnit.setMana(Math.min(targetUnit.getMaximumMana(), targetUnit.getMana() + given));
-				}
-				if (transfersLife(simulation)) {
-					final float life = Math.min(caster.getLife() - 1,
-							this.lifeTransferredPerSecond * this.interval);
-					if (life > 0) {
-						caster.setLife(simulation, caster.getLife() - life);
-						targetUnit.setLife(simulation, Math.min(targetUnit.getMaximumLife(), targetUnit.getLife() + life));
-					}
-				}
-				// Measured: the transfer stops once the ally is full, even with time left.
-				if (isFullForTransfer(targetUnit)) {
-					return false;
-				}
+		if (!friendly && (tick >= this.nextAttackNoticeTick)) {
+			this.nextAttackNoticeTick = tick + ticks(SECONDS_BETWEEN_ATTACK_NOTICES);
+			simulation.unitAttackedEvent(targetUnit, caster);
+		}
+		while (tick >= this.nextDrainTick) {
+			scheduleNextDrain(tick);
+			if (friendly) {
+				giveToAlly(simulation, caster, targetUnit);
 			}
 			else {
-				final float mana = Math.min(targetUnit.getMana(), this.manaDrainedPerSecond * this.interval);
-				if (mana > 0) {
-					targetUnit.setMana(targetUnit.getMana() - mana);
-					giveMana(caster, mana);
-				}
-				if (this.lifeDrainedPerSecond > 0) {
-					final float lifeBefore = targetUnit.getLife();
-					// Measured: the drain is spell damage, so heroes lose 70% of it and armor does not count; the
-					// caster gets what the target lost.
-					targetUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
-							null, this.lifeDrainedPerSecond * this.interval);
-					final float lifeTaken = lifeBefore - Math.max(0, targetUnit.getLife());
-					if (lifeTaken > 0) {
-						giveLife(simulation, caster, lifeTaken);
-					}
-				}
+				takeFromEnemy(simulation, caster, targetUnit);
 			}
-			// Measured on 1.29: the distance is only checked on a drain, after it, so a target that gets away is
-			// drained once more.
-			if ((this.breakDistance > 0) && (caster.distance(targetUnit) > this.breakDistance)) {
+			if (!canDrainOn(simulation, caster, targetUnit)) {
 				return false;
 			}
 		}
 		return tick < this.channelEndTick;
+	}
+
+	private void scheduleNextDrain(final int tick) {
+		final float wait = this.interval - this.nextDrainDelay;
+		final int steps = ticks(wait);
+		this.nextDrainTick = tick + steps;
+		this.nextDrainDelay = Math.max(0, (steps * WarsmashConstants.SIMULATION_STEP_TIME) - wait);
+	}
+
+	private void giveToAlly(final CSimulation simulation, final CUnit caster, final CUnit ally) {
+		final float life = transfersLife(simulation)
+				? takeLife(simulation, caster, caster, GIVEN_LIFE_FLAGS, this.lifeTransferredPerSecond) : 0;
+		// What the ally has no room for is taken from the caster all the same.
+		final float mana = transfersMana(simulation) ? takeMana(caster, this.manaTransferredPerSecond) : 0;
+		if (ally.isDead()) {
+			return;
+		}
+		if (life > 0) {
+			ally.setLife(simulation, Math.min(ally.getMaximumLife(), ally.getLife() + life));
+		}
+		if (mana > 0) {
+			ally.setMana(Math.min(ally.getMaximumMana(), ally.getMana() + mana));
+		}
+	}
+
+	private void takeFromEnemy(final CSimulation simulation, final CUnit caster, final CUnit enemy) {
+		float life = 0;
+		if (this.lifeDrainedPerSecond > 0) {
+			life = takeLife(simulation, caster, enemy, DAMAGE_FLAGS, this.lifeDrainedPerSecond);
+			if (enemy.isIllusion() && !enemy.isDead()) {
+				enemy.kill(simulation);
+			}
+		}
+		final float mana = takeMana(enemy, this.manaDrainedPerSecond);
+		if (caster.isDead()) {
+			return;
+		}
+		if (life > 0) {
+			giveLife(simulation, caster, life);
+		}
+		if (mana > 0) {
+			giveMana(caster, mana);
+		}
+	}
+
+	/**
+	 * Measured: the drain is spell damage, so heroes lose 70% of it and armor does not count; the other side gets what
+	 * was lost.
+	 */
+	private static float takeLife(final CSimulation simulation, final CUnit caster, final CUnit from,
+			final CSpellDamageFlags flags, final float amount) {
+		final float lifeBefore = from.getLife();
+		from.damage(simulation, caster, flags, CAttackType.SPELLS, CDamageType.UNIVERSAL, null, amount);
+		return lifeBefore - Math.max(0, from.getLife());
+	}
+
+	private static float takeMana(final CUnit from, final float amount) {
+		final float taken = Math.min(from.getMana(), amount);
+		if (taken <= 0) {
+			return 0;
+		}
+		from.setMana(from.getMana() - taken);
+		return taken;
+	}
+
+	/**
+	 * Measured on 1.29: the distance is only checked on a drain, after it, so a target that gets away is drained once
+	 * more. Measured too: a transfer stops once the ally is full, even with time left.
+	 */
+	private boolean canDrainOn(final CSimulation simulation, final CUnit caster, final CUnit target) {
+		if (caster.isDead() || target.isDead()
+				|| ((this.breakDistance > 0) && (caster.distance(target) > this.breakDistance))) {
+			return false;
+		}
+		return target.canBeTargetedBy(simulation, caster, getTargetsAllowed())
+				&& (getRefusal(simulation, caster, target) == null);
 	}
 
 	/**
@@ -284,15 +380,6 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 
 	private boolean transfersLife(final CSimulation simulation) {
 		return (this.lifeTransferredPerSecond > 0) && simulation.getGameplayConstants().isDrainTransfersLife();
-	}
-
-	private boolean isFullForTransfer(final CUnit ally) {
-		final boolean manaFull = ally.getMana() >= ally.getMaximumMana();
-		if (this.lifeTransferredPerSecond <= 0) {
-			return manaFull;
-		}
-		final boolean lifeFull = ally.getLife() >= ally.getMaximumLife();
-		return (this.manaTransferredPerSecond <= 0) ? lifeFull : (lifeFull && manaFull);
 	}
 
 	private int transferKind() {

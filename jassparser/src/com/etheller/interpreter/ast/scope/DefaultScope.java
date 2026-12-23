@@ -94,6 +94,11 @@ public class DefaultScope implements Scope {
 	}
 
 	@Override
+	public void noteNumberReadAsHandle() {
+		this.globalScope.noteNumberReadAsHandle();
+	}
+
+	@Override
 	public NativeJassFunction getNative(final String functionName) {
 		return this.globalScope.getNativeById(this.globalScope.getNativeId(functionName));
 	}

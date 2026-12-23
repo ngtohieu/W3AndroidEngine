@@ -19,6 +19,7 @@ import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.VirtualModifiers;
 import com.etheller.warsmash.input.touch.VirtualModifiers.ShiftState;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.frames.KeptTextLayout;
 
 /**
  * Column of square buttons on the right screen edge above the console, under the right thumb next to the
@@ -52,15 +53,25 @@ final class ControlGroupBar {
 	private final DoubleSupplier topLimit;
 	private final ConsoleTop consoleTop;
 	private final Vector2 temp = new Vector2();
-	private final float[] screen = new float[5];
+	private final float[] screen = new float[HudScreen.SIZE];
 	private final float[] usualRect = new float[4];
 	// Where the layout puts the group column and the Shift button now, in the units of the viewport.
 	private final float[] column = new float[4];
 	private final float[] shift = new float[4];
 	private boolean growsUp;
+	/** The height from the bottom of a column that grows upward to the top bar. */
+	private float roomToTopBar;
 	private float groupScale = 1;
 	private float shiftScale = 1;
-	private final GlyphLayout glyphLayout = new GlyphLayout();
+	// The texts of the buttons as they were last laid out: a group's size and its number, each with a shadow.
+	private final KeptTextLayout[] countLayouts = layouts();
+	private final KeptTextLayout[] countShadows = layouts();
+	private final KeptTextLayout[] numberLayouts = layouts();
+	private final KeptTextLayout[] numberShadows = layouts();
+	private final KeptTextLayout shiftLayout = new KeptTextLayout();
+	private final String[] numberTexts = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" };
+	private final String[] countTexts = new String[SLOT_COUNT];
+	private final int[] countsShown = new int[SLOT_COUNT];
 
 	private final Texture buttonTexture;
 	private final Texture plusIcon;
@@ -117,16 +128,17 @@ final class ControlGroupBar {
 			top = Math.min(top, (limit * design) - TouchHudGeometry.GROUP_GAP);
 		}
 		float bottom = this.screen[3] + TouchHudGeometry.GROUP_GAP;
-		TouchHudGeometry.groupsFromBottom(this.screen[1], bottom, top, usualTop, this.column);
+		TouchHudGeometry.groupsFromBottom(this.screen[8], bottom, top, usualTop, this.column);
 		// The column stands above what the console has under it at the right edge: the strip of console art beside the
 		// 4:3 console (vines included), or the round buttons of the Hero Arena console.
-		final float art = this.consoleTop.over(this.column[0], this.screen[1]);
+		final float art = this.consoleTop.over(this.column[0], this.screen[8]);
 		if (!Float.isNaN(art) && ((art + TouchHudGeometry.GROUP_GAP) > bottom)) {
 			bottom = art + TouchHudGeometry.GROUP_GAP;
 			// The buttons keep their size; only the column starts higher.
 			this.column[1] = bottom;
 			this.column[3] = Math.max(this.column[2], top - bottom);
 		}
+		this.roomToTopBar = GameUI.convertY(this.uiViewport, usualTop - bottom);
 		this.column[0] = GameUI.convertX(this.uiViewport, this.column[0]);
 		this.column[1] = GameUI.convertY(this.uiViewport, this.column[1]);
 		this.column[2] = GameUI.convertX(this.uiViewport, this.column[2]);
@@ -134,8 +146,8 @@ final class ControlGroupBar {
 	}
 
 	private void place(final TouchHudLayout layout, final Element element, final float[] out) {
-		TouchHudGeometry.usual(element, this.screen[0], this.screen[1], this.screen[2], this.usualRect);
-		layout.place(element, this.usualRect, this.screen[0], this.screen[1], this.screen[3], this.screen[4], out);
+		TouchHudGeometry.usual(element, this.screen[7], this.screen[8], this.screen[2], this.usualRect);
+		layout.place(element, this.usualRect, this.screen[7], this.screen[8], this.screen[3], this.screen[4], out);
 		out[0] = GameUI.convertX(this.uiViewport, out[0]);
 		out[1] = GameUI.convertY(this.uiViewport, out[1]);
 		out[2] = GameUI.convertX(this.uiViewport, out[2]);
@@ -152,7 +164,13 @@ final class ControlGroupBar {
 	}
 
 	private float rowSize(final int rows) {
-		return TouchHudGeometry.groupRowSize(this.column[2], this.column[3], rowGap(), rows);
+		final float size = TouchHudGeometry.groupRowSize(this.column[2], this.column[3], rowGap(), rows);
+		if (!this.growsUp) {
+			return size;
+		}
+		// Above high round buttons even the smallest usual size may not fit: the top buttons would leave the screen.
+		final float fits = (this.roomToTopBar - (rowGap() * (rows - 1))) / rows;
+		return Math.max(Math.min(size, this.column[2] / 3), Math.min(size, fits));
 	}
 
 	/** The gap between buttons follows the size of the column, so a resized column keeps its proportions. */
@@ -293,11 +311,16 @@ final class ControlGroupBar {
 				batch.draw(groupIcons[group], x, bottom, size, size);
 				batch.setColor(1, 1, 1, 1);
 			}
-			final String count = Integer.toString(groupSizes[group]);
-			this.glyphLayout.setText(font, count);
-			drawShadowed(batch, font, count, (x + size) - inset - this.glyphLayout.width,
-					bottom + inset + this.glyphLayout.height);
-			drawShadowed(batch, font, Integer.toString(group), x + inset, (bottom + size) - inset);
+			if ((this.countTexts[group] == null) || (this.countsShown[group] != groupSizes[group])) {
+				this.countsShown[group] = groupSizes[group];
+				this.countTexts[group] = Integer.toString(groupSizes[group]);
+			}
+			font.setColor(TEXT);
+			final GlyphLayout count = this.countLayouts[group].of(font, this.countTexts[group]);
+			drawShadowed(batch, font, this.countTexts[group], this.countLayouts[group], this.countShadows[group],
+					(x + size) - inset - count.width, bottom + inset + count.height);
+			drawShadowed(batch, font, this.numberTexts[group], this.numberLayouts[group],
+					this.numberShadows[group], x + inset, (bottom + size) - inset);
 		}
 		if (this.rowCount < SLOT_COUNT) {
 			final float bottom = rowBottom(this.rowCount);
@@ -335,19 +358,27 @@ final class ControlGroupBar {
 		font.setColor(Color.WHITE);
 	}
 
-	private void drawShadowed(final SpriteBatch batch, final BitmapFont font, final String text, final float x,
-			final float y) {
+	private static KeptTextLayout[] layouts() {
+		final KeptTextLayout[] layouts = new KeptTextLayout[SLOT_COUNT];
+		for (int i = 0; i < layouts.length; i++) {
+			layouts[i] = new KeptTextLayout();
+		}
+		return layouts;
+	}
+
+	private void drawShadowed(final SpriteBatch batch, final BitmapFont font, final String text,
+			final KeptTextLayout layout, final KeptTextLayout shadow, final float x, final float y) {
 		font.setColor(Color.BLACK);
-		font.draw(batch, text, x + 1, y - 1);
+		font.draw(batch, shadow.of(font, text), x + 1, y - 1);
 		font.setColor(TEXT);
-		font.draw(batch, text, x, y);
+		font.draw(batch, layout.of(font, text), x, y);
 	}
 
 	private void drawCentered(final SpriteBatch batch, final BitmapFont font, final String text, final Color color,
 			final float x, final float y, final float width, final float height) {
 		font.setColor(color);
-		this.glyphLayout.setText(font, text);
-		font.draw(batch, text, x + ((width - this.glyphLayout.width) / 2), y + ((height + this.glyphLayout.height) / 2));
+		final GlyphLayout layout = this.shiftLayout.of(font, text);
+		font.draw(batch, layout, x + ((width - layout.width) / 2), y + ((height + layout.height) / 2));
 	}
 
 	private void drawRegion(final SpriteBatch batch, final float[] region, final float x, final float y,

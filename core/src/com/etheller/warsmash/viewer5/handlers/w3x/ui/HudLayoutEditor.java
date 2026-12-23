@@ -34,6 +34,9 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
  * Done keeps the layout for this and the next games.
  */
 final class HudLayoutEditor implements TouchInputRouter.Interceptor {
+	/** A long word is written smaller, down to this part of its size. */
+	private static final float SMALLEST_LABEL = 0.6f;
+
 	interface Host {
 		/** The layout in force has changed, so what is placed by it must be placed again. */
 		void layoutChanged();
@@ -86,7 +89,7 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 	private final BooleanSupplier packageInterface;
 	private final Vector2 temp = new Vector2();
 	private final GlyphLayout glyphLayout = new GlyphLayout();
-	private final float[] screen = new float[5];
+	private final float[] screen = new float[HudScreen.SIZE];
 	private final float[] handle = new float[2];
 	private final String[] labels = new String[BUTTON_COUNT];
 	private TouchHudEditor editor;
@@ -127,7 +130,7 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 			return;
 		}
 		HudScreen.bounds(this.uiViewport, this.packageInterface.getAsBoolean(), this.screen);
-		this.editor = new TouchHudEditor(TouchHudLayout.installed(), this.screen[0], this.screen[1], this.screen[2],
+		this.editor = new TouchHudEditor(TouchHudLayout.installed(), this.screen[7], this.screen[8], this.screen[2],
 				this.screen[3], this.screen[4]);
 		final boolean stickOnly = this.host.stickOnly();
 		this.shown = stickOnly ? this.stickButtons : this.allButtons;
@@ -411,7 +414,8 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 		}
 		final float width = GameUI.convertX(this.uiViewport, this.screen[1] - this.screen[0]);
 		final float left = GameUI.convertX(this.uiViewport, this.screen[0]);
-		fill(batch, left, 0, width, GameUI.convertY(this.uiViewport, this.screen[2]), 0f, 0f, 0f, 0.45f);
+		fill(batch, left, GameUI.convertY(this.uiViewport, this.screen[5]), width,
+				GameUI.convertY(this.uiViewport, this.screen[6] - this.screen[5]), 0f, 0f, 0f, 0.45f);
 		final Element selected = this.editor.selected();
 		for (final Element element : Element.values()) {
 			if (this.editor.isEditable(element)) {
@@ -583,6 +587,12 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 			final float x, final float y, final float w, final float h) {
 		font.setColor(color);
 		this.glyphLayout.setText(font, text);
+		final float scale = font.getScaleX();
+		if (this.glyphLayout.width > w) {
+			font.getData().setScale(scale * Math.max(SMALLEST_LABEL, w / this.glyphLayout.width));
+			this.glyphLayout.setText(font, text);
+		}
 		font.draw(batch, text, x + ((w - this.glyphLayout.width) / 2), y + ((h + this.glyphLayout.height) / 2));
+		font.getData().setScale(scale);
 	}
 }

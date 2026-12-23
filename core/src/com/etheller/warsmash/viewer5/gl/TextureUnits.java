@@ -17,6 +17,7 @@ public final class TextureUnits {
 	 * a draw holds one of its inputs: the lights or the bones, which would then be read from the other texture.
 	 */
 	public static void onUnit(final GL20 gl, final int unit, final Runnable work) {
+		DrawState.forgetTextures();
 		final IntBuffer active = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asIntBuffer();
 		gl.glGetIntegerv(GL20.GL_ACTIVE_TEXTURE, active);
 		gl.glActiveTexture(GL20.GL_TEXTURE0 + unit);

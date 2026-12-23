@@ -37,6 +37,14 @@ public final class LauncherBoard {
 		return new LauncherBoard(tablet, false, 0, 0, Math.min(longSide / shape.width, shortSide / shape.height));
 	}
 
+	/**
+	 * The side in design pixels of the touch box around a mark in a row: 48 dp, but no more than the row is high. The
+	 * dp grow with the display size of the system's settings, the board and the text beside the mark do not.
+	 */
+	public static float markTouch(final float drawn, final float rowH, final float density, final float scale) {
+		return Math.max(drawn, Math.min(rowH, (48 * density) / scale));
+	}
+
 	/** The interface scale a window of this height starts with, in percent. */
 	public static int autoScale(final int windowHeight) {
 		return Math.min(UI_MAX, Math.max(100, Math.round(((810f / windowHeight) * 100) / 5) * 5));

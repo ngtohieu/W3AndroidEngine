@@ -9,6 +9,7 @@ import java.util.Map;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -76,6 +77,7 @@ public class CUpgradeData {
 	private final int mapGameVersion;
 	private final Map<War3ID, CUpgradeType> idToType = new HashMap<>();
 	private final Map<CUnitRace, Integer> raceToTotalLevels = new HashMap<>();
+	private List<War3ID> idsForAllUnits;
 
 	public CUpgradeData(final CGameplayConstants gameplayConstants, final ObjectData upgradeData,
 			final DataTable standardUpgradeEffectMeta, final int mapGameVersion) {
@@ -110,9 +112,25 @@ public class CUpgradeData {
 		Collections.sort(ids);
 		final List<War3ID> typeIds = new ArrayList<>(ids.size());
 		for (final String id : ids) {
-			typeIds.add(War3ID.fromString(id));
+			if (id.length() == 4) {
+				typeIds.add(War3ID.fromString(id));
+			}
 		}
 		return typeIds;
+	}
+
+	/** The upgrades that apply to every unit of their player, also to one that does not list them, in a fixed order. */
+	public List<War3ID> getIdsForAllUnits() {
+		if (this.idsForAllUnits == null) {
+			final List<War3ID> ids = new ArrayList<>();
+			for (final War3ID typeId : getTypeIds()) {
+				if (this.upgradeData.get(typeId).getFieldAsBoolean(APPLIES_TO_ALL_UNITS, 0)) {
+					ids.add(typeId);
+				}
+			}
+			this.idsForAllUnits = ids;
+		}
+		return this.idsForAllUnits;
 	}
 
 	public boolean isOutOfMapVersion(final War3ID typeId) {
@@ -207,7 +225,8 @@ public class CUpgradeData {
 					case "rats":
 						upgradeEffects
 								.add(new CUpgradeEffectAttackSpeed(upgradeType.getFieldAsFloat(effectBaseMetaKey, 0),
-										upgradeType.getFieldAsFloat(effectModMetaKey, 0)));
+										upgradeType.getFieldAsFloat(effectModMetaKey, 0),
+										typeId.asStringValue() + "," + effectMetaKey));
 						break;
 					case "rhpr":
 						upgradeEffects
@@ -276,7 +295,12 @@ public class CUpgradeData {
 						upgradeEffects.add(new CUpgradeEffectUltravision());
 						break;
 					default:
-						Log.warn("No such UpgradeEffect: " + effectIdString);
+						// Many upgrades of a map share an effect: only the first is a line, the rest a count in the report.
+						final int known = DataErrors.size();
+						DataErrors.record(DataErrors.UNKNOWN_ID, "upgrade effect " + effectIdString);
+						if (DataErrors.size() > known) {
+							Log.warn("No such UpgradeEffect: " + effectIdString);
+						}
 						break;
 					}
 				}

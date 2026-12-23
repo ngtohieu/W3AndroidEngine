@@ -10,6 +10,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementResult;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementStacking;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 
 public class ABDeathReplacementEffect implements CUnitDeathReplacementEffect {
 
@@ -31,23 +33,28 @@ public class ABDeathReplacementEffect implements CUnitDeathReplacementEffect {
 	@Override
 	public CUnitDeathReplacementStacking onDeath(CSimulation simulation, CUnit unit, CUnit killer,
 			CUnitDeathReplacementResult result) {
-		localStore.put(ABLocalStoreKeys.KILLINGUNIT+triggerId, killer);
-		localStore.put(ABLocalStoreKeys.DYINGUNIT+triggerId, unit);
-		localStore.put(ABLocalStoreKeys.DEATHRESULT+triggerId, result);
-		CUnitDeathReplacementStacking stacking = new CUnitDeathReplacementStacking();
-		localStore.put(ABLocalStoreKeys.DEATHSTACKING+triggerId, stacking);
-		if (actions != null) {
-			for (ABAction action : actions) {
-				action.runAction(simulation, unit, localStore, triggerId);
-			}
-		}
-		localStore.remove(ABLocalStoreKeys.KILLINGUNIT+triggerId);
-		localStore.remove(ABLocalStoreKeys.DYINGUNIT+triggerId);
-		localStore.remove(ABLocalStoreKeys.DEATHRESULT+triggerId);
-		localStore.remove(ABLocalStoreKeys.DEATHSTACKING+triggerId);
+		final int id = this.triggerId;
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
+		final Object killerBefore = localStore.put(ABLocalStoreKeys.KILLINGUNIT + id, killer);
+		final Object dyingBefore = localStore.put(ABLocalStoreKeys.DYINGUNIT + id, unit);
+		final Object resultBefore = localStore.put(ABLocalStoreKeys.DEATHRESULT + id, result);
+		CUnitDeathReplacementStacking stacking = new CUnitDeathReplacementStacking();
+		final Object stackingBefore = localStore.put(ABLocalStoreKeys.DEATHSTACKING + id, stacking);
+		if (actions != null) {
+			for (ABAction action : actions) {
+				action.runAction(simulation, unit, localStore, id);
+			}
+		}
+		if (result.isReincarnating()) {
+			unit.setReincarnation((CTimer) this.localStore.get(ABLocalStoreKeys.LASTSTARTEDTIMER),
+					(SimulationRenderComponent) this.localStore.get(ABLocalStoreKeys.LASTCREATEDFX));
+		}
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.KILLINGUNIT + id, killerBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DYINGUNIT + id, dyingBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DEATHRESULT + id, resultBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DEATHSTACKING + id, stackingBefore);
 		return stacking;
 	}
 

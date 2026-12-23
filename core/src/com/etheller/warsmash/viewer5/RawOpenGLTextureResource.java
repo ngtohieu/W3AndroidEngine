@@ -11,6 +11,7 @@ import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.UploadStaging;
+import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
 import com.etheller.warsmash.viewer5.handlers.blp.CompressedMips;
 import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
@@ -63,6 +64,10 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	/** Readings again that failed in a row, and the frame from which the next may start. */
 	private int failedReloads;
 	private int reloadAtFrame;
+	/** The most bytes of a large texture uploaded at once while others wait. */
+	private static final int UPLOAD_STEP_BYTES = 1 << 20;
+	/** The upload of a large texture from the queue, until the queue has seen its end. */
+	private SteppedUpload upload;
 
 	public RawOpenGLTextureResource(final ModelViewer viewer, final String extension, final PathSolver pathSolver,
 			final String fetchUrl, final ResourceHandler handler) {
@@ -70,6 +75,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		final GL20 gl = this.viewer.gl;
 		this.handle = gl.glGenTexture();
 		this.target = GL20.GL_TEXTURE_2D;
+		DrawState.forgetTextures();
 		gl.glBindTexture(this.target, this.handle);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, this.minFilter);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, this.magFilter);
@@ -78,6 +84,9 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	@Override
 	public void dispose() {
 		this.disposed = true;
+		if (this.upload != null) {
+			this.upload.abandon();
+		}
 		this.viewer.gl.glDeleteTexture(this.handle);
 		this.viewer.addTextureBytes(-this.uploadedBytes);
 		this.uploadedBytes = 0;
@@ -197,6 +206,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		final GL20 gl = this.viewer.gl;
 		gl.glDeleteTexture(this.handle);
 		this.handle = gl.glGenTexture();
+		DrawState.forgetTextures();
 		gl.glBindTexture(this.target, this.handle);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, this.minFilter);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, this.magFilter);
@@ -319,6 +329,12 @@ public abstract class RawOpenGLTextureResource extends Texture {
 
 	@Override
 	public int getGlHandle() {
+		if (this.upload != null) {
+			// the handle is taken for good, so it has to be the one the upload ends with
+			while (!this.upload.over) {
+				this.upload.next();
+			}
+		}
 		this.handleShared = true;
 		return this.handle;
 	}
@@ -393,6 +409,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		// where Android counts direct buffers too, and a game with the menu behind it ran out of heap on phones.
 		this.data = keepsPixels() ? buffer : null;
 
+		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
 
 		gl.glTexImage2D(GL20.GL_TEXTURE_2D, 0, sRGBFix ? GL30.GL_SRGB8_ALPHA8 : GL30.GL_RGBA8, imageWidth, imageHeight,
@@ -403,6 +420,25 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		this.width = imageWidth;
 		this.height = imageHeight;
 		countUpload((long) imageWidth * imageHeight * BYTES_PER_PIXEL);
+		if (this.viewer.keepsTextureStandIns() && (Math.max(imageWidth, imageHeight) > STUB_SIZE)) {
+			keepSampledStub(imageWidth, imageHeight, buffer, sRGBFix);
+		}
+	}
+
+	/** A small picture of a texture that brings no smaller levels: one pixel of every so many. */
+	private void keepSampledStub(final int imageWidth, final int imageHeight, final ByteBuffer rgba,
+			final boolean sRGBFix) {
+		final int step = ((Math.max(imageWidth, imageHeight) + STUB_SIZE) - 1) / STUB_SIZE;
+		final int stubWidth = Math.max(1, imageWidth / step);
+		final int stubHeight = Math.max(1, imageHeight / step);
+		final ByteBuffer pixels = ByteBuffer.allocate(stubWidth * stubHeight * BYTES_PER_PIXEL).order(rgba.order());
+		for (int y = 0; y < stubHeight; y++) {
+			for (int x = 0; x < stubWidth; x++) {
+				pixels.putInt(rgba.getInt(rgba.position() + (((y * step * imageWidth) + (x * step)) * BYTES_PER_PIXEL)));
+			}
+		}
+		pixels.flip();
+		keepStub(0, stubWidth, stubHeight, pixels, sRGBFix);
 	}
 
 	/**
@@ -423,6 +459,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		}
 		final GL20 gl = this.viewer.gl;
 		this.data = keepsPixels ? levels.getRgba(0) : null;
+		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
 		try {
 			for (int level = 0; level < levels.count(); level++) {
@@ -431,7 +468,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 						keepsPixels ? levels.getRgba(level) : levels.getRgbaForUpload(level));
 				UploadStaging.done();
 			}
-			if (this.viewer.hasTextureBudget()) {
+			if (this.viewer.keepsTextureStandIns()) {
 				for (int level = 0; level < levels.count(); level++) {
 					if (Math.max(levels.getWidth(level), levels.getHeight(level)) <= STUB_SIZE) {
 						keepStub(0, levels.getWidth(level), levels.getHeight(level),
@@ -458,9 +495,10 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	public void update(final CompressedMips levels) {
 		final GL20 gl = this.viewer.gl;
 		this.data = null;
+		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
 		try {
-			boolean stubKept = !this.viewer.hasTextureBudget();
+			boolean stubKept = !this.viewer.keepsTextureStandIns();
 			for (int level = 0; level < levels.count(); level++) {
 				final ByteBuffer view = levels.getView(level);
 				final ByteBuffer blocks = view != null ? view : UploadStaging.of(levels.getBlocks(level));
@@ -482,6 +520,208 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		this.width = levels.getWidth(0);
 		this.height = levels.getHeight(0);
 		countUpload(levels.byteCount());
+	}
+
+	protected final boolean isUploading() {
+		return this.upload != null;
+	}
+
+	/**
+	 * Takes on the upload of a texture that is large enough to hold a frame up, to be done by {@link #uploadNext()} in
+	 * parts. Until its end the texture is drawn as before: as nothing when it is pending, else from its stand-in.
+	 *
+	 * @param levels decoded levels, or null for blocks
+	 * @return false when it is to be uploaded at once
+	 */
+	protected final boolean startUpload(final MipLevels levels, final CompressedMips blocks) {
+		final int count = levels != null ? levels.count() : blocks != null ? blocks.count() : 0;
+		if (this.disposed || this.handleShared || (count <= 1)
+				|| ((levels != null ? levels.byteCount() : blocks.byteCount()) <= UPLOAD_STEP_BYTES)) {
+			return false;
+		}
+		this.upload = new SteppedUpload(levels, blocks);
+		return true;
+	}
+
+	/** @return whether the upload is over */
+	protected final boolean uploadNext() {
+		if (!this.upload.over) {
+			this.upload.next();
+		}
+		if (this.upload.over) {
+			this.upload = null;
+			return true;
+		}
+		return false;
+	}
+
+	/** {@link #update(MipLevels, boolean)} or {@link #update(CompressedMips)}, a part at a time. */
+	private final class SteppedUpload {
+		private final MipLevels levels;
+		private final CompressedMips blocks;
+		/** The texture the levels go to: a new one while the old one is drawn. */
+		private final int into;
+		private int level;
+		private int row;
+		private boolean over;
+
+		private SteppedUpload(final MipLevels levels, final CompressedMips blocks) {
+			this.levels = levels;
+			this.blocks = blocks;
+			if (isPending()) {
+				this.into = RawOpenGLTextureResource.this.handle;
+			}
+			else {
+				final GL20 gl = RawOpenGLTextureResource.this.viewer.gl;
+				this.into = gl.glGenTexture();
+				DrawState.forgetTextures();
+				gl.glBindTexture(GL20.GL_TEXTURE_2D, this.into);
+				gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER,
+						RawOpenGLTextureResource.this.magFilter);
+			}
+		}
+
+		private void next() {
+			DrawState.forgetTextures();
+			RawOpenGLTextureResource.this.viewer.gl.glBindTexture(GL20.GL_TEXTURE_2D, this.into);
+			if ((this.level == 0) && (this.row == 0)) {
+				// told first, a driver makes room for all levels at once and need not move the largest for the others
+				final GL20 gl = RawOpenGLTextureResource.this.viewer.gl;
+				gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAX_LEVEL, count() - 1);
+				gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, GL20.GL_LINEAR_MIPMAP_LINEAR);
+			}
+			boolean uploaded = false;
+			try {
+				if (this.levels != null) {
+					uploadRows();
+				}
+				else {
+					uploadBlocks();
+				}
+				uploaded = true;
+			}
+			catch (final RuntimeException e) {
+				abandon();
+				setPending(false);
+				error(e);
+			}
+			finally {
+				UploadStaging.done();
+				if (!uploaded && !this.over) {
+					abandon();
+				}
+			}
+			if (uploaded && (this.level >= count())) {
+				finish();
+			}
+		}
+
+		private int count() {
+			return this.levels != null ? this.levels.count() : this.blocks.count();
+		}
+
+		private void uploadRows() {
+			final GL20 gl = RawOpenGLTextureResource.this.viewer.gl;
+			int left = UPLOAD_STEP_BYTES;
+			while ((left > 0) && (this.level < this.levels.count())) {
+				final int levelWidth = this.levels.getWidth(this.level);
+				final int levelHeight = this.levels.getHeight(this.level);
+				final int rowBytes = levelWidth * BYTES_PER_PIXEL;
+				final int rows = Math.min(levelHeight - this.row, Math.max(1, left / rowBytes));
+				if (rows == levelHeight) {
+					gl.glTexImage2D(GL20.GL_TEXTURE_2D, this.level, GL30.GL_RGBA8, levelWidth, levelHeight, 0,
+							GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE, this.levels.getRgbaForUpload(this.level));
+				}
+				else {
+					if (this.row == 0) {
+						gl.glTexImage2D(GL20.GL_TEXTURE_2D, this.level, GL30.GL_RGBA8, levelWidth, levelHeight, 0,
+								GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE, null);
+					}
+					gl.glTexSubImage2D(GL20.GL_TEXTURE_2D, this.level, 0, this.row, levelWidth, rows, GL20.GL_RGBA,
+							GL20.GL_UNSIGNED_BYTE, this.levels.getRowsForUpload(this.level, this.row, rows));
+				}
+				left -= rows * rowBytes;
+				this.row += rows;
+				if (this.row >= levelHeight) {
+					this.row = 0;
+					this.level++;
+				}
+			}
+		}
+
+		/** Whole levels: a level of blocks cannot be made without its bytes. */
+		private void uploadBlocks() {
+			final GL20 gl = RawOpenGLTextureResource.this.viewer.gl;
+			int left = UPLOAD_STEP_BYTES;
+			while ((left > 0) && (this.level < this.blocks.count())) {
+				final ByteBuffer data = blocks(this.level);
+				left -= data.remaining();
+				gl.glCompressedTexImage2D(GL20.GL_TEXTURE_2D, this.level, this.blocks.getFormat(),
+						this.blocks.getWidth(this.level), this.blocks.getHeight(this.level), 0, data.remaining(), data);
+				UploadStaging.done();
+				this.level++;
+			}
+		}
+
+		private ByteBuffer blocks(final int of) {
+			final ByteBuffer view = this.blocks.getView(of);
+			return view != null ? view : UploadStaging.of(this.blocks.getBlocks(of));
+		}
+
+		private void finish() {
+			final RawOpenGLTextureResource texture = RawOpenGLTextureResource.this;
+			final GL20 gl = texture.viewer.gl;
+			if (texture.viewer.keepsTextureStandIns()) {
+				keepStub();
+			}
+			if (this.into != texture.handle) {
+				gl.glDeleteTexture(texture.handle);
+				texture.handle = this.into;
+				texture.appliedWrapS = -1;
+				texture.appliedWrapT = -1;
+			}
+			texture.data = null;
+			texture.width = this.levels != null ? this.levels.getWidth(0) : this.blocks.getWidth(0);
+			texture.height = this.levels != null ? this.levels.getHeight(0) : this.blocks.getHeight(0);
+			countUpload(this.levels != null ? this.levels.byteCount() : this.blocks.byteCount());
+			free();
+			this.over = true;
+			setPending(false);
+		}
+
+		private void keepStub() {
+			for (int i = 0; i < count(); i++) {
+				final int levelWidth = this.levels != null ? this.levels.getWidth(i) : this.blocks.getWidth(i);
+				final int levelHeight = this.levels != null ? this.levels.getHeight(i) : this.blocks.getHeight(i);
+				if (Math.max(levelWidth, levelHeight) <= STUB_SIZE) {
+					RawOpenGLTextureResource.this.keepStub(this.levels != null ? 0 : this.blocks.getFormat(), levelWidth,
+							levelHeight, this.levels != null ? this.levels.getRgbaForUpload(i) : blocks(i), false);
+					return;
+				}
+			}
+		}
+
+		/** Ends it without its texture. */
+		private void abandon() {
+			if (this.over) {
+				return;
+			}
+			this.over = true;
+			if (this.into != RawOpenGLTextureResource.this.handle) {
+				RawOpenGLTextureResource.this.viewer.gl.glDeleteTexture(this.into);
+				DrawState.forgetTextures();
+			}
+			free();
+		}
+
+		private void free() {
+			if (this.levels != null) {
+				this.levels.free();
+			}
+			else {
+				this.blocks.free();
+			}
+		}
 	}
 
 	/** The levels are on the GPU now: what was decoded outside the Java heap for them is given back. */

@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest;
 
+import java.util.List;
+
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
@@ -41,7 +43,9 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 		this.abilityHarvest.setLastHarvestTarget(target);
 		this.abilityHarvest.setCycleForgotten(false);
 		this.poppedOut = false;
-		if (!(target instanceof CUnit)) {
+		if (!(target instanceof CUnit) || (this.abilityHarvest.isArrivalCounted()
+				&& ((target != this.target) || !isWithinRange(game)))) {
+			// Also a worker that left a mine's line, for another mine or away and back: its next arrival is a first one.
 			this.abilityHarvest.resetMineSpeed(game, this.unit);
 		}
 		if (this.popoutFromMineTurnTick != 0) {
@@ -54,6 +58,9 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
+		if (isInsideMine()) {
+			return true;
+		}
 		if (this.target instanceof CUnit) {
 			// Measured: a worker enters the gold mine right next to its pathing, not at the tree attack range. One
 			// extra cell keeps five workers at the measured ten gold per second; at zero they crowd the entrance.
@@ -95,18 +102,13 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 			for (final CAbility ability : target.getAbilities()) {
 				if (ability instanceof CAbilityGoldMinable) {
 					final CAbilityGoldMinable abilityGoldMine = (CAbilityGoldMinable) ability;
-					final int activeMiners = abilityGoldMine.getActiveMinerCount();
-					if (activeMiners < abilityGoldMine.getMiningCapacity()) {
-						this.unit.fireBehaviorChangeEvent(this.simulation, this, true);
-						abilityGoldMine.addMiner(this);
-						this.abilityHarvest.onMineEntry(this.simulation, this.unit,
-								abilityGoldMine.getMiningDuration());
-						this.unit.setHidden(true);
-						this.unit.setInvulnerableSource(this.simulation, CUnit.INSIDE_INVULNERABLE, true);
-						this.popoutFromMineTurnTick = this.simulation.getGameTurnTick()
-								+ CTimer.wholeSteps(abilityGoldMine.getMiningDuration());
+					this.abilityHarvest.onMineArrival(this.simulation, this.unit,
+							abilityGoldMine.getMiningDuration());
+					if (abilityGoldMine.getActiveMinerCount() < abilityGoldMine.getMiningCapacity()) {
+						enterMine(this.simulation, abilityGoldMine);
 					}
 					else {
+						abilityGoldMine.waitForPlace(this);
 						// we are stuck waiting to mine, let's make sure we play stand animation
 						this.unit.getUnitAnimationListener().playAnimation(false, PrimaryTag.STAND, SequenceUtils.EMPTY,
 								1.0f, true);
@@ -129,18 +131,79 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 		}
 	}
 
-	public void popoutFromMine(final int goldMined) {
+	private void enterMine(final CSimulation game, final CAbilityGoldMinable mine) {
+		this.unit.fireBehaviorChangeEvent(game, this, true);
+		mine.addMiner(this);
+		this.unit.setHidden(true);
+		this.unit.setInvulnerableSource(game, CUnit.INSIDE_INVULNERABLE, true);
+		this.popoutFromMineTurnTick = game.getGameTurnTick() + CTimer.wholeSteps(mine.getMiningDuration());
+	}
+
+	/**
+	 * Measured: the first worker of the waiting line goes in at the moment another one comes out. Those who have left
+	 * the line in the meantime are dropped from it.
+	 */
+	public static void enterFromLine(final CSimulation game, final CUnit mineUnit, final CAbilityGoldMinable mine,
+			final List<CBehaviorHarvest> line) {
+		while (!line.isEmpty() && (mine.getActiveMinerCount() < mine.getMiningCapacity())) {
+			final CBehaviorHarvest first = line.remove(0);
+			if (first.isWaitingAt(game, mineUnit)) {
+				first.enterMine(game, mine);
+			}
+		}
+	}
+
+	private boolean isWaitingAt(final CSimulation game, final CUnit mineUnit) {
+		return (this.unit.getCurrentBehavior() == this) && (this.target == mineUnit)
+				&& (this.popoutFromMineTurnTick == 0) && !this.unit.isDead() && !this.unit.isPaused()
+				&& !isRemovedFrom(game) && isWithinRange(game);
+	}
+
+	/** The mine is gone, or another building took it: whoever is inside comes out with what they came with. */
+	public static void letAllOut(final CSimulation game, final List<CBehaviorHarvest> miners) {
+		for (int i = miners.size() - 1; i >= 0; i--) {
+			final CBehaviorHarvest miner = miners.remove(i);
+			if (!miner.isRemovedFrom(game)) {
+				miner.comeOut(game);
+				game.unitRepositioned(miner.unit);
+				miner.abilityHarvest.onMineExit();
+			}
+		}
+	}
+
+	/**
+	 * A worker that died in the mine or lost its harvest ability there takes no gold and holds no place; it comes out
+	 * as it is.
+	 */
+	public boolean hasStoppedInMine(final CSimulation game) {
+		if (isRemovedFrom(game)) {
+			return true;
+		}
+		if (!this.unit.isDead() && !this.abilityHarvest.isLost()) {
+			return false;
+		}
+		comeOut(game);
+		game.unitRepositioned(this.unit);
+		this.abilityHarvest.onMineExit();
+		return true;
+	}
+
+	private void comeOut(final CSimulation game) {
 		this.popoutFromMineTurnTick = 0;
 		this.poppedOut = true;
 		this.unit.setHidden(false);
-		this.unit.endInsideInvulnerable(this.simulation);
+		this.unit.endInsideInvulnerable(game);
+	}
+
+	public void popoutFromMine(final int goldMined) {
+		comeOut(this.simulation);
 		dropResources();
 		this.abilityHarvest.setCarriedResources(ResourceType.GOLD, goldMined);
-		if (this.unit.getUnitAnimationListener().addSecondaryTag(SecondaryTag.GOLD)) {
+		if ((goldMined > 0) && this.unit.getUnitAnimationListener().addSecondaryTag(SecondaryTag.GOLD)) {
 			this.unit.getUnitAnimationListener().forceResetCurrentAnimation();
 		}
 		this.simulation.unitRepositioned(this.unit);
-		this.abilityHarvest.onMineExit(this.simulation);
+		this.abilityHarvest.onMineExit();
 	}
 
 	@Override
@@ -169,7 +232,7 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 		}
 		if (target instanceof CDestructable) {
 			if (this.unit.getUnitType().getClassifications().contains(CUnitClassification.UNDEAD)) {
-				((CDestructable) target).setBlighted(true);
+				((CDestructable) target).setBlighted(simulation, true);
 			}
 		}
 	}
@@ -181,6 +244,9 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 
 	@Override
 	public CBehavior onFirstUpdateAfterBackswing(final CBehaviorAttack currentAttackBehavior) {
+		if (this.abilityHarvest.isLost()) {
+			return this.unit.pollNextOrderBehavior(this.simulation);
+		}
 		if (this.abilityHarvest.getCarriedResourceAmount() >= this.abilityHarvest.getLumberCapacity()) {
 			return this.abilityHarvest.getBehaviorReturnResources().reset(this.simulation);
 		}
@@ -189,7 +255,8 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 
 	@Override
 	public CBehavior onFinish(final CSimulation game, final CUnit finishingUnit) {
-		if (this.abilityHarvest.getCarriedResourceAmount() >= this.abilityHarvest.getLumberCapacity()) {
+		if (!this.abilityHarvest.isLost()
+				&& (this.abilityHarvest.getCarriedResourceAmount() >= this.abilityHarvest.getLumberCapacity())) {
 			return this.abilityHarvest.getBehaviorReturnResources().reset(this.simulation);
 		}
 		return updateOnInvalidTarget(game);
@@ -202,12 +269,23 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
-		return this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+		// the mine lets out who is inside, also when it ends
+		return isInsideMine()
+				|| (!this.abilityHarvest.isLost() && this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE));
+	}
+
+	private boolean isInsideMine() {
+		return this.popoutFromMineTurnTick != 0;
+	}
+
+	@Override
+	public boolean isTargetTaken(final CSimulation simulation) {
+		return this.abilityHarvest.isLost();
 	}
 
 	@Override
 	protected CBehavior updateOnInvalidTarget(final CSimulation simulation) {
-		if (this.target instanceof CDestructable) {
+		if (!this.abilityHarvest.isLost() && (this.target instanceof CDestructable)) {
 			// wood
 			final CDestructable nearestTree = CBehaviorReturnResources.findNearestTree(this.unit, this.abilityHarvest,
 					simulation, this.unit);

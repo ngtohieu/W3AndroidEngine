@@ -146,15 +146,6 @@
 					"elseActions": []
 				}]
 			},{
-				"type": "storeValueLocally",
-				"key": {
-					"type": "rawString",
-					"value": "efReac"
-				},
-				"valueToStore": {
-					"type": "getLastCreatedAbilityEffectReactionListener"
-				}
-			},{
 				"type": "createAbilityProjReactionListener",
 				"actions": [{
 					"type": "if",
@@ -193,15 +184,6 @@
 					"elseActions": []
 				}]
 			},{
-				"type": "storeValueLocally",
-				"key": {
-					"type": "rawString",
-					"value": "projReac"
-				},
-				"valueToStore": {
-					"type": "getLastCreatedAbilityProjReactionListener"
-				}
-			},{
 				"type": "iterateUnitsInRangeOfLocationMatchingCondition",
 				"location": {
 					"type": "getTargetedLocation"
@@ -231,6 +213,51 @@
 						"value": "true"
 					},
 					"onAddActions": [{
+							"type": "storeValueLocally",
+							"key": {
+								"type": "catStrings",
+								"stringList": [{
+										"type": "rawString",
+										"value": "efReac"
+									},{
+										"type": "getUnitHandleAsString",
+										"unit": {
+											"type": "getBuffedUnit"
+										}
+								}]
+							},
+							"valueToStore": {
+								"type": "getLastCreatedAbilityEffectReactionListener"
+							}
+						},{
+							"type": "storeValueLocally",
+							"key": {
+								"type": "catStrings",
+								"stringList": [{
+										"type": "rawString",
+										"value": "projReac"
+									},{
+										"type": "getUnitHandleAsString",
+										"unit": {
+											"type": "getBuffedUnit"
+										}
+								}]
+							},
+							"valueToStore": {
+								"type": "getLastCreatedAbilityProjReactionListener"
+							}
+						},{
+							"type": "storeValueLocally",
+							"key": {
+								"type": "getUnitHandleAsString",
+								"unit": {
+									"type": "getBuffedUnit"
+								}
+							},
+							"valueToStore": {
+								"type": "thisBuff"
+							}
+						},{
 							"type": "addAbilityEffectReactionListener",
 							"targetUnit": {
 								"type": "getBuffedUnit"
@@ -238,8 +265,16 @@
 							"listener": {
 								"type": "getStoredAbilityEffectReactionListenerByKey",
 								"key": {
-									"type": "rawString",
-									"value": "efReac"
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "efReac"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
 								}
 							}
 						},{
@@ -250,8 +285,16 @@
 							"listener": {
 								"type": "getStoredAbilityProjReactionListenerByKey",
 								"key": {
-									"type": "rawString",
-									"value": "projReac"
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "projReac"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
 								}
 							}
 					}],
@@ -263,8 +306,16 @@
 							"listener": {
 								"type": "getStoredAbilityEffectReactionListenerByKey",
 								"key": {
-									"type": "rawString",
-									"value": "efReac"
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "efReac"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
 								}
 							}
 						},{
@@ -275,22 +326,55 @@
 							"listener": {
 								"type": "getStoredAbilityProjReactionListenerByKey",
 								"key": {
-									"type": "rawString",
-									"value": "projReac"
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "projReac"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+									}]
+								}
+							}
+						},{
+							"type": "deleteStoredValue",
+							"key": {
+								"type": "catStrings",
+								"stringList": [{
+										"type": "rawString",
+										"value": "efReac"
+									},{
+										"type": "getUnitHandleAsString",
+										"unit": {
+											"type": "getBuffedUnit"
+										}
+								}]
+							}
+						},{
+							"type": "deleteStoredValue",
+							"key": {
+								"type": "catStrings",
+								"stringList": [{
+										"type": "rawString",
+										"value": "projReac"
+									},{
+										"type": "getUnitHandleAsString",
+										"unit": {
+											"type": "getBuffedUnit"
+										}
+								}]
+							}
+						},{
+							"type": "deleteStoredValue",
+							"key": {
+								"type": "getUnitHandleAsString",
+								"unit": {
+									"type": "getBuffedUnit"
 								}
 							}
 					}]
-				},{
-					"type": "storeValueLocally",
-					"key": {
-						"type": "getUnitHandleAsString",
-						"unit": {
-							"type": "getEnumUnit"
-						}
-					},
-					"valueToStore": {
-						"type": "getLastCreatedBuff"
-					}
 				},{
 					"type": "addBuff",
 					"target": {
@@ -305,6 +389,104 @@
 		"ids": [{"id":"AIdd"}],
 		"type": "PASSIVE",
 		"onAddAbility": [{
+				"type": "createNonStackingStatBuff",
+				"buffType": {
+					"type": "getNonStackingStatBuffTypeFromString",
+					"id": {
+						"type": "rawString",
+						"value": "ATKSPD"
+					}
+				},
+				"stackingKey": {
+					"type": "rawString",
+					"value": "defend"
+				},
+				"value": {
+					"type": "negativeFloat",
+					"value": {
+						"type": "getAbilityDataAsFloat",
+						"dataField": "D"
+					}
+				}
+			},{
+				"type": "storeValueLocally",
+				"key": {
+					"type": "rawString",
+					"value": "asbuff"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
+				"valueToStore": {
+					"type": "getLastCreatedNonStackingStatBuff"
+				}
+			},{
+				"type": "createNonStackingStatBuff",
+				"buffType": {
+					"type": "getNonStackingStatBuffTypeFromString",
+					"id": {
+						"type": "rawString",
+						"value": "MVSPDPCT"
+					}
+				},
+				"stackingKey": {
+					"type": "rawString",
+					"value": "defend"
+				},
+				"value": {
+					"type": "negativeFloat",
+					"value": {
+						"type": "getAbilityDataAsFloat",
+						"dataField": "C"
+					}
+				}
+			},{
+				"type": "storeValueLocally",
+				"key": {
+					"type": "rawString",
+					"value": "mvbuff"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
+				"valueToStore": {
+					"type": "getLastCreatedNonStackingStatBuff"
+				}
+			},{
+				"type": "addNonStackingStatBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getStoredNonStackingStatBuffByKey",
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "mvbuff"
+					}
+				}
+			},{
+				"type": "addNonStackingStatBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getStoredNonStackingStatBuffByKey",
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "asbuff"
+					}
+				}
+			},{
 				"type": "createAttackPreDamageListener",
 				"actions": [{
 					"type": "addDamageDealtMultiplier",
@@ -327,6 +509,7 @@
 				}
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 6,
 				"actions": [{
 					"type": "if",
 					"condition": {
@@ -389,6 +572,7 @@
 				}
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 6,
 				"actions": [{
 					"type": "if",
 					"condition": {
@@ -691,7 +875,109 @@
 					"type": "getLastCreatedAttackProjReactionListener"
 				}
 		}],
+		"onLevelChange": [
+			{
+				"type": "updateNonStackingStatBuff",
+				"buff": {
+					"type": "getStoredNonStackingStatBuffByKey",
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "mvbuff"
+					}
+				},
+				"value": {
+					"type": "negativeFloat",
+					"value": {
+						"type": "getAbilityDataAsFloat",
+						"dataField": "C"
+					}
+				}
+			},
+			{
+				"type": "updateNonStackingStatBuff",
+				"buff": {
+					"type": "getStoredNonStackingStatBuffByKey",
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "asbuff"
+					}
+				},
+				"value": {
+					"type": "negativeFloat",
+					"value": {
+						"type": "getAbilityDataAsFloat",
+						"dataField": "D"
+					}
+				}
+			},
+			{
+				"type": "recomputeStatBuffsOnUnit",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buffType": {
+					"type": "getNonStackingStatBuffTypeFromString",
+					"id": {
+						"type": "rawString",
+						"value": "MVSPDPCT"
+					}
+				}
+			},
+			{
+				"type": "recomputeStatBuffsOnUnit",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buffType": {
+					"type": "getNonStackingStatBuffTypeFromString",
+					"id": {
+						"type": "rawString",
+						"value": "ATKSPD"
+					}
+				}
+			}
+		],
 		"onRemoveAbility": [{
+				"type": "removeNonStackingStatBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getStoredNonStackingStatBuffByKey",
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "mvbuff"
+					}
+				}
+			},{
+				"type": "removeNonStackingStatBuff",
+				"targetUnit": {
+					"type": "getCastingUnit"
+				},
+				"buff": {
+					"type": "getStoredNonStackingStatBuffByKey",
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"key": {
+						"type": "rawString",
+						"value": "asbuff"
+					}
+				}
+			},{
 				"type": "removeAttackPreDamageListener",
 				"targetUnit": {
 					"type": "getCastingUnit"
@@ -761,6 +1047,10 @@
 				"value": "true"
 			},
 			"castlessStopsOrder": {
+				"type": "rawBoolean",
+				"value": "true"
+			},
+			"ordersOffWhenDisabled": {
 				"type": "rawBoolean",
 				"value": "true"
 			},
@@ -852,6 +1142,7 @@
 				}]
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 6,
 				"actions": [{
 					"type": "if",
 					"condition": {
@@ -906,6 +1197,7 @@
 				}
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 6,
 				"actions": [{
 					"type": "if",
 					"condition": {

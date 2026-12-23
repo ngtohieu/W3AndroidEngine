@@ -29,7 +29,12 @@ public class CAbilityExhumeCorpses extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
-		if (isDisabled() || unit.isDead() || (this.corpseUnitType == null)) {
+		if (unit.isDead() || (this.corpseUnitType == null)) {
+			return;
+		}
+		if (isDisabled()) {
+			// Switched off (a polymorph), it starts the interval anew as after a pause.
+			this.ticksTowardsCorpse = 0;
 			return;
 		}
 		final CAbilityCargoHoldCorpses hold = unit.getFirstAbilityOfType(CAbilityCargoHoldCorpses.class);

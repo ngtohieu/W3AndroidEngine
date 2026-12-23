@@ -32,6 +32,8 @@ public class CAbilityWispHarvest extends AbstractGenericSingleIconActiveAbility 
 	private float periodicIntervalLength;
 	private int periodicIntervalLengthTicks;
 	private CBehaviorWispHarvest behaviorWispHarvest;
+	/** Taken from the unit (another type, a script): the work it was doing with it ends. */
+	private boolean lost;
 
 	public CAbilityWispHarvest(final int handleId, final War3ID code, final War3ID alias, final int lumberPerInterval,
 			final float artAttachmentHeight, final float castRange, final float periodicIntervalLength) {
@@ -45,11 +47,23 @@ public class CAbilityWispHarvest extends AbstractGenericSingleIconActiveAbility 
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
+		this.lost = false;
 		this.behaviorWispHarvest = new CBehaviorWispHarvest(unit, this);
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		this.lost = true;
+	}
+
+	public boolean isLost() {
+		return this.lost;
+	}
+
+	/** Another Wisp can have its tree. */
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		this.behaviorWispHarvest.end(game, true);
 	}
 
 	@Override

@@ -376,13 +376,20 @@ final class OptionRow {
 	/** A slider of whole values from min to max in steps, its value shown after it in the unit's string. */
 	OptionRow steps(final String caption, final int current, final int min, final int max, final int step,
 			final int unit, final IntConsumerDone changed, final boolean open) {
+		return steps(caption, current, min, max, step, unit, value -> value, changed, open);
+	}
+
+	/** The same, where the value told beside the slider is not always the one the slider stands on. */
+	OptionRow steps(final String caption, final int current, final int min, final int max, final int step,
+			final int unit, final java.util.function.IntUnaryOperator told, final IntConsumerDone changed,
+			final boolean open) {
 		final int clamped = Math.max(min, Math.min(max, current));
-		final TextView shown = this.page.text(this.page.getString(unit, clamped), this.b.small, this.activity.art.text());
+		final TextView shown = this.page.text(this.page.getString(unit, told.applyAsInt(clamped)), this.b.small, this.activity.art.text());
 		final int count = Math.max(1, (max - min) / step);
 		return slider(caption, Math.round(((clamped - min) * 100f) / (max - min)), null, null, shown,
 				(value, done) -> {
 					final int next = min + (Math.round((count * value) / 100f) * step);
-					shown.setText(this.page.getString(unit, next));
+					shown.setText(this.page.getString(unit, told.applyAsInt(next)));
 					if (done) {
 						changed.accept(next);
 					}

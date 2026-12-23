@@ -98,11 +98,15 @@ public class CUnitType {
 	private final boolean canFlee;
 	private boolean canSleep;
 	private int cargoSize = 1;
+	private float occluderHeight;
 	private boolean hideOnMinimap;
+	private boolean selectionCircleOnWater;
 	private boolean hideHeroBar;
 	private boolean hideHeroMinimap;
 	private boolean hideHeroDeathMsg;
 	private int orientationInterpolation;
+	private float projectileLaunchX;
+	private float projectileLaunchY;
 	private int stockMax;
 	private int stockReplenishInterval;
 	private int stockStartDelay;
@@ -569,6 +573,15 @@ public class CUnitType {
 		this.hideOnMinimap = hideOnMinimap;
 	}
 
+	/** Art - Selection Circle On Water (selCircOnWater): over water the circle is drawn on its surface, not on the bottom. */
+	public boolean isSelectionCircleOnWater() {
+		return this.selectionCircleOnWater;
+	}
+
+	public void setSelectionCircleOnWater(final boolean selectionCircleOnWater) {
+		this.selectionCircleOnWater = selectionCircleOnWater;
+	}
+
 	/** Hero - Hide Hero Interface Icon (hideHeroBar): the hero has no button in the hero bar. */
 	public boolean isHideHeroBar() {
 		return this.hideHeroBar;
@@ -599,6 +612,19 @@ public class CUnitType {
 	/** The row of the drawn facing's turn table (orientInterp). */
 	public int getOrientationInterpolation() {
 		return this.orientationInterpolation;
+	}
+
+	public void setProjectileLaunch(final float x, final float y) {
+		this.projectileLaunchX = x;
+		this.projectileLaunchY = y;
+	}
+
+	public float getProjectileLaunchX() {
+		return this.projectileLaunchX;
+	}
+
+	public float getProjectileLaunchY() {
+		return this.projectileLaunchY;
 	}
 
 	public void setOrientationInterpolation(final int orientationInterpolation) {
@@ -701,6 +727,15 @@ public class CUnitType {
 	/** Cargo slots the unit takes in a transport; 0 cannot be loaded. */
 	public int getCargoSize() {
 		return this.cargoSize;
+	}
+
+	/** How high it stands in the way of sight, for a structure. */
+	public float getOccluderHeight() {
+		return this.occluderHeight;
+	}
+
+	public void setOccluderHeight(final float occluderHeight) {
+		this.occluderHeight = occluderHeight;
 	}
 
 	public void setCargoSize(final int cargoSize) {

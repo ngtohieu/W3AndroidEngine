@@ -136,10 +136,17 @@ public final class SetupWindows {
 		return parts.length >= 3 ? parts[0] + "." + parts[1] + "." + parts[2] : version;
 	}
 
-	/** "40 s" or "3 min". */
+	/** "40 s", "3 min" or "1 h 15 min". */
 	public static String duration(final long seconds, final GameSetupText.Texts texts) {
-		return seconds < 60 ? texts.get("import_seconds", (int) Math.max(1, seconds))
-				: texts.get("import_minutes", (int) ((seconds + 59) / 60));
+		if (seconds < 60) {
+			return texts.get("import_seconds", (int) Math.max(1, seconds));
+		}
+		final int minutes = (int) ((seconds + 59) / 60);
+		if (minutes < 60) {
+			return texts.get("import_minutes", minutes);
+		}
+		final String hours = texts.get("profile_hours", minutes / 60);
+		return (minutes % 60) == 0 ? hours : hours + " " + texts.get("import_minutes", minutes % 60);
 	}
 
 	/** The window of a game data build, or null while there is nothing to show (idle, or stopped by the player). */

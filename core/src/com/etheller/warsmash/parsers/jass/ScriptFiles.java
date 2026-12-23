@@ -7,10 +7,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.apache.commons.compress.utils.IOUtils;
-
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.parsers.lua.LuaMapScript;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.StreamBytes;
 
 /** The script files a map is run on, read together, with what tells them from others with the same names. */
 final class ScriptFiles {
@@ -22,17 +22,25 @@ final class ScriptFiles {
 		this.digest = digest;
 	}
 
-	/** @return null when not every name is one file that can be read; loading them one by one then says what is wrong */
+	/**
+	 * The JASS script a map with a Lua script does not have is left out: the files are then the engine's alone.
+	 *
+	 * @return null when not every name is one file that can be read; loading them one by one then says what is wrong
+	 */
 	static ScriptFiles read(final DataSource dataSource, final String[] files) {
 		try {
 			final ScriptFiles scripts = new ScriptFiles(MessageDigest.getInstance("SHA-256"));
 			for (final String file : files) {
 				final String path = Jass2.scriptPath(dataSource, file);
 				if (path == null) {
+					if (Jass2.isMapScript(file) && LuaMapScript.usesLua(dataSource)
+							&& Jass2.listedAs(dataSource, file).isEmpty()) {
+						continue;
+					}
 					return null;
 				}
 				try (InputStream stream = dataSource.getResourceAsStream(path)) {
-					scripts.add(path, IOUtils.toByteArray(stream));
+					scripts.add(path, StreamBytes.readAll(stream));
 				}
 			}
 			return scripts;

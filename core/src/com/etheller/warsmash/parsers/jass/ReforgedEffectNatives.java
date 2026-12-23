@@ -14,8 +14,6 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
-import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
-import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
@@ -26,8 +24,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderCommands;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
 /**
@@ -60,23 +58,18 @@ final class ReforgedEffectNatives {
 	/** A native that changes the drawn effect and returns nothing: it runs on the render side in the frame's order. */
 	private void addCommand(final String name, final JassFunction function) {
 		add(name, (arguments, globalScope, triggerScope) -> {
+			// a handle that holds no effect fails in the script, not where the command is played
+			if (ScriptEffect.class.cast(object(arguments, 0)) == null) {
+				return null;
+			}
 			if (!this.commands.isQueued()) {
 				function.call(arguments, globalScope, triggerScope);
 				return null;
 			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
+			triggerScope.keep();
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;
-		});
-	}
-
-	/** A native that reads the render side: the render thread runs it, after the commands sent before it. */
-	private void addCall(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> {
-			if (!this.commands.isQueued()) {
-				return function.call(arguments, globalScope, triggerScope);
-			}
-			return this.commands.call(name, () -> function.call(arguments, globalScope, triggerScope));
 		});
 	}
 
@@ -176,29 +169,50 @@ final class ReforgedEffectNatives {
 	}
 
 	private void registerMatrix() {
-		addCommand("BlzSetSpecialEffectMatrixScale", (arguments, globalScope, triggerScope) -> {
-			final RenderSpellEffect effect = effect(arguments);
-			if (effect != null) {
-				effect.setScriptMatrixScale(real(arguments, 1), real(arguments, 2), real(arguments, 3));
+		add("BlzSetSpecialEffectMatrixScale", (arguments, globalScope, triggerScope) -> {
+			final ScriptEffect handle = object(arguments, 0);
+			final float x = real(arguments, 1), y = real(arguments, 2), z = real(arguments, 3);
+			if (handle instanceof ScriptEffectState) {
+				((ScriptEffectState) handle).setScale(x, y, z);
 			}
+			this.commands.send(() -> {
+				final RenderSpellEffect effect = handle == null ? null : handle.getLiveEffect();
+				if (effect != null) {
+					effect.setScriptMatrixScale(x, y, z);
+				}
+			});
 			return null;
 		});
-		addCommand("BlzResetSpecialEffectMatrix", (arguments, globalScope, triggerScope) -> {
-			final RenderSpellEffect effect = effect(arguments);
-			if (effect != null) {
-				effect.resetScriptMatrix();
+		add("BlzResetSpecialEffectMatrix", (arguments, globalScope, triggerScope) -> {
+			final ScriptEffect handle = object(arguments, 0);
+			if (handle instanceof ScriptEffectState) {
+				((ScriptEffectState) handle).setScale(1, 1, 1);
 			}
+			this.commands.send(() -> {
+				final RenderSpellEffect effect = handle == null ? null : handle.getLiveEffect();
+				if (effect != null) {
+					effect.resetScriptMatrix();
+				}
+			});
 			return null;
 		});
-		addCall("BlzGetSpecialEffectScale", (arguments, globalScope, triggerScope) -> {
-			final RenderSpellEffect effect = effect(arguments);
-			return RealJassValue.of(effect == null ? 0 : effect.getScriptScale());
+		add("BlzGetSpecialEffectScale", (arguments, globalScope, triggerScope) -> {
+			final ScriptEffect handle = object(arguments, 0);
+			if (handle instanceof ScriptEffectState) {
+				return RealJassValue.of(((ScriptEffectState) handle).getScale(0));
+			}
+			if (handle == null) {
+				return RealJassValue.ZERO;
+			}
+			return this.commands.call("BlzGetSpecialEffectScale", () -> {
+				final RenderSpellEffect effect = handle.getLiveEffect();
+				return RealJassValue.of(effect == null ? 0 : effect.getScriptScale());
+			});
 		});
 	}
 
 	/** The seconds an animation of the unit's model runs, or 0 when it has none by that name or number. */
-	private static float duration(final MdxComplexInstance instance, final int index) {
-		final List<Sequence> sequences = ((MdxModel) instance.model).getSequences();
+	private static float duration(final List<Sequence> sequences, final int index) {
 		if ((index < 0) || (index >= sequences.size())) {
 			return 0;
 		}
@@ -206,30 +220,31 @@ final class ReforgedEffectNatives {
 		return (interval[1] - interval[0]) / 1000f;
 	}
 
+	/** Of the variants of an animation always the same one, as the script's next steps hang on the answer. */
+	static float duration(final List<Sequence> sequences, final String name) {
+		final EnumSet<PrimaryTag> primaryTags = EnumSet.noneOf(PrimaryTag.class);
+		final EnumSet<SecondaryTag> secondaryTags = EnumSet.noneOf(SecondaryTag.class);
+		final boolean tagsOnly = Sequence.populateTags(primaryTags, secondaryTags, name);
+		IndexedSequence sequence = tagsOnly ? null
+				: SequenceUtils.selectSequenceByName(name, sequences, false, () -> 0);
+		if (sequence == null) {
+			sequence = SequenceUtils.selectSequence(Sequence.any(primaryTags), secondaryTags, sequences, false,
+					() -> 0);
+		}
+		return sequence == null ? 0 : duration(sequences, sequence.index);
+	}
+
 	private void registerAnimationDurations() {
-		addCall("BlzGetUnitAnimationDuration", (arguments, globalScope, triggerScope) -> {
+		final SharedUnitSequences unitSequences = new SharedUnitSequences(this.viewer);
+		add("BlzGetUnitAnimationDuration", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			final RenderUnit peer = unit == null ? null : this.viewer.getRenderPeer(unit);
 			final String name = string(arguments, 1);
-			if ((peer == null) || (name == null)) {
-				return RealJassValue.ZERO;
-			}
-			final EnumSet<PrimaryTag> primaryTags = EnumSet.noneOf(PrimaryTag.class);
-			final EnumSet<SecondaryTag> secondaryTags = EnumSet.noneOf(SecondaryTag.class);
-			final boolean tagsOnly = Sequence.populateTags(primaryTags, secondaryTags, name);
-			final List<Sequence> sequences = ((MdxModel) peer.instance.model).getSequences();
-			IndexedSequence sequence = tagsOnly ? null
-					: SequenceUtils.selectSequenceByName(name, sequences, false, Math::random);
-			if (sequence == null) {
-				sequence = SequenceUtils.selectSequence(Sequence.any(primaryTags), secondaryTags, sequences, false);
-			}
-			return RealJassValue.of(sequence == null ? 0 : duration(peer.instance, sequence.index));
+			return RealJassValue.of((unit == null) || (name == null) ? 0 : duration(unitSequences.of(unit), name));
 		});
-		addCall("BlzGetUnitAnimationDurationByIndex", (arguments, globalScope, triggerScope) -> {
+		add("BlzGetUnitAnimationDurationByIndex", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			final RenderUnit peer = unit == null ? null : this.viewer.getRenderPeer(unit);
-			return RealJassValue.of(peer == null ? 0
-					: duration(peer.instance, arguments.get(1).visit(IntegerJassValueVisitor.getInstance())));
+			final int index = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+			return RealJassValue.of(unit == null ? 0 : duration(unitSequences.of(unit), index));
 		});
 	}
 }

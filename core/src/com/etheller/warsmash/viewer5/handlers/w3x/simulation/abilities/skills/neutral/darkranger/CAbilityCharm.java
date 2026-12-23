@@ -32,7 +32,7 @@ public class CAbilityCharm extends CAbilityTargetSpellBase {
 	@Override
 	public int getBaseOrderId() {
 		// Measured: the item version answers only to its own order id, not to "charm".
-		return ITEM_COMMAND.equals(getAlias()) ? OrderIds.itemcommand : OrderIds.charm;
+		return ITEM_COMMAND.equals(getCode()) ? OrderIds.itemcommand : OrderIds.charm;
 	}
 
 	@Override

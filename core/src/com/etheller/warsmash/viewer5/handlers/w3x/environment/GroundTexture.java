@@ -1,10 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 import java.io.IOException;
-import java.util.Locale;
 
 import com.badlogic.gdx.graphics.GL30;
-import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ImageUtils;
@@ -21,7 +19,7 @@ public class GroundTexture {
 
 	/** @param maxSize the largest width and height of the tile image, 0 for no limit */
 	public GroundTexture(final String path, final Element terrainTileInfo, final DataSource dataSource, final GL30 gl,
-			final int maxSize, final GroundBanks banks) throws IOException {
+			final int maxSize, final GroundBanks banks, final TerrainPictures pictures) throws IOException {
 		this.slot = banks.allocateSlot();
 		if (terrainTileInfo != null) {
 			this.tileId = terrainTileInfo.getId();
@@ -31,21 +29,21 @@ public class GroundTexture {
 		else {
 			this.buildable = true;
 		}
-		// 2.0 and later data ship the tiles as .dds only, and the image loader falls back to it.
-		if ((dataSource.findFirst(path, path.substring(0, path.length() - 4) + ".dds") != null)
-				|| hasPackagedDds(dataSource, path)) {
-			final RgbaImage image = ImageUtils.getAnyExtensionRgbaImage(dataSource, path,
-					"ground texture: " + this.tileId, true, maxSize);
+		// 2.0 and later data ship the tiles as .dds only, some only in the HD or DE package or as a "_diffuse" material.
+		if (ImageUtils.findPicture(dataSource, path) != null) {
+			final RgbaImage image = pictures.get(path, "ground texture: " + this.tileId, true, maxSize);
 			if (this.slot >= 0) {
 				loadImage(gl, image, banks);
 			}
 		}
 	}
 
-	/** A tile only the HD or DE package has, or has as a "_diffuse" material, is the one picture there is of it. */
-	private static boolean hasPackagedDds(final DataSource dataSource, final String path) {
-		final String fallback = AssetPathFallback.find(dataSource, path);
-		return (fallback != null) && fallback.toLowerCase(Locale.ROOT).endsWith(".dds");
+	/** A tile of one colour, for what the game's data has no picture of. */
+	GroundTexture(final RgbaImage image, final GL30 gl, final GroundBanks banks) {
+		this.slot = banks.allocateSlot();
+		if (this.slot >= 0) {
+			loadImage(gl, image, banks);
+		}
 	}
 
 	public boolean isBuildable() {

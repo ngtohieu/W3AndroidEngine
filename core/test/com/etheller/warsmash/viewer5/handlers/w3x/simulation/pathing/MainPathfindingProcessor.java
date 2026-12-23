@@ -31,6 +31,7 @@ public class MainPathfindingProcessor {
 	private final Rectangle segmentRect = new Rectangle();
 	private int footprintCells = 1;
 	private float[] crossings = new float[64];
+	private int crossingCount;
 	private int gameTurnTick;
 	private final PathingGrid pathingGrid;
 	private final CWorldCollision worldCollision;
@@ -1261,6 +1262,20 @@ public class MainPathfindingProcessor {
 		job.queueItem.pathFound(job.goal, path, false, simulation);
 	}
 
+	/**
+	 * What a step costs that is not free. The way to a point that units have taken may lead through units, those can be
+	 * gone by then, but not through ground the unit cannot cross.
+	 */
+	private float weightOfStep(final PathfindingJob job, final float fromX, final float fromY, final float x,
+			final float y) {
+		if (job.groundIsWall && !(this.pathingGrid.isPathable(x, y, job.movementType, job.collisionSize)
+				&& this.pathingGrid.isPathable(fromX, y, job.movementType, job.collisionSize)
+				&& this.pathingGrid.isPathable(x, fromY, job.movementType, job.collisionSize))) {
+			return 1E9f;
+		}
+		return job.weightForHittingWalls;
+	}
+
 	private void finishJob() {
 		this.moveQueue.poll();
 		if (this.graph.owner == this) {
@@ -1385,7 +1400,7 @@ public class MainPathfindingProcessor {
 	}
 
 	public static boolean isCollisionSizeBetterSuitedForCorners(final float collisionSize) {
-		return (((2 * (int) collisionSize) / 32) % 2) == 1;
+		return (PathingGrid.getFootprintCells(collisionSize) % 2) == 0;
 	}
 
 	/**
@@ -1858,6 +1873,7 @@ public class MainPathfindingProcessor {
 				job.goalOutOfReach = false;
 				job.goalOnBlockedGround = false;
 				job.weightForHittingWalls = 1E9f;
+				job.groundIsWall = false;
 				job.bestCell = -1;
 				job.bestDistance = Float.MAX_VALUE;
 				job.bestGLimit = Double.MAX_VALUE;
@@ -1880,11 +1896,13 @@ public class MainPathfindingProcessor {
 						}
 					}
 				}
-				if (!job.shortSearch && (!this.pathingGrid.isPathable(job.goalX, job.goalY, job.movementType,
-						job.collisionSize)
+				if (!job.shortSearch && !job.onlyFreeWays && (!this.pathingGrid.isPathable(job.goalX, job.goalY,
+						job.movementType, job.collisionSize)
 						|| !isPathableDynamically(job.goalX, job.goalY, job.ignoreIntersectionsWithThisUnit,
 								job.ignoreIntersectionsWithThisSecondUnit, job.movementType))) {
 					job.weightForHittingWalls = 5E2f;
+					job.groundIsWall = this.pathingGrid.isPathable(job.goalX, job.goalY, job.movementType,
+							job.collisionSize);
 				}
 				if ((job.startX == job.goalX) && (job.startY == job.goalY)) {
 					finishJob();
@@ -2028,7 +2046,7 @@ public class MainPathfindingProcessor {
 
 							}
 							else {
-								final double tentativeScore = job.weightForHittingWalls;
+								final double tentativeScore = weightOfStep(job, job.startX, job.startY, x, y);
 								// A unit squeezed among others at its start still looks for the nearest point it
 								// can walk to.
 								job.bestGLimit = Math.min(job.bestGLimit, tentativeScore + job.weightForHittingWalls);
@@ -2051,6 +2069,11 @@ public class MainPathfindingProcessor {
 					if (crossesBlockedGround(job, current)) {
 						// Measured on 1.29: a target walled off by destructables (a ship before gates across its
 						// river) cannot be reached; the unit goes to the reachable point nearest to it, not to the wall.
+						if (job.groundIsWall) {
+							job.onlyFreeWays = true;
+							job.jobStarted = false;
+							continue JobsLoop;
+						}
 						break;
 					}
 					final LinkedList<CPathPoint> totalPath = buildPath(job, current, true);
@@ -2294,7 +2317,7 @@ public class MainPathfindingProcessor {
 								y)
 						|| !nodePathable(job, grid, epoch, (currentMappedY * grid.width) + neighborX, x,
 								currentY)) {
-					tentativeScore += (direction.length) * job.weightForHittingWalls;
+					tentativeScore += (direction.length) * weightOfStep(job, currentX, currentY, x, y);
 					if (!job.metScriptedTerrain
 							&& pathingGrid.isTerrainScripted(x, y, SCRIPTED_TERRAIN_CELLS)) {
 						job.metScriptedTerrain = true;
@@ -2429,7 +2452,7 @@ public class MainPathfindingProcessor {
 	 */
 	private boolean crossesBlockedGround(final PathfindingJob job, final int end) {
 		final SearchGrid grid = job.searchGrid;
-		if ((job.weightForHittingWalls < 1E9f) || (grid.g(end) < job.weightForHittingWalls)) {
+		if (((job.weightForHittingWalls < 1E9f) && !job.groundIsWall) || (grid.g(end) < 1E9f)) {
 			return false;
 		}
 		int steps = 0;
@@ -2440,7 +2463,7 @@ public class MainPathfindingProcessor {
 			final float nodeY = grid.ys[node / grid.width];
 			final float fromX = grid.xs[from % grid.width];
 			final float fromY = grid.ys[from / grid.width];
-			if (((grid.g(node) - grid.g(from)) >= job.weightForHittingWalls) && (!this.pathingGrid.isPathable(nodeX,
+			if (((grid.g(node) - grid.g(from)) >= 1E9f) && (!this.pathingGrid.isPathable(nodeX,
 					nodeY, job.movementType, job.collisionSize)
 					|| !this.pathingGrid.isPathable(fromX, nodeY, job.movementType, job.collisionSize)
 					|| !this.pathingGrid.isPathable(nodeX, fromY, job.movementType, job.collisionSize))) {
@@ -2725,6 +2748,22 @@ public class MainPathfindingProcessor {
 				return true;
 			}
 		}
+		if (usesFootprint(job.movementType)) {
+			float previous = 0f;
+			for (int k = 0; k < this.crossingCount; k++) {
+				final float t = this.crossings[k];
+				if (t <= previous) {
+					continue;
+				}
+				final float middle = (previous + t) / 2;
+				if (!isFreeOfUnits(job, x0 + (dx * middle), y0 + (dy * middle))
+						|| !isFreeOfUnits(job, x0 + (dx * t), y0 + (dy * t))) {
+					return false;
+				}
+				previous = t;
+			}
+			return true;
+		}
 		for (int step = 1; step <= steps; step++) {
 			final float x = x0 + ((dx * step) / steps);
 			final float y = y0 + ((dy * step) / steps);
@@ -2734,6 +2773,11 @@ public class MainPathfindingProcessor {
 			}
 		}
 		return true;
+	}
+
+	private boolean isFreeOfUnits(final PathfindingJob job, final float x, final float y) {
+		return isPathableDynamically(x, y, job.ignoreIntersectionsWithThisUnit, secondUnitAt(job, x, y),
+				job.movementType);
 	}
 
 	/** The unit to the side of which a goal was set stops blocking only close to that goal, so paths lead around it. */
@@ -2759,6 +2803,7 @@ public class MainPathfindingProcessor {
 		count = addCellEdgeCrossings(count, y0, dy, false);
 		count = addCrossing(count, 1f);
 		Arrays.sort(this.crossings, 0, count);
+		this.crossingCount = count;
 		float previous = 0f;
 		for (int k = 0; k < count; k++) {
 			final float t = this.crossings[k];
@@ -3063,6 +3108,8 @@ public class MainPathfindingProcessor {
 		public float goalY;
 		public float goalX;
 		public float weightForHittingWalls;
+		boolean groundIsWall;
+		boolean onlyFreeWays;
 		int iterationLimit;
 		boolean limitExtended;
 		boolean metScriptedTerrain;

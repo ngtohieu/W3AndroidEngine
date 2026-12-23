@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.beastmaster;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -20,11 +21,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityCollisionProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 /**
@@ -34,6 +35,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
  */
 public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	private static final float COLLISION_INTERVAL = 0.05f;
+	/** Keeps the sum of many small parts of a lizard from missing a whole one by a step. */
+	private static final float WHOLE = 1 - 1e-4f;
 
 	private float beastsPerSecond;
 	private float collisionRadius;
@@ -48,6 +51,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	private float centerX;
 	private float centerY;
 	private float facing;
+	/** Filled only by games saved when the ability itself waited for them. */
 	private final List<PendingExplosion> pendingExplosions = new ArrayList<>();
 
 	public CAbilityStampede(final int handleId, final War3ID alias) {
@@ -85,7 +89,8 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		this.channelEndTick = simulation.getGameTurnTick() + ticks(getDuration());
-		this.spawnAccumulator = 0;
+		// The first lizard comes with the effect.
+		this.spawnAccumulator = 1;
 		this.facing = (float) caster.angleTo(target);
 		this.centerX = caster.getX();
 		this.centerY = caster.getY();
@@ -94,12 +99,15 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
-		this.spawnAccumulator += this.beastsPerSecond * WarsmashConstants.SIMULATION_STEP_TIME;
-		while (this.spawnAccumulator >= 1) {
+		if (simulation.getGameTurnTick() >= this.channelEndTick) {
+			return false;
+		}
+		while (this.spawnAccumulator >= WHOLE) {
 			this.spawnAccumulator -= 1;
 			spawnLizard(simulation, caster);
 		}
-		return simulation.getGameTurnTick() < this.channelEndTick;
+		this.spawnAccumulator += this.beastsPerSecond * WarsmashConstants.SIMULATION_STEP_TIME;
+		return true;
 	}
 
 	@Override
@@ -146,14 +154,16 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 			public boolean canHitTarget(final CSimulation game, final CWidget target) {
 				final CUnit unit = target.visit(AbilityTargetVisitor.UNIT);
 				return (unit != null)
-						&& unit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY, getTargetsAllowed(),
-								new BooleanAbilityTargetCheckReceiver<CWidget>());
+						&& unit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY, getTargetsAllowed());
 			}
 
 			@Override
 			public void onHit(final CSimulation game, final CProjectile projectile, final AbilityTarget target) {
-				CAbilityStampede.this.pendingExplosions.add(new PendingExplosion(projectile.getX(),
-						projectile.getY(), game.getGameTurnTick() + ticks(CAbilityStampede.this.damageDelay)));
+				final CTimer explosion = new Explosion(CAbilityStampede.this, caster, projectile.getX(),
+						projectile.getY());
+				explosion.setTimeoutTime(
+						ticks(CAbilityStampede.this.damageDelay) * WarsmashConstants.SIMULATION_STEP_TIME);
+				explosion.start(game);
 			}
 
 			@Override
@@ -178,8 +188,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 		final List<CUnit> targets = new ArrayList<>();
 		simulation.getWorldCollision().enumUnitsInRange(x, y, this.damageRadius, (enumUnit) -> {
 			if (enumUnit.canReach(x, y, this.damageRadius)
-					&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY, getTargetsAllowed(),
-							new BooleanAbilityTargetCheckReceiver<CWidget>())) {
+					&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY, getTargetsAllowed())) {
 				targets.add(enumUnit);
 			}
 			return false;
@@ -197,6 +206,26 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	@Override
 	public float getUIAreaOfEffect() {
 		return this.areaOfEffect;
+	}
+
+	/** Goes off on its own, whatever becomes of the hero and the ability meanwhile. */
+	private static final class Explosion extends CTimer {
+		private final CAbilityStampede ability;
+		private final CUnit caster;
+		private final float x;
+		private final float y;
+
+		private Explosion(final CAbilityStampede ability, final CUnit caster, final float x, final float y) {
+			this.ability = ability;
+			this.caster = caster;
+			this.x = x;
+			this.y = y;
+		}
+
+		@Override
+		public void onFire(final CSimulation simulation) {
+			this.ability.explode(simulation, this.caster, this.x, this.y);
+		}
 	}
 
 	private static final class PendingExplosion {

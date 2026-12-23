@@ -12,6 +12,7 @@ import com.etheller.interpreter.ast.value.StaticStructTypeJassValue;
 import com.etheller.interpreter.ast.value.StructJassType;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -36,7 +37,7 @@ public class CAbilityTypeJassDefinition implements CAbilityTypeDefinition {
 	@Override
 	public CAbilityType<?> createAbilityType(final War3ID alias, final GameObject abilityEditorData) {
 		final List<CAbilityTypeLevelData> emptyLevelDatas = new ArrayList<>();
-		final int levels = abilityEditorData.getFieldAsInteger(AbilityFields.LEVELS, 0);
+		final int levels = LevelFieldNames.abilityLevels(abilityEditorData);
 		for (int i = 0; i < levels; i++) {
 			// NOTE: for now, size of this list is getting used for ability's max level for
 			// heroes

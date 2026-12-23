@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -25,6 +26,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignResult;
+import com.etheller.warsmash.launcher.FileFolders;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.StorageRoot;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
@@ -54,6 +56,7 @@ class CustomCampaignProgressTest {
 
 	@AfterEach
 	void restore() {
+		CSaveStorage.finishSmallWrites();
 		CCampaignProgress.setCustomCampaign(null);
 		CCampaignProgress.forgetLoaded();
 		CCampaignProgress.setCampaignList(CCampaignProgress.CampaignList.COMBINED);
@@ -62,6 +65,7 @@ class CustomCampaignProgressTest {
 	}
 
 	private File profileFile(final String name) {
+		CSaveStorage.finishSmallWrites();
 		return new File(this.temp, "root/Save/Player/" + name);
 	}
 
@@ -141,7 +145,7 @@ class CustomCampaignProgressTest {
 				missions);
 		assertEquals("UndeadBackdrop", data.getBackground());
 		final CampaignCatalog.Entry entry = CampaignCatalog.customEntry(data, "Undead", new File("test.w3n"),
-				new boolean[] { true, false, false }, progress, null);
+				new boolean[] { true, false, false }, progress);
 		assertTrue(entry.isCustom());
 		assertTrue(CampaignCatalog.isOpen(entry, CCampaignProgress.emptySnapshot()));
 		assertTrue(CampaignCatalog.isMissionOpen(entry, 0, CCampaignProgress.emptySnapshot()));
@@ -150,7 +154,8 @@ class CustomCampaignProgressTest {
 		assertTrue(CampaignCatalog.isMissionWon(entry, 0, CCampaignProgress.emptySnapshot(), false));
 		assertFalse(CampaignCatalog.isMissionWon(entry, 2, CCampaignProgress.emptySnapshot(), false));
 
-		final List<CampaignChoice.ListLine> lines = CampaignChoice.customCampaignList(Arrays.asList(entry));
+		final List<CampaignChoice.ListLine> lines = CampaignChoice.customCampaignList(
+				new FileFolders<>(Arrays.asList(entry), custom -> ""), "");
 		assertEquals(2, lines.size());
 		assertEquals(CampaignChoice.SECTION_CUSTOM, lines.get(0).index);
 		assertSame(entry, lines.get(1).entry);
@@ -171,5 +176,71 @@ class CustomCampaignProgressTest {
 		lost.map = "Chapter2.w3x";
 		lost.nextLevel = "Chapter1.w3x";
 		assertEquals(2, CampaignResult.continueMission(catalog, entry, CCampaignProgress.emptySnapshot(), lost, false));
+	}
+
+	private CampaignCatalog.Entry entryOf(final CCampaignProgress.Snapshot progress, final String... maps)
+			throws IOException {
+		final List<CampaignMission> missions = new ArrayList<>();
+		for (final String map : maps) {
+			missions.add(new CampaignMission("Chapter", map, map));
+		}
+		return CampaignCatalog.customEntry(
+				new CampaignMenuData("Someone", "Test", catalog().entryOfSection("Undead").getData(), missions), "Undead",
+				new File("test.w3n"), new boolean[maps.length], progress);
+	}
+
+	private static String wins(final CampaignCatalog.Entry entry) {
+		final StringBuilder wins = new StringBuilder();
+		final CCampaignProgress.Snapshot progress = entry.progress(CCampaignProgress.emptySnapshot());
+		for (int i = 0; i < entry.getMissions(false).size(); i++) {
+			wins.append(CampaignCatalog.isMissionWon(entry, i, progress)
+					? Integer.toString(progress.getMissionWonDifficulty(entry.getNumber(), i))
+					: "-");
+		}
+		return wins.toString();
+	}
+
+	@Test
+	void aMissionWonStaysWonWithItsMapInANewerVersionOfTheFile() throws IOException {
+		final int campaign = CampaignCatalog.CUSTOM_CAMPAIGN;
+		CCampaignProgress.setCustomCampaign("test.w3n");
+		CCampaignProgress.setCustomMissionWon(campaign, 0, "Maps\\One.w3x", 2);
+		CCampaignProgress.setCustomMissionWon(campaign, 1, "Maps\\Two.w3x", 1);
+		assertEquals("21-", wins(entryOf(launcherView("test.w3n"), "maps/one.w3x", "Maps\\Two.w3x", "Maps\\Three.w3x")));
+
+		final String[] newer = { "Maps\\Prologue.w3x", "Maps\\One.w3x", "Maps\\Two.w3x" };
+		assertEquals("-21", wins(entryOf(launcherView("test.w3n"), newer)));
+		CCampaignProgress.forgetLoaded();
+		CCampaignProgress.setCustomMissionWon(campaign, 0, "Maps\\Prologue.w3x", 0);
+		CCampaignProgress.setCustomMissionWon(campaign, 1, "Maps\\One.w3x", 1);
+		assertEquals("021", wins(entryOf(launcherView("test.w3n"), newer)));
+		assertEquals("021", wins(entryOf(CCampaignProgress.currentSnapshot(), newer)));
+	}
+
+	@Test
+	void aMissionWonStaysWonWhenANewerVersionRenamesItsMap() throws IOException {
+		final int campaign = CampaignCatalog.CUSTOM_CAMPAIGN;
+		CCampaignProgress.setCustomCampaign("test.w3n");
+		CCampaignProgress.setCustomMissionWon(campaign, 0, "One_v1.w3x", 2);
+		CCampaignProgress.setCustomMissionWon(campaign, 1, "Two.w3x", 1);
+		assertEquals("21-", wins(entryOf(launcherView("test.w3n"), "One_v2.w3x", "Two.w3x", "Three.w3x")));
+	}
+
+	@Test
+	void winsFromBeforeTheMapsWereKeptStayWithTheirButtons() throws IOException {
+		final int campaign = CampaignCatalog.CUSTOM_CAMPAIGN;
+		CCampaignProgress.setCustomCampaign("test.w3n");
+		CCampaignProgress.setMissionWon(campaign, 0, 2);
+		CCampaignProgress.setMissionWon(campaign, 1, 1);
+		final File file = profileFile(CCampaignProgress.CUSTOM_STORE_FILE);
+		// The file of an older build ends after the campaigns: here the mark, one campaign, its name and no maps, and the
+		// seal of the file.
+		final byte[] bytes = Files.readAllBytes(file.toPath());
+		Files.write(file.toPath(), Arrays.copyOf(bytes, bytes.length - (4 + 4 + 2 + "test.w3n".length() + 4 + 8)));
+		Files.delete(profileFile(CCampaignProgress.CUSTOM_STORE_FILE + ".bak").toPath());
+		CCampaignProgress.forgetLoaded();
+		assertEquals("21-", wins(entryOf(launcherView("test.w3n"), "One.w3x", "Two.w3x", "Three.w3x")));
+		CCampaignProgress.setCustomMissionWon(campaign, 0, "One.w3x", 0);
+		assertEquals("21-", wins(entryOf(launcherView("test.w3n"), "One.w3x", "Two.w3x", "Three.w3x")));
 	}
 }

@@ -22,6 +22,7 @@ import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.triggers.CUnitPool;
 import com.etheller.warsmash.parsers.jass.triggers.EnumSetHandle;
 import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
@@ -32,6 +33,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -102,7 +104,8 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetUnitOwner",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					final CUnit whichUnit = inGame(
+							arguments.get(0).visit(ObjectJassValueVisitor.<CUnit>getInstance()));
 					final CPlayer whichPlayer = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final boolean changeColor = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 
@@ -147,7 +150,7 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit != null) {
 						final CAbilityWayGate wayGateAbility = whichUnit
 								.getFirstAbilityOfType(CAbilityWayGate.class);
-						if (wayGateAbility != null) {
+						if ((wayGateAbility != null) && (wayGateAbility.getDestination() != null)) {
 							return RealJassValue.of(wayGateAbility.getDestination().x);
 						}
 					}
@@ -159,7 +162,7 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit != null) {
 						final CAbilityWayGate wayGateAbility = whichUnit
 								.getFirstAbilityOfType(CAbilityWayGate.class);
-						if (wayGateAbility != null) {
+						if ((wayGateAbility != null) && (wayGateAbility.getDestination() != null)) {
 							return RealJassValue.of(wayGateAbility.getDestination().y);
 						}
 					}
@@ -218,7 +221,8 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit != null) {
 						final CUnitTypeJass whichUnitType = arguments.get(1)
 								.visit(ObjectJassValueVisitor.getInstance());
-						return BooleanJassValue.of(CBuffEnsnare.isScriptUnitType(whichUnit, whichUnitType));
+						return BooleanJassValue.of((whichUnitType != null)
+								&& CBuffEnsnare.isScriptUnitType(whichUnit, whichUnitType));
 					}
 					return BooleanJassValue.FALSE;
 				});
@@ -246,7 +250,7 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final boolean useFood = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
-					if (whichUnit != null) {
+					if ((whichUnit != null) && !whichUnit.isRemovalPending() && !whichUnit.isRemovedFromGame()) {
 						final CPlayer player = this.simulation.getPlayer(whichUnit.getPlayerIndex());
 						// Only the food a unit eats is switched; a farm keeps the supply it makes.
 						player.setUnitFoodUsed(whichUnit, useFood ? whichUnit.getUnitType().getFoodUsed() : 0);
@@ -285,8 +289,8 @@ final class UnitNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitPointValueByType",
 				(arguments, globalScope, triggerScope) -> {
 					final int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-					return IntegerJassValue.of(this.simulation.getUnitData()
-							.getUnitType(new War3ID(rawcode)).getPointValue());
+					final CUnitType type = this.simulation.getUnitData().getUnitType(new War3ID(rawcode));
+					return IntegerJassValue.of(type == null ? 0 : type.getPointValue());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsUnitIllusion",
 				(arguments, globalScope, triggerScope) -> {
@@ -374,7 +378,7 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsUnitFogged",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CUnit whichUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					final CPlayer whichPlayer = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					return BooleanJassValue.of((whichUnit != null) && (whichPlayer != null)
 							&& (unitFogState(whichUnit, whichPlayer) == CFogState.FOGGED)
@@ -382,7 +386,7 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsUnitMasked",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CUnit whichUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					final CPlayer whichPlayer = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					return BooleanJassValue.of((whichUnit != null) && (whichPlayer != null)
 							&& (unitFogState(whichUnit, whichPlayer) == CFogState.MASKED)
@@ -628,11 +632,18 @@ final class UnitNatives extends CommonNatives {
 					final CUnitState whichUnitState = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final float value = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if (whichUnit != null) {
-						whichUnit.setUnitState(this.simulation, whichUnitState, value);
+						if ((whichUnitState != null) && (inGame(whichUnit) != null)) {
+							whichUnit.setUnitState(this.simulation, whichUnitState, value);
+						}
 					}
 					else {
-						Log.warn("got SetUnitState(null," + whichUnitState + "," + value
-								+ ")  call (skipping because unit is null)");
+						// Some maps do this thousands of times: only the first one is a line, the rest a count in the report.
+						final int known = DataErrors.size();
+						DataErrors.record("script call", "SetUnitState null unit");
+						if (DataErrors.size() > known) {
+							Log.warn("got SetUnitState(null," + whichUnitState + "," + value
+									+ ")  call (skipping because unit is null)");
+						}
 					}
 					return null;
 				});
@@ -656,7 +667,7 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetWidgetLife",
 				(arguments, globalScope, triggerScope) -> {
-					final CWidget whichWidget = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CWidget whichWidget = inGame(nullable(arguments, 0, ObjectJassValueVisitor.getInstance()));
 					if (whichWidget != null) {
 						final float life = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 						if ((whichWidget instanceof CUnit) && ((CUnit) whichWidget).isDead()) {
@@ -674,7 +685,7 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("UnitApplyTimedLife",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CUnit whichUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					final int buffId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final float duration = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if ((whichUnit != null) && !whichUnit.isDead()) {
@@ -716,13 +727,13 @@ final class UnitNatives extends CommonNatives {
 					final boolean removePositive = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					final boolean removeNegative = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					// The plain form takes the buffs of either class and any kind, timed life and auras included.
-					for (final CBuff buff : matchingBuffs(whichUnit, removePositive, removeNegative, true, true,
+					for (final CBuff buff : matchingBuffs(whichUnit, removePositive, removeNegative, false, false,
 							true, true, false)) {
 						// Measured on 1.29: a unit of Animate Dead does not outlive the buff.
 						if ((buff instanceof CBuffTimedLife) && !whichUnit.isAnimatedCorpse()) {
 							((CBuffTimedLife) buff).markReplaced();
 						}
-						whichUnit.remove(this.simulation, buff);
+						whichUnit.removeByScript(this.simulation, buff);
 					}
 					// Measured on 1.29: stripping an illusion of its buffs ends it.
 					if ((whichUnit != null) && whichUnit.isIllusion() && removePositive) {
@@ -741,7 +752,7 @@ final class UnitNatives extends CommonNatives {
 						if ((buff instanceof CBuffTimedLife) && !whichUnit.isAnimatedCorpse()) {
 							((CBuffTimedLife) buff).markReplaced();
 						}
-						whichUnit.remove(this.simulation, buff);
+						whichUnit.removeByScript(this.simulation, buff);
 					}
 					return null;
 				});
@@ -1017,7 +1028,7 @@ final class UnitNatives extends CommonNatives {
 					final War3ID rawcodeId = new War3ID(rawcode);
 					final CUnit newUnit = this.simulation.createUnitByScript(rawcodeId,
 							player.getId(), (float) x, (float) y, (float) facing);
-					if (skinId != rawcode) {
+					if ((newUnit != null) && (skinId != rawcode)) {
 						// As BlzSetUnitSkin does: the unit keeps its type, the skin's unit type gives the drawn model
 						final War3ID skin = new War3ID(skinId);
 						newUnit.setScriptSkinId(skin);
@@ -1030,7 +1041,7 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("KillUnit",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CUnit whichUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					if (whichUnit != null) {
 						whichUnit.kill(this.simulation);
 					}
@@ -1046,6 +1057,9 @@ final class UnitNatives extends CommonNatives {
 							whichUnit.beginBehavior(this.simulation, null, true);
 						}
 						this.simulation.removeUnit(whichUnit);
+						if (whichUnit.getInventoryData() != null) {
+							whichUnit.getInventoryData().removeItemsWithUnit(this.simulation, whichUnit);
+						}
 						meleeUI.removedUnit(whichUnit);
 					}
 					return null;
@@ -1065,7 +1079,7 @@ final class UnitNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ResurrectUnit",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit targetUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CUnit targetUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					if ((targetUnit != null) && targetUnit.isDead()) {
 						targetUnit.resurrect(this.simulation);
 					}
@@ -1110,10 +1124,9 @@ final class UnitNatives extends CommonNatives {
 					final double positionX = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					final double positionY = arguments.get(2).visit(RealJassValueVisitor.getInstance());
 					if (whichUnit != null) {
-						whichUnit.interruptWalk(this.simulation);
+						CUnitScriptPlacement.endOrder(whichUnit, this.simulation);
 						whichUnit.setRegionEventsDeferred(true);
-						whichUnit.setPointAndCheckUnstuck((float) positionX, (float) positionY,
-								this.simulation);
+						CUnitScriptPlacement.place(whichUnit, (float) positionX, (float) positionY, this.simulation);
 						whichUnit.setRegionEventsDeferred(false);
 					}
 					return null;
@@ -1127,10 +1140,9 @@ final class UnitNatives extends CommonNatives {
 						return null;
 					}
 					if (whichUnit != null) {
-						whichUnit.interruptWalk(this.simulation);
+						CUnitScriptPlacement.endOrder(whichUnit, this.simulation);
 						whichUnit.setRegionEventsDeferred(true);
-						whichUnit.setPointAndCheckUnstuck(positionLoc.x, positionLoc.y,
-								this.simulation);
+						CUnitScriptPlacement.place(whichUnit, positionLoc.x, positionLoc.y, this.simulation);
 						whichUnit.setRegionEventsDeferred(false);
 					}
 					return null;
@@ -1161,7 +1173,7 @@ final class UnitNatives extends CommonNatives {
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final double newSpeed = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					if (whichUnit != null) {
-						whichUnit.setSpeed((int) newSpeed);
+						whichUnit.setSpeed((float) newSpeed);
 					}
 					return null;
 				});
@@ -1663,10 +1675,13 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final float timeScale = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+					if (whichUnit != null) {
+						whichUnit.setScriptTimeScale(timeScale);
+					}
 					render.post(RenderSide.WORLD, () -> {
 						final RenderUnit renderPeer = war3MapViewer.getRenderPeer(whichUnit);
 						if (renderPeer != null) {
-							renderPeer.instance.setAnimationSpeed(timeScale);
+							renderPeer.setScriptTimeScale(timeScale);
 						}
 					});
 					return null;
@@ -1675,6 +1690,9 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final float blendTime = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+					if (whichUnit != null) {
+						whichUnit.setScriptBlendTime(blendTime);
+					}
 					render.post(RenderSide.WORLD, () -> {
 						final RenderUnit renderPeer = war3MapViewer.getRenderPeer(whichUnit);
 						if (renderPeer != null) {
@@ -1776,6 +1794,9 @@ final class UnitNatives extends CommonNatives {
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final String animProperties = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final boolean add = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
+					if ((whichUnit != null) && (animProperties != null)) {
+						whichUnit.recordScriptAnimationProperties(animProperties, add);
+					}
 					render.post(RenderSide.WORLD, () -> {
 						final RenderUnit renderPeer = war3MapViewer.getRenderPeer(whichUnit);
 						if ((renderPeer != null) && (animProperties != null)) {
@@ -1974,10 +1995,7 @@ final class UnitNatives extends CommonNatives {
 		return matchingBuffs(unit, flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6]);
 	}
 
-	/**
-	 * Buffs flagged neither magic nor physical are matched by either flag, since most engine buffs leave both
-	 * unset.
-	 */
+	/** Asking for magic or physical leaves out the buffs that are not; asking for neither takes every buff. */
 	private static List<CBuff> matchingBuffs(final CUnit unit, final boolean positive, final boolean negative,
 			final boolean magic, final boolean physical, final boolean timedLife, final boolean aura,
 			final boolean autoDispel) {
@@ -1991,8 +2009,7 @@ final class UnitNatives extends CommonNatives {
 			}
 			final CBuff buff = (CBuff) ability;
 			final boolean polarityOk = buff.isPositive() ? positive : negative;
-			final boolean typeOk = (!buff.isMagic() && !buff.isPhysical()) ? (magic || physical)
-					: ((magic && buff.isMagic()) || (physical && buff.isPhysical()));
+			final boolean typeOk = (!magic || buff.isMagic()) && (!physical || buff.isPhysical());
 			if (polarityOk && typeOk && (timedLife || !buff.isTimedLifeBar()) && (aura || !buff.isAura())
 					&& (!autoDispel || buff.isDispellable())) {
 				buffs.add(buff);

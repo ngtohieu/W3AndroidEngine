@@ -6,6 +6,7 @@ import com.etheller.warsmash.parsers.jass.JassTextGenerator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.fxcallbacks.ABFXCallback;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABSingleAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 
@@ -19,6 +20,9 @@ public class ABActionRemoveEffect implements ABSingleAction {
 		final SimulationRenderComponent fx = this.effect.callback(game, caster, localStore, castId);
 		if (fx != null) {
 			fx.remove();
+			if (localStore.get(ABLocalStoreKeys.LASTCREATEDFX) == fx) {
+				localStore.remove(ABLocalStoreKeys.LASTCREATEDFX);
+			}
 		}
 	}
 

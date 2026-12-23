@@ -55,8 +55,16 @@ public class CAbilityChannelUnitOrPointTarget extends CAbilityUnitOrPointTargetS
 	}
 
 	@Override
-	public void populateData(final GameObject worldEditorAbility, final int level) {
+	protected void populateSpellKind(final GameObject worldEditorAbility, final int level) {
+		final boolean wasVisible = this.spell.isVisible();
 		this.spell.populate(worldEditorAbility, level);
+		if (this.spell.isVisible() != wasVisible) {
+			setIconShowing(!wasVisible);
+		}
+	}
+
+	@Override
+	public void populateData(final GameObject worldEditorAbility, final int level) {
 		if (!this.spell.isVisible()) {
 			setIconShowing(false);
 		}
@@ -76,7 +84,7 @@ public class CAbilityChannelUnitOrPointTarget extends CAbilityUnitOrPointTargetS
 	@Override
 	public void doChannelEnd(final CSimulation game, final CUnit unit, final AbilityTarget target,
 			final boolean interrupted) {
-		this.spell.end(unit, this);
+		this.spell.end(game, unit, this);
 	}
 
 	@Override

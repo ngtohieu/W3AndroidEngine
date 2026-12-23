@@ -30,6 +30,8 @@ public class BatchGroup extends GenericGroup {
 	private static final float HD_NIGHT_AMBIENT = Float.parseFloat(System.getProperty("warsmash.hdNightAmbient", "1.0"));
 
 	private static final float[] tempFloat3Array = new float[3];
+	private static final float[] glowParamsHeap = new float[3];
+	private static final long[] glowTeamHeap = new long[1];
 
 	private final MdxModel model;
 	public final SkinningType skinningType;
@@ -175,8 +177,8 @@ public class BatchGroup extends GenericGroup {
 			shader.setUniformf(locations.hasBones, 0);
 		}
 
-		gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, model.arrayBuffer);
-		gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
+		DrawState.bindArrayBuffer(gl, model.arrayBuffer);
+		DrawState.bindElementBuffer(gl, model.elementBuffer);
 
 		if (hd) {
 			shader.setUniformi(locations.diffuseMap, 0);
@@ -205,10 +207,6 @@ public class BatchGroup extends GenericGroup {
 			else {
 				shader.setUniformf(locations.tone, 0f, 0f, 1f, 0f);
 			}
-
-			DrawState.blend(gl, true);
-			DrawState.depthTest(gl, true);
-			DrawState.depthMask(gl, true);
 
 			shader.setUniformMatrix(locations.mv, camera.viewMatrix);
 
@@ -340,8 +338,7 @@ public class BatchGroup extends GenericGroup {
 					webGL.bindTexture(isFallback(emissiveTexture) ? null : emissiveTexture, 3);
 					webGL.bindTexture(teamColorTexture, 4);
 					if (environmentMapOverride != null) {
-						gl.glActiveTexture(GL20.GL_TEXTURE0 + HdEnvironmentMaps.UNIT);
-						environmentMapOverride.bind();
+						webGL.bindPlain(environmentMapOverride, HdEnvironmentMaps.UNIT);
 					}
 					else {
 						webGL.bindTexture(isFallback(environmentMapTexture) ? null : environmentMapTexture, 5);
@@ -354,7 +351,9 @@ public class BatchGroup extends GenericGroup {
 						diffuseLayer.bind(shader, locations.filterMode);
 					}
 
-					geoset.bindHd(shader, locations, batch.skinningType, diffuseLayer.coordId);
+					if (!DrawState.holdsAttributes(geoset.layout(diffuseLayer.coordId), diffuseLayer.coordId, shader)) {
+						geoset.bindHd(shader, locations, batch.skinningType, diffuseLayer.coordId);
+					}
 					geoset.render();
 				}
 			}
@@ -435,11 +434,13 @@ public class BatchGroup extends GenericGroup {
 					PerfStats.count(PerfStats.Count.BATCH_DRAWS, 1);
 					viewer.webGL.bindTexture(texture, 0);
 
-					if (skinningType == SkinningType.ExtendedVertexGroups) {
-						geoset.bindExtended(shader, locations, layer.coordId);
-					}
-					else {
-						geoset.bind(shader, locations, layer.coordId);
+					if (!DrawState.holdsAttributes(geoset.layout(layer.coordId), layer.coordId, shader)) {
+						if (skinningType == SkinningType.ExtendedVertexGroups) {
+							geoset.bindExtended(shader, locations, layer.coordId);
+						}
+						else {
+							geoset.bind(shader, locations, layer.coordId);
+						}
 					}
 
 					geoset.render();
@@ -451,9 +452,11 @@ public class BatchGroup extends GenericGroup {
 
 	private static void bindReceiver(final GL20 gl, final ShaderProgram shader, final MdxLocations locations,
 			final ShadowReceiver receiver) {
-		gl.glActiveTexture(GL20.GL_TEXTURE0 + RECEIVER_MAP_UNIT);
-		gl.glBindTexture(GL20.GL_TEXTURE_2D, receiver.texture);
-		gl.glActiveTexture(GL20.GL_TEXTURE0);
+		if (!DrawState.holdsTexture(RECEIVER_MAP_UNIT, receiver)) {
+			DrawState.activateUnit(gl, RECEIVER_MAP_UNIT);
+			gl.glBindTexture(GL20.GL_TEXTURE_2D, receiver.texture);
+			DrawState.textureBound(RECEIVER_MAP_UNIT, receiver);
+		}
 		if (locations.receiveStamp != receiver.stamp) {
 			locations.receiveStamp = receiver.stamp;
 			shader.setUniformi(locations.receiveMap, RECEIVER_MAP_UNIT);
@@ -478,26 +481,34 @@ public class BatchGroup extends GenericGroup {
 		if ((texture == null) || !texture.isPending()) {
 			return false;
 		}
-		gl.glActiveTexture(GL20.GL_TEXTURE0);
+		DrawState.activateUnit(gl, 0);
 		texture.markDrawn();
 		return texture.isPending();
 	}
 
 	private static void bindGlow(final ShaderProgram shader, final MdxLocations locations,
 			final MdxComplexInstance instance, final Layer layer) {
-		final float[] scalar = new float[1];
-		final float[] color = new float[3];
-		final long[] team = new long[1];
-		final int sequence = instance.sequence;
-		final int frame = instance.frame;
-		final int counter = instance.counter;
-		layer.getEmissiveGain(scalar, sequence, frame, counter);
-		final float gain = scalar[0];
-		layer.getFresnelOpacity(scalar, sequence, frame, counter);
-		layer.getFresnelColor(color, sequence, frame, counter);
-		shader.setUniformf(locations.emissiveParams, gain, scalar[0],
-				layer.getFresnelTeamColor(team, sequence, frame, counter));
+		final float[] params = glowParamsHeap;
+		final float[] color = tempFloat3Array;
+		readGlow(layer, instance.sequence, instance.frame, instance.counter, params, color);
+		shader.setUniformf(locations.emissiveParams, params[0], params[1], params[2]);
 		shader.setUniformf(locations.fresnelColor, color[0], color[1], color[2]);
+	}
+
+	/**
+	 * The layer's HD values at this time.
+	 *
+	 * @param params takes the emissive gain, the fresnel opacity and the fresnel team colour
+	 * @param color  takes the fresnel colour
+	 */
+	static void readGlow(final Layer layer, final int sequence, final int frame, final int counter,
+			final float[] params, final float[] color) {
+		// a scalar is always read into the first place
+		layer.getFresnelOpacity(params, sequence, frame, counter);
+		params[1] = params[0];
+		layer.getEmissiveGain(params, sequence, frame, counter);
+		params[2] = layer.getFresnelTeamColor(glowTeamHeap, sequence, frame, counter);
+		layer.getFresnelColor(color, sequence, frame, counter);
 	}
 
 	/**
@@ -511,8 +522,8 @@ public class BatchGroup extends GenericGroup {
 		final MdxModel model = this.model;
 		final List<Batch> batches = model.batches;
 		final GL20 gl = model.viewer.gl;
-		gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, model.arrayBuffer);
-		gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
+		DrawState.bindArrayBuffer(gl, model.arrayBuffer);
+		DrawState.bindElementBuffer(gl, model.elementBuffer);
 		for (final int index : getObjectArray()) {
 			final Batch batch = batches.get(index);
 			final Geoset geoset = batch.geoset;
@@ -529,6 +540,10 @@ public class BatchGroup extends GenericGroup {
 			shader.setUniformi("u_cutout", cutout ? 1 : 0);
 			if (cutout) {
 				bindCutoutTexture(instance, layer);
+			}
+			if (DrawState.holdsAttributes(geoset.layout(layer.coordId), layer.coordId, shader)) {
+				geoset.render();
+				continue;
 			}
 			if (this.hd) {
 				geoset.bindHd(shader, batch.skinningType, layer.coordId);
@@ -552,12 +567,6 @@ public class BatchGroup extends GenericGroup {
 		final MdxModel model = this.model;
 		final List<Batch> batches = model.batches;
 		final GL20 gl = model.viewer.gl;
-		if (state.mesh != mesh) {
-			state.mesh = mesh;
-			gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, mesh.vertexBuffer);
-			gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, mesh.indexBuffer);
-			mesh.bind(shader);
-		}
 		int runStart = 0;
 		int runEnd = 0;
 		for (final int index : getObjectArray()) {

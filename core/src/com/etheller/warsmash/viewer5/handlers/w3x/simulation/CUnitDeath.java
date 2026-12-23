@@ -4,14 +4,18 @@ import java.util.ArrayList;
 import java.util.List;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
-import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStun;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementEffectPriority;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementResult;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementStacking;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDefaultEtherealDamageModListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerState;
@@ -19,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUni
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CWidgetEvent;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
 
 /**
@@ -31,18 +36,35 @@ final class CUnitDeath {
 	static void kill(final CUnit self, final CSimulation simulation, final CUnit source) {
 		self.deadScriptLife = Float.NaN;
 		self.death.diedTurnTick = simulation.getGameTurnTick();
+		// A stun holds back the order it came upon; dead, the unit does not go on with it.
+		CUnitOrders.dropInterruptedOrder(self, simulation);
+		self.death.takesNoBuffs = false;
 		self.beginBehavior(simulation, null, true);
-		self.releaseChannelOrdersLock();
+		if (self.orders.defaultBehavior instanceof CBehaviorStun) {
+			// What it falls back to if it is brought back is not the stun or sleep it died in.
+			self.orders.interruptedBehavior = null;
+			self.orders.interruptedDefaultBehavior = null;
+			self.setDefaultBehavior(self.stopBehavior);
+		}
+		CUnitUpdate.wakeFromNaturalSleep(self, simulation);
+		self.releaseChannelOrdersLock(simulation);
 
+		final CListenerWalk walk = simulation.getListenerWalk();
 		final CUnitDeathReplacementResult result = new CUnitDeathReplacementResult();
 		CUnitDeathReplacementStacking allowContinue = new CUnitDeathReplacementStacking();
 		for (final CUnitDeathReplacementEffectPriority priority : CUnitDeathReplacementEffectPriority.values()) {
 			if (allowContinue.isAllowStacking()) {
-				for (final CUnitDeathReplacementEffect effect : new ArrayList<>(
-						self.deathReplacementEffects.get(priority))) {
-					if (allowContinue.isAllowSamePriorityStacking()) {
-						allowContinue = effect.onDeath(simulation, self, source, result);
+				final int first = walk.start(self.deathReplacementEffects.get(priority));
+				try {
+					for (int i = first, end = walk.end(); i < end; i++) {
+						if (allowContinue.isAllowSamePriorityStacking()) {
+							allowContinue = walk.<CUnitDeathReplacementEffect>get(i).onDeath(simulation, self, source,
+									result);
+						}
 					}
+				}
+				finally {
+					walk.finish(first);
 				}
 			}
 		}
@@ -56,13 +78,22 @@ final class CUnitDeath {
 		self.killPathingInstance();
 		self.freeShadowPoolIds(simulation.getHandleIdAllocator());
 		CUnitUpdate.popoutWorker(self, simulation);
-		for (int i = self.abilities.size() - 1; i >= 0; i--) {
-			// okay if it removes self from this during onDeath() because of reverse
-			// iteration order
-			if (i < self.abilities.size()) {
-				self.abilities.get(i).onDeath(simulation, self);
+		self.endFormsWithoutBuffOnDeath(simulation);
+		self.death.takesNoBuffs = true;
+		final int firstAbility = walk.start(self.abilities);
+		try {
+			for (int i = walk.end() - 1; i >= firstAbility; i--) {
+				final CAbility ability = walk.get(i);
+				if (walk.isStillIn(self.abilities, firstAbility, i) && !ability.isSwitchedOff()) {
+					ability.onDeath(simulation, self);
+				}
 			}
 		}
+		finally {
+			walk.finish(firstAbility);
+		}
+		// A building that neither trains nor researches has no queue ability, but may be sacrificing.
+		CUnitProduction.refundQueue(self, simulation);
 		simulation.getPlayer(self.playerIndex).addFogModifer(simulation, new CUnitDeathVisionFogModifier(self), false);
 		if (source != null) {
 			simulation.getPlayer(source.getPlayerIndex()).addFogModifer(simulation,
@@ -79,30 +110,34 @@ final class CUnitDeath {
 			self.fireDeathEvents(simulation);
 			return;
 		}
+		if (self.isLoaded() && (self.getLoadedIn().getCargoData() != null)) {
+			// Its place is free again, and a hero revived later is not held as a passenger any more.
+			self.getLoadedIn().getCargoData().removeUnit(self);
+			self.setPaused(false);
+		}
 
 		if (self.production.constructing) {
-			simulation.createDeathExplodeEffect(self, self.death.explodesOnDeathBuffId);
+			simulation.createDeathExplodeEffect(self, self.death.getExplosionId());
 		} else {
 			self.death.deathTurnTick = simulation.getGameTurnTick();
 			self.death.killedTurnTick = self.death.deathTurnTick;
 		}
 
 		final CPlayer player = simulation.getPlayer(self.playerIndex);
-		if (self.food.foodMade != 0) {
+		// A script of an event of the death (an item it drops, its player's food) may have brought it back by now: then
+		// its food counts again.
+		if ((self.food.foodMade != 0) && self.isDead()) {
 			player.setUnitFoodMade(self, 0);
 		}
-		if (self.food.foodUsed != 0) {
-			player.setUnitFoodUsed(self, 0);
+		if ((self.food.foodUsed != 0) && self.isDead()) {
+			// a script of the event before may have given the body away
+			simulation.getPlayer(self.playerIndex).setUnitFoodUsed(self, 0);
 		}
 		// A dead hero awaiting revive no longer counts as unlocked (requirements, GetPlayerTechCount); the
 		// per-type limit still counts it, see CPlayer.isTechtreeAllowedByMax.
-		if (self.production.constructing) {
-			player.removeTechtreeInProgress(simulation, self.unitType.getTypeId());
-		} else if (!self.death.animatedCorpse) {
-			player.removeTechtreeUnlocked(simulation, self.unitType.getTypeId());
-			for (final War3ID upgradedFromTypeId : self.production.upgradedFromTypeIds) {
-				player.removeTechtreeUnlocked(simulation, upgradedFromTypeId);
-			}
+		// What was being built or upgraded to is already taken back by CAbilityBuildInProgress.onDeath above.
+		if (CUnitProduction.canBeCounted(self)) {
+			CUnitProduction.removeFinishedFromTechtree(self, simulation, player);
 		}
 
 		// Award hero experience; illusions give neither experience nor bounty
@@ -111,27 +146,17 @@ final class CUnitDeath {
 			if (!sourcePlayer.hasAlliance(self.playerIndex, CAllianceType.PASSIVE)) {
 				sourcePlayer.scoreKill(self.unitType);
 				if (player.getPlayerState(simulation, CPlayerState.GIVES_BOUNTY) > 0) {
-					int goldBountyAwarded = self.unitType.getGoldBountyAwardedBase();
-					final int goldBountyAwardedDice = self.unitType.getGoldBountyAwardedDice();
-					final int goldBountyAwardedSides = self.unitType.getGoldBountyAwardedSides();
-					for (int i = 0; i < goldBountyAwardedDice; i++) {
-						final int singleRoll = goldBountyAwardedSides <= 0 ? 0
-								: simulation.getSeededRandom().nextInt(goldBountyAwardedSides);
-						goldBountyAwarded += singleRoll + 1;
-					}
+					final int goldBountyAwarded = CBountyDice.roll(simulation.getSeededRandom(),
+							self.getGoldBountyAwardedBase(), self.getGoldBountyAwardedDice(),
+							self.getGoldBountyAwardedSides());
 					if (goldBountyAwarded > 0) {
 						sourcePlayer.addGold(goldBountyAwarded);
 						simulation.spawnTextTag(self, sourcePlayer.getId(), TextTagConfigType.GOLD_BOUNTY,
 								goldBountyAwarded);
 					}
-					int lumberBountyAwarded = self.unitType.getLumberBountyAwardedBase();
-					final int lumberBountyAwardedDice = self.unitType.getLumberBountyAwardedDice();
-					final int lumberBountyAwardedSides = self.unitType.getLumberBountyAwardedSides();
-					for (int i = 0; i < lumberBountyAwardedDice; i++) {
-						final int singleRoll = lumberBountyAwardedSides <= 0 ? 0
-								: simulation.getSeededRandom().nextInt(lumberBountyAwardedSides);
-						lumberBountyAwarded += singleRoll + 1;
-					}
+					final int lumberBountyAwarded = CBountyDice.roll(simulation.getSeededRandom(),
+							self.getLumberBountyAwardedBase(), self.getLumberBountyAwardedDice(),
+							self.getLumberBountyAwardedSides());
 					if (lumberBountyAwarded > 0) {
 						sourcePlayer.addLumber(lumberBountyAwarded);
 					}
@@ -193,6 +218,8 @@ final class CUnitDeath {
 			simulation.heroKilledEvent(self);
 		}
 		self.fireDeathEvents(simulation);
+		// The player's death triggers run before the unit's own.
+		simulation.getPlayer(self.playerIndex).fireUnitDeathEvents(self, source);
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_DEATH);
 		if (eventList != null) {
 			// A death trigger may register or destroy events on this unit while it runs.
@@ -201,13 +228,18 @@ final class CUnitDeath {
 						event.getTrigger(), self, source, simulation.getPlayer(self.playerIndex)));
 			}
 		}
-		simulation.getPlayer(self.playerIndex).fireUnitDeathEvents(self, source);
 		// Measured on 1.29: whatever makes a hero explode (artillery, Incinerate, SetUnitExploded, a timed life), its body
 		// stays and it can be revived.
 		if (self.isExplodesOnDeath() && (!self.unitType.isHero() || self.illusionState.illusion)) {
 			self.setHidden(true);
-			simulation.createDeathExplodeEffect(self, self.death.explodesOnDeathBuffId);
-			simulation.removeUnit(self);
+			simulation.createDeathExplodeEffect(self, self.death.getExplosionId());
+			if (self.illusionState.illusion) {
+				// Its update removes it a moment later.
+				simulation.getWorldCollision().removeUnit(self);
+			}
+			else {
+				simulation.removeUnit(self);
+			}
 		}
 	}
 
@@ -224,7 +256,8 @@ final class CUnitDeath {
 	}
 
 	static void kill(final CUnit self, final CSimulation simulation) {
-		if (!self.isDead()) {
+		// Who made it may still have it on a list after a script removed it.
+		if (!self.isDead() && !self.isRemovedFromGame()) {
 			self.setLife(simulation, 0f);
 		}
 	}
@@ -238,8 +271,15 @@ final class CUnitDeath {
 	}
 
 	static void resurrect(final CUnit self, final CSimulation simulation, final boolean animatedCorpse) {
-		final boolean wasCounted = !self.isDead() || self.death.animatedCorpse;
-		self.releaseChannelOrdersLock();
+		CUnitProduction.cancelRevival(self, simulation, false);
+		final CAbilityHero heroData = self.getHeroData();
+		if ((heroData != null) && heroData.isAwaitingRevive()) {
+			// It had dissipated.
+			heroData.setAwaitingRevive(false);
+			self.setHidden(false);
+		}
+		final boolean wasCounted = endReincarnation(self, simulation) || !self.isDead() || self.death.animatedCorpse;
+		self.releaseChannelOrdersLock(simulation);
 		self.death.animatedCorpse = animatedCorpse;
 		if (animatedCorpse) {
 			// Measured on 1.29: killed again it leaves no corpse, it is gone when its death animation ends.
@@ -253,20 +293,53 @@ final class CUnitDeath {
 		self.death.lastingCorpse = false;
 		self.death.decaySuspended = false;
 		self.death.deathTurnTick = 0;
-		self.death.explodesOnDeath = false;
-		self.death.explodesOnDeathBuffId = null;
+		if (!self.illusionState.illusion) {
+			// An illusion never leaves a body, however often it dies.
+			self.death.explodesOnDeath = false;
+			self.death.explodesOnDeathBuffId = null;
+		}
+		self.death.explodingBuffs = 0;
+		self.death.explodingBuffId = null;
+		self.death.takesNoBuffs = false;
 		self.setLife(simulation, self.getMaximumLife());
 		simulation.takeShadowPoolIds(self);
-		if (!wasCounted && !animatedCorpse) {
-			final CPlayer player = simulation.getPlayer(self.playerIndex);
-			player.setUnitFoodUsed(self, self.unitType.getFoodUsed());
-			player.setUnitFoodMade(self, self.unitType.getFoodMade());
+		if (!wasCounted && !animatedCorpse && !self.illusionState.illusion && !self.isRemovedFromGame()) {
 			CUnitProduction.unlockTechtreeOnRevive(self, simulation);
+			simulation.countFood(self);
 		}
 		simulation.getWorldCollision().addUnit(self);
+		if (!animatedCorpse) {
+			CUnitAggro.updateCreepCamp(self, simulation);
+		}
 		CUnitProduction.leaveFormOfDeath(self, simulation);
 		simulation.unitUpdatedType(self, self.typeId, true); // clear out some state
+		if (self.damageTakenModificationListeners.contains(CUnitDefaultEtherealDamageModListener.INSTANCE)) {
+			simulation.changeUnitVertexColor(self, RenderUnit.ETHEREAL);
+		}
 		self.unitAnimationListener.playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 0.0f, true);
+	}
+
+	/** Ends the wait of a reincarnating unit that is back by other means or gone; true for one that did wait. */
+	static boolean endReincarnation(final CUnit self, final CSimulation game) {
+		if (!self.death.falseDeath) {
+			return false;
+		}
+		stopReincarnation(self, game);
+		self.setFalseDeath(false);
+		return true;
+	}
+
+	/** Without a say on whether the unit is still counted, which a removed one is until it is gone. */
+	static void stopReincarnation(final CUnit self, final CSimulation game) {
+		if (!self.death.falseDeath) {
+			return;
+		}
+		if (self.death.reincarnationTimer != null) {
+			self.death.reincarnationTimer.kill(game);
+		}
+		if (self.death.reincarnationEffect != null) {
+			self.death.reincarnationEffect.remove();
+		}
 	}
 
 	/**
@@ -292,7 +365,7 @@ final class CUnitDeath {
 			player.setUnitFoodMade(self, 0);
 		}
 		if (self.food.foodUsed != 0) {
-			player.setUnitFoodUsed(self, 0);
+			game.getPlayer(self.playerIndex).setUnitFoodUsed(self, 0);
 		}
 		self.life = 0;
 		self.death.corpse = true;

@@ -213,4 +213,22 @@ class WavPcmTest {
 		assertNull(WavPcm.mpegPayload(new byte[] { (byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0 }));
 		assertNull(WavPcm.mpegPayload(new byte[2]));
 	}
+
+	/** A chunk of two gigabytes ends behind the file, not before it. */
+	@Test
+	void aChunkOfAnImpossibleLengthIsNoSound() throws IOException {
+		final byte[] file = wav(fmt(1, 1, 8000, 1, 8, null), new byte[] { 1, 2, 3, 4 });
+		for (final int size : new int[] { Integer.MAX_VALUE, Integer.MIN_VALUE, -1, -9 }) {
+			for (int at = 12; at <= (file.length - 4); at++) {
+				final byte[] damaged = file.clone();
+				java.nio.ByteBuffer.wrap(damaged).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(at, size);
+				try {
+					WavPcm.toPcm16(damaged);
+				}
+				catch (final IOException e) {
+					// what the caller reports
+				}
+			}
+		}
+	}
 }

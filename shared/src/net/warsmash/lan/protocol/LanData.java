@@ -284,10 +284,13 @@ public final class LanData {
 	public static final class ChecksumGroup {
 		public final int crc;
 		public final int[] participants;
+		/** The sums of the parts the checksum is made of; empty when not known. */
+		public final int[] parts;
 
-		public ChecksumGroup(final int crc, final int[] participants) {
+		public ChecksumGroup(final int crc, final int[] participants, final int[] parts) {
 			this.crc = crc;
 			this.participants = participants;
+			this.parts = parts;
 		}
 	}
 

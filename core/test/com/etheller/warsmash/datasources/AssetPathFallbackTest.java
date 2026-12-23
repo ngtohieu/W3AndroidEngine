@@ -47,6 +47,18 @@ class AssetPathFallbackTest {
 	}
 
 	@Test
+	void aDdsThatExistsOnlyAsBlpIsTheBlp() {
+		sameFile("units\\human\\footman\\footman.blp", AssetPathFallback.find(
+				files("units\\human\\footman\\footman.blp"), "Units/Human/Footman/Footman.DDS"));
+		sameFile("_hd.w3mod\\units\\a_diffuse.dds",
+				AssetPathFallback.find(files("_hd.w3mod\\units\\a_diffuse.dds", "units\\a.blp"), "units\\a.dds"));
+		sameFile("textures\\gore.blp", AssetPathFallback.find(files("textures\\gore.blp"), "Units\\_skeletons\\Gore.dds"));
+		sameFile("units\\a_diffuse.dds",
+				AssetPathFallback.find(files("units\\a_diffuse.dds", "units\\a.blp"), "units\\a.dds"));
+		assertNull(AssetPathFallback.find(files("units\\a_normal.dds"), "units\\a.dds"));
+	}
+
+	@Test
 	void relativePathFindsTheFlatTexture() {
 		sameFile("textures\\gore_diffuse.dds",
 				AssetPathFallback.find(files("textures\\gore_diffuse.dds"), "Units/_skeletons/Gore_Diffuse.dds"));

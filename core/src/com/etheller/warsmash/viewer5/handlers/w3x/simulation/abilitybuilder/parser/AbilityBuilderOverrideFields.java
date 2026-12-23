@@ -64,6 +64,13 @@ public class AbilityBuilderOverrideFields {
 			this.magicSpell = parent.magicSpell;
 		if (this.universalSpell == null)
 			this.universalSpell = parent.universalSpell;
+		if (this.dispel == null)
+			this.dispel = parent.dispel;
+
+		if (this.extraTargetsAllowed == null)
+			this.extraTargetsAllowed = parent.extraTargetsAllowed;
+		if (this.excludedTargetsAllowed == null)
+			this.excludedTargetsAllowed = parent.excludedTargetsAllowed;
 	}
 	
 	public ABFloatCallback getAreaOverride() {

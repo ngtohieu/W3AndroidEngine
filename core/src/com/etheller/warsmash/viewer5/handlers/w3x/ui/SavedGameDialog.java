@@ -6,16 +6,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
-import com.etheller.warsmash.input.touch.OnscreenKeyboard;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ListBoxFrame;
@@ -51,7 +51,7 @@ public final class SavedGameDialog {
 			return new ArrayList<>();
 		}
 
-		/** Why the replay cannot be played as it is, or null when it can. */
+		/** Why the replay cannot be played as it is, in words for the player, or null when it can. */
 		default String replayProblem(final String name) {
 			return null;
 		}
@@ -64,6 +64,11 @@ public final class SavedGameDialog {
 		default void playReplay(final String name, final boolean forced) {
 		}
 	}
+
+	/** What the list keeps with a tall keyboard: a row between its borders. */
+	private static final float LEAST_LIST_HEIGHT = 0.04f;
+	/** Two lines of the text's own size. */
+	private static final float REASON_HEIGHT = 0.03f;
 
 	private final GameUI rootFrame;
 	private final Viewport uiViewport;
@@ -79,6 +84,7 @@ public final class SavedGameDialog {
 	private final UIFrame overwriteOnly;
 	private final UIFrame deleteContainer;
 	private final UIFrame deleteOnly;
+	private final SimpleFrame fileListFrame;
 	private final ListBoxFrame fileList;
 	private final EditBoxFrame nameBox;
 	private final GlueTextButtonFrame loadButton;
@@ -98,6 +104,10 @@ public final class SavedGameDialog {
 	private StringFrame reasonText;
 	private final Map<String, SavedGame.Loadability> loadability = new HashMap<>();
 	private float keyboardLift;
+	/** How much lower the list is than its file has it, which brings what stands under it up by as much. */
+	private float listCut;
+	/** The list and what stands under it on the save page, each as the window's file places it. */
+	private List<Placed> cutPlaces;
 	private boolean replayMode;
 	private String armedReplay;
 	private final Map<String, String> replayProblems = new HashMap<>();
@@ -127,6 +137,7 @@ public final class SavedGameDialog {
 		this.nameBox.setOnEnter(this::saveClicked);
 		final StringFrame nameText = (StringFrame) rootFrame.getFrameByName("SaveGameFileEditBoxText", 0);
 		final SimpleFrame fileListFrame = (SimpleFrame) rootFrame.getFrameByName("FileListFrame", 0);
+		this.fileListFrame = fileListFrame;
 		this.fileList = (ListBoxFrame) rootFrame.createFrameByType("LISTBOX", "ListBoxWar3", fileListFrame,
 				"WITHCHILDREN", 0);
 		this.fileList.setSetAllPoints(true);
@@ -136,8 +147,8 @@ public final class SavedGameDialog {
 				final String problem = item == null ? null : this.replayProblems.get(item);
 				this.armedReplay = null;
 				this.selectionLoadable = (item != null) && ((problem == null) || this.host.replayTryable(item));
-				rootFrame.setText(this.reasonText, problem == null ? ""
-						: rootFrame.getTemplates().getDecoratedString("REPLAY_CONFIRM"));
+				showReason(replayLine(problem, this.selectionLoadable, false,
+						rootFrame.getTemplates().getDecoratedString("REPLAY_CONFIRM")));
 				updateButtons();
 				return;
 			}
@@ -146,8 +157,7 @@ public final class SavedGameDialog {
 			}
 			final SavedGame.Loadability state = item == null ? null : this.loadability.get(item);
 			this.selectionLoadable = this.loadOnly.isVisible() && (state == SavedGame.Loadability.LOADABLE);
-			rootFrame.setText(this.reasonText,
-					this.loadOnly.isVisible() && (state != null) ? reasonOf(state) : "");
+			showReason(this.loadOnly.isVisible() && (state != null) ? reasonOf(state) : "");
 			updateButtons();
 		});
 		fileListFrame.add(this.fileList);
@@ -157,7 +167,7 @@ public final class SavedGameDialog {
 		this.reasonText.addSetPoint(new SetPoint(FramePoint.TOPLEFT, fileListFrame, FramePoint.BOTTOMLEFT, 0,
 				GameUI.convertY(uiViewport, -0.006f)));
 		this.reasonText.setWidth(fileListFrame.getAssignedWidth());
-		this.reasonText.setHeight(GameUI.convertY(uiViewport, 0.03f));
+		this.reasonText.setHeight(GameUI.convertY(uiViewport, REASON_HEIGHT));
 		if (this.loadOnly instanceof SimpleFrame) {
 			((SimpleFrame) this.loadOnly).add(this.reasonText);
 		}
@@ -302,6 +312,7 @@ public final class SavedGameDialog {
 		this.saveAndLoad.setVisible(container == this.saveLoadContainer);
 		this.overwriteOnly.setVisible(container == this.overwriteContainer);
 		this.deleteOnly.setVisible(container == this.deleteContainer);
+		cutList(0);
 		fit(this.holder, this.backdrop, container, this.rootFrame, this.uiViewport);
 	}
 
@@ -312,6 +323,11 @@ public final class SavedGameDialog {
 		backdrop.setWidth(sizedBy.getAssignedWidth());
 		backdrop.setHeight(sizedBy.getAssignedHeight());
 		holder.positionBounds(rootFrame, uiViewport);
+	}
+
+	private void showReason(final String text) {
+		FrameTextFit.lines(this.rootFrame, this.reasonText, text, this.reasonText.getAssignedWidth(),
+				this.reasonText.getAssignedHeight());
 	}
 
 	private String reasonOf(final SavedGame.Loadability state) {
@@ -331,6 +347,14 @@ public final class SavedGameDialog {
 		default:
 			return null;
 		}
+	}
+
+	/**
+	 * What stands under the replays: nothing for one that plays, the question for one that can be tried, and the
+	 * problem itself once that is asked for or when the replay cannot be tried.
+	 */
+	static String replayLine(final String problem, final boolean tryable, final boolean asked, final String question) {
+		return problem == null ? "" : tryable && !asked ? question : problem;
 	}
 
 	private String defaultName() {
@@ -362,16 +386,16 @@ public final class SavedGameDialog {
 			if ((name == null) || !this.selectionLoadable) {
 				return;
 			}
-			final boolean problem = this.replayProblems.containsKey(name);
-			if (problem && !name.equals(this.armedReplay)) {
-				// The original asks before it plays a replay of another version, ignoring the recorded checksums.
+			final String problem = this.replayProblems.get(name);
+			if ((problem != null) && !name.equals(this.armedReplay)) {
+				// The original asks before it plays a replay of another version, ignoring the recorded checksums; the
+				// question names the problem this one has.
 				this.armedReplay = name;
-				this.rootFrame.setText(this.reasonText,
-						this.rootFrame.getTemplates().getDecoratedString("REPLAY_CONFIRM_DESC"));
+				showReason(replayLine(problem, true, true, null));
 				return;
 			}
 			hide();
-			this.host.playReplay(name, problem);
+			this.host.playReplay(name, problem != null);
 			return;
 		}
 		if ((name != null) && this.selectionLoadable) {
@@ -386,9 +410,7 @@ public final class SavedGameDialog {
 		}
 		final String name = enteredName();
 		if (CSaveStorage.savedGame(name).exists()) {
-			this.rootFrame.setText(this.overwriteMessage,
-					this.rootFrame.getTemplates().getDecoratedString("OVERWRITE_MESSAGE").replace("%s", name));
-			askQuestion(this.overwriteContainer, this.overwriteButtons);
+			askQuestion(this.overwriteContainer, this.overwriteButtons, this.overwriteMessage, "OVERWRITE_MESSAGE", name);
 		}
 		else {
 			hide();
@@ -399,20 +421,39 @@ public final class SavedGameDialog {
 	private void deleteClicked() {
 		final String name = enteredName();
 		if (CSaveStorage.savedGame(name).exists()) {
-			this.rootFrame.setText(this.deleteMessage,
-					this.rootFrame.getTemplates().getDecoratedString("DELETE_MESSAGE").replace("%s", name));
-			askQuestion(this.deleteContainer, this.deleteButtons);
+			askQuestion(this.deleteContainer, this.deleteButtons, this.deleteMessage, "DELETE_MESSAGE", name);
 		}
 	}
 
-	private void askQuestion(final UIFrame container, final List<ShortcutButton> buttons) {
+	private void askQuestion(final UIFrame container, final List<ShortcutButton> buttons, final StringFrame message,
+			final String key, final String name) {
 		this.host.focusOn(null);
 		showContainer(container);
+		final List<UIFrame> below = new ArrayList<>();
+		for (final ShortcutButton button : buttons) {
+			below.add(button.frame);
+		}
+		showQuestion(this.rootFrame, message, this.rootFrame.getTemplates().getDecoratedString(key).replace("%s", name),
+				container, below);
 		this.saveOnly.setVisible(false);
 		this.loadOnly.setVisible(false);
 		this.activeButtons = buttons;
 		this.cancelAction = this::showSave;
 		this.enterAction = buttons.get(0).action;
+	}
+
+	/** The question stays between the borders of its window and above the buttons, however long the save's name is. */
+	static void showQuestion(final GameUI rootFrame, final StringFrame message, final String text,
+			final UIFrame container, final List<UIFrame> buttons) {
+		final float width = message.getAssignedWidth() > 0 ? message.getAssignedWidth() : container.getAssignedWidth();
+		float height = message.getAssignedHeight();
+		if (height == 0) {
+			height = Float.MAX_VALUE;
+			for (final UIFrame button : buttons) {
+				height = Math.min(height, message.getFramePointY(FramePoint.TOP) - button.getFramePointY(FramePoint.TOP));
+			}
+		}
+		FrameTextFit.lines(rootFrame, message, text, width, height);
 	}
 
 	private void hide() {
@@ -431,31 +472,90 @@ public final class SavedGameDialog {
 	}
 
 	/**
-	 * Lifts the dialog, whose top is anchored at holderTop below the screen's top, while the on-screen keyboard would
-	 * cover the name box: the keyboard covers the game surface instead of shrinking it.
+	 * Keeps the name box and the Save, Delete and Cancel buttons under it above the on-screen keyboard, which covers the
+	 * game surface instead of shrinking it: the dialog, whose top is anchored at holderTop below the screen's top, goes up
+	 * as far as there is room, then its list gets lower. Only when that is not enough does its top leave the screen, for
+	 * the name.
 	 */
 	public void followKeyboard(final float holderTop) {
 		float lift = 0;
-		final int covered = OnscreenKeyboard.getCoveredHeightPixels();
-		final int screenHeight = Gdx.graphics.getHeight();
-		if (this.showing && this.saveOnly.isVisible() && (covered > 0) && (screenHeight > 0)) {
-			final float worldHeight = this.uiViewport.getWorldHeight();
-			final float keyboardTop = ((worldHeight * covered) / screenHeight)
-					+ GameUI.convertY(this.uiViewport, 0.01f);
-			final Rectangle box = this.nameBox.getRenderBounds();
+		float cut = 0;
+		final float keyboardTop = HudScreen.keyboardTop(this.uiViewport);
+		if (this.showing && this.saveOnly.isVisible() && (keyboardTop > Float.NEGATIVE_INFINITY)) {
+			final float raised = this.keyboardLift + this.listCut;
 			final Rectangle dialog = this.holder.getRenderBounds();
-			final float room = worldHeight - ((dialog.y + dialog.height) - this.keyboardLift);
-			// The Save, Delete and Cancel buttons stand under the name box and must clear the keyboard as well.
-			float lowest = box.y;
+			final float screenTop = this.uiViewport.getCamera().position.y + (this.uiViewport.getWorldHeight() / 2);
+			final float room = screenTop - ((dialog.y + dialog.height) - this.keyboardLift);
+			final float name = this.nameBox.getRenderBounds().y - raised;
+			float lowest = name;
 			for (final ShortcutButton button : this.saveButtons) {
-				lowest = Math.min(lowest, button.frame.getRenderBounds().y);
+				lowest = Math.min(lowest, button.frame.getRenderBounds().y - raised);
 			}
-			lift = Math.max(0, Math.min(keyboardTop - (lowest - this.keyboardLift), room));
+			final float needed = Math.max(0, keyboardTop - lowest);
+			lift = Math.min(needed, Math.max(0, room));
+			final float listHeight = this.fileListFrame.getRenderBounds().height + this.listCut;
+			cut = Math.min(needed - lift,
+					Math.max(0, listHeight - GameUI.convertY(this.uiViewport, LEAST_LIST_HEIGHT)));
+			lift = Math.max(lift, keyboardTop - name - cut);
 		}
-		if (lift != this.keyboardLift) {
+		if ((lift != this.keyboardLift) || (cut != this.listCut)) {
 			this.keyboardLift = lift;
+			cutList(cut);
 			this.holder.addAnchor(new AnchorDefinition(FramePoint.TOP, 0, holderTop + lift));
 			this.holder.positionBounds(this.rootFrame, this.uiViewport);
+		}
+	}
+
+	/** The files of the game versions tie these frames to each other in different ways, so each gets a place of its own. */
+	private void cutList(final float cut) {
+		if (cut == this.listCut) {
+			return;
+		}
+		if (this.cutPlaces == null) {
+			this.cutPlaces = new ArrayList<>();
+			final Rectangle list = this.fileListFrame.getRenderBounds();
+			this.cutPlaces.add(new Placed(this.fileListFrame, true));
+			for (final UIFrame frame : ((AbstractUIFrame) this.saveOnly).getChildFrames()) {
+				final Rectangle at = ((AbstractRenderableFrame) frame).getRenderBounds();
+				if ((at.y + (at.height / 2)) < list.y) {
+					this.cutPlaces.add(new Placed((AbstractRenderableFrame) frame, false));
+				}
+			}
+		}
+		final float height = this.saveLoadContainer.getAssignedHeight() - cut;
+		this.holder.setHeight(height);
+		this.backdrop.setHeight(height);
+		for (final Placed frame : this.cutPlaces) {
+			frame.place(cut);
+		}
+		this.listCut = cut;
+	}
+
+	private final class Placed {
+		private final AbstractRenderableFrame frame;
+		private final boolean shrinks;
+		private final float left;
+		private final float down;
+		private final float width;
+		private final float height;
+
+		private Placed(final AbstractRenderableFrame frame, final boolean shrinks) {
+			this.frame = frame;
+			this.shrinks = shrinks;
+			final Rectangle at = frame.getRenderBounds();
+			final Rectangle window = ((AbstractRenderableFrame) SavedGameDialog.this.saveLoadContainer).getRenderBounds();
+			this.left = at.x - window.x;
+			this.down = (at.y + at.height) - (window.y + window.height);
+			this.width = at.width;
+			this.height = at.height;
+		}
+
+		private void place(final float cut) {
+			this.frame.clearFramePointAssignments();
+			this.frame.addSetPoint(new SetPoint(FramePoint.TOPLEFT, SavedGameDialog.this.saveLoadContainer,
+					FramePoint.TOPLEFT, this.left, this.down + (this.shrinks ? 0 : cut)));
+			this.frame.setWidth(this.width);
+			this.frame.setHeight(this.height - (this.shrinks ? cut : 0));
 		}
 	}
 

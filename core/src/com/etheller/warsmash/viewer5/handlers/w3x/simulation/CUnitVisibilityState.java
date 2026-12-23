@@ -13,8 +13,9 @@ final class CUnitVisibilityState {
 	// black mask set later.
 	long seenByPlayers = 0;
 	int ultravisionSources = 0;
-	// Decided when the unit is made: a mobile unit of a player who is not a human sees no farther than it acquires
-	// targets.
+	// Added to the sight radius by day and by night.
+	float sightBonus;
+	// No human sees with the unit: it sees no farther than it acquires targets.
 	boolean sightCapped;
 	boolean hideMinimapIcon;
 	// The unit's own Hide Minimap Display field (BlzSetUnitBooleanField): 0 follows the unit type, 1 hides, 2 shows.
@@ -27,7 +28,4 @@ final class CUnitVisibilityState {
 	long untargetablePlayers = 0;
 	@SavedTransient
 	CUnitVisionStamp visionStamp;
-	// The same for the full radius a capped unit shows to players it shares vision with.
-	@SavedTransient
-	CUnitVisionStamp sharedVisionStamp;
 }

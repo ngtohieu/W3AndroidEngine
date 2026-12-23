@@ -7,12 +7,16 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -51,7 +55,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityGenericDoNothing;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSightBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelUnitOrPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.ChannelAbility;
@@ -64,6 +70,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.hand
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CPlatformData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCommandEvents;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackInstant;
@@ -85,6 +92,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CPlayerAPI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfigStartLoc;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.AbilityRequirementData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CDestructableData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CPathingTextures;
@@ -93,6 +101,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUpgradeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
@@ -111,7 +120,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.state.CGameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManagerEntry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifier;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifierPass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CSightHeights;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUnitVisionFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuestLog;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegionManager;
@@ -123,11 +134,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerFlyHei
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerQueue;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerSleepAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CUnitClock;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.AskedScriptLog;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentLightning;
@@ -136,11 +147,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandErrorListener;
 
-public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, SavedAddedFields {
+public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource, SavedAddedFields {
 	private boolean scriptOrder;
 	private boolean scriptTargetOrder;
 	private boolean scriptPointOrder;
-	private final War3MapConfig mapConfig;
+	private War3MapConfig mapConfig;
 	private final CAbilityData abilityData;
 	private final CUnitData unitData;
 	private final CDestructableData destructableData;
@@ -151,10 +162,13 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private static final int MAP_START_TICKS = 3;
 	private boolean started;
 	private int startUnitCount;
+	private CUnitSlots unitSlots = new CUnitSlots();
 	private final Map<War3ID, int[]> startTypeLastIndices = new HashMap<>();
 	private final List<CUnit> removedUnits;
 	private final List<CDestructable> destructables;
 	private final List<CDestructable> removedDestructables;
+	@SavedTransient
+	private transient final CDestructableChanges destructableChanges = new CDestructableChanges();
 	private final List<TextTag> scriptTextTags = new ArrayList<>();
 	private final List<CImage> scriptImages = new ArrayList<>();
 	private final List<CTrackable> trackables = new ArrayList<>();
@@ -175,11 +189,16 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private transient StepEndListener stepEndListener;
 	private int gameTurnTick = 0;
 	private boolean scriptStartPending = false;
+	private int lastFogModifierPlace;
 	private final PathingGrid pathingGrid;
 	private final CTerrainData terrainData;
+	@SavedTransient
+	private CSightHeights sightHeights;
 	private final CWorldCollision worldCollision;
 	private final CPathfindingProcessor[] pathfindingProcessors;
 	private CPathfindingProcessor.SharedGraph pathfindingGraph;
+	/** Null unless the two-stage search is switched on (see TwoStagePathing). */
+	private TwoStagePathing twoStagePathing;
 	private final int mapVersion;
 	/** The game the map is played in: 0 Reign of Chaos, 1 The Frozen Throne. */
 	private final int mapGameVersion;
@@ -188,6 +207,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private final Random seededRandom;
 	private final CHarmfulAreas harmfulAreas = new CHarmfulAreas();
 	private final CComputerCasting computerCasting = new CComputerCasting();
+	/** Null in a save from before they were kept, until its first step. */
+	private CCreepCamps creepCamps = new CCreepCamps();
+	/** Null in a save from before they were kept, until its first step. */
+	private CWayGates wayGates = new CWayGates();
 	/**
 	 * Measured on 1.29: attack damage dice and the first swing's wait come from a random stream of their own, which
 	 * SetRandomSeed sets as well, so the script's GetRandomInt calls and critters' wandering do not change them. Null
@@ -207,9 +230,20 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private final Map<Integer, CAbility> handleIdToAbility = new HashMap<>();
 	/** By order id: whether the first Channel ability a unit got that answers to the order takes a point. */
 	private Map<Integer, Boolean> channelOrderTakesPoint = new HashMap<>();
+	/** The units that have or had an autocast ability, listed when first asked for. */
+	@SavedTransient
+	private transient Set<CUnit> autocasters;
+	/** The game time the tick of the drawn facings was last worked out for, and that tick: every unit asks each step. */
+	@SavedTransient
+	private transient double drawnFacingTime;
+	@SavedTransient
+	private transient int drawnFacingTick;
 	private CTimerQueue timerQueue = new CTimerQueue();
 	@SavedTransient
 	private transient CUnitClock unitClock;
+	@SavedTransient
+	private transient CListenerWalk listenerWalk;
+	private CStructureLooks structureLooks;
 	/** What the interface reads of script timers that revive heroes; a loaded game starts it again. */
 	@SavedTransient
 	private transient HeroRevivalWatch revivalWatch;
@@ -232,6 +266,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private final CRegionManager regionManager;
 	private final List<com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitInRangeEvent> unitInRangeEvents = new ArrayList<>();
 	private final LongMap<com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUnitVisionFogModifier> sharedVisions = new LongMap<>();
+	/** How far, in hours, a clock that is set may be from an "equal to" limit it passes. */
+	private static final float TIME_OF_DAY_TOLERANCE = 0.001f;
+	/** Seconds after the exact moment at which a trigger runs, so that the time of day it reads is not before it. */
+	private static final double TIME_OF_DAY_PAST_LIMIT = 1e-4;
 	private final List<TimeOfDayEvent> timeOfDayVariableEvents = new ArrayList<>();
 	private final List<GameStateVariableEvent> gameStateVariableEvents = new ArrayList<>();
 	private final Map<CUnit, CTimerFlyHeight> flyHeightChanges = new HashMap<>();
@@ -239,6 +277,9 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private final EnumMap<JassGameEventsWar3, List<CGlobalEvent>> eventTypeToEvents = new EnumMap<>(
 			JassGameEventsWar3.class);
 	private boolean timeOfDaySuspended;
+	/** EnableDawnDusk; the dawn and dusk sounds it switches are not played here. */
+	@SavedDefault("true")
+	private boolean dawnDuskEnabled = true;
 	private int divineInterventionGameState;
 	private int disconnectedGameState;
 	private float timeOfDayScale = 1.0f;
@@ -248,8 +289,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private boolean daytime;
 	private final Set<CDestructable> ownedTreeSet = new HashSet<>();
 	private GlobalScope globalScope;
-	private static final int BUILDING_PLACE_SEARCH_RINGS = 17;
-	private static final float BUILDING_PLACE_SEARCH_REACH = 1077f;
+	@SavedTransient
+	private boolean atWork;
+	@SavedTransient
+	private AskedScriptLog askedScriptLog;
 	private Rectangle playableMapArea;
 	private Rectangle entireMapBounds;
 	private float[] defaultCameraBounds;
@@ -268,6 +311,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	private final Map<Integer, Runnable> queuedRequirementUpdates = new HashMap<>();
 	private final List<Runnable> runningPostUpdateCallbacks = new ArrayList<>();
 	private final CQuestLog questLog = new CQuestLog();
+	private final CPlatformData platformData = new CPlatformData();
 	private final CTerrainDeformations terrainDeformations = new CTerrainDeformations();
 	private final CTerrainTypeChanges terrainTypeChanges = new CTerrainTypeChanges();
 	private final EnumMap<JassGameEventsWar3, List<Trigger>> gameEventTriggers = new EnumMap<>(
@@ -297,13 +341,15 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		this.gameplayConstants = new CGameplayConstants(miscData);
 		this.simulationRenderController = simulationRenderController;
 		this.pathingGrid = pathingGrid;
-		this.abilityData = new CAbilityData(parsedAbilityData, mapGameVersion, gameData.getAbilityCompatibility());
+		this.abilityData = new CAbilityData(AbilityRequirementData.of(parsedAbilityData, this.gameplayConstants),
+				mapGameVersion, gameData.getAbilityCompatibility());
 		this.upgradeData = new CUpgradeData(this.gameplayConstants, parsedUpgradeData, standardUpgradeEffectMeta,
 				mapGameVersion);
 		this.itemData = new CItemData(parsedItemData, mapGameVersion);
 		this.unitData = new CUnitData(this.gameplayConstants, parsedUnitData, this.abilityData, this.upgradeData,
 				pathingTextures, mapGameVersion, gameData.getGameVersion());
 		this.unitData.setTechEquivalents(this.itemData.getTechEquivalents());
+		this.unitData.setTechEquivalentNames(this.itemData.getTechEquivalentNames());
 		this.unitData.setItemData(this.itemData);
 		this.destructableData = new CDestructableData(parsedDestructableData, pathingTextures);
 		this.units = new ArrayList<>();
@@ -434,6 +480,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				}
 			}
 		}
+		for (final CPlayer player : this.players) {
+			// No unit is made yet; each is asked when it is.
+			player.takeVisionSharingChanged();
+		}
 		this.mapConfig = config;
 		if (config.isMapFlagSet(CMapFlag.MAP_SHARED_ADVANCED_CONTROL)) {
 			for (int i = 0; i < this.gameData.getMaxPlayers(); i++) {
@@ -466,6 +516,8 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		fogUpdateTimer.setRepeats(true);
 		fogUpdateTimer.setTimeoutTime(CFogModifier.FOG_UPDATE_TIME);
 		fogUpdateTimer.start(this);
+		// The levels of the whole terrain are read here, while the map loads, rather than in the first fog update.
+		renewSightHeights();
 		this.stepEndListener = SimFrameWriter.installFromProperties(this);
 	}
 	
@@ -516,6 +568,11 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		return new com.etheller.warsmash.util.JoinedListView<>(this.units, this.newUnits);
 	}
 
+	/** The place of a unit that is gone goes to the next unit made. */
+	void freeUnitSlot(final CUnit unit) {
+		this.unitSlots.free(unit.getSlot());
+	}
+
 	/** How many units the game has made so far; a number that moves on whenever one is made. */
 	public int getUnitCreationCount() {
 		return this.unitCreationCount;
@@ -524,6 +581,29 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	public List<CUnit> getUnits() {
 		SimThreadGuard.assertSim();
 		return this.units;
+	}
+
+	/** The units, also new ones, that have an ability with an autocast, on or off; some may have lost it since. */
+	Collection<CUnit> getAutocasters() {
+		if (this.autocasters == null) {
+			this.autocasters = new LinkedHashSet<>();
+			for (final CUnit unit : viewUnitsIncludingNew()) {
+				if (hasAutocast(unit)) {
+					this.autocasters.add(unit);
+				}
+			}
+		}
+		return this.autocasters;
+	}
+
+	private static boolean hasAutocast(final CUnit unit) {
+		final List<CAbility> abilities = unit.getAbilities();
+		for (int i = 0, n = abilities.size(); i < n; i++) {
+			if (abilities.get(i) instanceof CAutocastAbility) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Units made since the unit list was last joined by the new ones (during the step, after the unit update). */
@@ -547,6 +627,25 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public List<CDestructable> getDestructables() {
 		return this.destructables;
+	}
+
+	public CDestructableChanges getDestructableChanges() {
+		return this.destructableChanges;
+	}
+
+	/** A saved game was read into this one; the list of an older one still holds what was removed before it was saved. */
+	public void destructablesRestored() {
+		// A removed one was read into the later one that got its id, which is in such a list twice.
+		final Set<CDestructable> inOrder = new LinkedHashSet<>(this.destructables);
+		this.destructables.clear();
+		this.destructables.addAll(inOrder);
+		dropRemovedDestructables();
+	}
+
+	private void dropRemovedDestructables() {
+		this.destructables.removeIf(CDestructable::isRemovedFromGame);
+		// One removed and one made in the same step leave as many as before: a copy cannot tell by the count.
+		this.destructableChanges.restart();
 	}
 
 	public static final byte TIMER_NOT_QUEUED = 0;
@@ -586,6 +685,20 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	public void unregisterTimer(final CTimer timer) {
 		// Removed at once: a timer paused by another timer's callback must not fire later in the same tick (1.29).
 		removeFromQueues(timer);
+	}
+
+	/** Whether the program is the script of a computer player that is paused. */
+	public boolean isPausedComputerScript(final GlobalScope scope) {
+		if (scope == this.globalScope) {
+			return false;
+		}
+		for (final CPlayer player : this.players) {
+			final JassAIEnvironment aiScript = player.getAiScript();
+			if ((aiScript != null) && (aiScript.getGlobalScope() == scope)) {
+				return aiScript.isPaused();
+			}
+		}
+		return false;
 	}
 
 	/** Drops the wake-ups of threads that sleep in a script program no longer run. */
@@ -640,12 +753,14 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		final CUnit unit = this.unitData.create(this, playerIndex, typeId, x, y, facing, buildingPathingPixelMap,
 				this.handleIdAllocator, editorConfigHitPointPercent, editorConfigManaAmount);
 		this.newUnits.add(unit);
+		CUnitStats.startNewUnitRegen(unit, this);
 		this.handleIdToUnit.put(unit.getHandleId(), unit);
 		if (!this.started) {
 			final int[] typeLast = this.startTypeLastIndices.computeIfAbsent(typeId, id -> new int[1]);
 			typeLast[0] = this.startUnitCount;
 			unit.setStartCreation(this.startUnitCount++, typeLast);
 		}
+		unit.setSlot(this.unitSlots.take(!this.started));
 		return unit;
 	}
 
@@ -656,7 +771,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		this.handleIdToDestructable.put(dest.getHandleId(), dest);
 		this.worldCollision.addDestructable(dest);
 		this.destructables.add(dest);
-		dest.setBlighted(dest.checkIsOnBlight(this));
+		dest.setBlighted(this, dest.checkIsOnBlight(this));
 		return dest;
 	}
 
@@ -781,6 +896,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			if (createdUnit.isGuarding()) {
 				createdUnit.joinCreepCamp(this);
 			}
+			joinCreepCamps(createdUnit);
 			createdUnit.performDefaultBehavior(this);
 			// Fog is recomputed once a second; without this a script could not order a unit it just made against
 			// anything, because the new unit would not yet see its target.
@@ -806,54 +922,9 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		}
 	}
 
-	/**
-	 * As in the original game, a building a script creates is moved off cliffs, slopes and other buildings instead of
-	 * overlapping them. Measured: the original takes the first free grid point along a square spiral that starts
-	 * downwards and turns counter-clockwise (down 1, right 1, up 2, left 2, down 3, ...), not the nearest one. It
-	 * gives up after 1225 points (a spot found at step 1168 was taken, one at 1243 was not) and then keeps the point.
-	 * A candidate only counts while it lies within about 1077 units of the asked point (kept on the map) on both axes (a hall found
-	 * 1076 away was moved, a barracks found 1078 away stayed put).
-	 */
 	private Vector2 findBuildingPlace(final CUnitType unitType, final float x, final float y) {
-		final ArgbImage pathingMap = unitType.getBuildingPathingPixelMap();
-		final Vector2 clamped = placeOutsidePlayableArea(unitType,
-				AbstractCAbilityBuild.roundToBuildGrid(x, pathingMap.getWidth()),
-				AbstractCAbilityBuild.roundToBuildGrid(y, pathingMap.getHeight()), true, new boolean[1]);
-		final float baseX = clamped.x;
-		final float reachX = Math.max(this.pathingGrid.getWorldXFromCorner(0),
-				Math.min(this.pathingGrid.getWorldXFromCorner(0) + (this.pathingGrid.getWidth() * 32f) - 64f, x));
-		final float reachY = Math.max(this.pathingGrid.getWorldYFromCorner(0),
-				Math.min(this.pathingGrid.getWorldYFromCorner(0) + (this.pathingGrid.getHeight() * 32f) - 64f, y));
-		final float baseY = clamped.y;
-		final int[] stepX = { 0, 1, 0, -1 };
-		final int[] stepY = { -1, 0, 1, 0 };
-		int cellX = 0;
-		int cellY = 0;
-		int direction = 0;
-		final int maxSteps = ((2 * BUILDING_PLACE_SEARCH_RINGS) + 1) * ((2 * BUILDING_PLACE_SEARCH_RINGS) + 1);
-		int visited = 0;
-		for (int legLength = 1; visited < maxSteps; legLength++) {
-			for (int leg = 0; leg < 2; leg++) {
-				for (int step = 0; (step < legLength) && (visited < maxSteps); step++) {
-					final float candidateX = baseX + (cellX * 64f);
-					final float candidateY = baseY + (cellY * 64f);
-					// Measured: an Undead building still needs blight at every candidate, so one asked for on bare ground
-					// finds no place and stays where it was asked, even on top of another building.
-					if ((Math.abs(candidateX - reachX) <= BUILDING_PLACE_SEARCH_REACH)
-							&& (Math.abs(candidateY - reachY) <= BUILDING_PLACE_SEARCH_REACH)
-							&& this.pathingGrid.contains(candidateX, candidateY)
-							&& !AbstractCAbilityBuild.isBuildLocationObstructed(this, unitType, pathingMap, false,
-							candidateX, candidateY, null, BuildOnBuildingIntersector.INSTANCE, false)) {
-						return new Vector2(candidateX, candidateY);
-					}
-					visited++;
-					cellX += stepX[direction];
-					cellY += stepY[direction];
-				}
-				direction = (direction + 1) % 4;
-			}
-		}
-		return new Vector2(baseX, baseY);
+		final Vector2 onMap = placeOutsidePlayableArea(unitType, x, y, true, new boolean[1]);
+		return CBuildingPlaceSearch.find(this, unitType, onMap.x, onMap.y);
 	}
 
 	public void setPlayableMapArea(final Rectangle playableMapArea) {
@@ -979,7 +1050,8 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		final CUnitType unitType = this.unitData.getUnitType(typeId);
 		boolean keepPlace = false;
 		if ((unitType != null) && (unitType.getBuildingPathingPixelMap() != null)
-				&& !unitType.isCanBeBuiltOnThem()) {
+				&& (!unitType.isCanBeBuiltOnThem() || !playBirth)) {
+			// Measured: a Haunted Gold Mine a script creates (without birth) looks for a place like any other building.
 			// Measured: a hidden structure does not stand in the way of a new one (ReplaceUnitBJ hides the old one
 			// and creates the replacement at its place).
 			final List<PathingGrid.RemovablePathingMapInstance> hiddenFootprints = new ArrayList<>();
@@ -1025,8 +1097,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		if (newUnit != null) {
 			final CPlayer player = getPlayer(playerIndex);
 			final CUnitType newUnitType = newUnit.getUnitType();
-			player.setUnitFoodUsed(newUnit, newUnitType.getFoodUsed());
-			player.setUnitFoodMade(newUnit, newUnitType.getFoodMade());
+			countFood(newUnit);
 			player.addTechtreeUnlocked(this, typeId);
 			newUnit.unlockUpgradedFromTypes(this, player);
 			player.scoreUnitGained(newUnitType);
@@ -1049,9 +1120,24 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		return newUnit;
 	}
 
+	/**
+	 * Counts the food of a unit that is new or back. Each count runs events of the player, in which a script may give the
+	 * unit away or end it.
+	 */
+	public void countFood(final CUnit unit) {
+		if (!unit.isRemovalPending()) {
+			getPlayer(unit.getPlayerIndex()).setUnitFoodUsed(unit, unit.getUnitType().getFoodUsed());
+		}
+		if (!unit.isDead() && !unit.isRemovalPending()) {
+			getPlayer(unit.getPlayerIndex()).setUnitFoodMade(unit, unit.getUnitType().getFoodMade());
+		}
+	}
+
 	/** Puts a unit just made at its place (nudged unless kept) and lets it enter the regions there. */
 	private void placeCreatedUnit(final CUnit newUnit, final float x, final float y, final boolean keepPlace) {
 		final boolean silentEnter = this.regionManager.isRunningEnterTriggers();
+		// Another trigger that hears of this unit may make a unit of its own meanwhile.
+		final CUnit outerSilentUnit = this.regionManager.getSilentEnterUnit();
 		if (silentEnter) {
 			this.regionManager.setSilentEnterUnit(newUnit);
 		}
@@ -1081,7 +1167,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			newUnit.setRegionEventsSnapshot(false);
 		}
 		if (silentEnter) {
-			this.regionManager.setSilentEnterUnit(null);
+			this.regionManager.setSilentEnterUnit(outerSilentUnit);
 		}
 	}
 
@@ -1116,11 +1202,17 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public CDestructable createDestructable(final War3ID typeId, final float x, final float y, final float facing,
 			final float scale, final int variation) {
+		if (!this.destructableData.hasType(typeId)) {
+			return null;
+		}
 		return this.simulationRenderController.createDestructable(typeId, x, y, facing, scale, variation);
 	}
 
 	public CDestructable createDestructableZ(final War3ID typeId, final float x, final float y, final float z,
 			final float facing, final float scale, final int variation) {
+		if (!this.destructableData.hasType(typeId)) {
+			return null;
+		}
 		return this.simulationRenderController.createDestructableZ(typeId, x, y, z, facing, scale, variation);
 	}
 
@@ -1173,9 +1265,28 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		return this.handleIdToAbility.get(handleId);
 	}
 
+	/** A save from before the sight bonus had an ability of its own holds one without effect in its place. */
+	public void giveSightBonusesEffect(final List<CUnit> units) {
+		for (final CUnit unit : units) {
+			for (final CAbility ability : new ArrayList<>(unit.getAbilities())) {
+				if (ability instanceof CAbilityGenericDoNothing) {
+					final CAbility known = this.abilityData.createAbility(ability.getAlias(), ability.getHandleId());
+					if (known instanceof CAbilityItemSightBonus) {
+						((CAbilityItemSightBonus) known).continueAs((CAbilityGenericDoNothing) ability);
+						this.handleIdToAbility.replace(ability.getHandleId(), ability, known);
+						unit.replaceAbility(this, ability, known);
+					}
+				}
+			}
+		}
+	}
+
 	protected void onAbilityAddedToUnit(final CUnit unit, final CAbility ability) {
 		this.handleIdToAbility.put(ability.getHandleId(), ability);
 		unit.showItemAbilityArt(this, ability);
+		if ((this.autocasters != null) && (ability instanceof CAutocastAbility)) {
+			this.autocasters.add(unit);
+		}
 		if (ability instanceof ChannelAbility) {
 			this.channelOrderTakesPoint.putIfAbsent(((ChannelAbility) ability).getChannelSpell().getBaseOrderId(),
 					(ability instanceof CAbilityChannelPointTarget)
@@ -1274,6 +1385,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		projectile.setHitQuantum(hitQuantum);
 		projectile.setSpellMissile(true);
 		projectile.setSpellHitEvents(spellHitEvents);
+		projectile.setSpellAlias(spellAlias);
 		this.simulationRenderController.spawnProjectileArt(projectile, source, spellAlias);
 		leadMidStepLaunch(projectile);
 		this.newProjectiles.add(projectile);
@@ -1422,6 +1534,15 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			final CPathPoint goal, final PathingGrid.MovementType movementType, final float collisionSize,
 			final boolean allowSmoothing, final CBehaviorMove queueItem) {
 		final int playerIndex = queueItem.getUnit().getPlayerIndex();
+		if (TwoStagePathing.isEnabled() && TwoStagePathing.handles(movementType)) {
+			if (this.twoStagePathing == null) {
+				this.twoStagePathing = new TwoStagePathing(this.pathingGrid, this.worldCollision,
+						this.pathfindingProcessors.length);
+			}
+			this.twoStagePathing.request(playerIndex, ignoreIntersectionsWithThisSecondUnit, goal, movementType,
+					collisionSize, queueItem);
+			return;
+		}
 		CPathfindingProcessor pathfindingProcessor = this.pathfindingProcessors[playerIndex];
 		if (pathfindingProcessor == null) {
 			if (this.pathfindingGraph == null) {
@@ -1470,35 +1591,83 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				unit.getUnitType().getCollisionSize(), unit.getX(), unit.getY(), toX, toY, reach);
 	}
 
+	CStructureLooks getStructureLooks() {
+		if (this.structureLooks == null) {
+			this.structureLooks = new CStructureLooks();
+		}
+		return this.structureLooks;
+	}
+
+	/** Whether the unit could walk from one point to another, wherever it stands now, ignoring other units. */
+	public boolean canWalkBetween(final CUnit unit, final float fromX, final float fromY, final float toX,
+			final float toY) {
+		if (this.pathfindingGraph == null) {
+			this.pathfindingGraph = new CPathfindingProcessor.SharedGraph();
+		}
+		return this.pathfindingGraph.canReach(this.pathingGrid, unit.getMovementType(),
+				unit.getUnitType().getCollisionSize(), fromX, fromY, toX, toY, 0);
+	}
+
 	/** Path search nodes that only earlier searches used are made again when needed; a save leaves them out. */
-	public void dropStalePathfindingNodes() {
+	public void beginSave() {
 		if (this.pathfindingGraph != null) {
-			this.pathfindingGraph.dropStaleNodes();
+			this.pathfindingGraph.beginSave();
+		}
+	}
+
+	public void endSave() {
+		if (this.pathfindingGraph != null) {
+			this.pathfindingGraph.endSave();
 		}
 	}
 
 	/** How many path searches of the player are queued and not answered yet. */
 	public int getPathfindingQueueLength(final int playerIndex) {
 		final CPathfindingProcessor pathfindingProcessor = this.pathfindingProcessors[playerIndex];
-		return pathfindingProcessor == null ? 0 : pathfindingProcessor.queueLength();
+		final int queued = pathfindingProcessor == null ? 0 : pathfindingProcessor.queueLength();
+		return this.twoStagePathing == null ? queued : queued + this.twoStagePathing.getQueueLength(playerIndex);
 	}
 
 	public void removeFromPathfindingQueue(final CBehaviorMove behaviorMove) {
 		final int playerIndex = behaviorMove.getUnit().getPlayerIndex();
-		final CPathfindingProcessor pathfindingProcessor = this.pathfindingProcessors[playerIndex];
-		if (pathfindingProcessor != null) {
-			pathfindingProcessor.removeFromPathfindingQueue(behaviorMove);
+		final CPathfindingProcessor own = this.pathfindingProcessors[playerIndex];
+		if ((own == null) || !own.removeFromPathfindingQueue(behaviorMove)) {
+			// asked for by an owner the unit had before
+			for (final CPathfindingProcessor pathfindingProcessor : this.pathfindingProcessors) {
+				if ((pathfindingProcessor != null) && (pathfindingProcessor != own)
+						&& pathfindingProcessor.removeFromPathfindingQueue(behaviorMove)) {
+					break;
+				}
+			}
+		}
+		if (this.twoStagePathing != null) {
+			this.twoStagePathing.withdraw(playerIndex, behaviorMove);
+		}
+	}
+
+	/** The place of a new fog modifier: behind all others. */
+	public int nextFogModifierPlace() {
+		return ++this.lastFogModifierPlace;
+	}
+
+	/** Takes a fog modifier from the player who has it, which need not be the owner of the unit it came from any more. */
+	public void removeFogModifier(final CFogModifier fogModifier) {
+		for (final CPlayer player : this.players) {
+			if (player.getFogModifiers(false).contains(fogModifier)
+					|| player.getFogModifiers(true).contains(fogModifier)) {
+				player.removeFogModifer(this, fogModifier);
+				return;
+			}
 		}
 	}
 
 	public void updateFogOfWar() {
 		final long fogStart = System.nanoTime();
 		for (final CPlayer player : this.players) {
-			player.getFogOfWar().convertVisibleToFogged();
+			player.getFogOfWar().beginUpdate();
 		}
-		for (final CPlayer player : this.players) {
-			player.updateFogModifiers(this);
-		}
+		updateSightCaps();
+		CFogModifierPass.run(this, this.players, false);
 		for (final CUnit unit : this.units) {
 			unit.updateFogOfWar(this);
 		}
@@ -1508,11 +1677,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			unit.updateFogOfWar(this);
 		}
 		shareVision();
-		for (final CPlayer player : this.players) {
-			player.updateFogModifiersAfterUnits(this);
-		}
+		CFogModifierPass.run(this, this.players, true);
+		final long[] visionOfOwner = getVisionOfOwners();
 		for (final CUnit unit : this.units) {
-			unit.updateSeenBy(this, this.players.size());
+			unit.updateSeenBy(this, this.players.size(), visionOfOwner[unit.getPlayerIndex()]);
 		}
 		PerfStats.addStep(PerfStats.Step.FOG, System.nanoTime() - fogStart);
 	}
@@ -1537,27 +1705,52 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 						}
 					}
 					receiver.getFogOfWar().addOwnVisionOf(giver.getFogOfWar());
-					addCappedSightOf(giver, receiver);
 				}
 			}
 		}
 	}
 
-	/**
-	 * The own fog of a giver holds what its capped units see within their cap; the receiver gets their full radius.
-	 */
-	private void addCappedSightOf(final CPlayer giver, final CPlayer receiver) {
-		final int giverIndex = giver.getId();
-		for (final CUnit unit : this.units) {
-			if ((unit.getPlayerIndex() == giverIndex) && unit.seesLessThanSharedSight(this)) {
-				unit.updateFogOfWar(this, receiver.getFogOfWar());
+	/** Whether a human player owns the unit, gets its owner's vision or has the unit's own vision shared with him. */
+	boolean isSeenWithByHuman(final CUnit unit) {
+		final CPlayer owner = getPlayer(unit.getPlayerIndex());
+		for (final CPlayer viewer : this.players) {
+			if ((viewer.getController() == CMapControl.USER)
+					&& ((viewer == owner) || sharesVision(owner, viewer) || isUnitVisionShared(unit, viewer))) {
+				return true;
 			}
 		}
-		for (final CUnit unit : this.newUnits) {
-			if ((unit.getPlayerIndex() == giverIndex) && unit.seesLessThanSharedSight(this)) {
-				unit.updateFogOfWar(this, receiver.getFogOfWar());
+		return false;
+	}
+
+	private void updateSightCaps() {
+		for (final CPlayer player : this.players) {
+			if (player.takeVisionSharingChanged()) {
+				initSightCapsOf(player, this.units);
+				initSightCapsOf(player, this.newUnits);
 			}
 		}
+	}
+
+	private void initSightCapsOf(final CPlayer owner, final List<CUnit> units) {
+		for (final CUnit unit : units) {
+			if (unit.getPlayerIndex() == owner.getId()) {
+				unit.initSightCap(this);
+			}
+		}
+	}
+
+	/** For each player a bit for every one who sees that player's units without asking the fog of war. */
+	private long[] getVisionOfOwners() {
+		final long[] visionOfOwner = new long[this.players.size()];
+		for (int owner = 0; owner < visionOfOwner.length; owner++) {
+			for (int viewer = 0; viewer < visionOfOwner.length; viewer++) {
+				if ((viewer == owner) || isNeutralPlayer(viewer)
+						|| sharesVision(this.players.get(owner), this.players.get(viewer))) {
+					visionOfOwner[owner] |= 1L << viewer;
+				}
+			}
+		}
+		return visionOfOwner;
 	}
 
 	private boolean givesVision(final CPlayer giver) {
@@ -1582,6 +1775,11 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		this.unitInRangeEvents.remove(event);
 	}
 
+	/** Whether the event is still registered. */
+	public boolean hasUnitInRangeEvent(final com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitInRangeEvent event) {
+		return this.unitInRangeEvents.contains(event);
+	}
+
 	public void unitSummoned(final CUnit summoner, final CUnit summoned) {
 		summoner.fireSummonEvents(this);
 		getPlayer(summoner.getPlayerIndex()).fireUnitSummonEvents(summoner, summoned);
@@ -1591,6 +1789,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	 * UnitShareVision: while shared the viewer sees what the unit sees, like an ally's unit; measured on 1.29.
 	 */
 	public void setUnitSharedVision(final CUnit unit, final CPlayer viewer, final boolean share) {
+		if (unit.isRemovedFromGame()) {
+			// its id may be another unit's by now
+			return;
+		}
 		final long key = (((long) unit.getHandleId()) << 8) | viewer.getId();
 		final com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUnitVisionFogModifier existing = this.sharedVisions.remove(key);
 		if (existing != null) {
@@ -1602,6 +1804,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			viewer.addFogModifer(this, modifier, false);
 			this.sharedVisions.put(key, modifier);
 		}
+		unit.initSightCap(this);
 	}
 
 	/** Neutral Aggressive, Victim, Extra and Passive: the last four player slots. */
@@ -1611,7 +1814,8 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public boolean isUnitVisionShared(final CUnit unit, final CPlayer viewer) {
 		return !this.sharedVisions.isEmpty()
-				&& this.sharedVisions.containsKey((((long) unit.getHandleId()) << 8) | viewer.getId());
+				&& this.sharedVisions.containsKey((((long) unit.getHandleId()) << 8) | viewer.getId())
+				&& !unit.isRemovedFromGame();
 	}
 
 	/**
@@ -1623,6 +1827,37 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	}
 
 	public void update() {
+		final boolean before = setAtWork(true);
+		try {
+			makeStep();
+		}
+		finally {
+			setAtWork(before);
+		}
+	}
+
+	/**
+	 * Whether the game itself is at work: a step, or a player's command. What asks an ability otherwise is the
+	 * interface of this machine. Returns what it was.
+	 */
+	public boolean setAtWork(final boolean atWork) {
+		final boolean before = this.atWork;
+		this.atWork = atWork;
+		return before;
+	}
+
+	/** What to watch scripts with that answer now; null while the game itself asks. */
+	public AskedScriptLog getAskedScriptLog() {
+		if (this.atWork) {
+			return null;
+		}
+		if (this.askedScriptLog == null) {
+			this.askedScriptLog = new AskedScriptLog(this.handleIdAllocator);
+		}
+		return this.askedScriptLog;
+	}
+
+	private void makeStep() {
 		if (JassProfiler.ENABLED) {
 			JassProfiler.setTick(this.gameTurnTick);
 		}
@@ -1631,6 +1866,9 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			this.scriptStartPending = false;
 			this.globalScope.runThreads();
 		}
+		if (this.creepCamps == null) {
+			this.creepCamps = CCreepCamps.of(this);
+		}
 		updateSelections();
 		for (int i = this.unitInRangeEvents.size() - 1; i >= 0; i--) {
 			// An event's trigger may remove other events (a group's worth) while it runs.
@@ -1638,10 +1876,12 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				this.unitInRangeEvents.get(i).update(this);
 			}
 		}
+		getStructureLooks().update(this);
 		final Iterator<CUnit> unitIterator = this.units.iterator();
 		while (unitIterator.hasNext()) {
 			final CUnit unit = unitIterator.next();
 			if (unit.update(this)) {
+				CUnitProduction.cancelRevival(unit, this, false);
 				unitIterator.remove();
 				for (final CAbility ability : unit.getAbilities()) {
 					this.handleIdToAbility.remove(ability.getHandleId());
@@ -1653,20 +1893,28 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				freeUnitHandleId(unit);
 			}
 		}
+		// The list grows if a state event of one of them makes another unit.
+		for (int i = 0; i < this.newUnits.size(); i++) {
+			CUnitUpdate.regenerateNewUnit(this.newUnits.get(i), this);
+		}
 		finishAddingNewUnits();
 		for (int i = 0; i < this.units.size(); i++) {
 			this.units.get(i).checkRescue(this);
 		}
 		PerfStats.stepEnd(PerfStats.Step.UNITS);
-		for (final CDestructable destructable : this.removedDestructables) {
-			this.worldCollision.removeDestructable(destructable);
-			this.simulationRenderController.removeDestructable(destructable);
-			destructable.onRemove(this);
-			// Measured on 1.29: the id of a removed destructable is given again, like a removed unit's.
-			this.handleIdToDestructable.remove(destructable.getHandleId(), destructable);
-			this.handleIdAllocator.release(destructable);
+		if (!this.removedDestructables.isEmpty()) {
+			for (final CDestructable destructable : this.removedDestructables) {
+				this.worldCollision.removeDestructable(destructable);
+				this.simulationRenderController.removeDestructable(destructable);
+				destructable.onRemove(this);
+				// Measured on 1.29: the id of a removed destructable is given again, like a removed unit's.
+				this.handleIdToDestructable.remove(destructable.getHandleId(), destructable);
+				destructable.dropEvents();
+				this.handleIdAllocator.release(destructable);
+			}
+			this.removedDestructables.clear();
+			dropRemovedDestructables();
 		}
-		this.removedDestructables.clear();
 		// Missiles launched since the last move (a cast point inside the last step, a script) fly from this step on.
 		this.projectiles.addAll(this.newProjectiles);
 		this.newProjectiles.clear();
@@ -1685,38 +1933,38 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				pathfindingProcessor.update(this);
 			}
 		}
+		if (this.twoStagePathing != null) {
+			this.twoStagePathing.update(this);
+		}
 		PerfStats.stepEnd(PerfStats.Step.PATHING);
 		if (MovementTrace.ENABLED) {
 			MovementTrace.afterStep(this);
 		}
 		this.gameTurnTick++;
 		final float timeOfDayBefore = getGameTimeOfDay();
+		final boolean falseTimeOfDayBefore = this.falseTimeOfDay != null;
 		if (this.falseTimeOfDay != null) {
 			if (!this.falseTimeOfDay.tick()) {
 				this.falseTimeOfDay = null;
 			}
 		} else if (!this.timeOfDaySuspended) {
-			this.currentGameDayTimeElapsed = (this.currentGameDayTimeElapsed
-					+ (WarsmashConstants.SIMULATION_STEP_TIME * this.timeOfDayScale))
-					% this.gameplayConstants.getGameDayLength();
+			final float elapsedBefore = this.currentGameDayTimeElapsed;
+			final float elapsedAfter = elapsedBefore
+					+ (WarsmashConstants.SIMULATION_STEP_TIME * this.timeOfDayScale);
+			this.currentGameDayTimeElapsed = elapsedAfter % this.gameplayConstants.getGameDayLength();
+			scheduleTimeOfDayEvents(elapsedBefore, elapsedAfter,
+					(this.gameTurnTick - 1) * (double) WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 		final float timeOfDayAfter = getGameTimeOfDay();
 		this.daytime = (timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
 				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours());
 		fireDueTimers();
 		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
-		PerfStats.stepEnd(PerfStats.Step.TIMERS);
-		this.onTickTriggers.addAll(this.addedOnTickTriggers);
-		this.addedOnTickTriggers.clear();
-		for (final Trigger trigger : this.onTickTriggers) {
-			if (!trigger.isEnabled()) {
-				continue;
-			}
-			final TriggerExecutionScope triggerScope = trigger.getTriggerExecutionScope();
-			trigger.fire(this.globalScope, triggerScope, triggerScope);
+		if (falseTimeOfDayBefore) {
+			fireTimeOfDayJump(dayTimeElapsedAt(timeOfDayBefore), dayTimeElapsedAt(timeOfDayAfter));
 		}
-		this.onTickTriggers.removeAll(this.removedOnTickTriggers);
-		this.removedOnTickTriggers.clear();
+		PerfStats.stepEnd(PerfStats.Step.TIMERS);
+		fireOnTickTriggers();
 
 		// The map's own units are made by the script that runs in the first step; a script that is still going after 
 		// a few steps does not count as the start of the map any more.
@@ -1725,8 +1973,8 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			this.started = true;
 		}
 		PerfStats.stepEnd(PerfStats.Step.JASS);
-		for (final CPlayer player : this.players) {
-			final JassAIEnvironment aiScript = player.getAiScript();
+		for (int i = 0; i < this.players.size(); i++) {
+			final JassAIEnvironment aiScript = this.players.get(i).getAiScript();
 			if (aiScript != null) {
 				aiScript.update();
 			}
@@ -1734,15 +1982,18 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		this.computerCasting.update(this);
 
 		PerfStats.stepEnd(PerfStats.Step.AI);
-		this.runningPostUpdateCallbacks.clear();
-		this.runningPostUpdateCallbacks.addAll(this.postUpdateCallbacks);
-		this.postUpdateCallbacks.clear();
-		for (final Runnable runnable : this.runningPostUpdateCallbacks) {
-			runnable.run();
+		if (!this.postUpdateCallbacks.isEmpty()) {
+			this.runningPostUpdateCallbacks.clear();
+			this.runningPostUpdateCallbacks.addAll(this.postUpdateCallbacks);
+			this.postUpdateCallbacks.clear();
+			for (final Runnable runnable : this.runningPostUpdateCallbacks) {
+				runnable.run();
+			}
 		}
 		// Callbacks that already ran would otherwise stay until the next step, and in a save made between the two.
 		this.runningPostUpdateCallbacks.clear();
 		PerfStats.stepEnd(PerfStats.Step.POST);
+		this.terrainDeformations.flushStopped(this);
 		expireScriptTextTags();
 		this.handleIdAllocator.endStep();
 		SimulationChecksum.afterStep(this);
@@ -1753,8 +2004,32 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		PerfStats.stepEnd(PerfStats.Step.TAIL);
 	}
 
-	private void updateSelections() {
-		for (final CPlayer player : this.players) {
+	private void fireOnTickTriggers() {
+		if (!this.addedOnTickTriggers.isEmpty()) {
+			this.onTickTriggers.addAll(this.addedOnTickTriggers);
+			this.addedOnTickTriggers.clear();
+		}
+		if (!this.onTickTriggers.isEmpty()) {
+			for (final Trigger trigger : this.onTickTriggers) {
+				if (!trigger.isEnabled()) {
+					continue;
+				}
+				final TriggerExecutionScope triggerScope = trigger.getTriggerExecutionScope();
+				trigger.fire(this.globalScope, triggerScope, triggerScope);
+			}
+		}
+		if (!this.removedOnTickTriggers.isEmpty()) {
+			this.onTickTriggers.removeAll(this.removedOnTickTriggers);
+			this.removedOnTickTriggers.clear();
+		}
+	}
+
+	void updateSelections() {
+		for (int i = 0; i < this.players.size(); i++) {
+			final CPlayer player = this.players.get(i);
+			if (player.getSelection().isIdle()) {
+				continue;
+			}
 			final int playerIndex = player.getId();
 			player.getSelection().update(
 					unit -> !unit.isPaused() && controls(playerIndex, unit),
@@ -1805,18 +2080,23 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			return;
 		}
 		unit.setHidden(true);
-		final CPlayer player = this.getPlayer(unit.getPlayerIndex());
-		if (unit.getFoodMade() != 0) {
-			player.setUnitFoodMade(unit, 0);
-		}
-		if (unit.getFoodUsed() != 0) {
-			player.setUnitFoodUsed(unit, 0);
-		}
+		unit.setRemovalPending(true);
 		// The ground it stood on is free at once, so a script can build there in the same step.
 		unit.killPathingInstance();
 		this.worldCollision.removeUnit(unit);
-		unit.setRemovalPending(true);
 		this.removedUnits.add(unit);
+		CUnitProduction.cancelRevival(unit, this, false);
+		CUnitDeath.stopReincarnation(unit, this);
+		// Measured on 1.29: the price of a building it has not begun is back at once, its own food and what a building has
+		// in its queue only when the unit itself is gone. Last, as scripts wait for the player's gold and food.
+		unit.refundUnbuilt(this);
+	}
+
+	/** The handles a script destroyed whose ids were not given back yet, what is still to be removed among them. */
+	public void forEachUnreturnedHandle(final java.util.function.Consumer<Object> action) {
+		this.removedUnits.forEach(action);
+		this.removedDestructables.forEach(action);
+		this.handleIdAllocator.forEachUnreturnedHandle(action);
 	}
 
 	/** True between RemoveUnit and the end of the step that carries it out. */
@@ -1825,9 +2105,28 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	}
 
 	private void finishAddingNewUnits() {
-		this.units.addAll(this.newUnits);
-		this.newUnits.clear();
-		for (final CUnit unit : this.removedUnits) {
+		if (!this.newUnits.isEmpty()) {
+			for (final CUnit unit : this.newUnits) {
+				CUnitStats.endNewUnitRegen(unit);
+			}
+			this.units.addAll(this.newUnits);
+			this.newUnits.clear();
+		}
+		if (this.removedUnits.isEmpty()) {
+			return;
+		}
+		// The list grows if the end of one of them removes another (the corpse a ghoul was eating), or a script of the
+		// food events does.
+		for (int i = 0; i < this.removedUnits.size(); i++) {
+			final CUnit unit = this.removedUnits.get(i);
+			CUnitProduction.refundQueue(unit, this);
+			// Measured on 1.29: the food a removed unit uses and makes counts until the unit itself is gone.
+			if (unit.getFoodUsed() != 0) {
+				getPlayer(unit.getPlayerIndex()).setUnitFoodUsed(unit, 0);
+			}
+			if (unit.getFoodMade() != 0) {
+				getPlayer(unit.getPlayerIndex()).setUnitFoodMade(unit, 0);
+			}
 			unit.setRemovalPending(false);
 			if (unit.isRemovedFromGame()) {
 				// Its update already ended it in this step.
@@ -1857,6 +2156,25 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				}
 			}
 		}
+		if (this.autocasters != null) {
+			this.autocasters.remove(unit);
+		}
+		// A unit removed while it attacks still shows itself to the player it attacks; one that dies as that player's own
+		// has kept it from before.
+		getPlayer(unit.attackFogMod.getPlayerIndex()).removeFogModifer(this, unit.attackFogMod);
+		unit.dropEvents();
+		// A slow change a script began ends with the unit: its timer stops when it finds another one or none in force.
+		this.flyHeightChanges.remove(unit);
+		this.facingTurns.remove(unit);
+		if (!this.unitInRangeEvents.isEmpty()) {
+			this.unitInRangeEvents.removeIf(event -> {
+				if (event.getCenter() != unit) {
+					return false;
+				}
+				event.centerGone();
+				return true;
+			});
+		}
 		this.handleIdAllocator.release(unit);
 		// Measured on 1.29: a dying unit keeps its pool numbers until it is gone.
 		unit.freePoolIds(this.handleIdAllocator);
@@ -1880,41 +2198,76 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			return this.falseTimeOfDay.getTimeOfDay();
 		}
 		final float dayLength = this.gameplayConstants.getGameDayLength();
-		float elapsed = this.currentGameDayTimeElapsed - timeOfDayAheadOfScript();
+		float elapsed = getScriptDayTimeElapsed();
 		if (elapsed < 0) {
 			elapsed += dayLength;
 		}
 		return (elapsed / dayLength) * this.gameplayConstants.getGameDayHours();
 	}
 
-	/** Game day seconds the step's clock has run past the exact time of the timer now firing. */
-	private float timeOfDayAheadOfScript() {
-		if (Double.isNaN(this.timerFiringExactTime) || (this.falseTimeOfDay != null) || this.timeOfDaySuspended) {
+	private float getScriptDayTimeElapsed() {
+		final float elapsed = this.currentGameDayTimeElapsed - timeOfDayAheadOfScript();
+		return ((elapsed < 0) && (this.timeOfDayScale > 0)) ? elapsed + this.gameplayConstants.getGameDayLength()
+				: elapsed;
+	}
+
+	/** Seconds from the exact time of the timer now firing to the end of the step. */
+	private double secondsLeftInStep() {
+		if (Double.isNaN(this.timerFiringExactTime)) {
 			return 0;
 		}
-		final double ahead = (this.gameTurnTick * (double) WarsmashConstants.SIMULATION_STEP_TIME)
-				- this.timerFiringExactTime;
-		return ahead > 0 ? (float) (ahead * this.timeOfDayScale) : 0;
+		return Math.max(0, (this.gameTurnTick * (double) WarsmashConstants.SIMULATION_STEP_TIME)
+				- this.timerFiringExactTime);
+	}
+
+	/** Game day seconds the step's clock has run past the exact time of the timer now firing. */
+	private float timeOfDayAheadOfScript() {
+		if ((this.falseTimeOfDay != null) || this.timeOfDaySuspended) {
+			return 0;
+		}
+		return (float) (secondsLeftInStep() * this.timeOfDayScale);
+	}
+
+	/** Game day seconds at the end of the step, counted on from the script's: more than a day's if the day ends before. */
+	private float dayTimeAtStepEnd(final float elapsed) {
+		return ((this.timeOfDayScale > 0) && (this.currentGameDayTimeElapsed < elapsed))
+				? this.currentGameDayTimeElapsed + this.gameplayConstants.getGameDayLength()
+				: this.currentGameDayTimeElapsed;
+	}
+
+	/** Lets the clock run from the given value to the end of the step, after a change inside of the step. */
+	private void continueDayTime(final float elapsed) {
+		final float elapsedAtStepEnd = elapsed + timeOfDayAheadOfScript();
+		this.currentGameDayTimeElapsed = (elapsedAtStepEnd == elapsed) ? elapsed
+				: elapsedAtStepEnd % this.gameplayConstants.getGameDayLength();
+		scheduleTimeOfDayEvents(elapsed, elapsedAtStepEnd, this.timerFiringExactTime);
+	}
+
+	private float dayTimeElapsedAt(final float hours) {
+		return (hours / this.gameplayConstants.getGameDayHours()) * this.gameplayConstants.getGameDayLength();
 	}
 
 	public void setGameTimeOfDay(final float value) {
 		final float timeOfDayBefore = getGameTimeOfDay();
+		final float scriptTimeOfDayBefore = getScriptTimeOfDay();
+		final float elapsedBefore = isFalseTimeOfDay() ? dayTimeElapsedAt(timeOfDayBefore) : getScriptDayTimeElapsed();
+		float elapsedAfter = elapsedBefore;
 		if (this.falseTimeOfDay != null) {
 			this.falseTimeOfDay.setTimeOfDay(value);
-		}
-		else {
-			this.currentGameDayTimeElapsed = (value / this.gameplayConstants.getGameDayHours())
-					* this.gameplayConstants.getGameDayLength();
-			final float ahead = timeOfDayAheadOfScript();
-			if (ahead > 0) {
-				this.currentGameDayTimeElapsed = (this.currentGameDayTimeElapsed + ahead)
-						% this.gameplayConstants.getGameDayLength();
+			if (isFalseTimeOfDay()) {
+				elapsedAfter = dayTimeElapsedAt(getGameTimeOfDay());
 			}
+		}
+		else if (value != scriptTimeOfDayBefore) {
+			elapsedAfter = dayTimeElapsedAt(value);
+			cancelTimeOfDayEvents(elapsedBefore, true);
+			continueDayTime(elapsedAfter);
 		}
 		final float timeOfDayAfter = getGameTimeOfDay();
 		this.daytime = (timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
 				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours());
 		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
+		fireTimeOfDayJump(elapsedBefore, elapsedAfter);
 	}
 
 	public float getTimeOfDayScale() {
@@ -1922,15 +2275,123 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	}
 
 	public void setTimeOfDayScale(final float timeOfDayScale) {
+		if (timeOfDayScale == this.timeOfDayScale) {
+			return;
+		}
+		final boolean insideStep = (secondsLeftInStep() > 0) && (this.falseTimeOfDay == null);
+		final float elapsed = getScriptDayTimeElapsed();
+		if (insideStep) {
+			cancelTimeOfDayEvents(elapsed, false);
+		}
 		this.timeOfDayScale = timeOfDayScale;
+		if (insideStep) {
+			continueDayTime(elapsed);
+		}
 	}
 
+	/** The events of abilities, which are active for a part of the day; those of triggers have a moment. */
 	private void checkTimeOfDayEvents(final float timeOfDayBefore, final float timeOfDayAfter) {
 		for (final TimeOfDayEvent timeOfDayEvent : CEventLists.firing(this.timeOfDayVariableEvents)) {
-			if (!timeOfDayEvent.isMatching(timeOfDayBefore) && timeOfDayEvent.isMatching(timeOfDayAfter)) {
+			if (!(timeOfDayEvent instanceof TimeOfDayVariableEvent) && !timeOfDayEvent.isMatching(timeOfDayBefore)
+					&& timeOfDayEvent.isMatching(timeOfDayAfter)) {
 				timeOfDayEvent.fire();
 			}
 		}
+	}
+
+	/** The clock was set, given in game day seconds: the triggers whose limit it was set to or passed run at once. */
+	private void fireTimeOfDayJump(final float from, final float to) {
+		if (from == to) {
+			return;
+		}
+		for (final TimeOfDayEvent timeOfDayEvent : CEventLists.firing(this.timeOfDayVariableEvents)) {
+			if (timeOfDayEvent instanceof TimeOfDayVariableEvent) {
+				final TimeOfDayVariableEvent event = (TimeOfDayVariableEvent) timeOfDayEvent;
+				if (event.isReachedByJump(from, to, dayTimeElapsedAt((float) event.getDoubleValue()),
+						dayTimeElapsedAt(TIME_OF_DAY_TOLERANCE))) {
+					event.fire();
+				}
+			}
+		}
+	}
+
+	/** Drops the moments the clock, now at the given game day seconds, has not come to yet in this step. */
+	private void cancelTimeOfDayEvents(final float elapsed, final boolean clockSet) {
+		final float elapsedAtStepEnd = dayTimeAtStepEnd(elapsed);
+		for (final TimeOfDayEvent timeOfDayEvent : this.timeOfDayVariableEvents) {
+			if (timeOfDayEvent instanceof TimeOfDayVariableEvent) {
+				final TimeOfDayVariableEvent event = (TimeOfDayVariableEvent) timeOfDayEvent;
+				if ((event.crossing != null) && (event.registeredOnLimit ? clockSet
+						: !Float.isNaN(dayTimeReached(event, elapsed, elapsedAtStepEnd)))) {
+					event.cancel(this);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Starts a timer for every trigger whose limit the clock reaches in this step, for the exact moment it does.
+	 *
+	 * @param from game day seconds at the start time
+	 * @param to   game day seconds at the end of the step, more than a day's if the day ends before
+	 */
+	private void scheduleTimeOfDayEvents(final float from, final float to, final double startTime) {
+		// Nearly every limit lies far from the bit of the day a step covers; at the day's end each one is looked at.
+		final float hoursPerSecond = this.gameplayConstants.getGameDayHours() / this.gameplayConstants.getGameDayLength();
+		final boolean dayEnds = to >= this.gameplayConstants.getGameDayLength();
+		final double lowest = (Math.min(from, to) * hoursPerSecond) - TIME_OF_DAY_TOLERANCE;
+		final double highest = (Math.max(from, to) * hoursPerSecond) + TIME_OF_DAY_TOLERANCE;
+		for (int i = 0; i < this.timeOfDayVariableEvents.size(); i++) {
+			final TimeOfDayEvent timeOfDayEvent = this.timeOfDayVariableEvents.get(i);
+			if (timeOfDayEvent instanceof TimeOfDayVariableEvent) {
+				final TimeOfDayVariableEvent event = (TimeOfDayVariableEvent) timeOfDayEvent;
+				final double limit = event.getDoubleValue();
+				if (dayEnds || ((limit >= lowest) && (limit <= highest))) {
+					scheduleTimeOfDayEvent(event, from, to, startTime);
+				}
+			}
+		}
+	}
+
+	private void scheduleTimeOfDayEvent(final TimeOfDayVariableEvent event, final float from, final float to,
+			final double startTime) {
+		if (event.crossing != null) {
+			return;
+		}
+		final float reachedAt = dayTimeReached(event, from, to);
+		if (Float.isNaN(reachedAt)) {
+			return;
+		}
+		final double stepEnd = this.gameTurnTick * (double) WarsmashConstants.SIMULATION_STEP_TIME;
+		final double time = startTime + (((double) reachedAt - from) / this.timeOfDayScale)
+				+ (TIME_OF_DAY_PAST_LIMIT / Math.min(1, Math.abs(this.timeOfDayScale)));
+		event.crossing = new TimeOfDayTimer(event);
+		// The step's clock runs before its timers do, so the wait counts from the time the clock ran from.
+		final double outerTime = this.timerFiringExactTime;
+		this.timerFiringExactTime = startTime;
+		event.crossing.startAt(this, Math.min(stepEnd, time));
+		this.timerFiringExactTime = outerTime;
+	}
+
+	/** The game day seconds at which a clock running from one value to the other reaches the limit, or NaN. */
+	private float dayTimeReached(final TimeOfDayVariableEvent event, final float from, final float to) {
+		if (from == to) {
+			return Float.NaN;
+		}
+		final float limit = dayTimeElapsedAt((float) event.getDoubleValue());
+		final float dayEnd = Math.max(from, this.gameplayConstants.getGameDayLength());
+		if (event.isReachedByRunning(from, Math.min(to, dayEnd), limit)) {
+			return limit;
+		}
+		if (to < dayEnd) {
+			return Float.NaN;
+		}
+		final float dayStart = dayEnd % this.gameplayConstants.getGameDayLength();
+		if (event.isReachedByJump(dayEnd, dayStart, limit, dayTimeElapsedAt(TIME_OF_DAY_TOLERANCE))) {
+			return dayEnd;
+		}
+		return event.isReachedByRunning(dayStart, dayStart + (to - dayEnd), limit) ? dayEnd + (limit - dayStart)
+				: Float.NaN;
 	}
 
 	public void addFalseTimeOfDay(final int hour, final int minute, final float duration) {
@@ -1942,6 +2403,15 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public boolean isFalseTimeOfDay() {
 		return ((this.falseTimeOfDay != null) && this.falseTimeOfDay.isInitialized());
+	}
+
+	int getDrawnFacingTick() {
+		final double time = CTimer.currentTime(this);
+		if (time != this.drawnFacingTime) {
+			this.drawnFacingTime = time;
+			this.drawnFacingTick = CUnitUpdate.drawnFacingTick(time);
+		}
+		return this.drawnFacingTick;
 	}
 
 	public int getGameTurnTick() {
@@ -1990,6 +2460,21 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 			// The save keeps its timers in the list it was made with; the new game's own are not the save's.
 			this.timerQueue = new CTimerQueue();
 		}
+		if (fieldNames.contains("unitSlots")) {
+			// The places its units would have taken with none given again: in the order they were made.
+			this.unitSlots = new CUnitSlots();
+			final List<CUnit> made = getUnitsIncludingNew();
+			made.sort(Comparator.comparingInt(CUnit::getCreationOrder).thenComparingInt(CUnit::getHandleId));
+			for (final CUnit unit : made) {
+				unit.setSlot(this.unitSlots.take(unit.isMadeBeforeStart()));
+			}
+		}
+		if (fieldNames.contains("platformData")) {
+			// Saves from before this field had lost who waits for food as well.
+			for (final CUnit unit : this.units) {
+				CUnitProduction.waitAgainForFood(unit, this);
+			}
+		}
 		if (fieldNames.contains("started") && (this.gameTurnTick >= MAP_START_TICKS)) {
 			// The map's own units are made in the first steps only, which the loaded game is past.
 			this.started = true;
@@ -2005,6 +2490,10 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	public void setStartTime(final CGameStartTime startTime) {
 		this.startTimeSeconds = startTime.getSeconds();
 		this.startTimeZoneOffset = startTime.getZoneOffsetSeconds();
+	}
+
+	public CPlatformData getPlatformData() {
+		return this.platformData;
 	}
 
 	public CGameStartTime getStartTime() {
@@ -2069,6 +2558,13 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public void setTimerFiringExactTime(final double time) {
 		this.timerFiringExactTime = time;
+	}
+
+	public CListenerWalk getListenerWalk() {
+		if (this.listenerWalk == null) {
+			this.listenerWalk = new CListenerWalk();
+		}
+		return this.listenerWalk;
 	}
 
 	/** The unit ticks of this game, counted as the original game counts them. */
@@ -2216,6 +2712,32 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				&& ((player.getAiScript() == null) || !player.getAiScript().getController().isCampaign());
 	}
 
+	/** The camps of creeps the computer players know. */
+	public CCreepCamps creepCamps() {
+		return (this.creepCamps != null) ? this.creepCamps : CCreepCamps.of(this);
+	}
+
+	public CWayGates getWayGates() {
+		if (this.wayGates == null) {
+			// a save from before the list
+			this.wayGates = CWayGates.of(this);
+		}
+		return this.wayGates;
+	}
+
+	void joinCreepCamps(final CUnit unit) {
+		if (isNeutralAggressive(unit.getPlayerIndex())) {
+			this.creepCamps = creepCamps();
+			this.creepCamps.join(this, unit);
+		}
+	}
+
+	void leaveCreepCamps(final CUnit unit) {
+		if (isNeutralAggressive(unit.getPlayerIndex()) && (this.creepCamps != null)) {
+			this.creepCamps.leave(unit);
+		}
+	}
+
 	CComputerCasting getComputerCasting() {
 		return this.computerCasting;
 	}
@@ -2284,6 +2806,12 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public boolean isAllianceChangesLocked() {
 		return this.mapConfig.isMapFlagSet(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES);
+	}
+
+	/** After loading a saved game: the scripts and the interface keep the map settings they were made with. */
+	public void keepLoadedSettingsIn(final War3MapConfig config) {
+		config.restore(this.mapConfig);
+		this.mapConfig = config;
 	}
 
 	public boolean isSharedAdvancedControl() {
@@ -2484,12 +3012,15 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		return textTag;
 	}
 
+	/** A text tag that is gone already, by the script or at the end of its life, may share its id with a later one. */
 	public void destroyTextTag(final TextTag textTag) {
+		if (!this.scriptTextTags.remove(textTag)) {
+			return;
+		}
 		final TextTag drawn = textTag.drawn();
 		if (drawn != null) {
 			this.simulationRenderController.destroyTextTag(drawn);
 		}
-		this.scriptTextTags.remove(textTag);
 		this.handleIdAllocator.freeTextTagId(textTag.getHandleId());
 	}
 
@@ -2670,6 +3201,18 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		final TimeOfDayVariableEvent timeOfDayVariableEvent = new TimeOfDayVariableEvent(trigger, opcode, doubleValue,
 				globalScope);
 		this.timeOfDayVariableEvents.add(timeOfDayVariableEvent);
+		if (!this.timeOfDaySuspended && (this.falseTimeOfDay == null) && (opcode != CLimitOp.NOT_EQUAL)) {
+			final float elapsed = getScriptDayTimeElapsed();
+			if (elapsed == dayTimeElapsedAt((float) doubleValue)) {
+				timeOfDayVariableEvent.registeredOnLimit = true;
+				timeOfDayVariableEvent.crossing = new TimeOfDayTimer(timeOfDayVariableEvent);
+				timeOfDayVariableEvent.crossing.start(this);
+			}
+			else if (secondsLeftInStep() > 0) {
+				scheduleTimeOfDayEvent(timeOfDayVariableEvent, elapsed, dayTimeAtStepEnd(elapsed),
+						this.timerFiringExactTime);
+			}
+		}
 		return new TimeOfDayEventRegistration(this, trigger, timeOfDayVariableEvent);
 	}
 
@@ -2677,6 +3220,27 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		@Override
 		public void onFire(final CSimulation simulation) {
 			simulation.updateFogOfWar();
+		}
+	}
+
+	/** Runs a trigger at the moment the time of day reaches its limit. */
+	private static final class TimeOfDayTimer extends CTimer {
+		private final TimeOfDayVariableEvent event;
+
+		private TimeOfDayTimer(final TimeOfDayVariableEvent event) {
+			this.event = event;
+		}
+
+		@Override
+		protected boolean isExactTiming() {
+			return true;
+		}
+
+		@Override
+		public void onFire(final CSimulation simulation) {
+			this.event.crossing = null;
+			this.event.registeredOnLimit = false;
+			this.event.fire();
 		}
 	}
 
@@ -2696,6 +3260,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		@Override
 		public void remove() {
 			this.simulation.timeOfDayVariableEvents.remove(this.event);
+			this.event.cancel(this.simulation);
 		}
 	}
 
@@ -2734,8 +3299,8 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 				if (!trigger.isEnabled()) {
 					continue;
 				}
-				final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger,
-						TriggerExecutionScope.EMPTY);
+				final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.gameEventScope(gameEvent,
+						trigger);
 				trigger.fire(this.globalScope, scope, scope);
 			}
 		}
@@ -2865,6 +3430,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		this.worldCollision.removeItem(cItem);
 		// Measured on 1.29: the id of a removed item is given again.
 		if (this.handleIdToItem.remove(cItem.getHandleId(), cItem)) {
+			cItem.dropEvents();
 			this.handleIdAllocator.release(cItem);
 			cItem.freePoolIds(this.handleIdAllocator);
 			// A removed item is gone for enumerations and checksums too; its id may already belong to a new item.
@@ -2876,7 +3442,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	public void removeDestructable(final CDestructable dest) {
 		// A removed destructable is gone for enumerations too; a script that removes it again (a campaign cleanup
 		// enumerating a rect it already cleared) must not remove its model twice.
-		if (dest.isRemovedFromGame() || dest.isRemovalQueued()) {
+		if (dest.isRemovedFromGame() || !dest.beginRemoval()) {
 			return;
 		}
 		if (dest.isDead()) {
@@ -2926,11 +3492,49 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	private static final class TimeOfDayVariableEvent extends VariableEvent implements TimeOfDayEvent {
 		private final GlobalScope globalScope;
+		/** Set while the moment is due: within a step, or right after the event was registered. */
+		private CTimer crossing;
+		/** The clock stood on the limit when the event was registered, which counts as reaching it. */
+		private boolean registeredOnLimit;
 
 		public TimeOfDayVariableEvent(final Trigger trigger, final CLimitOp limitOp, final double doubleValue,
 				final GlobalScope globalScope) {
 			super(trigger, limitOp, doubleValue);
 			this.globalScope = globalScope;
+		}
+
+		private boolean waitsForRise() {
+			return (getLimitOp() == CLimitOp.GREATER_THAN) || (getLimitOp() == CLimitOp.GREATER_THAN_OR_EQUAL)
+					|| (getLimitOp() == CLimitOp.EQUAL);
+		}
+
+		private boolean waitsForFall() {
+			return (getLimitOp() == CLimitOp.LESS_THAN) || (getLimitOp() == CLimitOp.LESS_THAN_OR_EQUAL)
+					|| (getLimitOp() == CLimitOp.EQUAL);
+		}
+
+		/** Whether a value that runs from one to the other reaches the limit; a strict limit is the same. */
+		private boolean isReachedByRunning(final float from, final float to, final float limit) {
+			return (waitsForRise() && (from < limit) && (limit <= to))
+					|| (waitsForFall() && (from > limit) && (limit >= to));
+		}
+
+		private boolean isReachedByJump(final float from, final float to, final float limit, final float tolerance) {
+			if (to == limit) {
+				// A trigger that sets the clock to its own limit when it runs there, just past it, must not run again.
+				return waitsForRise() ? (from < limit) || ((from - limit) > tolerance)
+						: waitsForFall() && ((from > limit) || ((limit - from) > tolerance));
+			}
+			return isReachedByRunning(from, to, limit)
+					&& ((getLimitOp() != CLimitOp.EQUAL) || (Math.abs(to - limit) <= tolerance));
+		}
+
+		private void cancel(final CSimulation simulation) {
+			if (this.crossing != null) {
+				this.crossing.kill(simulation);
+				this.crossing = null;
+				this.registeredOnLimit = false;
+			}
 		}
 
 		@Override
@@ -3050,7 +3654,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	public void setUnitFacingTimed(final CUnit unit, final float facing, final float duration) {
 		this.facingTurns.remove(unit);
 		if (duration <= 0.1f) {
-			unit.getDrawnFacing(this);
+			unit.updateDrawnFacing(this);
 			unit.setFacing(facing);
 			return;
 		}
@@ -3074,7 +3678,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public void setAllItemTypeSlots(final int slots) {
 		this.allItemTypeSlots = slots;
-		for (final CUnit unit : this.units) {
+		for (final CUnit unit : getUnitsIncludingNew()) {
 			final CAbilitySellItems sellItems = getItemStock(unit, false);
 			if (sellItems != null) {
 				sellItems.setItemTypeSlots(slots);
@@ -3084,7 +3688,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public void setAllUnitTypeSlots(final int slots) {
 		this.allUnitTypeSlots = slots;
-		for (final CUnit unit : this.units) {
+		for (final CUnit unit : getUnitsIncludingNew()) {
 			final CAbilitySellUnits sellUnits = getUnitStock(unit, false);
 			if (sellUnits != null) {
 				sellUnits.setUnitTypeSlots(slots);
@@ -3130,7 +3734,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	 */
 	public List<CUnit> getScriptStockedShops(final War3ID sellAbilityId) {
 		final List<CUnit> shops = new ArrayList<>();
-		for (final CUnit unit : this.units) {
+		for (final CUnit unit : getUnitsIncludingNew()) {
 			if (!unit.isDead() && unit.getUnitType().getAbilityList().contains(sellAbilityId)) {
 				shops.add(unit);
 			}
@@ -3163,8 +3767,26 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	}
 
 	public void setTimeOfDaySuspended(final boolean flag) {
+		if (flag == this.timeOfDaySuspended) {
+			return;
+		}
+		final boolean insideStep = (secondsLeftInStep() > 0) && (this.falseTimeOfDay == null);
+		final float elapsed = getScriptDayTimeElapsed();
+		if (insideStep) {
+			cancelTimeOfDayEvents(elapsed, false);
+		}
 		this.timeOfDaySuspended = flag;
+		if (insideStep) {
+			continueDayTime(elapsed);
+		}
+	}
 
+	public boolean isDawnDuskEnabled() {
+		return this.dawnDuskEnabled;
+	}
+
+	public void setDawnDuskEnabled(final boolean enabled) {
+		this.dawnDuskEnabled = enabled;
 	}
 
 	public boolean isTimeOfDaySuspended() {
@@ -3181,6 +3803,14 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public void setBlight(final float x, final float y, final float radius, final boolean blighted) {
 		CBlight.set(this, x, y, radius, false, blighted);
+	}
+
+	public void setBlightPoint(final float x, final float y, final boolean blighted) {
+		CBlight.setPoint(this, x, y, blighted);
+	}
+
+	public void setBlightRect(final Rectangle rect, final boolean blighted) {
+		CBlight.setRect(this, rect, blighted);
 	}
 
 	public void setBlightSquare(final float x, final float y, final float halfSize, final boolean blighted) {
@@ -3249,6 +3879,7 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 
 	public void setGlobalScope(final GlobalScope globalScope) {
 		this.globalScope = globalScope;
+		globalScope.setCallbackTiming(() -> PerfStats.ENABLED);
 		installLateEventHook();
 	}
 
@@ -3282,27 +3913,28 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		return this.terrainData.getTerrainSpaceY(y);
 	}
 
-	/**
-	 * Changes whenever something that cuts sight changes: sight blockers (trees, buildings) appearing or going, or the
-	 * ramps of the terrain.
-	 */
-	public int getVisionBlockerVersion() {
-		return this.pathingGrid.getOverlayVersion() + this.terrainData.getVisionVersion();
+	/** How high the ground, the trees and the buildings stand in the way of sight. */
+	public CSightHeights getSightHeights() {
+		if (this.sightHeights == null) {
+			this.sightHeights = new CSightHeights(this.pathingGrid, this.terrainData);
+		}
+		return this.sightHeights;
 	}
 
-	@Override
+	/** For a loaded game: puts right what older versions saved otherwise. */
+	public void renewUpgradeAttackSpeed() {
+		for (final CUnit unit : getUnitsIncludingNew()) {
+			unit.renewUpgradeAttackSpeed(this);
+		}
+	}
+
+	/** For a loaded game: the sight blockers are the save's, not the ones the heights were worked out from. */
+	public void renewSightHeights() {
+		this.sightHeights = new CSightHeights(this.pathingGrid, this.terrainData);
+	}
+
 	public int getTerrainHeight(final float x, final float y) {
 		return this.terrainData.getLayerHeight(x, y);
-	}
-
-	@Override
-	public boolean isTerrainRomp(final float x, final float y) {
-		return this.terrainData.isRamp(x, y);
-	}
-
-	@Override
-	public boolean isTerrainWater(final float x, final float y) {
-		return this.terrainData.isWater(x, y);
 	}
 
 	/** PlayCinematic: the movie plays when the game that asked for it ends, in the order they were asked for. */

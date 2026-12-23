@@ -1,5 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.lich;
 
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
@@ -16,24 +21,22 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /**
- * Death and Decay: while channeled, every second each unit in the area, of any owner, loses a share of its maximum
- * life (buildings scaled by the building reduction), and the trees in the area are destroyed.
+ * Death and Decay: while channeled, each unit in the area, of any owner, loses a share of its maximum life every
+ * second to a clock of its own (buildings scaled by the building reduction), and the trees in the area are destroyed.
  */
 public class CAbilityDeathAndDecay extends CAbilityPointTargetSpellBase {
 	private float maxLifeFractionPerSecond;
 	private static final float INTERVAL = 1f;
-	// Measured on 1.29: the first pulse comes this long after the effect, so the last one falls before the end.
-	private static final float FIRST_PULSE_DELAY = 0.3125f;
+	private static final float FIRST_TREE_PULSE_DELAY = 0.3125f;
 
 	private float buildingFactor;
 	private float areaOfEffect;
 	private int channelEndTick;
 	private int nextPulseTick;
 	private SimulationRenderComponentModel areaEffect;
+	private final Map<CUnit, Integer> nextHitTicks = new LinkedHashMap<>();
 
 	public CAbilityDeathAndDecay(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -55,9 +58,11 @@ public class CAbilityDeathAndDecay extends CAbilityPointTargetSpellBase {
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final int tick = simulation.getGameTurnTick();
 		this.channelEndTick = tick + ticks(getDuration());
-		this.nextPulseTick = tick + ticks(FIRST_PULSE_DELAY);
-		simulation.getHarmfulAreas().add(simulation, caster, target.getX(), target.getY(), this.areaOfEffect,
-				FIRST_PULSE_DELAY, getDuration());
+		this.nextPulseTick = tick + ticks(FIRST_TREE_PULSE_DELAY);
+		this.nextHitTicks.clear();
+		// A unit steps out when its own first hit has hurt it.
+		simulation.getHarmfulAreas().add(simulation, caster, target.getX(), target.getY(), this.areaOfEffect, 0,
+				getDuration(), true);
 		this.areaEffect = simulation.spawnSpellEffectOnPoint(target.getX(), target.getY(), 0, getAlias(),
 				CEffectType.EFFECT, 0);
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
@@ -67,20 +72,12 @@ public class CAbilityDeathAndDecay extends CAbilityPointTargetSpellBase {
 	@Override
 	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final int tick = simulation.getGameTurnTick();
-		if ((tick >= this.nextPulseTick) && (tick < this.channelEndTick)) {
+		if (tick >= this.channelEndTick) {
+			return false;
+		}
+		hitUnits(simulation, caster, target, tick);
+		if (tick >= this.nextPulseTick) {
 			this.nextPulseTick = tick + ticks(INTERVAL);
-			simulation.getWorldCollision().enumUnitsInRange(target.getX(), target.getY(), this.areaOfEffect,
-					(enumUnit) -> {
-						if (enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
-								getTargetsAllowed(),
-								new BooleanAbilityTargetCheckReceiver<CWidget>())) {
-							enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS,
-									CDamageType.UNIVERSAL, CWeaponSoundTypeJass.WHOKNOWS.name(),
-									enumUnit.getMaximumLife() * this.maxLifeFractionPerSecond * INTERVAL
-											* (enumUnit.isBuilding() ? this.buildingFactor : 1f));
-						}
-						return false;
-					});
 			simulation.getWorldCollision().enumDestructablesInRange(target.getX(), target.getY(), this.areaOfEffect,
 					(enumDest) -> {
 						if (enumDest.canBeTargetedBy(simulation, caster, CAbilityWispHarvest.TREE_ALIVE_TYPE_ONLY)) {
@@ -89,12 +86,46 @@ public class CAbilityDeathAndDecay extends CAbilityPointTargetSpellBase {
 						return false;
 					});
 		}
-		return tick < this.channelEndTick;
+		return true;
+	}
+
+	/** Measured: a unit's first hit comes at random within a second of its entering the area, then one every second. */
+	private void hitUnits(final CSimulation simulation, final CUnit caster, final AbilityTarget target,
+			final int tick) {
+		final Set<CUnit> inArea = new LinkedHashSet<>();
+		simulation.getWorldCollision().enumUnitsInRange(target.getX(), target.getY(), this.areaOfEffect,
+				(enumUnit) -> {
+					if (enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
+							getTargetsAllowed())) {
+						inArea.add(enumUnit);
+					}
+					return false;
+				});
+		this.nextHitTicks.keySet().retainAll(inArea);
+		for (final CUnit unit : inArea) {
+			if (!this.nextHitTicks.containsKey(unit)) {
+				this.nextHitTicks.put(unit, tick + ticks(simulation.getSeededRandom().nextFloat() * INTERVAL));
+			}
+		}
+		for (final CUnit unit : inArea) {
+			final Integer nextHitTick = this.nextHitTicks.get(unit);
+			if (nextHitTick == null) {
+				// A hit just now ended the channel.
+				break;
+			}
+			if (tick >= nextHitTick) {
+				this.nextHitTicks.put(unit, tick + ticks(INTERVAL));
+				unit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
+						CWeaponSoundTypeJass.WHOKNOWS.name(), unit.getMaximumLife() * this.maxLifeFractionPerSecond
+								* INTERVAL * (unit.isBuilding() ? this.buildingFactor : 1f));
+			}
+		}
 	}
 
 	@Override
 	public void doChannelEnd(final CSimulation game, final CUnit unit, final AbilityTarget target,
 			final boolean interrupted) {
+		this.nextHitTicks.clear();
 		if (this.areaEffect != null) {
 			this.areaEffect.remove();
 			this.areaEffect = null;

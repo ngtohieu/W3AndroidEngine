@@ -37,11 +37,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.enumcallbacks.ABTargetTypeCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.stringcallbacks.ABStringCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCheckStore;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderConfiguration;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.ManaDepletedCheckTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -240,11 +242,8 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			this.allowCastlessDeactivate = !config.getDisplayFields().getCastToggleOff().callback(game, unit,
 					localStore, castId);
 		}
-		if (config.getDisplayFields() != null && config.getDisplayFields().getAlternateUnitId() != null) {
-			if (unit.getTypeId()
-					.equals(config.getDisplayFields().getAlternateUnitId().callback(game, unit, localStore, castId))) {
-				this.active = true;
-			}
+		if (isInForm(game, unit)) {
+			this.active = true;
 		}
 		if (config.getSpecialFields() != null && config.getSpecialFields().getBufferManaRequired() != null) {
 			this.bufferMana = config.getSpecialFields().getBufferManaRequired().callback(game, unit, localStore,
@@ -271,14 +270,13 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				this.manaDrain = null;
 				this.timer = null;
 			}
-
-			if (config.getDisplayFields() != null && config.getDisplayFields().getAlternateUnitId() != null) {
-				if (unit.getTypeId().equals(
-						config.getDisplayFields().getAlternateUnitId().callback(game, unit, localStore, castId))) {
-					this.active = true;
-				}
-			}
 		}
+	}
+
+	private boolean isInForm(final CSimulation game, final CUnit unit) {
+		return (this.config.getDisplayFields() != null)
+				&& (this.config.getDisplayFields().getAlternateUnitId() != null) && unit.getTypeId().equals(this.config
+						.getDisplayFields().getAlternateUnitId().callback(game, unit, this.localStore, this.castId));
 	}
 
 	public List<War3ID> getBuffIds() {
@@ -426,9 +424,9 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	public float getCooldownRemainingTicks(CSimulation game, CUnit unit) {
 		War3ID cdID = getCooldownId();
 		if (cdID != War3ID.NONE) {
-			return unit.getCooldownRemainingTicks(game, cdID);
+			return unit.getCooldownRemainingTicks(game, this, cdID);
 		}
-		return unit.getCooldownRemainingTicks(game, this.getCode());
+		return unit.getCooldownRemainingTicks(game, this, this.getCode());
 	}
 
 	@Override
@@ -680,10 +678,11 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				&& this.config.getDisplayFields().getEffectAtCastStart().callback(null, unit, localStore, castId)) {
 			beh.setEffectAtCastStart(true);
 		}
-		if (this.item != null
-				|| (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
-						&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId))) {
+		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
+				&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId)) {
 			beh.setInstant(true);
+		} else if (this.item != null) {
+			beh.setInstantAfterCastTime();
 		}
 		if (this.config.getSpecialFields() != null && this.config.getSpecialFields().getBehaviorCategory() != null) {
 			beh.setBehaviorCategory(this.config.getSpecialFields().getBehaviorCategory());
@@ -697,10 +696,11 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				&& this.config.getDisplayFields().getEffectAtCastStart().callback(null, unit, localStore, castId)) {
 			beh.setEffectAtCastStart(true);
 		}
-		if (this.item != null
-				|| (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
-						&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId))) {
+		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
+				&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId)) {
 			beh.setInstant(true);
+		} else if (this.item != null) {
+			beh.setInstantAfterCastTime();
 		}
 		if (this.config.getSpecialFields() != null && this.config.getSpecialFields().getBehaviorCategory() != null) {
 			beh.setBehaviorCategory(this.config.getSpecialFields().getBehaviorCategory());
@@ -710,17 +710,17 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	protected void innerCheckCooldownDisabled(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityActivationReceiver receiver) {
-		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, getCooldownId());
+		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, this, getCooldownId());
 		if (this.toggleable && this.active && this.allowCastlessDeactivate) {
 			if (cooldownRemaining > 0 && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
-				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownId())
+				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
 						* WarsmashConstants.SIMULATION_STEP_TIME;
 				receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
 						cooldownLengthDisplay);
 			}
 		} else {
 			if (cooldownRemaining > 0) {
-				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownId())
+				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
 						* WarsmashConstants.SIMULATION_STEP_TIME;
 				receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
 						cooldownLengthDisplay);
@@ -735,11 +735,11 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			receiver.useOk();
 			return;
 		}
-		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, getCooldownId());
+		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, this, getCooldownId());
 
 		if (this.toggleable && this.active && this.allowCastlessDeactivate) {
 			if (cooldownRemaining > 0 && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
-				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownId())
+				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
 						* WarsmashConstants.SIMULATION_STEP_TIME;
 				receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
 						cooldownLengthDisplay);
@@ -747,7 +747,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			receiver.useOk();
 		} else {
 			if (cooldownRemaining > 0) {
-				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, getCooldownId())
+				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
 						* WarsmashConstants.SIMULATION_STEP_TIME;
 				receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
 						cooldownLengthDisplay);
@@ -771,23 +771,14 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	protected void innerCheckExtraCastConditions(CSimulation game, CUnit unit, int orderId,
 			AbilityActivationReceiver receiver) {
 		if (innerCheckCanUseSpell(game, unit, orderId, receiver)) {
-			if (config.getExtraCastConditions() != null) {
-				boolean result = true;
-				for (ABCondition condition : config.getExtraCastConditions()) {
-					result = result && condition.callback(game, unit, localStore, -1);
-				}
-				if (result) {
-					receiver.useOk();
-				} else {
-					String failReason = (String) localStore.get(ABLocalStoreKeys.CANTUSEREASON);
-					if (failReason != null) {
-						receiver.activationCheckFailed(failReason);
-					} else {
-						receiver.unknownReasonUseNotOk();
-					}
-				}
-			} else {
+			final String failReason = config.getExtraCastConditions() == null ? null
+					: failReason(game, unit, config.getExtraCastConditions(), new ABCheckStore(localStore), -1);
+			if (failReason == null) {
 				receiver.useOk();
+			} else if (failReason.equals("unknown")) {
+				receiver.unknownReasonUseNotOk();
+			} else {
+				receiver.activationCheckFailed(failReason);
 			}
 		}
 	}
@@ -798,7 +789,6 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	@Override
 	public void checkCanTarget(final CSimulation game, final CUnit unit, int playerIndex, final int orderId, boolean autoOrder,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId), autoOrder);
 		if (innerCheckCastOrderId(game, unit, orderId)) {
 			innerCheckCanTarget(game, unit, orderId, target, receiver);
 		} else if (orderId == OrderIds.smart) {
@@ -815,16 +805,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			if (innerCheckCanTargetSpell(game, unit, orderId, target, receiver)) {
 				if (innerCheckTargetTargetable(game, unit, target, receiver)) {
 					if (innerCheckTargetInRange(unit, target)) {
-						this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDUNIT + -1,
-								target.visit(AbilityTargetVisitor.UNIT));
-						this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDITEM + -1,
-								target.visit(AbilityTargetVisitor.ITEM));
-						this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDDESTRUCTABLE + -1,
-								target.visit(AbilityTargetVisitor.DESTRUCTABLE));
-						String extraFailReason = innerCheckExtraAutoTargetConditions(game, unit, orderId);
-						this.localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDUNIT + -1);
-						this.localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDITEM + -1);
-						this.localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDDESTRUCTABLE + -1);
+						String extraFailReason = innerCheckExtraAutoTargetConditions(game, unit, target);
 						if (extraFailReason != null) {
 							if (!extraFailReason.equals("unknown")) {
 								receiver.targetCheckFailed(extraFailReason);
@@ -847,7 +828,6 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	@Override
 	public void checkCanTarget(final CSimulation game, final CUnit unit, int playerIndex, final int orderId, boolean autoOrder,
 			final AbilityPointTarget target, final AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
-		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId), autoOrder);
 		if (innerCheckCastOrderId(game, unit, orderId)) {
 			innerCheckCanTarget(game, unit, orderId, target, receiver);
 		} else if (orderId == OrderIds.smart) {
@@ -863,9 +843,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		if (orderId == getBaseOrderId()) {
 			if (innerCheckCanTargetSpell(game, unit, orderId, target, receiver)) {
 				if (innerCheckTargetInRange(unit, target)) {
-					localStore.put(ABLocalStoreKeys.ABILITYTARGETEDLOCATION + -1, target);
-					String extraFailReason = innerCheckExtraAutoTargetConditions(game, unit, orderId);
-					localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDLOCATION + -1);
+					String extraFailReason = innerCheckExtraAutoTargetConditions(game, unit, target);
 					if (extraFailReason != null) {
 						if (!extraFailReason.equals("unknown")) {
 							receiver.targetCheckFailed(extraFailReason);
@@ -887,7 +865,6 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	@Override
 	public void checkCanTargetNoTarget(final CSimulation game, final CUnit unit, int playerIndex, final int orderId, boolean autoOrder,
 			final AbilityTargetCheckReceiver<Void> receiver) {
-		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId), autoOrder);
 		if ((orderId != 0) && ((orderId == getAutoCastOffOrderId()) || (orderId == getAutoCastOnOrderId()))) {
 			// Measured (1.29): an autocast on/off order that would not change the state is refused.
 			if ((orderId == getAutoCastOnOrderId()) != isAutoCastOn()) {
@@ -896,7 +873,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				receiver.orderIdNotAccepted();
 			}
 		} else if (innerCheckCastOrderId(game, unit, orderId)) {
-			innerCheckCanTargetNoTarget(game, unit, orderId, receiver);
+			innerCheckCanTargetNoTarget(game, unit, orderId, autoOrder, receiver);
 		} else {
 			receiver.orderIdNotAccepted();
 		}
@@ -907,7 +884,8 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			final int orderId, final AbilityTargetCheckReceiver<Void> receiver) {
 		if (orderId == getBaseOrderId()) {
 			if (innerCheckCanTargetSpell(game, unit, orderId, receiver)) {
-				String extraFailReason = innerCheckExtraAutoNoTargetConditions(game, unit, orderId, receiver);
+				String extraFailReason = config.getExtraAutoNoTargetConditions() == null ? null
+						: failReason(game, unit, config.getExtraAutoNoTargetConditions(), new ABCheckStore(localStore), -1);
 				if (extraFailReason != null) {
 					if (!extraFailReason.equals("unknown")) {
 						receiver.targetCheckFailed(extraFailReason);
@@ -928,9 +906,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
 		if (innerCheckCanTargetSpell(game, unit, orderId, target, receiver)) {
 			if (innerCheckTargetInRange(unit, target)) {
-				localStore.put(ABLocalStoreKeys.ABILITYTARGETEDLOCATION + -1, target);
-				String extraFailReason = innerCheckExtraTargetConditions(game, unit, orderId);
-				localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDLOCATION + -1);
+				String extraFailReason = innerCheckExtraTargetConditions(game, unit, target);
 				if (extraFailReason != null) {
 					if (!extraFailReason.equals("unknown")) {
 						receiver.targetCheckFailed(extraFailReason);
@@ -952,16 +928,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		if (innerCheckCanTargetSpell(game, unit, orderId, target, receiver)) {
 			if (innerCheckTargetTargetable(game, unit, target, receiver)) {
 				if (innerCheckTargetInRange(unit, target)) {
-					this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDUNIT + -1,
-							target.visit(AbilityTargetVisitor.UNIT));
-					this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDITEM + -1,
-							target.visit(AbilityTargetVisitor.ITEM));
-					this.localStore.put(ABLocalStoreKeys.ABILITYTARGETEDDESTRUCTABLE + -1,
-							target.visit(AbilityTargetVisitor.DESTRUCTABLE));
-					String extraFailReason = innerCheckExtraTargetConditions(game, unit, orderId);
-					this.localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDUNIT + -1);
-					this.localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDITEM + -1);
-					this.localStore.remove(ABLocalStoreKeys.ABILITYTARGETEDDESTRUCTABLE + -1);
+					String extraFailReason = innerCheckExtraTargetConditions(game, unit, target);
 					if (extraFailReason != null) {
 						if (!extraFailReason.equals("unknown")) {
 							receiver.targetCheckFailed(extraFailReason);
@@ -976,6 +943,11 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				}
 			}
 		}
+	}
+
+	protected void innerCheckCanTargetNoTarget(final CSimulation game, final CUnit unit, final int orderId,
+			final boolean autoOrder, final AbilityTargetCheckReceiver<Void> receiver) {
+		innerCheckCanTargetNoTarget(game, unit, orderId, receiver);
 	}
 
 	@Override
@@ -1003,80 +975,60 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	}
 
 	protected boolean innerCheckTargetInRange(CUnit unit, AbilityTarget target) {
-		return !unit.isMovementDisabled() || unit.canReach(target, this.getCastRange());
+		return !unit.isMovementDisabled() || unit.canReach(target, this.getCastRange())
+				|| isCastUnderway(unit, target);
 	}
 
-	protected String innerCheckExtraTargetConditions(CSimulation game, CUnit unit, int orderId) {
-		if (config.getExtraTargetConditions() != null) {
-			boolean result = true;
-			for (ABCondition condition : config.getExtraTargetConditions()) {
-				result = result && condition.callback(game, unit, localStore, -1);
-			}
-			if (result) {
-				return null;
-			} else {
-				String failReason = (String) localStore.get(ABLocalStoreKeys.CANTUSEREASON);
-				if (failReason != null) {
-					return failReason;
-				} else {
-					return "unknown";
-				}
-			}
-		} else {
-			return null;
-		}
+	/** A cast under way looks after its own range, which is wider than the one it began in. */
+	private boolean isCastUnderway(final CUnit unit, final AbilityTarget target) {
+		final CBehavior behavior = unit.getCurrentBehavior();
+		return (behavior instanceof CBehaviorAbilityBuilderBase) && (behavior.getCastAbility() == this)
+				&& ((CBehaviorAbilityBuilderBase) behavior).isCastUnderway(target);
 	}
 
-	protected String innerCheckExtraAutoTargetConditions(CSimulation game, CUnit unit, int orderId) {
-		if (config.getExtraTargetConditions() != null || config.getExtraAutoTargetConditions() != null) {
-			boolean result = true;
-			if (config.getExtraTargetConditions() != null) {
-				for (ABCondition condition : config.getExtraTargetConditions()) {
-					result = result && condition.callback(game, unit, localStore, -1);
-				}
-			}
-			if (config.getExtraAutoTargetConditions() != null) {
-				for (ABCondition condition : config.getExtraAutoTargetConditions()) {
-					result = result && condition.callback(game, unit, localStore, -1);
-				}
-			}
-			if (result) {
-				return null;
-			} else {
-				String failReason = (String) localStore.get(ABLocalStoreKeys.CANTUSEREASON);
-				if (failReason != null) {
-					return failReason;
-				} else {
-					return "unknown";
-				}
-			}
-		} else {
-			return null;
-		}
+	private String innerCheckExtraTargetConditions(CSimulation game, CUnit unit, AbilityTarget target) {
+		return config.getExtraTargetConditions() == null ? null
+				: failReason(game, unit, config.getExtraTargetConditions(), checkStore(target), -1);
 	}
 
-	protected String innerCheckExtraAutoNoTargetConditions(CSimulation game, CUnit unit, int orderId,
-			AbilityTargetCheckReceiver<Void> receiver) {
-		if (config.getExtraAutoNoTargetConditions() != null) {
-			boolean result = true;
-			if (config.getExtraAutoNoTargetConditions() != null) {
-				for (ABCondition condition : config.getExtraAutoNoTargetConditions()) {
-					result = result && condition.callback(game, unit, localStore, -1);
-				}
-			}
-			if (result) {
-				return null;
-			} else {
-				String failReason = (String) localStore.get(ABLocalStoreKeys.CANTUSEREASON);
-				if (failReason != null) {
-					return failReason;
-				} else {
-					return "unknown";
-				}
-			}
-		} else {
+	private String innerCheckExtraAutoTargetConditions(CSimulation game, CUnit unit, AbilityTarget target) {
+		if ((config.getExtraTargetConditions() == null) && (config.getExtraAutoTargetConditions() == null)) {
 			return null;
 		}
+		final ABCheckStore store = checkStore(target);
+		final String failReason = failReason(game, unit, config.getExtraTargetConditions(), store, -1);
+		return failReason != null ? failReason
+				: failReason(game, unit, config.getExtraAutoTargetConditions(), store, -1);
+	}
+
+	/** The store of a check with the target it asks about. */
+	private ABCheckStore checkStore(final AbilityTarget target) {
+		final ABCheckStore store = new ABCheckStore(this.localStore);
+		if (target instanceof AbilityPointTarget) {
+			store.put(ABLocalStoreKeys.ABILITYTARGETEDLOCATION + -1, target);
+		} else {
+			store.put(ABLocalStoreKeys.ABILITYTARGETEDUNIT + -1, target.visit(AbilityTargetVisitor.UNIT));
+			store.put(ABLocalStoreKeys.ABILITYTARGETEDITEM + -1, target.visit(AbilityTargetVisitor.ITEM));
+			store.put(ABLocalStoreKeys.ABILITYTARGETEDDESTRUCTABLE + -1,
+					target.visit(AbilityTargetVisitor.DESTRUCTABLE));
+		}
+		return store;
+	}
+
+	/** Null when all conditions hold, else the reason the failed one gave, or "unknown". */
+	protected static String failReason(final CSimulation game, final CUnit unit, final List<ABCondition> conditions,
+			final ABCheckStore store, final int castId) {
+		// Hides a reason that the checks of older saves left in the ability's own store.
+		store.put(ABLocalStoreKeys.CANTUSEREASON, null);
+		if (conditions != null) {
+			for (final ABCondition condition : conditions) {
+				if (!condition.callback(game, unit, store, castId)) {
+					final String failReason = (String) store.get(ABLocalStoreKeys.CANTUSEREASON);
+					return failReason != null ? failReason : "unknown";
+				}
+			}
+		}
+		return null;
 	}
 
 	protected abstract boolean innerCheckCanTargetSpell(CSimulation game, CUnit unit, int orderId, CWidget target,
@@ -1096,7 +1048,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getFoodCost() != null) {
 			CSimulation game = (CSimulation) this.localStore.get(ABLocalStoreKeys.GAME);
 			CUnit unit = (CUnit) this.localStore.get(ABLocalStoreKeys.THISUNIT);
-			return this.config.getDisplayFields().getFoodCost().callback(game, unit, localStore, castId);
+			return this.config.getDisplayFields().getFoodCost().callback(game, unit, new ABCheckStore(localStore), castId);
 		}
 		return 0;
 	}
@@ -1109,7 +1061,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getGoldCost() != null) {
 			CSimulation game = (CSimulation) this.localStore.get(ABLocalStoreKeys.GAME);
 			CUnit unit = (CUnit) this.localStore.get(ABLocalStoreKeys.THISUNIT);
-			return this.config.getDisplayFields().getGoldCost().callback(game, unit, localStore, castId);
+			return this.config.getDisplayFields().getGoldCost().callback(game, unit, new ABCheckStore(localStore), castId);
 		}
 		return 0;
 	}
@@ -1122,9 +1074,17 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getLumberCost() != null) {
 			CSimulation game = (CSimulation) this.localStore.get(ABLocalStoreKeys.GAME);
 			CUnit unit = (CUnit) this.localStore.get(ABLocalStoreKeys.THISUNIT);
-			return this.config.getDisplayFields().getLumberCost().callback(game, unit, localStore, castId);
+			return this.config.getDisplayFields().getLumberCost().callback(game, unit, new ABCheckStore(localStore), castId);
 		}
 		return 0;
+	}
+
+	/** The order the unit gives itself when an effect disables this ability, 0 for none. */
+	public int getOrderWhenDisabled(final CSimulation game, final CUnit unit) {
+		return (this.config.getDisplayFields() != null)
+				&& (this.config.getDisplayFields().getOrdersOffWhenDisabled() != null)
+				&& this.config.getDisplayFields().getOrdersOffWhenDisabled().callback(game, unit, this.localStore,
+						this.castId) ? getOffOrderId() : 0;
 	}
 
 	@Override
@@ -1141,13 +1101,27 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	@Override
 	public void onDeath(CSimulation game, CUnit unit) {
-		if (this.toggleable && this.active) {
-			deactivate(game, unit);
+		if (this.toggleable) {
+			if (isInForm(game, unit)) {
+				// Brought back to life, the unit is still in the form it died in, on its way out of it as well.
+				this.active = true;
+			}
+			else if (this.active) {
+				deactivate(game, unit);
+			}
 		}
 		if (config.getOnDeathPreCast() != null) {
 			for (ABAction action : config.getOnDeathPreCast()) {
 				action.runAction(game, unit, localStore, castId);
 			}
+		}
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		if (this.timer != null) {
+			// the unit cannot run out of mana any more
+			this.timer.pause(game);
 		}
 	}
 
@@ -1294,7 +1268,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	public boolean isRequirementsMet(CSimulation game, CUnit unit) {
 		List<CUnitTypeRequirement> reqs = this.levelData.get(this.getLevel() - 1).getRequirements();
 		CPlayer player = game.getPlayer(unit.getPlayerIndex());
-		boolean requirementsMet = player.isTechtreeAllowedByMax(this.getAlias());
+		boolean requirementsMet = true;
 		if (reqs != null) {
 			for (final CUnitTypeRequirement requirement : reqs) {
 				if (!player.isRequirementMet(requirement.getRequirement(), requirement.getRequiredLevel())) {

@@ -40,10 +40,12 @@ import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.SnapshotArray;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.audio.OpenALAudio;
+import com.etheller.warsmash.desktop.KeptPreferences;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.MouseTouchBridge;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.viewer5.gl.DesktopShaderAdapter;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadRunner;
 
 /**
  * An OpenGL surface fullscreen or in a lightweight window. This was modified by
@@ -155,7 +157,7 @@ public class LwjglApplication implements Application {
 	}
 
 	private void initialize() {
-		this.mainLoopThread = new Thread("LWJGL Application") {
+		this.mainLoopThread = new Thread(null, null, "LWJGL Application", SimThreadRunner.STACK_BYTES) {
 			@Override
 			public void run() {
 				LwjglApplication.this.graphics.setVSync(LwjglApplication.this.graphics.config.vSyncEnabled);
@@ -406,8 +408,8 @@ public class LwjglApplication implements Application {
 			return this.preferences.get(name);
 		}
 		else {
-			final Preferences prefs = new LwjglPreferences(
-					new LwjglFileHandle(new File(this.preferencesdir, name), this.preferencesFileType));
+			final Preferences prefs = new KeptPreferences(
+					new LwjglFileHandle(new File(this.preferencesdir, name), this.preferencesFileType).file());
 			this.preferences.put(name, prefs);
 			return prefs;
 		}

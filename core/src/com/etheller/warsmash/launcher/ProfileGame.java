@@ -3,7 +3,11 @@ package com.etheller.warsmash.launcher;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
@@ -55,6 +59,10 @@ public final class ProfileGame {
 	/** The game is a replay played back; a game logged from one is not counted. */
 	public boolean replay;
 	public boolean observer;
+	/** The game itself, the same after it was saved and loaded; empty when the log does not say. */
+	public String game = "";
+	/** Another row of the log is of the same game, left and continued from a save, and stands for it. */
+	public boolean continued;
 	/** A game taken over from the older statistics. */
 	public boolean legacy;
 	/** A campaign the player added (a .w3n): it has experience but no mastery. */
@@ -74,6 +82,8 @@ public final class ProfileGame {
 	/** The player's own team and colour, from 0, or {@link #NONE} when the log does not say. */
 	public int team = NONE;
 	public int color = NONE;
+	/** The minutes the player's clock was ahead of UTC as the game ended, or {@link MatchLog#NO_ZONE}. */
+	public int zone = MatchLog.NO_ZONE;
 	/** The opponents as the log told them (with their race and team); empty when the log does not tell. */
 	public List<GameResult.Opponent> others = Collections.emptyList();
 	/** The replay file's name the log gives, or empty. */
@@ -91,10 +101,42 @@ public final class ProfileGame {
 
 	/**
 	 * Whether the game counts in the statistics (wins, losses, races, hours and the filters' totals). A game after a
-	 * cheat does not, except a campaign mission won: that mission is completed all the same.
+	 * cheat does not, except a campaign mission won: that mission is completed all the same. Of a game that was left and
+	 * continued from a save only one row counts.
 	 */
 	public boolean countsInStatistics() {
-		return !this.cheat || (campaign() && victory());
+		return !this.continued && (!this.cheat || (campaign() && victory()));
+	}
+
+	/**
+	 * The rows that another row of the same game stands for: a game left and continued from a save was played once. The
+	 * best result stands, the first one of equal results, so a won game loaded again neither loses nor doubles its win.
+	 */
+	static Set<ProfileGame> continuedElsewhere(final List<ProfileGame> games) {
+		final Map<String, ProfileGame> standing = new HashMap<>();
+		final Set<ProfileGame> others = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (final ProfileGame game : games) {
+			if (game.game.isEmpty() || game.replay) {
+				continue;
+			}
+			final ProfileGame before = standing.get(game.game + ":" + game.mapKey);
+			if ((before == null) || (game.standing() > before.standing())) {
+				standing.put(game.game + ":" + game.mapKey, game);
+				if (before != null) {
+					others.add(before);
+				}
+			}
+			else {
+				others.add(game);
+			}
+		}
+		return others;
+	}
+
+	/** How a row ranks among those of its game: one that counts first, then the better result, then one without a cheat. */
+	private int standing() {
+		final int rank = victory() ? 3 : "tie".equals(this.result) ? 2 : "defeat".equals(this.result) ? 1 : 0;
+		return (this.cheat && !(campaign() && victory()) ? 0 : 8) + (rank * 2) + (this.cheat ? 0 : 1);
 	}
 
 	/** The campaign part of the map key, {@code edition:section}. */
@@ -137,6 +179,9 @@ public final class ProfileGame {
 		for (final MatchLog.Match match : matches) {
 			games.add(of(match, catalog));
 		}
+		for (final ProfileGame game : continuedElsewhere(games)) {
+			game.continued = true;
+		}
 		return games;
 	}
 
@@ -166,6 +211,7 @@ public final class ProfileGame {
 		// The replay flag of the log says a replay file was kept (its name is in the replay column), not that the game
 		// was watched from one, so it does not take the game out of the counts.
 		game.observer = match.hasFlag(MatchLog.FLAG_OBSERVER);
+		game.game = match.game;
 		game.legacy = match.legacy();
 		game.mapName = match.mapName;
 		game.heroScore = match.heroScore;
@@ -178,6 +224,7 @@ public final class ProfileGame {
 		game.structuresRazed = match.structuresRazed;
 		game.team = match.team;
 		game.color = match.color;
+		game.zone = match.zone;
 		game.replayFile = match.replay;
 		game.others = match.opponentList();
 		game.kind = KIND_CUSTOM.equals(match.kind) ? KIND_CUSTOM : KIND_MELEE;

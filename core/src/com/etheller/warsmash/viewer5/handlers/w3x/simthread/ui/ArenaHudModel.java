@@ -24,11 +24,38 @@ public final class ArenaHudModel {
 
 	/** The hero the scheme acts for (a handle), 0 for none; written whenever the scheme is in force. */
 	public int schemeHero;
+	public boolean schemeHeroDead;
+	/** The hero has an attack. */
+	public boolean schemeHeroAttacks;
+	public War3ID schemeHeroType;
+	public float schemeHeroX;
+	public float schemeHeroY;
+	/** The hero the player selected alone last is dead, or, when none was chosen, the one the scheme acts for. */
+	public boolean chosenHeroDead;
+	/** The target the hero was locked on when the frame was written and what the lock asks of it, 0 for none. */
+	public int lockTarget;
+	public int lockSerial;
+	/** Why the hero can attack it no more, null while it can. */
+	public String lockLost;
+	public float lockDistance;
+	/** The hero's acquisition range. */
+	public float lockRange;
+	/** The unit or destructable a finger aimed at when the frame was written and what the aim asks of it, 0 for none. */
+	public int aimTarget;
+	public int aimSerial;
+	/** A unit the hero may deny, when it is an ally. */
+	public boolean aimDeniable;
+	/** A destructable the hero's attack can hit. */
+	public boolean aimHeroAttacks;
+	/** A destructable minions sent there attack. */
+	public boolean aimMinionsAttack;
 	/**
 	 * What the stick needs of the units it may walk: the selected units in selection order, then the hero when it is
 	 * not among them.
 	 */
 	public int stickCount;
+	/** How many of them, from the first on, are of the selection. */
+	public int stickSelected;
 	public final int[] stickUnit = new int[MAX_STICK];
 	/** The unit is the player's (or shared), visible, alive and able to move. */
 	public final boolean[] stickDrivable = new boolean[MAX_STICK];
@@ -38,6 +65,29 @@ public final class ArenaHudModel {
 	public final float[] stickY = new float[MAX_STICK];
 	/** Handle of the unit's move ability, 0 for none. */
 	public final int[] stickMove = new int[MAX_STICK];
+
+	/**
+	 * The place among the stick's units of the one the camera follows: the hero when the stick walks it, else the first
+	 * unit of the selection it walks; -1 for none.
+	 */
+	public int stickFocus() {
+		int first = -1;
+		for (int i = 0; i < this.stickSelected; i++) {
+			if (this.stickDrivable[i]) {
+				if (this.stickUnit[i] == this.schemeHero) {
+					return i;
+				}
+				if (first < 0) {
+					first = i;
+				}
+			}
+		}
+		if (first >= 0) {
+			return first;
+		}
+		// the hero stands last when the selection does not hold it
+		return (this.stickCount > this.stickSelected) && this.stickDrivable[this.stickSelected] ? this.stickSelected : -1;
+	}
 
 	/** The teams' heroes of the bar, written whenever the scheme is in force (the console up or not). */
 	public final ArenaRosterModel roster = new ArenaRosterModel();
@@ -110,7 +160,24 @@ public final class ArenaHudModel {
 	public void clear() {
 		this.written = false;
 		this.schemeHero = 0;
+		this.schemeHeroDead = false;
+		this.schemeHeroAttacks = false;
+		this.schemeHeroType = null;
+		this.schemeHeroX = 0;
+		this.schemeHeroY = 0;
+		this.chosenHeroDead = false;
+		this.lockTarget = 0;
+		this.lockSerial = 0;
+		this.lockLost = null;
+		this.lockDistance = 0;
+		this.lockRange = 0;
+		this.aimTarget = 0;
+		this.aimSerial = 0;
+		this.aimDeniable = false;
+		this.aimHeroAttacks = false;
+		this.aimMinionsAttack = false;
 		this.stickCount = 0;
+		this.stickSelected = 0;
 		this.unit = 0;
 		this.owned = false;
 		this.building = false;
@@ -214,7 +281,24 @@ public final class ArenaHudModel {
 	public void copyFrom(final ArenaHudModel other) {
 		this.roster.copyFrom(other.roster);
 		this.schemeHero = other.schemeHero;
+		this.schemeHeroDead = other.schemeHeroDead;
+		this.schemeHeroAttacks = other.schemeHeroAttacks;
+		this.schemeHeroType = other.schemeHeroType;
+		this.schemeHeroX = other.schemeHeroX;
+		this.schemeHeroY = other.schemeHeroY;
+		this.chosenHeroDead = other.chosenHeroDead;
+		this.lockTarget = other.lockTarget;
+		this.lockSerial = other.lockSerial;
+		this.lockLost = other.lockLost;
+		this.lockDistance = other.lockDistance;
+		this.lockRange = other.lockRange;
+		this.aimTarget = other.aimTarget;
+		this.aimSerial = other.aimSerial;
+		this.aimDeniable = other.aimDeniable;
+		this.aimHeroAttacks = other.aimHeroAttacks;
+		this.aimMinionsAttack = other.aimMinionsAttack;
 		this.stickCount = other.stickCount;
+		this.stickSelected = other.stickSelected;
 		System.arraycopy(other.stickUnit, 0, this.stickUnit, 0, other.stickCount);
 		System.arraycopy(other.stickDrivable, 0, this.stickDrivable, 0, other.stickCount);
 		System.arraycopy(other.stickBusy, 0, this.stickBusy, 0, other.stickCount);

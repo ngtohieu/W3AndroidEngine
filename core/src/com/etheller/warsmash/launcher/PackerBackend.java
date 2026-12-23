@@ -2,8 +2,15 @@ package com.etheller.warsmash.launcher;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.zip.CRC32;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.nikoltu.w3prep.FolderAccess;
 import com.nikoltu.w3prep.FolderWriter;
 import com.nikoltu.w3prep.PackCancelledException;
@@ -19,6 +26,9 @@ import com.nikoltu.w3prep.W3Packer;
 
 /** The game data packer library behind the launcher's import: one game, one plan, one build at a time. */
 public final class PackerBackend implements GameImport.Backend {
+	/** The packer's list of the files a build has written: path, size and checksum. */
+	private static final String JOURNAL = ".w3-build-journal";
+
 	private W3Packer.Source source;
 	private PackPlan plan;
 	/** The game data folder the planned package replaces. */
@@ -157,6 +167,9 @@ public final class PackerBackend implements GameImport.Backend {
 			throw new GameImport.Stopped();
 		}
 		catch (final PackException e) {
+			if (e.getKind() == PackException.Kind.WRITE_FAILED) {
+				dropDamaged(into);
+			}
 			throw failed(e);
 		}
 		catch (final IOException | RuntimeException e) {
@@ -169,6 +182,41 @@ public final class PackerBackend implements GameImport.Backend {
 			final ReadFailure first = written.getFailures().get(0);
 			throw new GameImport.Failed(GameImport.Failure.READ_FAILED, first.getPath(),
 					written.getFailures().size() + " files unreadable, first " + first, null);
+		}
+	}
+
+	/**
+	 * Takes the files that are not as they were written out of the list a build continues from. The packer looks at the
+	 * last of them only before it goes on, so with a damaged file further up every retry would end at its last check.
+	 */
+	static void dropDamaged(final Path target) throws GameImport.Failed {
+		final Path staging = FolderWriter.stagingFor(target);
+		final Path journal = staging.resolve(JOURNAL);
+		try {
+			final List<String> good = new ArrayList<>();
+			for (final String line : Files.readAllLines(journal, StandardCharsets.UTF_8)) {
+				final String[] parts = line.split("\t");
+				if (parts.length != 3) {
+					continue;
+				}
+				final Path file = staging.resolve(parts[0]);
+				if (Files.isRegularFile(file) && parts[1].equals(Long.toString(Files.size(file)))) {
+					final CRC32 crc = new CRC32();
+					try (InputStream in = Files.newInputStream(file)) {
+						final byte[] buffer = new byte[1 << 16];
+						for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
+							crc.update(buffer, 0, read);
+						}
+					}
+					if (parts[2].equals(Long.toHexString(crc.getValue()))) {
+						good.add(line + "\n");
+					}
+				}
+			}
+			AtomicFileWrite.write(journal.toFile(), String.join("", good).getBytes(StandardCharsets.UTF_8));
+		}
+		catch (final IOException e) {
+			throw new GameImport.Failed(GameImport.Failure.WRITE_FAILED, "", String.valueOf(e), e);
 		}
 	}
 

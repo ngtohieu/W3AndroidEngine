@@ -9,12 +9,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.UUID;
 
 import net.warsmash.lan.maps.MapHash;
 import net.warsmash.lan.maps.MapRules;
 import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.transport.LanLoop;
+import net.warsmash.util.FileClaim;
 
 /**
  * One map download on the client. The data goes to {@code <name>.<hash>.part} in the download directory; the file is
@@ -47,7 +49,11 @@ public final class MapDownload {
 	private final File dir;
 	private final Callback callback;
 	private final int stallMs;
-	private final File part;
+	private File part;
+	/** Keeps the part from another program that downloads the same map into the folder. */
+	private FileClaim claim;
+	/** The part of this download alone, which no later one can continue. */
+	private boolean ownPart;
 	private RandomAccessFile out;
 	private long received;
 	private boolean headerChecked;
@@ -94,6 +100,7 @@ public final class MapDownload {
 			if (!this.dir.getCanonicalFile().equals(this.part.getCanonicalFile().getParentFile())) {
 				throw new IOException("part file outside the download directory");
 			}
+			claimPart();
 			this.out = new RandomAccessFile(this.part, "rw");
 			long have = this.out.length();
 			if (have > this.info.size) {
@@ -101,6 +108,11 @@ public final class MapDownload {
 				have = 0;
 			}
 			this.received = have;
+			final long free = this.dir.getUsableSpace();
+			if (free < this.info.size - have) {
+				// It would fill the disk of the whole device and fail in the end. The part stays for the next attempt.
+				throw new IOException("not enough space: " + free + " bytes free of " + (this.info.size - have));
+			}
 		}
 		catch (final IOException e) {
 			fail(FAIL_IO, e.getMessage(), false);
@@ -116,6 +128,32 @@ public final class MapDownload {
 		}
 		scheduleStall();
 		return (int) this.received;
+	}
+
+	private void claimPart() throws IOException {
+		this.claim = FileClaim.take(this.part);
+		if (this.claim == null) {
+			final String name = this.part.getName();
+			this.part = new File(this.dir,
+					name.substring(0, name.length() - ".part".length()) + "." + UUID.randomUUID() + ".part");
+			this.ownPart = true;
+		}
+	}
+
+	/** After the last use of the part. */
+	private void giveBack() {
+		if (this.ownPart) {
+			this.part.delete();
+		}
+		if (this.claim != null) {
+			try {
+				this.claim.close();
+			}
+			catch (final IOException ignored) {
+				// nothing to recover
+			}
+			this.claim = null;
+		}
 	}
 
 	/** Returns false if the chunk was a protocol violation (the download has failed). */
@@ -158,6 +196,7 @@ public final class MapDownload {
 			if (deletePart) {
 				this.part.delete();
 			}
+			giveBack();
 		}
 	}
 
@@ -188,7 +227,12 @@ public final class MapDownload {
 		final Thread t = new Thread(new Runnable() {
 			@Override
 			public void run() {
-				verifyOffLoop();
+				try {
+					verifyOffLoop();
+				}
+				finally {
+					giveBack();
+				}
 			}
 		}, "lan-map-verify");
 		t.setDaemon(true);
@@ -244,6 +288,7 @@ public final class MapDownload {
 				catch (final AtomicMoveNotSupportedException e) {
 					Files.move(this.part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
 				}
+				giveBack();
 				this.loop.execute(new Runnable() {
 					@Override
 					public void run() {
@@ -260,6 +305,7 @@ public final class MapDownload {
 			detail = e.getMessage();
 		}
 		this.part.delete();
+		giveBack();
 		final int failReason = reason;
 		final String failDetail = detail;
 		this.loop.execute(new Runnable() {
@@ -283,6 +329,7 @@ public final class MapDownload {
 		if (deletePart) {
 			this.part.delete();
 		}
+		giveBack();
 		this.callback.onFailed(reason, detail);
 	}
 

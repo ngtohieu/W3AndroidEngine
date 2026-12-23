@@ -82,7 +82,45 @@ class LineBreaksTest {
 	}
 
 	@Test
+	void surrogatePairIsNeverCut() {
+		assertEquals(Arrays.asList("ab", "\uD83D\uDE00c", "d"), wrap("ab\uD83D\uDE00cd", 3));
+		assertEquals(Arrays.asList("\uD83D\uDE00", "\uD83D\uDE00"), wrap("\uD83D\uDE00\uD83D\uDE00", 1));
+	}
+
+	@Test
 	void hangulKeepsItsWords() {
 		assertFalse(LineBreaks.canBreakBetween('\uAC00', '\uB098'));
+	}
+
+	@Test
+	void aColorTakenBackAtOnceSplitsNothing() {
+		assertEquals(Arrays.asList("\u4F60", "\u597D|cffff0000|r\u3002"),
+				LineBreaks.pieces("\u4F60\u597D|cffff0000|r\u3002"));
+		assertEquals(Arrays.asList("ab|cffff0000|rcd"), LineBreaks.pieces("ab|cffff0000|rcd"));
+	}
+
+	@Test
+	void textExactlyAsWideAsTheLineFitsWhateverTheRounding() {
+		assertFalse(LineBreaks.overflows(Math.nextUp(365f), 365f));
+		assertTrue(LineBreaks.overflows(365.1f, 365f));
+		assertTrue(LineBreaks.overflows(1, 0));
+		assertFalse(LineBreaks.overflows(0, 0));
+	}
+
+	@Test
+	void aClosingMarkIsNotLeftAloneByACut() {
+		assertEquals(Arrays.asList("abcd", "e."), wrap("abcde.", 5));
+		assertEquals(Arrays.asList("abcde", "fg."), wrap("abcdefg.", 5));
+		assertEquals(Arrays.asList("abcd", "e.) xx"), wrap("abcde.) xx", 6));
+		assertEquals(Arrays.asList("ab", "\uD83D\uDE00!"), wrap("ab\uD83D\uDE00!", 4));
+		// where the character does not fit with its marks, or none would stay
+		assertEquals(Arrays.asList("abc", "..."), wrap("abc...", 3));
+		assertEquals(Arrays.asList("a", "."), wrap("a.", 1));
+	}
+
+	@Test
+	void aWordExactlyAsWideAsTheLineStaysOnIt() {
+		assertEquals(Arrays.asList("ab cde", "f"), wrap("ab cde f", 6));
+		assertEquals(Arrays.asList("abcde.", "f"), wrap("abcde. f", 6));
 	}
 }

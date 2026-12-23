@@ -5,6 +5,7 @@ import java.util.Map;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.idcallbacks.ABIDCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.locationcallbacks.ABLocationCallback;
@@ -23,7 +24,9 @@ public class ABConditionIsLocationPathableForUnitType extends ABCondition {
 			// The unit lands on the closest ground it can stand on instead of being refused.
 			return true;
 		}
-		return game.getPathingGrid().isPathable(loc.x, loc.y, game.getUnitData().getUnitType(uType).getMovementType());
+		final CUnitType type = game.getUnitData().getUnitType(uType);
+		// The cast itself fails for a type the game does not have.
+		return (type == null) || game.getPathingGrid().isPathable(loc.x, loc.y, type.getMovementType());
 	}
 
 }

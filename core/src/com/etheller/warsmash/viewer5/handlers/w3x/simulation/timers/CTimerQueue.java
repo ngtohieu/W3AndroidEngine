@@ -14,16 +14,21 @@ public final class CTimerQueue {
 	private CTimer[] heap = new CTimer[64];
 	private int size;
 	private long queued;
+	/** Whether the first place is free since {@link #poll}: a repeating timer mostly comes back at once and takes it. */
+	private boolean firstTaken;
 
 	public int size() {
+		closeGap();
 		return this.size;
 	}
 
 	public boolean isEmpty() {
+		closeGap();
 		return this.size == 0;
 	}
 
 	public CTimer peek() {
+		closeGap();
 		return this.size == 0 ? null : this.heap[0];
 	}
 
@@ -32,6 +37,11 @@ public final class CTimerQueue {
 		timer.queuedTime = timer.getQueueTime();
 		timer.queuedSequence = timer.getSequence();
 		timer.queuedOrder = ++this.queued;
+		if (this.firstTaken) {
+			this.firstTaken = false;
+			siftDown(0, timer);
+			return;
+		}
 		if (this.size == this.heap.length) {
 			this.heap = Arrays.copyOf(this.heap, this.size * 2);
 		}
@@ -46,15 +56,26 @@ public final class CTimerQueue {
 	}
 
 	public CTimer poll() {
+		closeGap();
 		if (this.size == 0) {
 			return null;
 		}
 		final CTimer first = this.heap[0];
-		removeAt(0);
+		first.queueIndex = -1;
+		this.heap[0] = null;
+		this.firstTaken = true;
 		return first;
 	}
 
+	private void closeGap() {
+		if (this.firstTaken) {
+			this.firstTaken = false;
+			removeAt(0);
+		}
+	}
+
 	public boolean remove(final CTimer timer) {
+		closeGap();
 		final int index = timer.queueIndex;
 		if ((index < 0) || (index >= this.size) || (this.heap[index] != timer)) {
 			return false;
@@ -64,6 +85,7 @@ public final class CTimerQueue {
 	}
 
 	public void removeIf(final Predicate<CTimer> filter) {
+		closeGap();
 		int kept = 0;
 		for (int i = 0; i < this.size; i++) {
 			final CTimer timer = this.heap[i];
@@ -86,6 +108,7 @@ public final class CTimerQueue {
 
 	/** The timers in the order they fire. */
 	public List<CTimer> inOrder() {
+		closeGap();
 		final CTimer[] copy = Arrays.copyOf(this.heap, this.size);
 		Arrays.sort(copy, (a, b) -> before(a, b) ? -1 : (before(b, a) ? 1 : 0));
 		return new ArrayList<>(Arrays.asList(copy));
@@ -119,23 +142,35 @@ public final class CTimerQueue {
 		timer.queueIndex = index;
 	}
 
-	private void siftDown(int index, final CTimer timer) {
+	/**
+	 * Lets the earlier ones below come up all the way, then puts the timer in from the bottom: what is put in here is
+	 * nearly always one of the latest, and this asks for one comparison a level instead of two.
+	 */
+	private void siftDown(final int top, final CTimer timer) {
 		final CTimer[] heap = this.heap;
-		final int half = this.size >>> 1;
-		while (index < half) {
-			int child = (index << 1) + 1;
+		int index = top;
+		int child = (index << 1) + 1;
+		while (child < this.size) {
 			CTimer below = heap[child];
 			final int right = child + 1;
 			if ((right < this.size) && before(heap[right], below)) {
 				child = right;
 				below = heap[child];
 			}
-			if (!before(below, timer)) {
-				break;
-			}
 			heap[index] = below;
 			below.queueIndex = index;
 			index = child;
+			child = (index << 1) + 1;
+		}
+		while (index > top) {
+			final int parent = (index - 1) >>> 1;
+			final CTimer above = heap[parent];
+			if (!before(timer, above)) {
+				break;
+			}
+			heap[index] = above;
+			above.queueIndex = index;
+			index = parent;
 		}
 		heap[index] = timer;
 		timer.queueIndex = index;

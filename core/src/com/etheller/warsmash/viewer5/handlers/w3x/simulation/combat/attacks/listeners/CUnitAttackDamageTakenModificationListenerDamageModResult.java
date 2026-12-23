@@ -4,6 +4,7 @@ public class CUnitAttackDamageTakenModificationListenerDamageModResult {
 	private float baseDamage;
 	private float bonusDamage;
 	private float damageMultiplier;
+	private boolean phaseEnded;
 	
 	public CUnitAttackDamageTakenModificationListenerDamageModResult(float baseDamage, float bonusDamage) {
 		this.baseDamage = baseDamage;
@@ -42,6 +43,28 @@ public class CUnitAttackDamageTakenModificationListenerDamageModResult {
 
 	public void addDamageMultiplier(float damageMultiplier) {
 		this.damageMultiplier *= damageMultiplier;
+	}
+
+	/** The whole damage, bonus included, becomes this. */
+	public void setTotalDamage(final float totalDamage) {
+		if (totalDamage != computeFinalDamage()) {
+			this.baseDamage = totalDamage;
+			this.bonusDamage = 0;
+			this.damageMultiplier = 1;
+		}
+	}
+
+	/** No later effect of the phase that is running changes this hit. */
+	public void endPhase() {
+		this.phaseEnded = true;
+	}
+
+	public void startPhase() {
+		this.phaseEnded = false;
+	}
+
+	public boolean isPhaseEnded() {
+		return this.phaseEnded;
 	}
 
 	public float computeFinalDamage() {

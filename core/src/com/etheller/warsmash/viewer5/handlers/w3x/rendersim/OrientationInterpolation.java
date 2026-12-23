@@ -65,6 +65,24 @@ public enum OrientationInterpolation {
 		return this.settleExponent;
 	}
 
+	/**
+	 * The velocity (radians a tick) of a turn after one more tick of it. Measured in 1.29: the turn brakes at a constant
+	 * deceleration (so its speed follows the root of the angle left) and creeps in over the last few degrees instead of
+	 * stopping dead.
+	 *
+	 * @param delta the degrees left, to the side the unit turns to
+	 */
+	public float nextVelocity(final float velocity, final float delta) {
+		final float sign = Math.signum(delta);
+		final float remaining = (float) StrictMath.toRadians(Math.abs(delta));
+		final float braking = (float) StrictMath
+				.sqrt(2 * getEndingNegativeAcceleration() * getBrakingScale() * remaining);
+		final float creep = (float) StrictMath.pow(Math.min(1, remaining / getSettleRadius()), getSettleExponent());
+		final float speed = Math.max(0, velocity * sign) + getStartingAcceleration();
+		final float limit = Math.min(getMaxVelocity(), braking) * creep;
+		return Math.min(speed, limit) * sign;
+	}
+
 	public float getEndingAccelCutoff() {
 		return this.endingAccelCutoff;
 	}

@@ -43,11 +43,16 @@ public class CAbilityItemStatBonus extends AbstractCAbilityPassiveNoOrders {
 
 	public void setStats(final CSimulation game, final CUnit unit, final int strength, final int agility,
 			final int intelligence) {
-		onRemove(game, unit);
+		final boolean gives = !unit.isSwitchedOff(this);
+		if (gives) {
+			onRemove(game, unit);
+		}
 		this.strength = strength;
 		this.agility = agility;
 		this.intelligence = intelligence;
-		onAdd(game, unit);
+		if (gives) {
+			onAdd(game, unit);
+		}
 	}
 
 }

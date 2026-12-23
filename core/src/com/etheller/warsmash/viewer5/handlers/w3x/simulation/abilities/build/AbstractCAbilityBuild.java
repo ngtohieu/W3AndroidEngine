@@ -7,6 +7,7 @@ import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CBuildingPlaceSearch;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -195,13 +196,25 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 			final ArgbImage buildingPathingPixelMap, final boolean canBeBuiltOnThem, final float targetX,
 			final float targetY, final CUnit worker, final BuildOnBuildingIntersector buildOnBuildingIntersector,
 			final boolean ignoreBlight) {
+		return isBuildGroundObstructed(simulation, unitTypeToCreate, buildingPathingPixelMap, canBeBuiltOnThem, targetX,
+				targetY, worker, buildOnBuildingIntersector, ignoreBlight) || (!canBeBuiltOnThem
+						&& CBuildingPlaceSearch.isTooNearToMine(simulation, unitTypeToCreate, targetX, targetY));
+	}
+
+	/** As {@link #isBuildLocationObstructed}, but for the distance a building that takes gold keeps from gold mines. */
+	public static boolean isBuildGroundObstructed(final CSimulation simulation, final CUnitType unitTypeToCreate,
+			final ArgbImage buildingPathingPixelMap, final boolean canBeBuiltOnThem, final float targetX,
+			final float targetY, final CUnit worker, final BuildOnBuildingIntersector buildOnBuildingIntersector,
+			final boolean ignoreBlight) {
 		boolean buildLocationObstructed = false;
+		final ArgbImage footprint = buildingPathingPixelMap != null ? buildingPathingPixelMap
+				: collisionSquare(unitTypeToCreate.getCollisionSize());
 		if (canBeBuiltOnThem) {
 			simulation.getWorldCollision().enumBuildingsAtPoint(targetX, targetY,
 					buildOnBuildingIntersector.reset(targetX, targetY));
 			buildLocationObstructed = (buildOnBuildingIntersector.getUnitToBuildOn() == null);
 		}
-		else if (buildingPathingPixelMap != null) {
+		else if (footprint.getWidth() > 0) {
 			final EnumSet<CBuildingPathingType> preventedPathingTypes = unitTypeToCreate.getPreventedPathingTypes();
 			EnumSet<CBuildingPathingType> requiredPathingTypes = unitTypeToCreate.getRequiredPathingTypes();
 			if (ignoreBlight && requiredPathingTypes.contains(CBuildingPathingType.BLIGHTED)) {
@@ -210,13 +223,23 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 			}
 
 			if (!simulation.getPathingGrid().checkPathingTexture(targetX, targetY,
-					(int) simulation.getGameplayConstants().getBuildingAngle(), buildingPathingPixelMap,
+					(int) simulation.getGameplayConstants().getBuildingAngle(), footprint,
 					preventedPathingTypes, requiredPathingTypes, simulation.getWorldCollision(), worker, simulation,
-					worker == null ? -1 : worker.getPlayerIndex())) {
+					worker == null ? -1 : worker.getPlayerIndex(), true)) {
 				buildLocationObstructed = true;
 			}
 		}
 		return buildLocationObstructed;
+	}
+
+	private static final int UNBUILDABLE_PIXEL = 0xFF0000FF;
+
+	/** The cells a building without a footprint needs free where it is placed: as wide as its collision size. */
+	private static ArgbImage collisionSquare(final float collisionSize) {
+		final int cells = (int) Math.ceil((collisionSize * 2) / 32f);
+		final int[] pixels = new int[cells * cells];
+		Arrays.fill(pixels, UNBUILDABLE_PIXEL);
+		return new ArgbImage(cells, cells, pixels);
 	}
 
 	public static void moveControlledUnitsAside(final CSimulation simulation, final CUnit structure,
@@ -232,7 +255,7 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 	public static void moveControlledUnitsAside(final CSimulation simulation, final CUnit structure,
 			final CUnit worker, final boolean moveWorker) {
 		final ArgbImage pathingMap = structure.getUnitType().getBuildingPathingPixelMap();
-		if (pathingMap == null) {
+		if ((pathingMap == null) || (pathingMap.getWidth() == 0)) {
 			return;
 		}
 		final float width = pathingMap.getWidth() * 32f;

@@ -25,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerScor
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 /**
@@ -173,6 +174,10 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		for (final War3ID unitTypeId : this.unitsSold) {
+			if (this.unitToSellState.containsKey(unitTypeId)) {
+				// It was only switched off for a while, or a script has stocked it.
+				continue;
+			}
 			// Only the stock fields are read: the type itself is made when something else asks for it.
 			final int[] stock = game.getUnitData().getStockData(unitTypeId);
 			if (stock != null) {
@@ -184,7 +189,10 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		this.unitToSellState.clear();
+		// Kept while a finished shop's ability is switched off, as in CAbilitySellItems.
+		if (unit.isConstructing()) {
+			this.unitToSellState.clear();
+		}
 	}
 
 	@Override
@@ -215,16 +223,10 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		final War3ID unitTypeId = new War3ID(orderId);
 		final SellStockState sellState = this.unitToSellState.get(unitTypeId);
 		final CUnitType unitType = game.getUnitData().getUnitType(unitTypeId);
-		if ((sellState == null) || (unitType == null) || (sellState.getStock() <= 0)
-				|| !CAbilityNeutralBuilding.hasPatron(caster, playerIndex)) {
+		if ((sellState == null) || (unitType == null) || !isStillUsable(game, caster, playerIndex, orderId)) {
 			return null;
 		}
 		final CPlayer buyer = game.getPlayer(playerIndex);
-		if (!buyer.isTechtreeAllowedByMax(unitTypeId) || (unitType.isHero() && !buyer.isHeroCountAllowedByMax(game))
-				|| ((unitType.getFoodUsed() != 0)
-						&& ((buyer.getFoodUsed() + unitType.getFoodUsed()) > buyer.getFoodCapLimit()))) {
-			return null;
-		}
 		final boolean usedHeroToken = unitType.isHero() && (buyer.getHeroTokens() > 0);
 		if (usedHeroToken) {
 			buyer.setHeroTokens(buyer.getHeroTokens() - 1);
@@ -249,8 +251,7 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 			}
 			return null;
 		}
-		buyer.setUnitFoodUsed(soldUnit, unitType.getFoodUsed());
-		buyer.setUnitFoodMade(soldUnit, unitType.getFoodMade());
+		game.countFood(soldUnit);
 		buyer.addTechtreeUnlocked(game, unitTypeId);
 		buyer.scoreUnitGained(unitType);
 		if (!unitType.isHero()) {
@@ -265,6 +266,14 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		CUnit.alertCreepsToPurchase(game, caster, game.getGameplayConstants().getUnitSaleAggroRange(), soldUnit,
 				buyingUnit);
 		return null;
+	}
+
+	/** A script of the order's events may have taken away what the order needs. */
+	private boolean isStillUsable(final CSimulation game, final CUnit caster, final int playerIndex,
+			final int orderId) {
+		final BooleanAbilityActivationReceiver receiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+		checkCanUse(game, caster, playerIndex, orderId, false, receiver);
+		return !caster.isDead() && !caster.isRemovalPending() && receiver.isOk();
 	}
 
 	@Override

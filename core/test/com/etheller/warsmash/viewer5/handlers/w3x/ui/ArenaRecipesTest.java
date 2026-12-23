@@ -24,6 +24,11 @@ class ArenaRecipesTest {
 	}
 
 	@Test
+	void twoBarsAreOne() {
+		assertEquals("a|b\n|n |r x", ArenaRecipes.plain("a||b|n||n ||r |cffff0000x|r"));
+	}
+
+	@Test
 	void requiresListsPartsWithCountsAlternativesCostsAndShops() {
 		final List<ArenaRecipes.Part> parts = ArenaRecipes.parts(SATANIC);
 		assertEquals(4, parts.size());

@@ -34,35 +34,37 @@ public class ABAttackPostDamageListener implements CUnitAttackPostDamageListener
 	
 	@Override
 	public void onHit(CSimulation simulation, CUnit attacker, AbilityTarget target, CUnitAttack attack, float damage, CUnitPriorityLoopData loop) {
-		localStore.put(ABLocalStoreKeys.ATTACKINGUNIT+triggerId, attacker);
-		localStore.put(ABLocalStoreKeys.ATTACKTARGET+triggerId, target);
-		localStore.put(ABLocalStoreKeys.TOTALDAMAGEDEALT+triggerId, damage);
-		localStore.put(ABLocalStoreKeys.THEATTACK + this.triggerId, attack);
-		localStore.put(ABLocalStoreKeys.LISTENERLOOP + this.triggerId, loop);
-		if (actions != null) {
-			for (ABAction action : actions) {
-				action.runAction(simulation, attacker, localStore, triggerId);
-			}
-		}
-		localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT+triggerId);
-		localStore.remove(ABLocalStoreKeys.ATTACKTARGET+triggerId);
-		localStore.remove(ABLocalStoreKeys.TOTALDAMAGEDEALT+triggerId);
-		localStore.remove(ABLocalStoreKeys.THEATTACK + this.triggerId);
-		localStore.remove(ABLocalStoreKeys.LISTENERLOOP + this.triggerId);
+		final int id = this.triggerId;
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
+		final Object attackerBefore = localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, attacker);
+		final Object targetBefore = localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+		final Object totalBefore = localStore.put(ABLocalStoreKeys.TOTALDAMAGEDEALT + id, damage);
+		final Object attackBefore = localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
+		final Object loopBefore = localStore.put(ABLocalStoreKeys.LISTENERLOOP + id, loop);
+		if (actions != null) {
+			for (ABAction action : actions) {
+				action.runAction(simulation, attacker, localStore, id);
+			}
+		}
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKINGUNIT + id, attackerBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKTARGET + id, targetBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.TOTALDAMAGEDEALT + id, totalBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.THEATTACK + id, attackBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.LISTENERLOOP + id, loopBefore);
 	}
 
 	@Override
 	public int getPriority(CSimulation simulation, CUnit attacker, AbilityTarget target, CUnitAttack attack) {
-		localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + this.triggerId, attacker);
-		localStore.put(ABLocalStoreKeys.ATTACKTARGET + this.triggerId, target);
-		localStore.put(ABLocalStoreKeys.THEATTACK + this.triggerId, attack);
-		int prio = this.priority.callback(simulation, attacker, this.localStore, this.triggerId);
-		localStore.remove(ABLocalStoreKeys.ATTACKINGUNIT + this.triggerId);
-		localStore.remove(ABLocalStoreKeys.ATTACKTARGET + this.triggerId);
-		localStore.remove(ABLocalStoreKeys.THEATTACK + this.triggerId);
+		final int id = this.triggerId;
+		final Object attackerBefore = localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, attacker);
+		final Object targetBefore = localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
+		final Object attackBefore = localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
+		int prio = this.priority.callback(simulation, attacker, this.localStore, id);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKINGUNIT + id, attackerBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKTARGET + id, targetBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.THEATTACK + id, attackBefore);
 		return prio;
 	}
 

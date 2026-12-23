@@ -19,6 +19,6 @@ final class Profiles extends com.etheller.warsmash.launcher.Profiles {
 
 	@Override
 	protected void changed() {
-		ProfileStorageAndroid.mirror(this);
+		LauncherDisk.WORK.run(() -> ProfileStorageAndroid.mirror(this));
 	}
 }

@@ -137,6 +137,7 @@ public class MdlxModel {
 		if (reader.readTag() != MDLX) {
 			throw new IllegalStateException("WrongMagicNumber");
 		}
+		findVersion(reader);
 
 		while (reader.remaining() >= 8) {
 			final int tag = reader.readTag();
@@ -158,6 +159,24 @@ public class MdlxModel {
 			// field of a newer version cannot shift all following chunks.
 			reader.position(chunkEnd);
 		}
+	}
+
+	/**
+	 * Reads the version ahead of the other chunks, whose layout it decides: the chunks can come in any order. A file
+	 * that is cut before it is read as far as it goes.
+	 */
+	private void findVersion(final BinaryReader reader) {
+		final int first = reader.position();
+		while (reader.remaining() >= 12) {
+			final int tag = reader.readTag();
+			final int size = reader.readInt32();
+			if (tag == VERS) {
+				loadVersionChunk(reader);
+				break;
+			}
+			reader.position(reader.position() + Math.max(0, Math.min(size, reader.remaining())));
+		}
+		reader.position(first);
 	}
 
 	private void loadChunk(final BinaryReader reader, final int tag, final int size) {
@@ -281,6 +300,11 @@ public class MdlxModel {
 			reader.position(start);
 
 			object.readMdx(reader, this.version);
+			if (reader.position() <= start) {
+				// a material goes to the end its size gives: with a damaged one it would be read again and again
+				throw new IllegalStateException("Model " + this.name + ": the object at byte " + start
+						+ " gives its size as " + objectSize + " bytes");
+			}
 
 			out.add(object);
 
@@ -614,7 +638,7 @@ public class MdlxModel {
 	}
 
 	private void loadPivotPointBlock(final MdlTokenInputStream stream) {
-		final int count = stream.readInt();
+		final int count = stream.readCount(3);
 
 		stream.read(); // {
 
@@ -628,7 +652,7 @@ public class MdlxModel {
 	private void loadBindPoseBlock(final MdlTokenInputStream stream) {
 		for (final String token : stream.readBlock()) {
 			if (token.equals("Matrices")) {
-				final int matrices = stream.readInt();
+				final int matrices = stream.readCount(12);
 
 				stream.read(); // {
 

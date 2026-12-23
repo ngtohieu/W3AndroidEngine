@@ -48,6 +48,12 @@ public class CBuffBreathOfFire extends CBuffTimed {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		this.nextBurnTick++;
+		super.onTickHeldByPause(game, unit);
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		if ((this.burnsLeft > 0) && (game.getGameTurnTick() >= this.nextBurnTick)) {
 			this.nextBurnTick += ticks(BURN_INTERVAL);

@@ -4,8 +4,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import net.warsmash.lan.protocol.LanMessages;
@@ -24,6 +24,12 @@ public final class MapServer {
 	public interface Listener {
 		/** Progress of the bytes handed to the connection; {@code sent == total} when everything went out. */
 		void onSending(int participantId, long sent, int total);
+
+		/**
+		 * The file is no longer the one that was announced. True when it will be announced again ({@link #setMap}, or
+		 * {@link #sameContent} when only its date is new): the transfers wait for that.
+		 */
+		boolean onChanged();
 	}
 
 	static final int HIGH_WATER = 256 * 1024;
@@ -33,11 +39,12 @@ public final class MapServer {
 	private final class Transfer implements Runnable {
 		final int participantId;
 		final LanConnection conn;
-		final RandomAccessFile file;
-		final byte[] buffer = new byte[LanProtocol.MAX_MAP_CHUNK];
+		RandomAccessFile file;
 		long offset;
 		boolean waiting;
 		boolean scheduled;
+		/** The file has changed; nothing of it goes out before it is announced again. */
+		boolean held;
 		boolean finished;
 		long lastEvent;
 
@@ -60,6 +67,7 @@ public final class MapServer {
 	private final Map<Integer, Transfer> transfers = new HashMap<Integer, Transfer>();
 	private File file;
 	private int size;
+	private long modified;
 
 	public MapServer(final LanLoop loop, final Listener listener) {
 		this.loop = loop;
@@ -71,6 +79,24 @@ public final class MapServer {
 		cancelAll();
 		this.file = file;
 		this.size = size;
+		this.modified = file == null ? 0 : file.lastModified();
+	}
+
+	/** {@code file} was read again and is the announced map after all: held transfers go on. */
+	public void sameContent(final File file) {
+		this.file = file;
+		this.modified = file == null ? 0 : file.lastModified();
+		for (final Transfer t : new ArrayList<Transfer>(this.transfers.values())) {
+			if (t.held && !serve(t.participantId, t.conn, (int) t.offset)) {
+				t.conn.close("map unreadable");
+			}
+		}
+	}
+
+	/** Whether the file on the disk is no longer the one that was announced. */
+	public boolean changed() {
+		return (this.file != null)
+				&& ((this.file.length() != this.size) || (this.file.lastModified() != this.modified));
 	}
 
 	public boolean hasMap() {
@@ -83,7 +109,7 @@ public final class MapServer {
 
 	/**
 	 * Starts (or restarts) sending to a participant from {@code offset}. Returns false if there is nothing to send or
-	 * the file no longer has the announced size. A request at the end is refused: the receiver has every byte and
+	 * the file has changed and is not announced again. A request at the end is refused: the receiver has every byte and
 	 * never asks, and a chunk without data is a protocol violation for it.
 	 */
 	public boolean serve(final int participantId, final LanConnection conn, final int offset) {
@@ -91,14 +117,19 @@ public final class MapServer {
 		if (this.file == null || offset < 0 || offset >= this.size) {
 			return false;
 		}
+		if (changed()) {
+			LanLog.warn("map file changed after it was announced");
+			if (!this.listener.onChanged()) {
+				return false;
+			}
+			final Transfer t = new Transfer(participantId, conn, null, offset);
+			t.held = true;
+			this.transfers.put(participantId, t);
+			return true;
+		}
 		final RandomAccessFile raf;
 		try {
 			raf = new RandomAccessFile(this.file, "r");
-			if (raf.length() != this.size) {
-				raf.close();
-				LanLog.warn("map file changed after it was announced");
-				return false;
-			}
 			raf.seek(offset);
 		}
 		catch (final IOException e) {
@@ -140,11 +171,30 @@ public final class MapServer {
 			this.transfers.remove(t.participantId);
 		}
 		t.conn.setDrainListener(null);
+		closeFile(t);
+	}
+
+	private static void closeFile(final Transfer t) {
+		if (t.file == null) {
+			return;
+		}
 		try {
 			t.file.close();
 		}
 		catch (final IOException ignored) {
 			// read-only handle
+		}
+		t.file = null;
+	}
+
+	/** The announced map can no longer be read. */
+	private void onChanged(final Transfer t) {
+		LanLog.warn("map file changed while it was sent");
+		closeFile(t);
+		t.held = true;
+		if (!this.listener.onChanged()) {
+			end(t);
+			t.conn.close("map changed");
 		}
 	}
 
@@ -156,7 +206,7 @@ public final class MapServer {
 	}
 
 	private void step(final Transfer t) {
-		if (t.finished) {
+		if (t.finished || t.held) {
 			return;
 		}
 		if (!t.conn.isOpen()) {
@@ -170,13 +220,24 @@ public final class MapServer {
 			return;
 		}
 		try {
-			for (int i = 0; i < CHUNKS_PER_STEP && pending < HIGH_WATER && t.offset < this.size; i++) {
-				final int n = (int) Math.min(t.buffer.length, this.size - t.offset);
-				t.file.readFully(t.buffer, 0, n);
-				t.conn.send(new LanMessages.MapChunk((int) t.offset, this.size, Arrays.copyOf(t.buffer, n)));
-				t.offset += n;
-				pending += n;
+			final List<LanMessages.MapChunk> chunks = new ArrayList<LanMessages.MapChunk>(CHUNKS_PER_STEP);
+			long offset = t.offset;
+			while (chunks.size() < CHUNKS_PER_STEP && pending < HIGH_WATER && offset < this.size) {
+				final byte[] data = new byte[(int) Math.min(LanProtocol.MAX_MAP_CHUNK, this.size - offset)];
+				t.file.readFully(data);
+				chunks.add(new LanMessages.MapChunk((int) offset, this.size, data));
+				offset += data.length;
+				pending += data.length;
 			}
+			if (changed()) {
+				// asked after reading: what was read may be of either file
+				onChanged(t);
+				return;
+			}
+			for (final LanMessages.MapChunk chunk : chunks) {
+				t.conn.send(chunk);
+			}
+			t.offset = offset;
 			if (t.offset >= this.size) {
 				report(t, true);
 				end(t);
@@ -184,6 +245,10 @@ public final class MapServer {
 			}
 		}
 		catch (final IOException e) {
+			if (changed()) {
+				onChanged(t);
+				return;
+			}
 			LanLog.warn("reading the map failed", e);
 			end(t);
 			t.conn.close("map unreadable");

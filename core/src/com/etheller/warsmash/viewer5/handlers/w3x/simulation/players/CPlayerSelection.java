@@ -111,9 +111,16 @@ public final class CPlayerSelection {
 		}
 	}
 
+	/** Nothing is selected and nothing is on its way out of the selection: {@link #update} would find nothing to do. */
+	public boolean isIdle() {
+		return this.units.isEmpty() && this.shown.isEmpty() && this.outOfSight.isEmpty()
+				&& this.goingOutOfSight.isEmpty() && this.hiddenByScript.isEmpty() && this.leaving.isEmpty()
+				&& this.replacements.isEmpty();
+	}
+
 	/**
-	 * Once a step. A unit that is gone (dead, hidden) is noticed at the step after it went and leaves the selection
-	 * the step after that, without an event; another player's unit out of sight fires the deselection event the
+	 * Once a step. A unit that is gone (dead, removed, hidden) is noticed at the step after it went and leaves the
+	 * selection the step after that, without an event; another player's unit out of sight fires the deselection event the
 	 * same way, once, and stays in the selection.
 	 *
 	 * @param stays   whether a hidden unit stays selected (a worker inside a mine or a building it builds)
@@ -178,7 +185,8 @@ public final class CPlayerSelection {
 	private void noticeGone(final List<CUnit> list, final Predicate<CUnit> stays) {
 		for (int i = 0; i < list.size(); i++) {
 			final CUnit unit = list.get(i);
-			if ((unit.isDead() || this.hiddenByScript.contains(unit) || (unit.isHidden() && !stays.test(unit)))
+			if ((unit.isDead() || unit.isRemovalPending() || unit.isRemovedFromGame()
+					|| this.hiddenByScript.contains(unit) || (unit.isHidden() && !stays.test(unit)))
 					&& !this.leaving.contains(unit)) {
 				this.leaving.add(unit);
 			}

@@ -60,6 +60,18 @@ public class CAbilityEngineeringUpgrade extends AbilityGenericSingleIconPassiveA
 		}
 	}
 
+	private void addDamageBonus(final CUnit unit) {
+		for (final CUnitAttack attack : unit.getUnitSpecificAttacks()) {
+			attack.setTemporaryDamageBonus(attack.getTemporaryDamageBonus() + this.appliedDamage);
+		}
+	}
+
+	/** The attacks of the new type are fresh copies without the bonus. */
+	@Override
+	public void onSetUnitType(final CSimulation game, final CUnit unit) {
+		addDamageBonus(unit);
+	}
+
 	private void apply(final CSimulation game, final int level) {
 		final CUnit unit = this.unit;
 		if (this.speedBuff != null) {
@@ -86,9 +98,7 @@ public class CAbilityEngineeringUpgrade extends AbilityGenericSingleIconPassiveA
 			}
 			if (data.getDamageBonus() != 0) {
 				this.appliedDamage = data.getDamageBonus();
-				for (final CUnitAttack attack : unit.getUnitSpecificAttacks()) {
-					attack.setTemporaryDamageBonus(attack.getTemporaryDamageBonus() + this.appliedDamage);
-				}
+				addDamageBonus(unit);
 			}
 			if (data.getBuffId() != null) {
 				this.buff = new CBuffEngineeringUpgrade(game.getHandleIdAllocator().createId(), data.getBuffId());

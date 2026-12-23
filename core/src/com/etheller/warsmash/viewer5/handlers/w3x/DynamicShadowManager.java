@@ -6,7 +6,6 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 
 import com.badlogic.gdx.Application.ApplicationType;
@@ -18,13 +17,17 @@ import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.math.collision.BoundingBox;
+import com.etheller.warsmash.util.IndexSorter;
+import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.RenderScaler;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.ShadowReceiver;
+import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.gl.TargetMemory;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
@@ -83,6 +86,9 @@ public class DynamicShadowManager {
 	 */
 	private static final int RECEIVE_SIZE = 2048;
 	private static final int RECEIVE_SIZE_MOBILE = 1024;
+	/** The smallest the map and the mask are made when the memory does not do for them: the mask's part of the size. */
+	private static final int RECEIVE_SIZE_LEAST = 512;
+	private static final int MASK_PART_LEAST = 4;
 	/** The ground the depth map covers reaches no further from the camera than this, in world units. */
 	private static final float RECEIVE_REACH = 6000f;
 	/** How far past the ground in view the map reaches to the sides, for the models that stand at its edge. */
@@ -124,13 +130,12 @@ public class DynamicShadowManager {
 	private final MdxShadowCaster caster = new MdxShadowCaster();
 	private final List<MdxComplexInstance> casters = new ArrayList<>();
 	private final List<MdxComplexInstance> sceneryCasters = new ArrayList<>();
-	private final List<MdxComplexInstance> selected = new ArrayList<>();
-	/** The casters whose shadows are in view: the distance from the middle of the view in the high bits, the index. */
-	private long[] inView = new long[256];
+	/** The places in the list of casters of those whose shadows are in view. */
+	private int[] inView = new int[256];
+	private final IndexSorter nearest = new IndexSorter();
+	private final IndexSorter byModel = new IndexSorter();
 	/** How far the foot of the caster last passed to shadowInView is from the middle of the view, squared. */
 	private float viewDistance;
-	private static final Comparator<MdxComplexInstance> BY_MODEL = (a, b) -> Integer
-			.compare(System.identityHashCode(a.model), System.identityHashCode(b.model));
 	private boolean modelShadows;
 	private boolean sceneShadows;
 	private boolean receiveShadows;
@@ -149,12 +154,16 @@ public class DynamicShadowManager {
 	private final Vector3 farPoint = new Vector3();
 	private int receiveFramebuffer;
 	private int receiveTexture;
-	private int receiveSize = RECEIVE_SIZE;
+	private int receiveSize;
+	/** The mask is one part in so many of the size it should have, for want of memory. */
+	private int maskPart = 1;
 	private boolean receiveUnsupported;
+	private boolean maskOutOfMemory;
+	private boolean receiveOutOfMemory;
 
 	private void disposeMask() {
-		final GL30 gl = Gdx.gl30;
-		if ((gl == null) || (this.maskFramebuffer == 0)) {
+		final GL30 gl = this.gl;
+		if (this.maskFramebuffer == 0) {
 			return;
 		}
 		gl.glDeleteFramebuffer(this.maskFramebuffer);
@@ -274,7 +283,12 @@ public class DynamicShadowManager {
 	public boolean renderUnitShadowMask(final WebGL webGL, final Scene scene, final Terrain terrain) {
 		this.casters.clear();
 		this.sceneryCasters.clear();
-		if (!this.modelShadows || !scene.show || !GameOptions.get().isUnitShadows()) {
+		if (!this.modelShadows || !GameOptions.get().isUnitShadows()) {
+			disposeMask();
+			disposeReceiveMap();
+			return false;
+		}
+		if (!scene.show) {
 			return false;
 		}
 		final List<ModelInstance> instances = scene.instances;
@@ -295,14 +309,24 @@ public class DynamicShadowManager {
 		}
 		final GL30 gl = Gdx.gl30;
 		final Rectangle rect = scene.camera.rect;
-		final int width = Math.max(1, (int) Math.ceil(rect.width * MASK_SCALE));
-		final int height = Math.max(1, (int) Math.ceil(rect.height * MASK_SCALE));
+		int width = maskSide(rect.width);
+		int height = maskSide(rect.height);
 		if ((this.maskFramebuffer == 0) || (width != this.maskWidth) || (height != this.maskHeight)) {
-			if (!createMask(gl, width, height)) {
-				this.modelShadows = false;
-				return false;
+			while (!createMask(gl, width, height)) {
+				if (!this.maskOutOfMemory || (this.maskPart >= MASK_PART_LEAST)) {
+					Log.error("The mask of the unit shadows cannot be made; drawing without them");
+					this.modelShadows = false;
+					return false;
+				}
+				this.maskPart *= 2;
+				Log.error("No memory for the mask of the unit shadows; trying a smaller one");
+				width = maskSide(rect.width);
+				height = maskSide(rect.height);
 			}
 		}
+		// the mask may be on this unit since the last frame, from which the casters' programs can read
+		gl.glActiveTexture(GL20.GL_TEXTURE0);
+		gl.glBindTexture(GL20.GL_TEXTURE_2D, 0);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.maskFramebuffer);
 		gl.glViewport(0, 0, width, height);
 		gl.glDisable(GL20.GL_SCISSOR_TEST);
@@ -313,8 +337,14 @@ public class DynamicShadowManager {
 		prepareShadowLight();
 		terrain.bindShadowHeights(this.caster, MdxShadowCaster.heightUnit());
 		this.caster.beginFrame();
-		drawCasters(webGL, this.casters, MAX_CASTERS, viewProjection, terrain, false, this.drawnCasters);
-		drawCasters(webGL, this.sceneryCasters, MAX_SCENERY, viewProjection, terrain, true, this.drawnScenery);
+		DrawState.begin();
+		try {
+			drawCasters(webGL, this.casters, MAX_CASTERS, viewProjection, terrain, false, this.drawnCasters);
+			drawCasters(webGL, this.sceneryCasters, MAX_SCENERY, viewProjection, terrain, true, this.drawnScenery);
+		}
+		finally {
+			DrawState.end();
+		}
 		renderReceiveMap(webGL, gl, scene, terrain);
 		gl.glActiveTexture(GL20.GL_TEXTURE0);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, RenderScaler.currentTarget());
@@ -322,10 +352,14 @@ public class DynamicShadowManager {
 		return true;
 	}
 
+	private int maskSide(final float side) {
+		return Math.max(1, (int) Math.ceil((side * MASK_SCALE) / this.maskPart));
+	}
+
 	private void drawCasters(final WebGL webGL, final List<MdxComplexInstance> list, final int limit,
 			final Matrix4 viewProjection, final Terrain terrain, final boolean scenery,
 			final List<MdxComplexInstance> drawn) {
-		this.selected.clear();
+		this.nearest.clear();
 		int count = 0;
 		for (int i = 0, n = list.size(); i < n; i++) {
 			final MdxComplexInstance instance = list.get(i);
@@ -335,24 +369,26 @@ public class DynamicShadowManager {
 				if (count == this.inView.length) {
 					this.inView = Arrays.copyOf(this.inView, count * 2);
 				}
+				this.inView[count++] = i;
 				// A positive float's bits order like the float, so the sort puts the nearest first.
-				this.inView[count++] = ((long) Float.floatToIntBits(this.viewDistance) << 32) | i;
+				this.nearest.add(Float.floatToIntBits(this.viewDistance));
 			}
 		}
 		if (count > limit) {
-			Arrays.sort(this.inView, 0, count);
+			this.nearest.sort();
 			count = limit;
-		}
-		for (int i = 0; i < count; i++) {
-			this.selected.add(list.get((int) this.inView[i]));
 		}
 		// The mask is a union, so the order does not matter: casters of one model are drawn together, which keeps
 		// its geometry bound.
-		this.selected.sort(BY_MODEL);
+		this.byModel.clear();
+		for (int i = 0; i < count; i++) {
+			this.byModel.add(System.identityHashCode(list.get(this.inView[this.nearest.get(i)]).model));
+		}
+		this.byModel.sort();
 		drawn.clear();
-		drawn.addAll(this.selected);
-		for (int i = 0, n = this.selected.size(); i < n; i++) {
-			final MdxComplexInstance instance = this.selected.get(i);
+		for (int i = 0; i < count; i++) {
+			final MdxComplexInstance instance = list.get(this.inView[this.nearest.get(this.byModel.get(i))]);
+			drawn.add(instance);
 			final float groundZ = terrain.getGroundHeight(instance.worldLocation.x, instance.worldLocation.y);
 			// What is in the air has its shadow straight below it, wherever the light is.
 			final Vector3 light = (instance.worldLocation.z - groundZ) > AIRBORNE_HEIGHT ? this.straightDown
@@ -384,11 +420,17 @@ public class DynamicShadowManager {
 		gl.glEnable(GL20.GL_POLYGON_OFFSET_FILL);
 		gl.glPolygonOffset(1.5f, 4f);
 		this.caster.beginFrame();
-		for (int i = 0, n = this.drawnCasters.size(); i < n; i++) {
-			this.caster.drawDepth(webGL, this.drawnCasters.get(i), this.receiveClip, false);
+		DrawState.begin();
+		try {
+			for (int i = 0, n = this.drawnCasters.size(); i < n; i++) {
+				this.caster.drawDepth(webGL, this.drawnCasters.get(i), this.receiveClip, false);
+			}
+			for (int i = 0, n = this.drawnScenery.size(); i < n; i++) {
+				this.caster.drawDepth(webGL, this.drawnScenery.get(i), this.receiveClip, true);
+			}
 		}
-		for (int i = 0, n = this.drawnScenery.size(); i < n; i++) {
-			this.caster.drawDepth(webGL, this.drawnScenery.get(i), this.receiveClip, true);
+		finally {
+			DrawState.end();
 		}
 		gl.glDisable(GL20.GL_POLYGON_OFFSET_FILL);
 		gl.glColorMask(true, true, true, true);
@@ -528,17 +570,26 @@ public class DynamicShadowManager {
 		if (this.receiveFramebuffer != 0) {
 			return true;
 		}
-		if ((gl == null) || !createReceiveMap(gl)) {
-			this.receiveUnsupported = true;
-			return false;
+		if (this.receiveSize == 0) {
+			this.receiveSize = Gdx.app.getType() == ApplicationType.Android ? RECEIVE_SIZE_MOBILE : RECEIVE_SIZE;
+		}
+		while ((gl == null) || !createReceiveMap(gl)) {
+			if ((gl == null) || !this.receiveOutOfMemory || (this.receiveSize <= RECEIVE_SIZE_LEAST)) {
+				Log.error("The map of the shadows on the models cannot be made; drawing without them");
+				this.receiveUnsupported = true;
+				return false;
+			}
+			this.receiveSize /= 2;
+			Log.error("No memory for the map of the shadows on the models; trying one of " + this.receiveSize);
 		}
 		return true;
 	}
 
 	private boolean createReceiveMap(final GL30 gl) {
+		this.gl = gl;
+		TargetMemory.begin(gl);
 		this.receiveTexture = gl.glGenTexture();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.receiveTexture);
-		this.receiveSize = Gdx.app.getType() == ApplicationType.Android ? RECEIVE_SIZE_MOBILE : RECEIVE_SIZE;
 		// 16 bits hold the few thousand units of depth the map spans to well under a unit, at half the bandwidth.
 		gl.glTexImage2D(GL20.GL_TEXTURE_2D, 0, GL20.GL_DEPTH_COMPONENT16, this.receiveSize, this.receiveSize, 0,
 				GL20.GL_DEPTH_COMPONENT, GL20.GL_UNSIGNED_SHORT, null);
@@ -556,7 +607,8 @@ public class DynamicShadowManager {
 		gl.glReadBuffer(GL20.GL_NONE);
 		final int status = gl.glCheckFramebufferStatus(GL20.GL_FRAMEBUFFER);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, RenderScaler.currentTarget());
-		if (status != GL20.GL_FRAMEBUFFER_COMPLETE) {
+		this.receiveOutOfMemory = TargetMemory.ranOut(gl);
+		if (this.receiveOutOfMemory || (status != GL20.GL_FRAMEBUFFER_COMPLETE)) {
 			disposeReceiveMap();
 			return false;
 		}
@@ -564,8 +616,8 @@ public class DynamicShadowManager {
 	}
 
 	private void disposeReceiveMap() {
-		final GL30 gl = Gdx.gl30;
-		if ((gl == null) || (this.receiveFramebuffer == 0)) {
+		final GL30 gl = this.gl;
+		if (this.receiveFramebuffer == 0) {
 			return;
 		}
 		gl.glDeleteFramebuffer(this.receiveFramebuffer);
@@ -600,12 +652,14 @@ public class DynamicShadowManager {
 	private boolean createMask(final GL30 gl, final int width, final int height) {
 		// One channel is all the mask holds; a driver that cannot draw to it gets four.
 		return createMask(gl, width, height, GL30.GL_R8, GL30.GL_RED)
-				|| createMask(gl, width, height, GL20.GL_RGBA, GL20.GL_RGBA);
+				|| (!this.maskOutOfMemory && createMask(gl, width, height, GL20.GL_RGBA, GL20.GL_RGBA));
 	}
 
 	private boolean createMask(final GL30 gl, final int width, final int height, final int internalFormat,
 			final int format) {
 		disposeMask();
+		this.gl = gl;
+		TargetMemory.begin(gl);
 		this.maskTexture = gl.glGenTexture();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.maskTexture);
 		gl.glTexImage2D(GL20.GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format, GL20.GL_UNSIGNED_BYTE, null);
@@ -619,7 +673,8 @@ public class DynamicShadowManager {
 				this.maskTexture, 0);
 		final int status = gl.glCheckFramebufferStatus(GL20.GL_FRAMEBUFFER);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, RenderScaler.currentTarget());
-		if (status != GL20.GL_FRAMEBUFFER_COMPLETE) {
+		this.maskOutOfMemory = TargetMemory.ranOut(gl);
+		if (this.maskOutOfMemory || (status != GL20.GL_FRAMEBUFFER_COMPLETE)) {
 			disposeMask();
 			return false;
 		}
@@ -632,6 +687,7 @@ public class DynamicShadowManager {
 		if (this.compositeShader == null) {
 			final GL30 gl = Gdx.gl30;
 			this.compositeShader = webGL.createShaderProgram(COMPOSITE_VERTEX, COMPOSITE_FRAGMENT);
+			this.gl = gl;
 			this.quadBuffer = gl.glGenBuffer();
 			final FloatBuffer quad = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
 			quad.put(new float[] { -1, -1, 1, -1, -1, 1, 1, 1 }).flip();
@@ -700,6 +756,8 @@ public class DynamicShadowManager {
 		if (this.gl != null) {
 			this.gl.glDeleteFramebuffer(this.framebufferName);
 			this.gl.glDeleteTexture(this.depthTexture);
+			this.gl.glDeleteBuffer(this.quadBuffer);
+			this.quadBuffer = 0;
 		}
 		disposeMask();
 		disposeReceiveMap();

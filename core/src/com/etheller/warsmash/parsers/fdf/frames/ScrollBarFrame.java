@@ -1,5 +1,9 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
@@ -23,8 +27,11 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 	private UIFrame incButtonFrame;
 	private UIFrame decButtonFrame;
 	private UIFrame thumbButtonFrame;
+	/** The frames the definition gives it, in the order of the definition, as scripts count them. */
+	private final List<UIFrame> scriptChildren = new ArrayList<>();
 	private int scrollValuePercent = 50;
 	private ScrollBarChangeListener changeListener = ScrollBarChangeListener.DO_NOTHING;
+	private ScrollBarChangeListener scriptChangeListener = ScrollBarChangeListener.DO_NOTHING;
 	private int minValue = 0;
 	private int maxValue = 100;
 	private int stepSize = 10;
@@ -34,11 +41,23 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 		this.vertical = vertical;
 	}
 
+	private void scriptChild(final UIFrame replaced, final UIFrame child) {
+		GlueButtonFrame.keepScriptChild(this.scriptChildren, replaced, child);
+		notifyWatcher();
+	}
+
+	/** The children of the bar as BlzFrameGetChild counts them: the frames of its definition, in its order. */
+	public List<UIFrame> getScriptChildren() {
+		return Collections.unmodifiableList(this.scriptChildren);
+	}
+
 	public void setControlBackdrop(final UIFrame controlBackdrop) {
+		scriptChild(this.controlBackdrop, controlBackdrop);
 		this.controlBackdrop = controlBackdrop;
 	}
 
 	public void setControlDisabledBackdrop(final UIFrame controlDisabledBackdrop) {
+		scriptChild(this.controlDisabledBackdrop, controlDisabledBackdrop);
 		this.controlDisabledBackdrop = controlDisabledBackdrop;
 	}
 
@@ -47,6 +66,7 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 		if (this.thumbButtonFrame instanceof GlueButtonFrame) {
 			((GlueButtonFrame) this.thumbButtonFrame).setEnabled(enabled);
 		}
+		notifyValues();
 	}
 
 	public boolean isEnabled() {
@@ -61,6 +81,7 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 	}
 
 	public void setIncButtonFrame(final UIFrame incButtonFrame) {
+		scriptChild(this.incButtonFrame, incButtonFrame);
 		this.incButtonFrame = incButtonFrame;
 		((GlueButtonFrame) incButtonFrame).setButtonListener(new GlueButtonFrame.ButtonListener() {
 			@Override
@@ -74,6 +95,10 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 			}
 
 			@Override
+			public void mouseCalledOff(final GameUI gameUI, final Viewport uiViewport) {
+			}
+
+			@Override
 			public void mouseDragged(final GameUI rootFrame, final Viewport uiViewport, final float x, final float y) {
 
 			}
@@ -81,6 +106,7 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 	}
 
 	public void setDecButtonFrame(final UIFrame decButtonFrame) {
+		scriptChild(this.decButtonFrame, decButtonFrame);
 		this.decButtonFrame = decButtonFrame;
 		((GlueButtonFrame) decButtonFrame).setButtonListener(new GlueButtonFrame.ButtonListener() {
 			@Override
@@ -94,6 +120,10 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 			}
 
 			@Override
+			public void mouseCalledOff(final GameUI gameUI, final Viewport uiViewport) {
+			}
+
+			@Override
 			public void mouseDragged(final GameUI rootFrame, final Viewport uiViewport, final float x, final float y) {
 
 			}
@@ -104,6 +134,7 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 		if (this.thumbButtonFrame instanceof GlueButtonFrame) {
 			((GlueButtonFrame) this.thumbButtonFrame).setButtonListener(GlueButtonFrame.ButtonListener.DO_NOTHING);
 		}
+		scriptChild(this.thumbButtonFrame, thumbButtonFrame);
 		this.thumbButtonFrame = thumbButtonFrame;
 		if (thumbButtonFrame instanceof GlueButtonFrame) {
 			final GlueButtonFrame frame = (GlueButtonFrame) thumbButtonFrame;
@@ -137,6 +168,10 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 		this.stepSize = stepSize;
 	}
 
+	public int getMinValue() {
+		return this.minValue;
+	}
+
 	public int getMaxValue() {
 		return this.maxValue;
 	}
@@ -145,6 +180,7 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 	public void setRange(final int maxValue, final int value) {
 		this.maxValue = maxValue;
 		this.scrollValuePercent = Math.min(maxValue, Math.max(this.minValue, value));
+		notifyValues();
 	}
 
 	private float getMaxThumbButtonTravelDistance() {
@@ -166,8 +202,10 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 
 	public void setValue(final GameUI gameUI, final Viewport uiViewport, final int percent) {
 		this.scrollValuePercent = Math.min(this.maxValue, Math.max(this.minValue, percent));
+		notifyValues();
 		updateThumbButtonPoint();
 		this.changeListener.onChange(gameUI, uiViewport, this.scrollValuePercent);
+		this.scriptChangeListener.onChange(gameUI, uiViewport, this.scrollValuePercent);
 		positionBounds(gameUI, uiViewport);
 	}
 
@@ -397,15 +435,20 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 		return super.getFrameChildUnderMouse(screenX, screenY);
 	}
 
-	/** Whether the frame is a slider or its thumb, which a held finger may still drag. */
+	/** Whether the frame is a slider, a scroll bar or the thumb of one, which a held finger may still drag. */
 	public static boolean isSliderPart(final UIFrame frame) {
 		final UIFrame slider = (frame != null) && (frame.getParent() instanceof ScrollBarFrame) ? frame.getParent()
 				: frame;
-		return (slider instanceof ScrollBarFrame) && !((ScrollBarFrame) slider).vertical;
+		return slider instanceof ScrollBarFrame;
 	}
 
 	public void setChangeListener(final ScrollBarChangeListener changeListener) {
 		this.changeListener = changeListener;
+	}
+
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptChangeListener(final ScrollBarChangeListener scriptChangeListener) {
+		this.scriptChangeListener = scriptChangeListener;
 	}
 
 	public interface ScrollBarChangeListener {

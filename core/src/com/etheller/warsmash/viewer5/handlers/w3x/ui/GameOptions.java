@@ -1,13 +1,14 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.launcher.OptionsFile;
 import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.util.DisplayRateHint;
 import com.etheller.warsmash.util.FrameLimiter;
@@ -43,6 +44,7 @@ public final class GameOptions {
 	private static GameOptions current;
 
 	private final Map<String, Integer> values = new HashMap<>();
+	private OptionsFile file;
 
 	private GameOptions() {
 	}
@@ -62,28 +64,20 @@ public final class GameOptions {
 	}
 
 	private void read() {
-		CSaveStorage.read(file(), in -> {
-			final int count = in.readInt();
-			for (int i = 0; i < count; i++) {
-				final String key = in.readUTF();
-				this.values.put(key, in.readInt());
-			}
-		});
+		this.file = new OptionsFile(CSaveStorage.profileFile(FILE_NAME).file());
+		this.values.putAll(this.file.read());
 		this.values.remove(LauncherOptions.KEY_OLD_GAMMA);
 	}
 
 	public boolean save() {
-		return CSaveStorage.writeAtomically(file(), out -> {
-			out.writeInt(this.values.size());
-			for (final Map.Entry<String, Integer> entry : this.values.entrySet()) {
-				out.writeUTF(entry.getKey());
-				out.writeInt(entry.getValue());
-			}
-		});
-	}
-
-	private static FileHandle file() {
-		return CSaveStorage.profileFile(FILE_NAME);
+		try {
+			this.file.save(this.values);
+			return true;
+		}
+		catch (final IOException e) {
+			Log.error(e);
+			return false;
+		}
 	}
 
 	/** Makes the settings that live outside this class take effect; the rest are read where they are used. */

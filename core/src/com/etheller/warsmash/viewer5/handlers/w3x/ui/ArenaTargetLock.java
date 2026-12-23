@@ -18,6 +18,11 @@ final class ArenaTargetLock {
 	 * a later unit, which the lock must not take for its target.
 	 */
 	interface Targets {
+		/** Whether the rest can be told of the target; nothing changes until it can. */
+		default boolean known(final int targetHandleId, final int targetSerial) {
+			return true;
+		}
+
 		/** Whether the hero can still attack the unit: alive, seen by the player and attackable. */
 		boolean attackable(int targetHandleId, int targetSerial);
 
@@ -65,6 +70,11 @@ final class ArenaTargetLock {
 		}
 	}
 
+	/** Whether the stick letting go now would give the attack again, if the target still allows it. */
+	boolean isSteered() {
+		return this.steered;
+	}
+
 	/**
 	 * The stick let go.
 	 *
@@ -81,7 +91,8 @@ final class ArenaTargetLock {
 
 	/** Lets go of a target that cannot be attacked any more; returns whether one is still locked. */
 	boolean check(final Targets targets) {
-		if ((this.target != 0) && (!targets.attackable(this.target, this.targetSerial) || !near(targets))) {
+		if ((this.target != 0) && targets.known(this.target, this.targetSerial)
+				&& (!targets.attackable(this.target, this.targetSerial) || !near(targets))) {
 			clear();
 		}
 		return this.target != 0;

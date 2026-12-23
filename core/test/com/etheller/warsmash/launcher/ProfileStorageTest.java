@@ -13,6 +13,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +29,7 @@ class ProfileStorageTest {
 		StorageRoot.set(null);
 	}
 
-	private static final class MemoryStore implements LauncherStore {
+	static final class MemoryStore implements LauncherStore {
 		final Map<String, Object> values = new HashMap<>();
 
 		@Override
@@ -177,11 +178,14 @@ class ProfileStorageTest {
 		final File from = new File(this.temp, "private/Save");
 		final File to = new File(this.temp, "shared/Save");
 		write(new File(from, "Ann/a"), "whole");
-		write(new File(to, "Ann/a.part"), "wh");
+		// A stopped process leaves its half under a name of its own, which goes once it is a day old.
+		final File half = new File(to, "Ann/a." + UUID.randomUUID() + ".part");
+		write(half, "wh");
+		assertTrue(half.setLastModified(System.currentTimeMillis() - (25L * 60 * 60 * 1000)));
 		final ProfileStorage.Result result = ProfileStorage.copyTree(from, to, new File(this.temp, "c"));
 		assertTrue(result.ok());
 		assertEquals("whole", read(new File(to, "Ann/a")));
-		assertFalse(new File(to, "Ann/a.part").exists());
+		assertFalse(half.exists());
 	}
 
 	@Test
@@ -260,6 +264,22 @@ class ProfileStorageTest {
 		assertEquals(LaunchRequest.CAMPAIGN_MAPS_CLASSIC, again.campaignMaps("Jaina"));
 		assertEquals(profiles.created("Arthas"), again.created("Arthas"));
 		assertTrue(again.folder("Arthas").isDirectory());
+	}
+
+	@Test
+	void aDamagedProfileListStillBringsThePortraitsBack() throws IOException {
+		final File shared = new File(this.temp, "shared");
+		final Profiles profiles = profiles(new MemoryStore(), new MemoryStore(), new File(shared, "Save"));
+		profiles.create("Arthas", 3, true);
+		assertTrue(ProfileMirror.write(profiles, shared));
+		final File file = new File(shared, ProfileMirror.FILE);
+		final byte[] whole = Files.readAllBytes(file.toPath());
+		for (int at = 0; at < whole.length; at++) {
+			Files.write(file.toPath(), Arrays.copyOf(Arrays.copyOf(whole, at), whole.length));
+			final Profiles again = profiles(new MemoryStore(), new MemoryStore(), new File(shared, "Save"));
+			assertEquals(1, ProfileMirror.restore(again, shared), "zeros from " + at);
+			assertEquals(3, again.portrait("Arthas"));
+		}
 	}
 
 	@Test

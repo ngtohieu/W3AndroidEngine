@@ -28,7 +28,7 @@ final class SoundCache {
 	private static final long TRIM_AFTER_COPIED_BYTES = 48L * 1024 * 1024;
 	// Changed whenever what a copy holds changes (a copy is not converted the same way), so that copies made before
 	// are never used again and are deleted by the next trim.
-	private static final String COPY_PREFIX = "v4_";
+	private static final String COPY_PREFIX = "v5_";
 
 	private static final Set<String> IN_USE = ConcurrentHashMap.newKeySet();
 	private static final AtomicLong COPIED_SINCE_TRIM = new AtomicLong();

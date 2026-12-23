@@ -16,8 +16,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 	private static final float AURA_PERIODIC_CHECK_TIME = 2.00f;
 	private static final int AURA_PERIODIC_CHECK_TIME_TICKS = CTimer.ceilSteps(AURA_PERIODIC_CHECK_TIME);
+	private static final int FIRST_AREA_CHECK_TICKS = CTimer.wholeSteps(0.5f) - 1;
 	private War3ID buffId;
 	private SimulationRenderComponent fx;
+	/** 0 until the first tick that the aura works on. */
 	private int nextAreaCheck = 0;
 
 	public CAbilityAuraBase(final int handleId, final War3ID code, final War3ID alias) {
@@ -68,6 +70,10 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 			return;
 		}
 		final int gameTurnTick = game.getGameTurnTick();
+		if (this.nextAreaCheck == 0) {
+			// Like the auras of the ability templates: the first units join half a second after the aura is gained.
+			this.nextAreaCheck = gameTurnTick + FIRST_AREA_CHECK_TICKS;
+		}
 		if (gameTurnTick >= nextAreaCheck) {
 			game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), getAreaOfEffect(), (enumUnit) -> {
 				if (enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, getTargetsAllowed())) {
@@ -81,7 +87,9 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 						addNewBuff = true;
 					}
 					else {
-						if (existingBuff.getLevel() < level) {
+						if ((existingBuff.getLevel() < level) || ((existingBuff.getLevel() > level)
+								&& (existingBuff instanceof CBuffAuraBase)
+								&& ((CBuffAuraBase) existingBuff).isFrom(this))) {
 							enumUnit.remove(game, existingBuff);
 							addNewBuff = true;
 						}

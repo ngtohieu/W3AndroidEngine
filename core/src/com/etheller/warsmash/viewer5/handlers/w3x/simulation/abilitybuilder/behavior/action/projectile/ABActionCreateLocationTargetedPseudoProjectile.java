@@ -39,6 +39,7 @@ public class ABActionCreateLocationTargetedPseudoProjectile implements ABSingleA
 	private List<ABAction> onPreHits;
 	private List<ABCondition> canHitTarget;
 	private List<ABAction> onHit;
+	private List<ABAction> onEnd;
 
 	private ABIntegerCallback maxHits;
 	private ABIntegerCallback hitsPerTarget;
@@ -124,7 +125,7 @@ public class ABActionCreateLocationTargetedPseudoProjectile implements ABSingleA
 		final AbilityPointTarget theTarget = this.target.callback(game, caster, localStore, castId);
 
 		final ABCollisionProjectileListener listener = new ABCollisionProjectileListener(this.onLaunch, this.onPreHits,
-				this.canHitTarget, this.onHit, caster, localStore, castId);
+				this.canHitTarget, this.onHit, this.onEnd, caster, localStore, castId);
 
 		final CProjectile proj = game.createPseudoProjectile(theSource,
 				this.id.callback(game, caster, localStore, castId), theEffectType, theEffectArtIndex,
@@ -133,7 +134,7 @@ public class ABActionCreateLocationTargetedPseudoProjectile implements ABSingleA
 				theArtSkip, isHoming, theTarget, theMaxHits, theHitsPerTarget, theStartingRadius, theEndingRadius,
 				listener, isProvideCounts);
 
-		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE + castId, proj);
+		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE, proj);
 	}
 
 	@Override

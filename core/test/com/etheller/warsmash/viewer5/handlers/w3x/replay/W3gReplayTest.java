@@ -4,14 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.zip.Deflater;
 
@@ -20,7 +23,13 @@ import org.junit.jupiter.api.Test;
 public class W3gReplayTest {
 	@Test
 	public void readsTheGameBeforeItsActions() throws IOException {
-		final W3gReplay replay = W3gReplay.read(new ByteArrayInputStream(replay(29, 6060, 45125)));
+		final W3gReplay read = W3gReplay.read(new ByteArrayInputStream(replay(29, 6060, 45125)));
+		assertGame(read);
+		// As a list of replays keeps it.
+		assertGame(W3gReplay.ofBytes(new DataInputStream(new ByteArrayInputStream(read.toBytes()))));
+	}
+
+	private static void assertGame(final W3gReplay replay) {
 		assertEquals("1.29.6060", replay.version);
 		assertEquals(45125, replay.lengthMillis);
 		assertFalse(replay.multiplayer);
@@ -51,8 +60,56 @@ public class W3gReplayTest {
 		assertThrows(IOException.class, () -> W3gReplay.read(new ByteArrayInputStream(Arrays.copyOf(cut, 90))));
 	}
 
-	private static byte[] replay(final int version, final int build, final int length) {
+	@Test
+	public void aFileCutOrChangedAtAnyByteIsReadOrRefused() {
+		for (final int version : new int[] { 29, 10032 }) {
+			final byte[] whole = replay(version, 6060, 1000);
+			for (int i = 0; i < whole.length; i++) {
+				readOrRefuse(Arrays.copyOf(whole, i));
+				for (int change = 1; change < 256; change++) {
+					final byte[] changed = whole.clone();
+					changed[i] ^= change;
+					readOrRefuse(changed);
+				}
+			}
+			final byte[] data = startData();
+			for (int i = 0; i < data.length; i++) {
+				for (int value = 0; value < 256; value++) {
+					final byte[] changed = data.clone();
+					changed[i] = (byte) value;
+					readOrRefuse(replay(version, 6060, 1000, changed));
+				}
+			}
+		}
+	}
+
+	@Test
+	public void aProfileThatLeadsBackToItselfIsRefused() {
 		final byte[] data = startData();
+		int at = 0;
+		while ((data[at] != 0x19) || (data[at + 1] != 43)) {
+			at++;
+		}
+		final ByteBuffer changed = ByteBuffer.allocate(data.length + 6).order(ByteOrder.LITTLE_ENDIAN);
+		changed.put(data, 0, at).put((byte) 0x39).put((byte) 3).putInt(-6).put(data, at, data.length - at);
+		assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(IOException.class,
+				() -> W3gReplay.read(new ByteArrayInputStream(replay(10032, 6105, 1000, changed.array())))));
+	}
+
+	private static void readOrRefuse(final byte[] bytes) {
+		try {
+			W3gReplay.read(new ByteArrayInputStream(bytes));
+		}
+		catch (final IOException e) {
+			// refused
+		}
+	}
+
+	private static byte[] replay(final int version, final int build, final int length) {
+		return replay(version, build, length, startData());
+	}
+
+	private static byte[] replay(final int version, final int build, final int length, final byte[] data) {
 		final Deflater deflater = new Deflater();
 		deflater.setInput(data);
 		deflater.finish();

@@ -50,7 +50,10 @@ public class CAbilityDropInstant extends AbstractGenericSingleIconNoSmartActiveA
 	public CBehavior beginNoTarget(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder) {
 		final CAbilityCargoHold cargoData = caster.getCargoData();
-		cargoData.unloadAllInstant(game, caster);
+		// a map can give the ability to a unit that holds nobody
+		if (cargoData != null) {
+			cargoData.unloadAllInstant(game, caster);
+		}
 		return caster.pollNextOrderBehavior(game);
 
 	}
@@ -76,6 +79,10 @@ public class CAbilityDropInstant extends AbstractGenericSingleIconNoSmartActiveA
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
+		if (!CAbilityCargoHold.canCarry(unit)) {
+			receiver.disabled();
+			return;
+		}
 		receiver.useOk();
 	}
 

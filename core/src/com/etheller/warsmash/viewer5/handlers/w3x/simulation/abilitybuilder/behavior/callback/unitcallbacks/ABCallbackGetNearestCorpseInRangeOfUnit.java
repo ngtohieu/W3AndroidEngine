@@ -7,9 +7,11 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.iterstructs.FootprintReach;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.iterstructs.UnitAndRange;
 
 public class ABCallbackGetNearestCorpseInRangeOfUnit extends ABUnitCallback {
@@ -18,6 +20,8 @@ public class ABCallbackGetNearestCorpseInRangeOfUnit extends ABUnitCallback {
 	private ABUnitCallback originUnit;
 	private ABFloatCallback range;
 	private List<ABCondition> conditions;
+	/** Whether the range counts between the pathing footprints instead of the collision sizes. */
+	private ABBooleanCallback fromFootprint;
 	
 	@Override
 	public CUnit callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
@@ -26,12 +30,16 @@ public class ABCallbackGetNearestCorpseInRangeOfUnit extends ABUnitCallback {
 		
 		final UnitAndRange ur = new UnitAndRange();
 		
-		recycleRect.set(originUnitTarget.getX() - rangeVal, originUnitTarget.getY() - rangeVal, rangeVal * 2,
-				rangeVal * 2);
+		final boolean footprints = (this.fromFootprint != null)
+				&& this.fromFootprint.callback(game, caster, localStore, castId);
+		final float halfWidth = footprints ? FootprintReach.searchHalfWidth(originUnitTarget, rangeVal) : rangeVal;
+		recycleRect.set(originUnitTarget.getX() - halfWidth, originUnitTarget.getY() - halfWidth, halfWidth * 2,
+				halfWidth * 2);
 		game.getWorldCollision().enumCorpsesInRect(recycleRect, new CUnitEnumFunction() {
 			@Override
 			public boolean call(final CUnit enumUnit) {
-				if (originUnitTarget.canReach(enumUnit, rangeVal)) {
+				if (footprints ? FootprintReach.canReach(originUnitTarget, enumUnit, rangeVal)
+						: originUnitTarget.canReach(enumUnit, rangeVal)) {
 					double dist = originUnitTarget.distance(enumUnit);
 					if (ur.getUnit() == null || ur.getRange() > dist) {
 						if (conditions != null) {

@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Set;
 
 import com.etheller.interpreter.ast.util.JassNumbers;
+import com.etheller.interpreter.ast.util.JassSettings;
+import com.etheller.interpreter.ast.util.JassStrings;
 
 /**
  * Turns the functions and globals of blizzard.j into Lua, because the game data has no Lua version of it. The Lua
@@ -26,15 +28,35 @@ public final class JassToLuaTranspiler {
 	 * the game's globals have no such functions, and scripts that look through the globals find none.
 	 */
 	private static final String PRELUDE = String.join("\n",
-			"local __ra, __rs, __rm, __rd, __req, __i2r, __href, __hkeep = ...",
+			"local __ra, __rs, __rm, __rd, __req, __i2r, __href, __hkeep, __stop, __heq, __changed = ...",
+			"local function __i32(x)",
+			"  return ((x + 0x80000000) & 0xFFFFFFFF) - 0x80000000",
+			"end",
 			"local function __idiv(a, b)",
 			"  local q = a // b",
 			"  if q < 0 and q * b ~= a then q = q + 1 end",
 			"  return q",
 			"end",
-			"local function __i32(x)",
-			"  return ((x + 0x80000000) & 0xFFFFFFFF) - 0x80000000",
+			"");
+	/**
+	 * What a map's own script needs besides: the value of a variable that was never set, which ends the thread that
+	 * reads it; the join of two texts, null when both are; arrays that drop what is written outside them.
+	 */
+	private static final String MAP_PRELUDE = String.join("\n",
+			"local __u = {}",
+			"local function __cat(a, b)",
+			"  if a == nil then return b end",
+			"  if b == nil then return a end",
+			"  return a .. b",
 			"end",
+			"local function __arrays(default)",
+			"  local setmetatable, rawset = setmetatable, rawset",
+			"  local meta = {__newindex = function(t, i, v) if i >= 0 and i < " + JassSettings.MAX_ARRAY_SIZE
+					+ " then rawset(t, i, v) end end}",
+			"  if default ~= nil then meta.__index = function() return default end end",
+			"  return function() return setmetatable({}, meta) end",
+			"end",
+			"local __ai, __ar, __ab, __ah = __arrays(0), __arrays(0.0), __arrays(false), __arrays(nil)",
 			"");
 
 	/** True for a script this transpiler wrote, which takes the arithmetic of reals as the arguments of its chunk. */
@@ -46,6 +68,9 @@ public final class JassToLuaTranspiler {
 
 	private static final Set<String> LUA_WORDS = new HashSet<>(
 			Arrays.asList("break", "do", "end", "for", "goto", "in", "nil", "repeat", "until", "while"));
+
+	/** The value of a variable that was never set. */
+	private static final String UNSET = "__u";
 
 	private enum Kind {
 		IDENT, INT, REAL, STRING, RAWCODE, OP, NEWLINE, EOF
@@ -255,6 +280,8 @@ public final class JassToLuaTranspiler {
 		final List<GlobalVariable> globals = new ArrayList<>();
 		/** The natives, with the same shape as functions that have no body. */
 		final List<Function> natives = new ArrayList<>();
+		/** The type each type extends. */
+		final Map<String, String> types = new HashMap<>();
 	}
 
 	// --- lexer
@@ -277,6 +304,12 @@ public final class JassToLuaTranspiler {
 			else if ((c == '/') && (i + 1 < length) && (text.charAt(i + 1) == '/')) {
 				while ((i < length) && (text.charAt(i) != '\n')) {
 					i++;
+				}
+			}
+			else if ((c == '/') && (i + 1 < length) && (text.charAt(i + 1) == '*')) {
+				final int end = text.indexOf("*/", i + 2);
+				for (final int stop = end < 0 ? length : end + 2; i < stop; i++) {
+					line += text.charAt(i) == '\n' ? 1 : 0;
 				}
 			}
 			else if (Character.isLetter(c) || (c == '_')) {
@@ -320,19 +353,7 @@ public final class JassToLuaTranspiler {
 					if ((d == '\\') && (i + 1 < length)) {
 						i++;
 						d = text.charAt(i);
-						switch (d) {
-						case 'n':
-							value.append('\n');
-							break;
-						case 'r':
-							value.append('\r');
-							break;
-						case 't':
-							value.append('\t');
-							break;
-						default:
-							value.append(d);
-						}
+						value.append(escaped(d));
 					}
 					else {
 						if (d == '\n') {
@@ -348,7 +369,7 @@ public final class JassToLuaTranspiler {
 			else if (c == '\'') {
 				final int start = ++i;
 				while ((i < length) && (text.charAt(i) != '\'')) {
-					i++;
+					i += text.charAt(i) == '\\' ? 2 : 1;
 				}
 				tokens.add(new Token(Kind.RAWCODE, text.substring(start, i), line));
 				i++;
@@ -368,6 +389,24 @@ public final class JassToLuaTranspiler {
 		tokens.add(new Token(Kind.NEWLINE, "\n", line));
 		tokens.add(new Token(Kind.EOF, "", line));
 		return tokens;
+	}
+
+	/** What a letter after a backslash stands for, in a text and in a rawcode. */
+	private static char escaped(final char c) {
+		switch (c) {
+		case 'n':
+			return '\n';
+		case 'r':
+			return '\r';
+		case 't':
+			return '\t';
+		case 'b':
+			return '\b';
+		case 'f':
+			return '\f';
+		default:
+			return c;
+		}
 	}
 
 	// --- parser
@@ -448,6 +487,10 @@ public final class JassToLuaTranspiler {
 			skipNewlines();
 			while (peek().kind != Kind.EOF) {
 				if (isWord("type")) {
+					next();
+					final String type = ident();
+					expectWord("extends");
+					unit.types.put(type, ident());
 					skipLine();
 				}
 				else if (isWord("globals")) {
@@ -676,24 +719,21 @@ public final class JassToLuaTranspiler {
 			return arguments;
 		}
 
+		/** JASS reads "or" before "and": "a and b or c" is "a and (b or c)". */
 		Expression parseExpression() {
-			return parseOr();
-		}
-
-		private Expression parseOr() {
-			Expression left = parseAnd();
-			while (isWord("or")) {
+			Expression left = parseOr();
+			while (isWord("and")) {
 				next();
-				left = new Binary("or", left, parseAnd());
+				left = new Binary("and", left, parseOr());
 			}
 			return left;
 		}
 
-		private Expression parseAnd() {
+		private Expression parseOr() {
 			Expression left = parseNot();
-			while (isWord("and")) {
+			while (isWord("or")) {
 				next();
-				left = new Binary("and", left, parseNot());
+				left = new Binary("or", left, parseNot());
 			}
 			return left;
 		}
@@ -792,10 +832,17 @@ public final class JassToLuaTranspiler {
 	private static final class Typed {
 		final String code;
 		final String type;
+		/** A text that is known not to be null. */
+		final boolean isSet;
 
 		Typed(final String code, final String type) {
+			this(code, type, false);
+		}
+
+		Typed(final String code, final String type, final boolean isSet) {
 			this.code = code;
 			this.type = type;
+			this.isSet = isSet;
 		}
 	}
 
@@ -807,7 +854,26 @@ public final class JassToLuaTranspiler {
 	/** The handle variables the locals of the function being written declare; 1.29 keeps the ids they point at. */
 	private List<String> handleLocals = new ArrayList<>();
 	private final Set<String> parameterNames = new HashSet<>();
+	/** Lua has room for 200 locals in a function; one with more than this many keeps them in a table. */
+	private static final int MOST_LOCALS = 150;
+	private static final int MOST_ARGUMENTS = 100;
+	private boolean localsInTable;
 	private Function current;
+	/**
+	 * Whether everything is JASS, blizzard.j and the map's script: what a variable without a value, a null text or an
+	 * index outside an array does is then as in JASS. A script written in Lua calls blizzard.j by the rules of Lua.
+	 */
+	private boolean mapInJass;
+	/** The enum types and what they extend: the game keeps them as numbers, and the first of them equals null. */
+	private final Set<String> enumTypes = new HashSet<>();
+	/** The globals declared without a value, which reads have to ask about. */
+	private final Set<String> unsetGlobals = new HashSet<>();
+	/** The globals whose changes a trigger may wait for; null when that can be any of them. */
+	private Set<String> watchedGlobals = new HashSet<>();
+	/** The variables declared without a value that may be read without one still, at the statement being written. */
+	private Set<String> unset = new HashSet<>();
+	/** What may be unset after the loops being written: what may be at one of their exits. */
+	private final java.util.ArrayDeque<Set<String>> loopExits = new java.util.ArrayDeque<>();
 	private final StringBuilder out = new StringBuilder();
 
 	private JassToLuaTranspiler() {
@@ -831,10 +897,21 @@ public final class JassToLuaTranspiler {
 	 * @throws TranspileException if a file has a syntax this does not know
 	 */
 	public static String transpile(final String commonJ, final String blizzardJ, final String mapJ) {
+		return transpile(commonJ, blizzardJ, mapJ, mapJ != null);
+	}
+
+	/** Writes out blizzard.j for a map whose script is JASS that was written out as Lua. */
+	public static String transpileForJassMap(final String commonJ, final String blizzardJ) {
+		return transpile(commonJ, blizzardJ, null, true);
+	}
+
+	private static String transpile(final String commonJ, final String blizzardJ, final String mapJ,
+			final boolean mapInJass) {
 		final Unit common = new Parser(lex(commonJ)).parseFile();
 		final Unit blizzard = new Parser(lex(blizzardJ)).parseFile();
 		final Unit map = mapJ == null ? null : new Parser(lex(mapJ)).parseFile();
 		final JassToLuaTranspiler transpiler = new JassToLuaTranspiler();
+		transpiler.mapInJass = mapInJass;
 		for (final Function function : common.natives) {
 			transpiler.signatures.put(function.name, function);
 		}
@@ -856,13 +933,40 @@ public final class JassToLuaTranspiler {
 		}
 		final Unit written = map == null ? blizzard : map;
 		transpiler.out.append(PRELUDE);
+		if (mapInJass) {
+			transpiler.out.append(MAP_PRELUDE);
+			for (final Function function : common.natives) {
+				if (function.name.startsWith("Convert")) {
+					for (String type = function.returnType; type != null; type = common.types.get(type)) {
+						transpiler.enumTypes.add(type);
+					}
+				}
+			}
+			for (final GlobalVariable global : written.globals) {
+				if ((global.init == null) && !global.array) {
+					transpiler.unsetGlobals.add(global.id);
+				}
+			}
+			for (final Function function : written.functions) {
+				transpiler.watch(function.body);
+			}
+		}
 		// The variables start with calls of functions that are written further down: the functions come first.
 		for (final Function function : written.functions) {
 			transpiler.writeFunction(function);
+			if (LUA_WORDS.contains(function.name)) {
+				// ExecuteFunc finds a function by its name in the script.
+				transpiler.out.append("_G[\"").append(function.name).append("\"] = ").append(lua(function.name)).append('\n');
+			}
 		}
 		transpiler.writesBlizzard = map == null;
+		if (map != null) {
+			transpiler.writeZeros(written.globals);
+		}
 		for (final GlobalVariable global : written.globals) {
-			transpiler.writeGlobal(global);
+			if ((map == null) || ((global.init != null) && !global.array)) {
+				transpiler.writeGlobal(global);
+			}
 		}
 		return transpiler.out.toString();
 	}
@@ -883,8 +987,74 @@ public final class JassToLuaTranspiler {
 				transpile(text[0], text[1], text[2]).getBytes(java.nio.charset.StandardCharsets.UTF_8));
 	}
 
+	/** Notes the names of the variables that triggers wait for. */
+	private void watch(final Object part) {
+		if (part instanceof List) {
+			for (final Object one : (List<?>) part) {
+				watch(one);
+			}
+		}
+		else if (part instanceof Call) {
+			final Call call = (Call) part;
+			if (call.id.equals("TriggerRegisterVariableEvent") && (call.arguments.size() > 1)
+					&& (this.watchedGlobals != null)) {
+				final Expression name = call.arguments.get(1);
+				if ((name instanceof Literal) && (((Literal) name).kind == Kind.STRING)) {
+					this.watchedGlobals.add(((Literal) name).text);
+				}
+				else {
+					this.watchedGlobals = null;
+				}
+			}
+			watch(call.arguments);
+		}
+		else if (part instanceof CallStatement) {
+			watch(((CallStatement) part).call);
+		}
+		else if (part instanceof Set_) {
+			watch(((Set_) part).value);
+		}
+		else if (part instanceof Local) {
+			watch(((Local) part).init);
+		}
+		else if (part instanceof Return) {
+			watch(((Return) part).value);
+		}
+		else if (part instanceof Loop) {
+			watch(((Loop) part).body);
+		}
+		else if (part instanceof If) {
+			watch(((If) part).branches);
+			watch(((If) part).otherwise);
+		}
+	}
+
+	private boolean isWatched(final String global, final String type) {
+		return this.mapInJass && isNumber(type)
+				&& ((this.watchedGlobals == null) || this.watchedGlobals.contains(global));
+	}
+
 	private static String lua(final String id) {
 		return LUA_WORDS.contains(id) ? id + "_" : id;
+	}
+
+	private String startingValue(final String type, final boolean array) {
+		if (this.mapInJass) {
+			if (!array) {
+				return UNSET;
+			}
+			switch (type) {
+			case "integer":
+				return "__ai()";
+			case "real":
+				return "__ar()";
+			case "boolean":
+				return "__ab()";
+			default:
+				return "__ah()";
+			}
+		}
+		return defaultValue(type, array);
 	}
 
 	private static String defaultValue(final String type, final boolean array) {
@@ -906,15 +1076,30 @@ public final class JassToLuaTranspiler {
 
 	private boolean writesBlizzard;
 
+	/**
+	 * All variables are there before the first of their values is worked out: where one
+	 * fails, the ones after it keep their zeros.
+	 */
+	private void writeZeros(final List<GlobalVariable> globals) {
+		for (final GlobalVariable global : globals) {
+			final String value = (global.init == null) || global.array ? startingValue(global.type, global.array)
+					: defaultValue(global.type, false);
+			if (!"nil".equals(value)) {
+				this.out.append(lua(global.id)).append(" = ").append(value).append('\n');
+			}
+		}
+	}
+
 	private void writeGlobal(final GlobalVariable global) {
 		final String value;
 		if ((global.init == null) || global.array) {
-			value = defaultValue(global.type, global.array);
+			value = startingValue(global.type, global.array);
 		}
 		else {
 			this.current = null;
 			this.localTypes = new HashMap<>();
 			this.localArrays = new HashMap<>();
+			this.unset = new HashSet<>(this.unsetGlobals);
 			value = coerce(expression(global.init), global.type);
 		}
 		final String name = lua(global.id);
@@ -945,6 +1130,7 @@ public final class JassToLuaTranspiler {
 		this.current = function;
 		this.localTypes = new HashMap<>();
 		this.localArrays = new HashMap<>();
+		this.unset = new HashSet<>(this.unsetGlobals);
 		this.out.append("function ").append(lua(function.name)).append('(');
 		for (int i = 0; i < function.parameterNames.size(); i++) {
 			if (i > 0) {
@@ -959,13 +1145,20 @@ public final class JassToLuaTranspiler {
 		this.parameterNames.clear();
 		this.parameterNames.addAll(function.parameterNames);
 		this.handleLocals = new ArrayList<>();
+		int count = function.parameterNames.size();
 		for (final Statement statement : function.body) {
 			if (statement instanceof Local) {
 				final Local local = (Local) statement;
+				count++;
 				if (!local.array && isHandleType(local.type)) {
-					this.handleLocals.add(lua(local.id));
+					this.handleLocals.add(local.id);
+					count++;
 				}
 			}
+		}
+		this.localsInTable = count > MOST_LOCALS;
+		if (this.localsInTable) {
+			this.out.append("  local __l = {}\n");
 		}
 		writeBlock(function.body, 1);
 		if (!this.handleLocals.isEmpty()) {
@@ -976,7 +1169,26 @@ public final class JassToLuaTranspiler {
 
 	/** At a return, the handles the locals still point at keep their ids for good, as in 1.29. */
 	private String keepLocals() {
-		return "__hkeep(" + String.join(", ", this.handleLocals) + ")";
+		final StringBuilder code = new StringBuilder();
+		for (int i = 0; i < this.handleLocals.size(); i++) {
+			code.append(i == 0 ? "__hkeep(" : (i % MOST_ARGUMENTS) == 0 ? ") __hkeep(" : ", ")
+					.append(variable(this.handleLocals.get(i)));
+		}
+		return code.append(')').toString();
+	}
+
+	/** Where a variable is: a global, a local of its own or one in the table of the locals. */
+	private String variable(final String id) {
+		return isInTable(id) ? "__l." + lua(id) : lua(id);
+	}
+
+	private boolean isInTable(final String id) {
+		return this.localsInTable && this.localTypes.containsKey(id) && !this.parameterNames.contains(id);
+	}
+
+	/** Whether the local counts the handle it points at. */
+	private String countingFlag(final String id) {
+		return (isInTable(id) ? "__l." : "") + "__c_" + lua(id);
 	}
 
 	private void indent(final int level) {
@@ -997,19 +1209,24 @@ public final class JassToLuaTranspiler {
 			final Local local = (Local) statement;
 			this.localTypes.put(local.id, local.type);
 			this.localArrays.put(local.id, local.array);
-			final String value = (local.init == null) || local.array ? defaultValue(local.type, local.array)
+			final String value = (local.init == null) || local.array ? startingValue(local.type, local.array)
 					: coerce(expression(local.init), local.type);
-			this.out.append("local ").append(lua(local.id)).append(" = ").append(value);
+			this.unset.remove(local.id);
+			if (this.mapInJass && (local.init == null) && !local.array) {
+				this.unset.add(local.id);
+			}
+			final String declared = this.localsInTable ? "" : "local ";
+			this.out.append(declared).append(variable(local.id)).append(" = ").append(value);
 			if (!local.array && isHandleType(local.type)) {
 				// the starting value points at no handle yet; the first set counts the new one only
-				this.out.append(" local __c_").append(lua(local.id)).append(" = false");
+				this.out.append(' ').append(declared).append(countingFlag(local.id)).append(" = false");
 			}
 			this.out.append('\n');
 		}
 		else if (statement instanceof Set_) {
 			final Set_ set = (Set_) statement;
 			final String type = typeOfVariable(set.id);
-			final String name = lua(set.id);
+			final String name = variable(set.id);
 			final boolean local = this.localTypes.containsKey(set.id);
 			if (isHandleType(type) && !this.parameterNames.contains(set.id)) {
 				// A handle variable points at the handle it holds, which a destroyed handle's id waits for.
@@ -1019,14 +1236,25 @@ public final class JassToLuaTranspiler {
 							.append(" __href(").append(name).append("[__i], __n) ").append(name).append("[__i] = __n end\n");
 				}
 				else if (local) {
-					this.out.append("do local __n = ").append(value).append(" __href(__c_").append(name)
-							.append(" and ").append(name).append(" or nil, __n) __c_").append(name).append(" = true ")
+					this.out.append("do local __n = ").append(value).append(" __href(")
+							.append(countingFlag(set.id)).append(" and ").append(name).append(" or nil, __n) ")
+							.append(countingFlag(set.id)).append(" = true ")
 							.append(name).append(" = __n end\n");
 				}
 				else {
 					this.out.append("do local __n = ").append(value).append(" __href(").append(name).append(", __n) ")
 							.append(name).append(" = __n end\n");
 				}
+				if (set.index == null) {
+					this.unset.remove(set.id);
+				}
+				return;
+			}
+			if (!local && (set.index == null) && isWatched(set.id, type)) {
+				this.out.append("do local __o, __n = ").append(name).append(", ")
+						.append(coerce(expression(set.value), type)).append(' ').append(name).append(" = __n __changed(\"")
+						.append(set.id).append("\", ").append("__o == __u and 0 or __o, __n) end\n");
+				this.unset.remove(set.id);
 				return;
 			}
 			this.out.append(name);
@@ -1034,36 +1262,51 @@ public final class JassToLuaTranspiler {
 				this.out.append('[').append(expression(set.index).code).append(']');
 			}
 			this.out.append(" = ").append(coerce(expression(set.value), type)).append('\n');
+			if (set.index == null) {
+				this.unset.remove(set.id);
+			}
 		}
 		else if (statement instanceof CallStatement) {
 			this.out.append(call(((CallStatement) statement).call).code).append('\n');
 		}
 		else if (statement instanceof If) {
 			final If conditional = (If) statement;
+			final Set<String> after = new HashSet<>();
 			for (int i = 0; i < conditional.conditions.size(); i++) {
 				if (i > 0) {
 					indent(level);
 				}
 				this.out.append(i == 0 ? "if " : "elseif ").append(expression(conditional.conditions.get(i)).code)
 						.append(" then\n");
+				final Set<String> before = this.unset;
+				this.unset = new HashSet<>(before);
 				writeBlock(conditional.branches.get(i), level + 1);
+				after.addAll(this.unset);
+				this.unset = before;
 			}
 			if (conditional.otherwise != null) {
 				indent(level);
 				this.out.append("else\n");
 				writeBlock(conditional.otherwise, level + 1);
 			}
+			this.unset.addAll(after);
 			indent(level);
 			this.out.append("end\n");
 		}
 		else if (statement instanceof Loop) {
 			this.out.append("while true do\n");
+			// What is set where the loop starts is set in every round.
+			this.loopExits.push(new HashSet<>());
 			writeBlock(((Loop) statement).body, level + 1);
+			this.unset = this.loopExits.pop();
 			indent(level);
 			this.out.append("end\n");
 		}
 		else if (statement instanceof ExitWhen) {
 			this.out.append("if ").append(expression(((ExitWhen) statement).condition).code).append(" then break end\n");
+			if (!this.loopExits.isEmpty()) {
+				this.loopExits.peek().addAll(this.unset);
+			}
 		}
 		else if (statement instanceof Return) {
 			final Return result = (Return) statement;
@@ -1079,6 +1322,7 @@ public final class JassToLuaTranspiler {
 				this.out.append("do local __r = ").append(coerce(expression(result.value), this.current.returnType))
 						.append(' ').append(keep).append("return __r end\n");
 			}
+			this.unset = new HashSet<>();
 		}
 	}
 
@@ -1099,7 +1343,7 @@ public final class JassToLuaTranspiler {
 		if ("real".equals(target) && "integer".equals(value.type)) {
 			return asReal(value);
 		}
-		return value.code;
+		return nullAs(value, target).code;
 	}
 
 	/** An integer as the real the original game makes of it (cut, not rounded), written out for literals. */
@@ -1156,7 +1400,7 @@ public final class JassToLuaTranspiler {
 				return new Typed(parsed.startsWith("-") ? "(" + parsed + ")" : parsed, "real");
 			}
 			case STRING:
-				return new Typed(quote(literal.text), "string");
+				return new Typed(quote(literal.text), "string", true);
 			default:
 				return new Typed(Long.toString(rawcode(literal.text)), "integer");
 			}
@@ -1167,11 +1411,16 @@ public final class JassToLuaTranspiler {
 		}
 		if (expression instanceof Name) {
 			final String id = ((Name) expression).id;
-			return new Typed(lua(id), typeOfVariable(id));
+			final String type = typeOfVariable(id);
+			if (this.unset.contains(id)) {
+				return new Typed("(" + variable(id) + " == " + UNSET + " and __stop(\"" + id + "\") or " + variable(id) + ")",
+						type);
+			}
+			return new Typed(variable(id), type);
 		}
 		if (expression instanceof Index) {
 			final Index index = (Index) expression;
-			return new Typed(lua(index.id) + "[" + expression(index.index).code + "]", typeOfVariable(index.id));
+			return new Typed(variable(index.id) + "[" + expression(index.index).code + "]", typeOfVariable(index.id));
 		}
 		if (expression instanceof Call) {
 			return call((Call) expression);
@@ -1185,11 +1434,20 @@ public final class JassToLuaTranspiler {
 			if (unary.op.equals("not")) {
 				return new Typed("(not " + operand.code + ")", "boolean");
 			}
-			return new Typed("(-" + operand.code + ")", operand.type);
+			if ("real".equals(operand.type)) {
+				// there is no negative zero
+				return new Typed("(0.0 - " + operand.code + ")", operand.type);
+			}
+			if (operand.code.matches("[0-9]+")) {
+				return new Typed("(-" + operand.code + ")", operand.type);
+			}
+			return new Typed("__i32(-" + operand.code + ")", operand.type);
 		}
 		final Binary binary = (Binary) expression;
-		final Typed left = expression(binary.left);
-		final Typed right = expression(binary.right);
+		Typed left = expression(binary.left);
+		Typed right = expression(binary.right);
+		left = nullAs(left, right.type);
+		right = nullAs(right, left.type);
 		switch (binary.op) {
 		case "and":
 		case "or":
@@ -1199,8 +1457,14 @@ public final class JassToLuaTranspiler {
 			if (isNumber(left.type) && isNumber(right.type) && ("real".equals(left.type) || "real".equals(right.type))) {
 				return new Typed("__req(" + coerce(left, "real") + ", " + coerce(right, "real") + ")", "boolean");
 			}
+			if (this.enumTypes.contains(left.type) || this.enumTypes.contains(right.type)) {
+				return new Typed("__heq(" + left.code + ", " + right.code + ")", "boolean");
+			}
 			return new Typed("(" + left.code + " == " + right.code + ")", "boolean");
 		case "!=":
+			if (this.enumTypes.contains(left.type) || this.enumTypes.contains(right.type)) {
+				return new Typed("(not __heq(" + left.code + ", " + right.code + "))", "boolean");
+			}
 			return new Typed("(" + left.code + " ~= " + right.code + ")", "boolean");
 		case "<":
 		case ">":
@@ -1209,7 +1473,10 @@ public final class JassToLuaTranspiler {
 			return new Typed("(" + left.code + " " + binary.op + " " + right.code + ")", "boolean");
 		case "+":
 			if ("string".equals(left.type) || "string".equals(right.type)) {
-				return new Typed("(" + nonNull(left) + " .. " + nonNull(right) + ")", "string");
+				if (this.mapInJass && !left.isSet && !right.isSet) {
+					return new Typed("__cat(" + left.code + ", " + right.code + ")", "string");
+				}
+				return new Typed("(" + nonNull(left) + " .. " + nonNull(right) + ")", "string", true);
 			}
 			return arithmetic("__ra", "+", left, right);
 		case "-":
@@ -1238,9 +1505,17 @@ public final class JassToLuaTranspiler {
 		return new Typed("(" + left.code + " " + operator + " " + right.code + ")", left.type);
 	}
 
+	/** Beside a number or a boolean null is the zero of its type. */
+	private static Typed nullAs(final Typed value, final String otherType) {
+		if ("null".equals(value.type) && (isNumber(otherType) || "boolean".equals(otherType))) {
+			return new Typed(defaultValue(otherType, false), otherType);
+		}
+		return value;
+	}
+
 	/** A null string joins as an empty one. */
 	private static String nonNull(final Typed value) {
-		return value.code.startsWith("\"") ? value.code : "(" + value.code + " or \"\")";
+		return value.isSet ? value.code : "(" + value.code + " or \"\")";
 	}
 
 	private static String resultType(final Typed left, final Typed right) {
@@ -1268,14 +1543,14 @@ public final class JassToLuaTranspiler {
 	}
 
 	private static long rawcode(final String text) {
-		if (text.length() == 1) {
-			return text.charAt(0);
+		if (text.startsWith("\\") && (text.length() == 2)) {
+			return escaped(text.charAt(1));
 		}
-		long value = 0;
-		for (int i = 0; i < text.length(); i++) {
-			value = (value << 8) | (text.charAt(i) & 0xFF);
+		int value = 0;
+		for (final byte part : JassStrings.toBytes(text)) {
+			value = (value << 8) | (part & 0xFF);
 		}
-		return (int) value;
+		return value;
 	}
 
 	private static String quote(final String text) {

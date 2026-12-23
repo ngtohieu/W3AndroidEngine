@@ -2,10 +2,14 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import java.util.Iterator;
 import java.util.List;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
+import com.etheller.warsmash.util.War3ID;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.lan.LanRejoin;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Camera;
@@ -42,8 +46,10 @@ final class MapViewerUpdate {
 
 	/**
 	 * Plays the game on to the step without drawing it, as a replay skips ahead: as many steps a frame as fit in
-	 * {@link #FAST_FORWARD_FRAME_NANOS}, so the interface still answers. The skipped steps make no missiles, effects
-	 * or sounds, only the last one does; the game then goes on drawn, at its own speed. whenReached is told at the
+	 * {@link War3MapViewer#FAST_FORWARD_FRAME_NANOS}, so the interface still answers; a player who comes back to a
+	 * network game has nothing to do but wait and gets longer frames ({@link LanRejoin#FRAME_NANOS}). The skipped
+	 * steps make no missiles, effects or sounds, only the last one does, with what still lasts of the steps before (a
+	 * buff's art, a missile in the air); the game then goes on drawn, at its own speed. whenReached is told at the
 	 * step, or where the game cannot go further (the end of a replay).
 	 */
 	static void fastForwardTo(final War3MapViewer viewer, final int tick, final FastForwardListener whenReached) {
@@ -55,7 +61,8 @@ final class MapViewerUpdate {
 
 	static void fastForwardSteps(final War3MapViewer viewer) {
 		final long frameStart = System.nanoTime();
-		final long frameEnd = frameStart + War3MapViewer.FAST_FORWARD_FRAME_NANOS;
+		final long frameEnd = frameStart
+				+ (viewer.isNetworkGame() ? LanRejoin.FRAME_NANOS : War3MapViewer.FAST_FORWARD_FRAME_NANOS);
 		viewer.updateTime = 0;
 		viewer.beginSimulationFrame();
 		// with the thread on the skip makes its steps there one by one, the thread makes none of its own meanwhile
@@ -68,34 +75,58 @@ final class MapViewerUpdate {
 		}
 	}
 
-	private static void fastForwardFrame(final War3MapViewer viewer, final long frameStart, final long frameEnd) {
-		boolean blocked = viewer.worldHidden;
-		while (!blocked && (viewer.simulation.getGameTurnTick() < viewer.fastForwardTarget)) {
-			if (viewer.gameEnded
-					|| (viewer.gameTurnManager.getLatestCompletedTurn() < viewer.simulation.getGameTurnTick())) {
-				blocked = true;
-				break;
-			}
-			viewer.renderController
-					.setPresenting(!War3MapViewer.NO_RENDER && ((viewer.simulation.getGameTurnTick() + 1) >= viewer.fastForwardTarget));
-			viewer.runSimulationUpdate();
-			viewer.fastForwardSteps++;
-			viewer.runTurnCompleted();
-			MapViewerSaves.runPendingSaveRequests(viewer);
-			if (viewer.isGamePausedOnSimulation() || (System.nanoTime() >= frameEnd)) {
-				break;
-			}
-		}
-		viewer.renderController.setPresenting(!War3MapViewer.NO_RENDER);
+	static void fastForwardFrame(final War3MapViewer viewer, final long frameStart, final long frameEnd) {
+		final boolean[] over = new boolean[1];
+		viewer.skipPlays(viewer.simulation.getGameTurnTick());
+		viewer.runSkippedSteps(() -> over[0] = skipSteps(viewer, frameEnd));
+		viewer.sweepSkippedEffects();
 		viewer.fastForwardNanos += System.nanoTime() - frameStart;
-		if (blocked || (viewer.simulation.getGameTurnTick() >= viewer.fastForwardTarget)) {
+		if (over[0]) {
 			final FastForwardListener reached = viewer.fastForwardReached;
 			viewer.fastForwardTarget = -1;
 			viewer.fastForwardReached = null;
+			viewer.skipOver();
 			if (reached != null) {
 				reached.reached(viewer.fastForwardSteps, viewer.fastForwardNanos);
 			}
 		}
+	}
+
+	/**
+	 * The steps of one frame of a skip, all on the thread that makes them.
+	 *
+	 * @return whether the skip is over: the step is reached, or the game cannot go on
+	 */
+	private static boolean skipSteps(final War3MapViewer viewer, final long frameEnd) {
+		boolean over = viewer.worldHidden;
+		long stepStart = System.nanoTime();
+		while (!over && (viewer.simulation.getGameTurnTick() < viewer.fastForwardTarget)) {
+			if (viewer.gameEnded
+					|| (viewer.gameTurnManager.getLatestCompletedTurn() < viewer.simulation.getGameTurnTick())) {
+				over = true;
+				break;
+			}
+			if ((viewer.simulation.getGameTurnTick() + 1) < viewer.fastForwardTarget) {
+				viewer.beginSkippedSteps();
+			}
+			else {
+				viewer.endSkippedSteps();
+			}
+			viewer.runSkippedStep();
+			viewer.fastForwardSteps++;
+			final long now = System.nanoTime();
+			// no step is begun that would end past the frame's time, if it takes as long as this one
+			if (viewer.isGamePausedOnSimulation() || (((now - frameEnd) + (now - stepStart)) >= 0)) {
+				break;
+			}
+			stepStart = now;
+		}
+		over |= viewer.simulation.getGameTurnTick() >= viewer.fastForwardTarget;
+		if (over || viewer.isGamePausedOnSimulation()) {
+			// a pause shows the game as it stands
+			viewer.endSkippedSteps();
+		}
+		return over;
 	}
 
 	/**
@@ -270,19 +301,20 @@ final class MapViewerUpdate {
 		if (viewer.unitIndicators.isEmpty()) {
 			return;
 		}
-		// the pulse is around the colour the simulation has for the unit; a frame a step runs, the pulse waits
-		viewer.tryWhileSimulationHeld(() -> pulseUnitIndicators(viewer, deltaTime));
-	}
-
-	private static void pulseUnitIndicators(final War3MapViewer viewer, final float deltaTime) {
 		for (final Iterator<UnitIndicator> iterator = viewer.unitIndicators.iterator(); iterator.hasNext();) {
 			final UnitIndicator indicator = iterator.next();
 			indicator.elapsed += deltaTime;
-			// Pulses around the color the game has for the unit, which can change meanwhile.
-			final float[] original = viewer.simulation.getUnitVertexColor(indicator.unit.getSimulationUnit());
-			if (indicator.elapsed >= War3MapViewer.UNIT_INDICATOR_SECONDS) {
-				indicator.unit.setVertexColoring(viewer, original[0], original[1], original[2]);
+			final boolean over = indicator.elapsed >= War3MapViewer.UNIT_INDICATOR_SECONDS;
+			if (over) {
 				iterator.remove();
+			}
+			// Pulses around the color the game has for the unit, which can change meanwhile.
+			final float[] original = vertexColorOf(viewer, indicator.unit.getSimulationUnit());
+			if (original == null) {
+				continue;
+			}
+			if (over) {
+				indicator.unit.setVertexColoring(viewer, original[0], original[1], original[2]);
 			}
 			else {
 				final float pulse = indicator.strength
@@ -293,6 +325,24 @@ final class MapViewerUpdate {
 						original[2] + ((color[2] - original[2]) * pulse));
 			}
 		}
+	}
+
+	/** The unit's color in the frame on screen, null while that does not have the unit. */
+	private static float[] vertexColorOf(final War3MapViewer viewer, final CUnit unit) {
+		final PresentationClock clock = viewer.getPresentation();
+		if (clock == null) {
+			return viewer.simulation.getUnitVertexColor(unit);
+		}
+		final SimFrame frame = clock.frameBefore();
+		final int row = frame == null ? -1 : frame.units.indexOf(unit.getHandleId(), unit.getCreationSerial());
+		if (row < 0) {
+			return null;
+		}
+		final int color = frame.units.vertexColor[row];
+		if (color == 0) {
+			return viewer.simulation.getUnitData().getTintingColor(new War3ID(frame.units.typeId[row]));
+		}
+		return new float[] { ((color >> 16) & 0xFF) / 255f, ((color >> 8) & 0xFF) / 255f, (color & 0xFF) / 255f };
 	}
 
 	static void render(final War3MapViewer viewer) {
@@ -361,7 +411,8 @@ final class MapViewerUpdate {
 			final List<Scene> scenes = viewer.scenes;
 			viewer.scenePass++;
 			try {
-				for (final Scene scene : scenes) {
+				for (int i = 0; i < scenes.size(); i++) {
+					final Scene scene = scenes.get(i);
 					if (!fullScreenCinematic && (scene != worldScene) && (scene != viewer.skyScene)) {
 						scene.startFrame();
 						PerfStats.count(PerfStats.Count.UI_SCENES, 1);

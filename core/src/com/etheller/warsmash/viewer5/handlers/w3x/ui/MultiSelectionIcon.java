@@ -23,6 +23,13 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 	private float defaultHeight;
 	private final int queueIconIndexId;
 
+	/** An icon outside the active subgroup is 0.021875 high, one of it 0.028. */
+	static final float REST_RATIO = 0.78125f;
+
+	/** The handle of the unit shown, and of the one that was shown when the icon was pressed. */
+	private int shown;
+	private int pressed;
+
 	private String toolTip;
 	private String uberTip;
 	private String infoTip;
@@ -55,6 +62,18 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 		this.hpBarFrame = hpBarFrame;
 		this.manaBarFrame = manaBarFrame;
 		setVisible(true);
+	}
+
+	void setShown(final int shown) {
+		this.shown = shown;
+	}
+
+	int getShown() {
+		return this.shown;
+	}
+
+	boolean isPressedShown() {
+		return this.shown == this.pressed;
 	}
 
 	public void clear() {
@@ -132,7 +151,7 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 
 	/** The size of the icon at rest, as a part of its full size, while it is not focused. */
 	protected float restRatio() {
-		return 0.75f;
+		return REST_RATIO;
 	}
 
 	private float pressedRestRatio(final float pressedRatio) {
@@ -140,8 +159,8 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 	}
 
 	public void showUnFocused(final GameUI gameUI, final Viewport uiViewport) {
-		final float newWidth = this.defaultWidth * 0.75f;
-		final float newHeight = this.defaultHeight * 0.75f;
+		final float newWidth = this.defaultWidth * restRatio();
+		final float newHeight = this.defaultHeight * restRatio();
 		innerSetDimensions(newWidth, newHeight);
 		positionBounds(gameUI, uiViewport);
 		this.focused = false;
@@ -163,6 +182,7 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 
 	@Override
 	public void mouseDown(final GameUI gameUI, final Viewport uiViewport) {
+		this.pressed = this.shown;
 		this.clickListener.multiSelectIconPress(this.queueIconIndexId);
 		showMousePressed(gameUI, uiViewport);
 	}

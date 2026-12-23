@@ -6,6 +6,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDamageFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CDamageTakenPhase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackFinalDamageTakenModificationListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 
@@ -35,6 +36,11 @@ public class CBuffSpiritLink extends CBuffTimed implements CUnitAttackFinalDamag
 			final CDamageFlags flags, final CAttackType attackType, final CDamageType damageType,
 			final float previousDamage) {
 		return this.group.distribute(simulation, attacker, target, previousDamage);
+	}
+
+	@Override
+	public int getPhase() {
+		return CDamageTakenPhase.SPIRIT_LINK;
 	}
 
 	@Override

@@ -227,7 +227,7 @@ class AbilityBuilderCallbackNullSafetyTest {
 				{ "action.destructable.ABActionAddDestructableBuff", "target", "buff" },
 				{ "action.destructable.ABActionRemoveDestructableBuff", "target", "buff" },
 				{ "action.destructable.ABActionDamageDestructable", "target" },
-				{ "action.vision.ABActionRemoveVisionModifier", "player", "modifier" },
+				{ "action.vision.ABActionRemoveVisionModifier", "modifier" },
 				{ "action.list.ABActionListRemove", "list", "index" },
 				{ "action.list.ABActionSortableListRemove", "list", "index" },
 				{ "action.abilities.ABActionAbilityAttemptToApplyEffect", "orderingPlayer" },

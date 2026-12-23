@@ -18,6 +18,7 @@ public class AbilityBuilderSpecialDisplayFields {
 	private ABBooleanCallback instantCast;
 	private ABBooleanCallback castlessNoTarget;
 	private ABBooleanCallback castlessStopsOrder;
+	private ABBooleanCallback ordersOffWhenDisabled;
 	private ABBooleanCallback castlessStopsLooking;
 	private ABBooleanCallback noSpellEvents;
 	private ABBooleanCallback noFinishEvent;
@@ -52,6 +53,8 @@ public class AbilityBuilderSpecialDisplayFields {
 			this.castlessNoTarget = parent.castlessNoTarget;
 		if (this.castlessStopsOrder == null)
 			this.castlessStopsOrder = parent.castlessStopsOrder;
+		if (this.ordersOffWhenDisabled == null)
+			this.ordersOffWhenDisabled = parent.ordersOffWhenDisabled;
 		if (this.castlessStopsLooking == null)
 			this.castlessStopsLooking = parent.castlessStopsLooking;
 		if (this.noSpellEvents == null)
@@ -71,6 +74,12 @@ public class AbilityBuilderSpecialDisplayFields {
 			this.alternateUnitId = parent.alternateUnitId;
 	}
 	
+	public ABBooleanCallback getShowOnAndOffIcons() {
+		return showOnAndOffIcons;
+	}
+	public void setShowOnAndOffIcons(ABBooleanCallback showOnAndOffIcons) {
+		this.showOnAndOffIcons = showOnAndOffIcons;
+	}
 	public ABIntegerCallback getFoodCost() {
 		return foodCost;
 	}
@@ -92,17 +101,31 @@ public class AbilityBuilderSpecialDisplayFields {
 	public ABBooleanCallback getHideAreaCursor() {
 		return hideAreaCursor;
 	}
+	public void setHideAreaCursor(ABBooleanCallback hideAreaCursor) {
+		this.hideAreaCursor = hideAreaCursor;
+	}
 	public ABFloatCallback getAreaCursorOverride() {
 		return areaCursorOverride;
 	}
 	public ABBooleanCallback getInstantCast() {
 		return instantCast;
 	}
+	public void setInstantCast(ABBooleanCallback instantCast) {
+		this.instantCast = instantCast;
+	}
 	public ABBooleanCallback getCastlessNoTarget() {
 		return castlessNoTarget;
 	}
+	public void setCastlessNoTarget(ABBooleanCallback castlessNoTarget) {
+		this.castlessNoTarget = castlessNoTarget;
+	}
 	public ABBooleanCallback getCastlessStopsOrder() {
 		return castlessStopsOrder;
+	}
+
+	/** The unit gives itself the ability's off order when an effect disables the ability, on or not. */
+	public ABBooleanCallback getOrdersOffWhenDisabled() {
+		return ordersOffWhenDisabled;
 	}
 	public ABBooleanCallback getCastlessStopsLooking() {
 		return castlessStopsLooking;
@@ -119,14 +142,27 @@ public class AbilityBuilderSpecialDisplayFields {
 	public ABBooleanCallback getToggleable() {
 		return toggleable;
 	}
+	public void setToggleable(ABBooleanCallback toggleable) {
+		this.toggleable = toggleable;
+	}
 	public ABBooleanCallback getCastToggleOff() {
 		return castToggleOff;
+	}
+	public void setCastToggleOff(ABBooleanCallback castToggleOff) {
+		this.castToggleOff = castToggleOff;
 	}
 	public ABBooleanCallback getSeparateOnAndOff() {
 		return separateOnAndOff;
 	}
+	public void setSeparateOnAndOff(ABBooleanCallback separateOnAndOff) {
+		this.separateOnAndOff = separateOnAndOff;
+	}
 	public ABIDCallback getAlternateUnitId() {
 		return alternateUnitId;
+	}
+
+	public void setAlternateUnitId(ABIDCallback alternateUnitId) {
+		this.alternateUnitId = alternateUnitId;
 	}
 
 	public ABBooleanCallback getIsMenu() {

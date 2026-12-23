@@ -14,9 +14,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityManaBurn;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.GetInstantTransformationBuffVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABTimedInstantTransformationBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABTimedTransformationBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
@@ -27,6 +32,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 public class TransformationHandler {
+	private static final War3ID EVASION = War3ID.fromString("AEev");
 
 	public static void setUnitID(final CSimulation game, final Map<String, Object> localStore, final CUnit unit,
 			final CUnitType newType, final boolean keepRatios, final boolean addAlternateTagAfter,
@@ -43,11 +49,7 @@ public class TransformationHandler {
 			pl.setLumber(Math.max(pl.getLumber() - actions.lumberCost, 0));
 
 			if (!addAlternateTagAfter) {
-				if (actions.onUntransformActions != null) {
-					for (final ABAction action : actions.onUntransformActions) {
-						action.runAction(game, unit, localStore, actions.castId);
-					}
-				}
+				runUntransformActions(game, localStore, unit, actions);
 			}
 		}
 
@@ -56,8 +58,20 @@ public class TransformationHandler {
 		if (wasFlying && (unit.getMovementType() != MovementType.FLY) && game.getGameplayConstants().isMorphLandClosest()) {
 			unit.landOnClosestGround(game, newType.getCollisionSize());
 		}
-		pl.setUnitFoodUsed(unit, newType.getFoodUsed());
-		pl.setUnitFoodMade(unit, newType.getFoodMade());
+		if ((unit.getHeroData() != null) && game.getGameplayConstants().isMorphAlternateDisable()) {
+			switchSkillsOfForm(game, unit, addAlternateTagAfter);
+		}
+		if (!addAlternateTagAfter && (ability instanceof AbilityBuilderActiveAbility)
+				&& ((AbilityBuilderActiveAbility) ability).isToggleOn()) {
+			// Switched on again in the form on the way back, by the end of a spell that held it or a new level.
+			((AbilityBuilderActiveAbility) ability).deactivate(game, unit);
+		}
+		if (countsFood(unit)) {
+			game.getPlayer(unit.getPlayerIndex()).setUnitFoodUsed(unit, unit.isIllusion() ? 0 : newType.getFoodUsed());
+		}
+		if (countsFood(unit)) {
+			game.getPlayer(unit.getPlayerIndex()).setUnitFoodMade(unit, unit.isIllusion() ? 0 : newType.getFoodMade());
+		}
 		if (addAlternateTagAfter) {
 			if (unit.getUnitAnimationListener().addSecondaryTag(SecondaryTag.ALTERNATE)) {
 				unit.getUnitAnimationListener().forceResetCurrentAnimation();
@@ -74,6 +88,37 @@ public class TransformationHandler {
 				for (final ABAction action : actions.onTransformActions) {
 					action.runAction(game, unit, localStore, actions.castId);
 				}
+			}
+		}
+	}
+
+	/**
+	 * A trigger may have killed or removed the unit in the middle of the change: it has given its food back. One that
+	 * reincarnates still has its food.
+	 */
+	private static boolean countsFood(final CUnit unit) {
+		return !unit.isRemovalPending() && !unit.isRemovedFromGame()
+				&& (!unit.isDead() || (unit.getFoodUsed() != 0) || (unit.getFoodMade() != 0));
+	}
+
+	private static void switchSkillsOfForm(final CSimulation game, final CUnit hero, final boolean off) {
+		for (final CAbility ability : new ArrayList<>(hero.getAbilities())) {
+			final boolean immolation = ability instanceof CAbilityImmolation;
+			if (immolation || (ability instanceof CAbilityManaBurn) || EVASION.equals(ability.getCode())) {
+				if (off && immolation && ((CAbilityImmolation) ability).isToggleOn()) {
+					((CAbilityImmolation) ability).deactivate(game, hero);
+				}
+				ability.setDisabled(off, CAbilityDisableType.TRANSFORMATION);
+			}
+		}
+		hero.checkDisabledAbilities(game, off);
+	}
+
+	private static void runUntransformActions(final CSimulation game, final Map<String, Object> localStore,
+			final CUnit unit, final OnTransformationActions actions) {
+		if (actions.onUntransformActions != null) {
+			for (final ABAction action : actions.onUntransformActions) {
+				action.runAction(game, unit, localStore, actions.castId);
 			}
 		}
 	}
@@ -201,21 +246,31 @@ public class TransformationHandler {
 			final AbilityBuilderAbility ability, final boolean addAlternateTagAfter, final boolean permanent,
 			final boolean playMorph) {
 		if (newType.getTypeId().equals(unit.getTypeId())) {
+			if (!addAlternateTagAfter && (actions != null)) {
+				// The end of another form has given the unit its type back; what this one gave goes now.
+				runUntransformActions(game, localStore, unit, actions);
+			}
 			return;
 		}
 		// The form's own height replaces the old one: a hover or flying form rises to its height at once, a walking
 		// form comes down, and a rise or landing still under way is dropped.
-		final CTimer altitudeAdjustment = (CTimer) localStore.get(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT);
-		if (altitudeAdjustment != null) {
-			game.unregisterTimer(altitudeAdjustment);
-			localStore.remove(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT);
-		}
+		dropHeightChange(game, localStore, unit);
 		setUnitID(game, localStore, unit, newType, keepRatios, addAlternateTagAfter, actions, ability, true);
 		if (playMorph) {
 			TransformationHandler.playMorphAnimation(unit, addAlternateTagAfter);
 		}
 		if (permanent) {
 			unit.remove(game, ability);
+		}
+	}
+
+	/** Ends a rise or landing to a form: the unit has the height of its type. */
+	public static void dropHeightChange(final CSimulation game, final Map<String, Object> localStore,
+			final CUnit unit) {
+		final CTimer altitudeAdjustment = (CTimer) localStore.remove(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT);
+		if (altitudeAdjustment != null) {
+			game.unregisterTimer(altitudeAdjustment);
+			unit.setFlyHeight(unit.getUnitType().getDefaultFlyingHeight());
 		}
 	}
 
@@ -226,7 +281,13 @@ public class TransformationHandler {
 				((ABTimedTransformationBuff) ability).releaseForm();
 				unit.remove(game, (ABTimedTransformationBuff) ability);
 			}
+			else if ((ability instanceof ABTimedInstantTransformationBuff)
+					&& ((ABTimedInstantTransformationBuff) ability).isFormOf(form)) {
+				((ABTimedInstantTransformationBuff) ability).releaseForm();
+				unit.remove(game, ability);
+			}
 		}
+		unit.dropFormEndTimer(game, form);
 	}
 
 	public static void createSlowTransformBackBuff(final CSimulation game, CUnit sourceUnit, final Map<String, Object> localStore,
@@ -236,6 +297,7 @@ public class TransformationHandler {
 			final boolean landing, final boolean immediateTakeoff, final boolean immediateLanding,
 			final float altitudeAdjustmentDelay, final float landingDelay, final float altitudeAdjustmentDuration) {
 		if (addAlternateTagAfter && (duration > 0)) {
+			unit.dropFormEndTimer(game, ability);
 			unit.add(game,
 					new ABTimedTransformationBuff(game.getHandleIdAllocator().createId(), localStore, ability, sourceUnit, actions,
 							buffId == null ? ability.getAlias() : buffId, duration, ability, newType, keepRatios,
@@ -249,6 +311,7 @@ public class TransformationHandler {
 			final AbilityBuilderAbility ability, final War3ID buffId, final boolean addAlternateTagAfter,
 			final float transformationTime, final float duration, final boolean permanent) {
 		if (addAlternateTagAfter && (duration > 0)) {
+			unit.dropFormEndTimer(game, ability);
 			final ABBuff thebuff = ability.visit(
 					new GetInstantTransformationBuffVisitor().reset(game, sourceUnit, localStore, newType, keepRatios,
 							actions, buffId, addAlternateTagAfter, transformationTime, duration, permanent));

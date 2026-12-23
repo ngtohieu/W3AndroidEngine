@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 
@@ -55,7 +56,7 @@ public final class GameLanguage {
 	/** Notes the language a game data configuration is read in: the chosen one, else the one its data is made for. */
 	public static void useInGame(final DataTable ini) {
 		gameLanguage = effective(ini);
-		dataLanguage = canonical(GraphicsSettings.locale(ini));
+		dataLanguage = ofData(ini);
 		MPQArchive.setPreferredLocale(archiveLocale(gameLanguage));
 	}
 
@@ -94,10 +95,20 @@ public final class GameLanguage {
 		}
 	}
 
-	/** The language a configuration is read in: the chosen one, else the one its data is made for; empty for none. */
+	/**
+	 * The language a configuration is read in: the chosen one when its data holds it, else the one the data is made
+	 * for. Data that does not say what it holds is taken for what was chosen.
+	 */
 	public static String effective(final DataTable ini) {
 		final String chosen = configured(ini);
-		return chosen.isEmpty() ? canonical(GraphicsSettings.locale(ini)) : chosen;
+		final List<String> held = DataFolderCheck.playableLanguages(ini);
+		return !chosen.isEmpty() && (held.isEmpty() || held.contains(chosen)) ? chosen : ofData(ini);
+	}
+
+	/** The language the data of a configuration is made for: what its folder says, else what its other sources do. */
+	public static String ofData(final DataTable ini) {
+		final String language = DataFolderCheck.dataLanguage(ini);
+		return language.isEmpty() ? DataFolderCheck.textLanguage(ini) : language;
 	}
 
 	/**
@@ -124,6 +135,12 @@ public final class GameLanguage {
 	/** The language chosen for the skin file's entries, or empty. */
 	public static String skinLanguage() {
 		return skinLanguage;
+	}
+
+	/** The language of a "_locales\\xx.w3mod" folder path, or "" for another folder. */
+	public static String ofFolder(final String path) {
+		final Matcher module = MODULE_LAYER.matcher(path.replace('/', '\\'));
+		return module.matches() ? canonical(module.group(2)) : "";
 	}
 
 	/** The code in its usual spelling ("eses" and "ESES" give "esES"), or "" when the text is no language code. */

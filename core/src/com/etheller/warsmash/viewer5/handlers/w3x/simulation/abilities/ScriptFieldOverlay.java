@@ -10,6 +10,7 @@ import java.util.Set;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.util.SafeParse;
 
 /**
  * The object data of an ability with what a script set on that one ability (the ability field natives) in front of
@@ -164,12 +165,7 @@ public final class ScriptFieldOverlay implements GameObject {
 	}
 
 	private static float parseNumber(final String text) {
-		try {
-			return Float.parseFloat(text.trim());
-		}
-		catch (final NumberFormatException exc) {
-			return 0f;
-		}
+		return SafeParse.parseFloat(text);
 	}
 
 	@Override

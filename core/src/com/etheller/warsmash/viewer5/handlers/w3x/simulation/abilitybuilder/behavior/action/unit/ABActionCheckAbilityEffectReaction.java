@@ -25,11 +25,19 @@ public class ABActionCheckAbilityEffectReaction implements ABSingleAction {
 		CUnit tarU = caster;
 		if (this.target != null) {
 			tarU = this.target.callback(game, caster, localStore, castId);
+			if (tarU == null) {
+				// cast at a point or at something that is no unit: there is nobody to answer or to be hit
+				return;
+			}
 		}
 		if (tarU.checkForAbilityEffectReaction(game, caster, (CAbility) localStore.get(ABLocalStoreKeys.ABILITY))) {
 			if (this.onHitActions != null) {
 				for (final ABAction periodicAction : this.onHitActions) {
 					periodicAction.runAction(game, caster, localStore, castId);
+					if (Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.FAILEDTOCAST + castId))) {
+						// The data names nothing to do to the target.
+						return;
+					}
 				}
 			}
 		}

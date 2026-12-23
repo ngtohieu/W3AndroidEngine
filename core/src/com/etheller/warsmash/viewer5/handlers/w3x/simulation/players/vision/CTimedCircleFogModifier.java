@@ -42,18 +42,21 @@ public class CTimedCircleFogModifier extends CFogModifier {
 
 	@Override
 	public void update(final CSimulation game, final CPlayer player, final PathingGrid pathingGrid, final CPlayerFogOfWar fogOfWar) {
-		if (!this.enabled || this.radius <= 0) {
-			return;
-		}
 		if (game.getGameTurnTick() > endTurnTick) {
 			player.removeFogModifer(game, this);
+			return;
+		}
+		if (!this.enabled || this.radius <= 0) {
 			return;
 		}
 		final float radSq = this.radius * this.radius;
 		mark(fogOfWar, pathingGrid.getFogOfWarIndexX(this.myX), pathingGrid.getFogOfWarIndexY(this.myY));
 
-		for (int y = 0; y <= (int) Math.floor(this.radius); y += 128) {
-			for (int x = 0; x <= (int) Math.floor(this.radius); x += 128) {
+		// Farther than the map is wide or high no cell is on it.
+		final int reach = (int) Math.min(Math.floor(this.radius),
+				Math.max(fogOfWar.getWidth(), fogOfWar.getHeight()) * CPlayerFogOfWar.GRID_STEP);
+		for (int y = 0; y <= reach; y += 128) {
+			for (int x = 0; x <= reach; x += 128) {
 				float distance = x * x + y * y;
 				if (distance <= radSq) {
 					mark(fogOfWar, pathingGrid.getFogOfWarIndexX(myX - x),

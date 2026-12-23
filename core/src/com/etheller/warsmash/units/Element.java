@@ -5,6 +5,8 @@ import java.util.LinkedList;
 import java.util.List;
 
 public class Element extends HashedGameObject {
+	/** The number the table gave the last file in which this id stands in just this case. */
+	int lastFileRead;
 
 	public Element(final String id, final DataTable table) {
 		super(id, table);

@@ -3,14 +3,14 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import java.util.List;
 import java.util.Set;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CSightHeights;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
@@ -24,6 +24,13 @@ final class CUnitVisibility {
 	private CUnitVisibility() {
 	}
 
+	/** Whether the set has a word for whose unit the target may be, other than "self". */
+	private static boolean namesOwner(final Set<CTargetType> targetsAllowed) {
+		return targetsAllowed.contains(CTargetType.PLAYERUNITS) || targetsAllowed.contains(CTargetType.FRIEND)
+				|| targetsAllowed.contains(CTargetType.ALLIES) || targetsAllowed.contains(CTargetType.NEUTRAL)
+				|| targetsAllowed.contains(CTargetType.ENEMIES);
+	}
+
 	static boolean canBeTargetedBy(final CUnit self, final CSimulation simulation, final CUnit source,
 			final Set<CTargetType> targetsAllowed, final AbilityTargetCheckReceiver<CWidget> receiver) {
 		return canBeTargetedBy(self, simulation, source, true, targetsAllowed, receiver);
@@ -31,18 +38,23 @@ final class CUnitVisibility {
 
 	static boolean canBeTargetedBy(final CUnit self, final CSimulation simulation, final CUnit source, final boolean targeted,
 			final Set<CTargetType> targetsAllowed, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		return canBeTargetedBy(self, simulation, source, targeted, targetsAllowed, receiver, simulation.isScriptOrder());
+		return canBeTargetedBy(self, simulation, source, targeted, targetsAllowed, receiver, simulation.isScriptOrder(),
+				targeted);
 	}
 
+	/** @param ordered whether the unit is the target of an order, not one of those an aura or an area effect reaches */
 	static boolean canBeTargetedBy(final CUnit self, final CSimulation simulation, final CUnit source, final boolean targeted,
 			final Set<CTargetType> targetsAllowed, final AbilityTargetCheckReceiver<CWidget> receiver,
-			final boolean throughFog) {
-		// Measured: "friend" alone does not name the caster (Lightning Shield: "friend,enemy,neutral", DotA's "allies,friend");
-		// "self" does, and "player" covers it ("ally" does not).
-		final boolean friendWithoutSelf = targetsAllowed.contains(CTargetType.FRIEND)
-				&& !targetsAllowed.contains(CTargetType.PLAYERUNITS);
+			final boolean throughFog, final boolean ordered) {
+		// Measured: of the words for whose unit it is only "self" names the caster as the target of an order, neither
+		// "friend" (Lightning Shield: "friend,enemy,neutral") nor "player" (an Ensnare with "allies,friend,player") does. A
+		// set without any such word takes the caster too. Not measured for auras and area effects: "player" names the
+		// caster there.
+		final boolean caster = (self == source) && (ordered || targetsAllowed.contains(CTargetType.SELF));
+		final boolean ownerWithoutSelf = ordered ? namesOwner(targetsAllowed)
+				: targetsAllowed.contains(CTargetType.FRIEND) && !targetsAllowed.contains(CTargetType.PLAYERUNITS);
 		if ((self == source) && !targetsAllowed.contains(CTargetType.SELF)
-				&& (targetsAllowed.contains(CTargetType.NOTSELF) || friendWithoutSelf)) {
+				&& (targetsAllowed.contains(CTargetType.NOTSELF) || ownerWithoutSelf)) {
 			receiver.targetCheckFailed(CommandStringErrorKeys.UNABLE_TO_TARGET_SELF);
 			return false;
 		}
@@ -92,27 +104,27 @@ final class CUnitVisibility {
 				&& !targetsAllowed.contains(CTargetType.STRUCTURE) && !targetsAllowed.contains(CTargetType.AIR))) {
 			final int sourcePlayerIndex = source.getPlayerIndex();
 			final CPlayer sourcePlayer = simulation.getPlayer(sourcePlayerIndex);
-			// "player" names friendly targets too; the flags are alternatives, as in "friend". Measured on 1.29: "allies"
+			// "player" names the caster's own units, "friend" those and the allies' ones. Measured on 1.29: "allies"
 			// names only the units of the other players that share spells with the caster; the caster's own units and the
 			// enemies are left to the other flags, and a set naming nothing else refuses them.
 			final boolean friendNamed = targetsAllowed.contains(CTargetType.FRIEND)
 					|| targetsAllowed.contains(CTargetType.PLAYERUNITS) || targetsAllowed.contains(CTargetType.ALLIES);
 			final boolean friendAllowed = targetsAllowed.contains(CTargetType.FRIEND)
-					|| targetsAllowed.contains(CTargetType.PLAYERUNITS)
-					|| (targetsAllowed.contains(CTargetType.ALLIES) && (self.getPlayerIndex() != sourcePlayerIndex));
-			if (!targetsAllowed.contains(CTargetType.ENEMIES)
+					|| targetsAllowed.contains(self.getPlayerIndex() == sourcePlayerIndex ? CTargetType.PLAYERUNITS
+							: CTargetType.ALLIES);
+			if (caster || !targetsAllowed.contains(CTargetType.ENEMIES)
 					|| !sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.PASSIVE)
 					|| (friendAllowed
 							&& sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.SHARED_SPELLS))
 					|| (targetsAllowed.contains(CTargetType.NEUTRAL)
 							&& !sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.SHARED_SPELLS))) {
-				if (!friendNamed
+				if (caster || !friendNamed
 						|| (friendAllowed && sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.SHARED_SPELLS))
 						|| (targetsAllowed.contains(CTargetType.ENEMIES)
 								&& !sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.PASSIVE))
 						|| (targetsAllowed.contains(CTargetType.NEUTRAL)
 								&& sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.PASSIVE))) {
-					if (!targetsAllowed.contains(CTargetType.NEUTRAL)
+					if (caster || !targetsAllowed.contains(CTargetType.NEUTRAL)
 							|| (sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.PASSIVE)
 									&& !sourcePlayer.hasAlliance(self.fakePlayerIndex, CAllianceType.SHARED_SPELLS))
 							|| (targetsAllowed.contains(CTargetType.ENEMIES)
@@ -236,7 +248,8 @@ final class CUnitVisibility {
 			final AbilityTargetCheckReceiver<CWidget> receiver) {
 		switch (visibility) {
 		case VISIBLE:
-			return canBeTargetedBy(self, simulation, source, true, targetsAllowed, receiver);
+			return canBeTargetedBy(self, simulation, source, true, targetsAllowed, receiver, simulation.isScriptOrder(),
+					false);
 		case NOT_HIDDEN_GHOST:
 			if (isGhostInvisible(self) && isHiddenByInvisibility(self, simulation, source.getPlayerIndex())) {
 				receiver.targetCheckFailed(CommandStringErrorKeys.MUST_TARGET_A_UNIT_WITH_THIS_ACTION);
@@ -292,225 +305,105 @@ final class CUnitVisibility {
 
 	static float getCurrentSightRadius(final CUnit self, final CSimulation game) {
 		if (game.isDay() || (self.visibility.ultravisionSources > 0)) {
-			return self.unitType.getSightRadiusDay();
+			return self.unitType.getSightRadiusDay() + self.visibility.sightBonus;
 		}
-		return self.unitType.getSightRadiusNight();
+		return self.unitType.getSightRadiusNight() + self.visibility.sightBonus;
 	}
 
 	/**
-	 * How far past its acquisition range a capped unit still sees; the sight cells are 128 wide, so any value from 4
+	 * How far past its acquisition range a capped unit still sees; the sight cells are 128 wide, so any value from 32
 	 * to 53 gives the same cells for every unit type.
 	 */
 	private static final float SIGHT_CAP_SLACK = 32;
 
-	// A building with only a melee attack (the Night Elf Tree of Life) keeps its full sight; the cap is the one measured for
-	// towers, which shoot.
-	private static final int MELEE_ATTACK_RANGE = 128;
-
+	/**
+	 * A unit no human sees with, by its owner's vision or its own shared one, sees no farther than it acquires targets.
+	 * Asked when the unit is made or changes its owner and when sharing changes; a new controller alone changes nothing.
+	 */
 	static void initSightCap(final CUnit self, final CSimulation game) {
-		final CUnitType type = self.unitType;
-		self.visibility.sightCapped = (game.getPlayer(self.playerIndex).getController() != CMapControl.USER)
-				&& (type.getDefaultAcquisitionRange() > 0) && (!type.isBuilding() || hasRangedAttack(type));
-	}
-
-	private static boolean hasRangedAttack(final CUnitType type) {
-		for (final CUnitAttack attack : type.getAttacks()) {
-			if (attack.getRange() > MELEE_ATTACK_RANGE) {
-				return true;
-			}
-		}
-		return false;
+		self.visibility.sightCapped = !game.isSeenWithByHuman(self);
 	}
 
 	/**
-	 * What the unit's own player sees: a capped unit sees no farther than it acquires targets (plus a little).
+	 * What the unit's own player and those who share his vision see. Measured: towers, the Tree of Life and every other
+	 * structure are capped as mobile units are.
 	 */
-	private static float getOwnSightRadius(final CUnit self, final CSimulation game) {
+	static float getOwnSightRadius(final CUnit self, final CSimulation game) {
 		final float sightRadius = getCurrentSightRadius(self, game);
-		if (self.visibility.sightCapped) {
-			return Math.min(sightRadius, self.unitType.getDefaultAcquisitionRange() + SIGHT_CAP_SLACK);
+		final float acquisitionRange = self.unitType.getDefaultAcquisitionRange();
+		if (self.visibility.sightCapped && (acquisitionRange >= 1)) {
+			return Math.min(sightRadius, acquisitionRange + SIGHT_CAP_SLACK);
 		}
 		return sightRadius;
 	}
 
-	static boolean seesLessThanSharedSight(final CUnit self, final CSimulation game) {
-		return self.visibility.sightCapped && (getOwnSightRadius(self, game) < getCurrentSightRadius(self, game));
+	/** How far a unit that died still shows what is around it. */
+	static float getDyingSightRadius(final CUnit self, final CSimulation game) {
+		return Math.min(getOwnSightRadius(self, game), game.getGameplayConstants().getDyingRevealRadius());
 	}
 
-	static void updateFogOfWar(final CUnit self, final CSimulation game) {
-		updateFogOfWar(self, game, game.getPlayer(self.playerIndex).getFogOfWar(), false);
-	}
-
-	/**
-	 * What a player the owner shares vision with sees of the unit: the full radius, even for a capped unit.
-	 */
-	static void updateFogOfWarShared(final CUnit self, final CSimulation game, final CPlayerFogOfWar fogOfWar) {
-		updateFogOfWar(self, game, fogOfWar, true);
-	}
-
-	private static void updateFogOfWar(final CUnit self, final CSimulation game, final CPlayerFogOfWar fogOfWar,
-			final boolean shared) {
+	static void updateFogOfWar(final CUnit self, final CSimulation game, final CPlayerFogOfWar fogOfWar) {
 		if (!self.isDead() && !self.hidden) {
-			final float sightRadius = shared ? getCurrentSightRadius(self, game) : getOwnSightRadius(self, game);
+			final float sightRadius = getOwnSightRadius(self, game);
 			if (sightRadius > 0) {
-				final boolean flying = self.getMovementType() == MovementType.FLY;
+				final MovementType movementType = self.getMovementType();
+				final boolean flying = movementType == MovementType.FLY;
 				final float myX = self.getX();
 				final float myY = self.getY();
-				final int myZ = flying ? Integer.MAX_VALUE : game.getTerrainHeight(myX, myY);
-				final int sightCells = CPlayerFogOfWar.getSightCells(sightRadius);
-				CUnitVisionStamp stamp = null;
-				if (sightCells <= CUnitVisionStamp.MAX_SIGHT_CELLS) {
-					final boolean ownStamp = !shared || !self.visibility.sightCapped;
-					stamp = ownStamp ? self.visibility.visionStamp : self.visibility.sharedVisionStamp;
-					if (stamp == null) {
-						stamp = new CUnitVisionStamp();
-						if (ownStamp) {
-							self.visibility.visionStamp = stamp;
-						}
-						else {
-							self.visibility.sharedVisionStamp = stamp;
-						}
-					}
+				final int level = flying ? 0
+						: game.getTerrainData().getViewerLevel(myX, myY, movementType == MovementType.FLOAT);
+				CUnitVisionStamp stamp = self.visibility.visionStamp;
+				if (stamp == null) {
+					stamp = new CUnitVisionStamp();
+					self.visibility.visionStamp = stamp;
 				}
-				scanSight(game, game.getPathingGrid(), fogOfWar, myX, myY, sightCells, flying, myZ,
-						self.visibility.detectorLevels, stamp, game.getVisionBlockerVersion());
+				scanSight(game.getSightHeights(), game.getPathingGrid(), fogOfWar, myX, myY,
+						CPlayerFogOfWar.getSightCells(sightRadius), flying, level, self.visibility.detectorLevels,
+						stamp, self.placement.pathingInstance);
 			}
 		}
 	}
 
 	/**
-	 * Shows the cells the viewer sees. With a stamp, what the terrain and the sight blockers decide is kept from one
-	 * update to the next while the viewer's cell, sight, height and the blockers stay the same; without one, it is
-	 * worked out again.
+	 * Shows the cells the viewer sees. The stamp keeps them from one update to the next while the viewer's cell, sight
+	 * and level and the heights in the way stay the same.
 	 */
-	static void scanSight(final CSightWorld game, final PathingGrid pathingGrid, final CPlayerFogOfWar fogOfWar,
-			final float myX, final float myY, final int sightCells, final boolean flying, final int myZ,
-			final List<Integer> detectorLevels, final CUnitVisionStamp stamp, final int blockerVersion) {
-		byte detections = 0;
-		for (int d = 0, dn = detectorLevels.size(); d < dn; d++) {
-			final int detectionLevel = detectorLevels.get(d);
-			if ((detectionLevel >> 8) > 0) {
-				detections |= (byte) detectionLevel;
-			}
-		}
+	static void scanSight(final CSightHeights heights, final PathingGrid pathingGrid, final CPlayerFogOfWar fogOfWar,
+			final float myX, final float myY, final int sightCells, final boolean flying, final int level,
+			final List<Integer> detectorLevels, final CUnitVisionStamp stamp, final RemovablePathingMapInstance own) {
 		final int myXi = pathingGrid.getFogOfWarIndexX(myX);
 		final int myYi = pathingGrid.getFogOfWarIndexY(myY);
-		fogOfWar.setDetecting(myXi, myYi, CFogState.VISIBLE, detections);
-
-		// Terrain and sight blockers are read at the first pathing cell of each fog cell, not at the unit's offset
-		// within its cell: the cell centre hides far more than 1.29 does, and the offset made it depend on the step.
-		final float cellX = pathingGrid.getFogOfWarSampleX(myXi);
-		final float cellY = pathingGrid.getFogOfWarSampleY(myYi);
-		byte[] cardinalNotes = null;
-		byte[] diagonalNotes = null;
-		if (stamp != null) {
-			stamp.match(myXi, myYi, sightCells, myZ, flying, blockerVersion);
-			cardinalNotes = stamp.cardinalNotes();
-			diagonalNotes = stamp.diagonalNotes();
+		fogOfWar.setDetecting(myXi, myYi, CFogState.VISIBLE, (byte) 0);
+		stamp.look(heights, myXi, myYi, sightCells, level, flying, own);
+		fogOfWar.showCells(stamp.getFirstCells(), stamp.getMasks(), stamp.getCount());
+		if (!detectorLevels.isEmpty()) {
+			fogOfWar.detectCells(stamp.getFirstCells(), stamp.getMasks(), stamp.getCount(), myXi, myYi,
+					detectorLevels);
 		}
-		fogOfWar.setViewerCell(myXi, myYi);
-		for (int a = 1; a <= sightCells; a++) {
-			detections = 0;
-			for (int d = 0, dn = detectorLevels.size(); d < dn; d++) {
-				final int detectionLevel = detectorLevels.get(d);
-				if ((detectionLevel >> 8) > a) {
-					detections |= (byte) detectionLevel;
-				}
-			}
-			final int slot = a - 1;
-			final int near = (a - 1) * CPlayerFogOfWar.GRID_STEP;
-			final int far = a * CPlayerFogOfWar.GRID_STEP;
-			if (stamp != null) {
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi, myYi - a, myXi,
-						(myYi - a) + 1, cellX, cellY - far, cellX, cellY - near, myZ, cardinalNotes, slot);
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi, myYi + a, myXi,
-						(myYi + a) - 1, cellX, cellY + far, cellX, cellY + near, myZ, cardinalNotes,
-						sightCells + slot);
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi - a, myYi, (myXi - a) + 1,
-						myYi, cellX - far, cellY, cellX - near, cellY, myZ, cardinalNotes, (2 * sightCells) + slot);
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi + a, myYi, (myXi + a) - 1,
-						myYi, cellX + far, cellY, cellX + near, cellY, myZ, cardinalNotes, (3 * sightCells) + slot);
-			}
-			else {
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi, myYi - a, myXi,
-						(myYi - a) + 1, cellX, cellY - far, cellX, cellY - near, myZ);
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi, myYi + a, myXi,
-						(myYi + a) - 1, cellX, cellY + far, cellX, cellY + near, myZ);
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi - a, myYi, (myXi - a) + 1,
-						myYi, cellX - far, cellY, cellX - near, cellY, myZ);
-				fogOfWar.checkCardinalVision(game, pathingGrid, detections, flying, myXi + a, myYi, (myXi + a) - 1,
-						myYi, cellX + far, cellY, cellX + near, cellY, myZ);
-			}
-		}
-
-		for (int y = 1; y <= sightCells; y++) {
-			for (int x = 1; x <= sightCells; x++) {
-				// Along a row the cells in sight come first, so the first one out ends the row.
-				if (!CPlayerFogOfWar.isInSight(x, y, sightCells)) {
-					break;
-				}
-				{
-					final float distance = (x * x) + (y * y);
-					detections = 0;
-					for (int d = 0, dn = detectorLevels.size(); d < dn; d++) {
-						final int detectionLevel = detectorLevels.get(d);
-						if (((detectionLevel >> 8) * (detectionLevel >> 8)) > distance) {
-							detections |= (byte) detectionLevel;
-						}
-					}
-					final int xf = x * CPlayerFogOfWar.GRID_STEP;
-					final int yf = y * CPlayerFogOfWar.GRID_STEP;
-					final int slot = (((y - 1) * sightCells) + (x - 1)) * 4;
-
-					if (stamp != null) {
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi - y,
-								(myXi - x) + 1, (myYi - y) + 1, cellX - xf, cellY - yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi + y,
-								(myXi - x) + 1, (myYi + y) - 1, cellX - xf, cellY + yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot + 1);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi - y,
-								(myXi + x) - 1, (myYi - y) + 1, cellX + xf, cellY - yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot + 2);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi + y,
-								(myXi + x) - 1, (myYi + y) - 1, cellX + xf, cellY + yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ, diagonalNotes, slot + 3);
-					}
-					else {
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi - y,
-								(myXi - x) + 1, (myYi - y) + 1, cellX - xf, cellY - yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi - x, myYi + y,
-								(myXi - x) + 1, (myYi + y) - 1, cellX - xf, cellY + yf,
-								(cellX - xf) + CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi - y,
-								(myXi + x) - 1, (myYi - y) + 1, cellX + xf, cellY - yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY - yf) + CPlayerFogOfWar.GRID_STEP,
-								myZ);
-						fogOfWar.checkDiagonalVision(game, pathingGrid, detections, flying, x, y, myXi + x, myYi + y,
-								(myXi + x) - 1, (myYi + y) - 1, cellX + xf, cellY + yf,
-								(cellX + xf) - CPlayerFogOfWar.GRID_STEP, (cellY + yf) - CPlayerFogOfWar.GRID_STEP,
-								myZ);
-					}
-				}
-			}
-		}
-		fogOfWar.clearViewerCell();
 	}
 
-	static void updateSeenBy(final CUnit self, final CSimulation simulation, final int playerCount) {
+	/** @param visionOfOwner a bit for every player who sees the units of the unit's owner without asking the fog of war */
+	static void updateSeenBy(final CUnit self, final CSimulation simulation, final int playerCount,
+			final long visionOfOwner) {
 		// A dead unit counts as visible everywhere; dying unseen under the black mask does not make it seen (1.29).
 		if (self.isDead()) {
 			return;
 		}
-		for (int i = 0; i < playerCount; i++) {
-			if (((self.visibility.seenByPlayers & (1L << i)) == 0) && isVisible(self, simulation, i)) {
+		long unseen = ~self.visibility.seenByPlayers & (-1L >>> (64 - playerCount));
+		if (unseen == 0) {
+			return;
+		}
+		final int indexX = simulation.getPathingGrid().getFogOfWarIndexX(self.getX());
+		final int indexY = simulation.getPathingGrid().getFogOfWarIndexY(self.getY());
+		for (; unseen != 0; unseen &= unseen - 1) {
+			final int i = Long.numberOfTrailingZeros(unseen);
+			// The usual case first: nothing but the fog of war could show the unit, and it does not.
+			if ((((visionOfOwner >>> i) & 1) == 0)
+					&& !simulation.getPlayer(i).getFogOfWar().isVisible(simulation, indexX, indexY)
+					&& !simulation.isUnitVisionShared(self, simulation.getPlayer(i))) {
+				continue;
+			}
+			if (isVisible(self, simulation, i)) {
 				self.visibility.seenByPlayers |= 1L << i;
 			}
 		}

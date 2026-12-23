@@ -7,6 +7,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.Gravity;
@@ -23,6 +24,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.QuestionLayout;
 import com.etheller.warsmash.launcher.SkinArt;
 
 /**
@@ -62,11 +64,8 @@ final class LauncherDialogs extends LauncherViews {
 			return;
 		}
 		final LauncherBoard b = this.activity.board;
-		final int[] at = new int[2];
-		anchor.getLocationInWindow(at);
-		final int[] origin = new int[2];
-		this.activity.root.getLocationInWindow(origin);
-		final float top = (at[1] - origin[1]) / this.activity.scale;
+		final Rect at = this.activity.placeOf(anchor);
+		final float top = at.top / this.activity.scale;
 		final float anchorH = anchor.getHeight() / this.activity.scale;
 		final float itemH = b.tablet ? Math.max(88, anchorH * 0.8f) : 96;
 		final float edge = b.tablet ? 14 : 8;
@@ -82,7 +81,7 @@ final class LauncherDialogs extends LauncherViews {
 		// A narrow button opens a menu wide enough for its longest item, so no choice is cut short.
 		final float w = Math.min(b.width - 16, Math.max(anchor.getWidth() / this.activity.scale,
 				widest + padLeft + padRight + (2 * edge) + 4));
-		final float x = Math.max(8, Math.min((at[0] - origin[0]) / this.activity.scale, b.width - 8 - w));
+		final float x = Math.max(8, Math.min(at.left / this.activity.scale, b.width - 8 - w));
 		// A long menu scrolls within the screen.
 		final float h = Math.min((items.length * itemH) + (2 * edge), b.height - 16);
 		float y = top + anchorH;
@@ -114,7 +113,7 @@ final class LauncherDialogs extends LauncherViews {
 			});
 			list.addView(item, new LinearLayout.LayoutParams(MATCH, px(itemH)));
 		}
-		final ScrollView scroll = new ScrollView(this.activity);
+		final ScrollView scroll = new LauncherScroll(this.activity);
 		scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 		scroll.addView(list, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 		place(scrim, scroll, x, y, w, h);
@@ -242,74 +241,75 @@ final class LauncherDialogs extends LauncherViews {
 	/** With an icon, the question stands beside it, as the glue dialogs that ask about a profile have it. */
 	void showQuestion(final CharSequence title, final String line, final CharSequence[] labels,
 			final Runnable[] actions, final Bitmap icon) {
-		showQuestion(title, line, labels, actions, icon, 3, false);
-	}
-
-	/** A question with a long explanation: the box is taller and the lines of the explanation are not cut at three. */
-	void showQuestion(final CharSequence title, final String line, final CharSequence[] labels,
-			final Runnable[] actions, final Bitmap icon, final int detailLines, final boolean tall) {
 		if (this.dialog != null) {
 			// Dropped silently, its buttons would never run; it opens when the open dialog closes.
-			this.queuedQuestions.add(() -> showQuestion(title, line, labels, actions, icon, detailLines, tall));
+			this.queuedQuestions.add(() -> showQuestion(title, line, labels, actions, icon));
 			return;
 		}
 		final LauncherBoard b = this.activity.board;
-		final float w = b.tablet ? 1200 : 900;
-		final float h = tall ? (b.tablet ? 860 : 640) : (b.tablet ? 620 : 440);
-		final FrameLayout box = dialogBox(w, h);
+		final QuestionLayout.Style style = QuestionLayout.Style.android(b, icon != null);
+		final String[] names = new String[labels.length];
+		for (int i = 0; i < labels.length; i++) {
+			names[i] = labels[i].toString();
+		}
+		final QuestionLayout at = QuestionLayout.of(style, this.measure, title == null ? "" : title.toString(), line,
+				names, b.width - 32, b.height - 32);
+		final FrameLayout box = dialogBox(at.width, at.height);
 		if (box == null) {
 			return;
 		}
-		final float inset = b.tablet ? 80 : 56;
-		float textX = inset;
 		if (icon != null) {
-			final float side = b.tablet ? 160 : 112;
+			final float side = QuestionLayout.Style.androidPicture(b);
 			final ImageView mark = new ImageView(this.activity);
 			mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
 			mark.setImageBitmap(icon);
-			place(box, mark, inset, b.tablet ? 90 : 56, side, side);
-			textX = inset + side + (b.tablet ? 40 : 24);
+			place(box, mark, style.buttonInset, b.tablet ? 90 : 56, side, side);
 		}
 		final int gravity = icon != null ? Gravity.START : Gravity.CENTER;
-		final LinearLayout texts = new LinearLayout(this.activity);
-		texts.setOrientation(LinearLayout.VERTICAL);
-		final TextView question = lines(title, icon != null ? b.body * 1.25f : b.title, this.activity.art.text(),
-				icon != null ? 3 : 2);
+		final TextView question = lines(title, at.titleSize, this.activity.art.text(), Integer.MAX_VALUE);
 		question.setGravity(gravity);
-		texts.addView(question, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
+		place(box, question, at.textX, at.titleY, at.textW, -1);
 		if ((line != null) && !line.isEmpty()) {
-			final TextView detail = lines(line, b.body, this.activity.art.text2(), detailLines);
+			final TextView detail = lines(line, at.lineSize, this.activity.art.text2(), Integer.MAX_VALUE);
 			detail.setGravity(gravity);
-			final LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(MATCH,
-					ViewGroup.LayoutParams.WRAP_CONTENT);
-			detailParams.topMargin = px(b.tablet ? 32 : 20);
-			texts.addView(detail, detailParams);
+			place(box, detail, at.textX, at.lineY, at.textW, -1);
 		}
-		place(box, texts, textX, b.tablet ? 100 : 64, w - inset - textX, -1);
-		final float gap = b.tablet ? 32 : 24;
-		final float buttonW = Math.min(b.tablet ? 480 : 360,
-				(w - (2 * inset) - ((labels.length - 1) * gap)) / labels.length);
-		final float rowW = (labels.length * buttonW) + ((labels.length - 1) * gap);
-		final float buttonY = h - inset - b.buttonH;
+		final float rowW = (labels.length * at.buttonW) + ((labels.length - 1) * style.buttonGap);
 		this.questionButtons.clear();
 		for (int i = 0; i < labels.length; i++) {
 			final Runnable action = actions[i];
-			final LauncherKit.GlueButton made = button(labels[i], b.buttonH, b.buttonText, v -> {
+			final LauncherKit.GlueButton made = button(labels[i], b.buttonH, at.buttonText, v -> {
 				closeDialog();
 				if (action != null) {
 					action.run();
 				}
 			});
 			this.questionButtons.add(made);
-			place(box, made, ((w - rowW) / 2) + (i * (buttonW + gap)), buttonY, buttonW, b.buttonH);
+			place(box, made, ((at.width - rowW) / 2) + (i * (at.buttonW + style.buttonGap)), at.buttonY, at.buttonW,
+					b.buttonH);
 		}
 	}
+
+	final QuestionLayout.Measure measure = new QuestionLayout.Measure() {
+		@Override
+		public float height(final String text, final float width, final float size) {
+			final TextView view = lines(text, size, 0, Integer.MAX_VALUE);
+			view.measure(View.MeasureSpec.makeMeasureSpec(px(width), View.MeasureSpec.EXACTLY),
+					View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+			return view.getMeasuredHeight() / LauncherDialogs.this.activity.scale;
+		}
+
+		@Override
+		public float width(final String text, final float size) {
+			return text(text, size, 0).getPaint().measureText(text) / LauncherDialogs.this.activity.scale;
+		}
+	};
 
 	void showExit() {
 		showQuestion(getString(R.string.launcher_exit), null,
 				new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
 					glueLabel("YES", getString(R.string.game_yes)) },
-				new Runnable[] { null, this.activity::finish }, this.activity.art.bitmap(SkinArt.QUESTION));
+				new Runnable[] { null, this.activity::leaveLauncher }, this.activity.art.bitmap(SkinArt.QUESTION));
 	}
 
 	void closeDialog() {
@@ -355,7 +355,11 @@ final class LauncherDialogs extends LauncherViews {
 
 	void trackOnscreenKeyboard() {
 		final View decor = this.activity.getWindow().getDecorView();
+		// The first insets come before the window has its size.
+		decor.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight,
+				oldBottom) -> this.activity.fitScreenEdges(view, view.getRootWindowInsets()));
 		decor.setOnApplyWindowInsetsListener((view, insets) -> {
+			this.activity.fitScreenEdges(view, insets);
 			liftDialog(insets);
 			return view.onApplyWindowInsets(insets);
 		});
@@ -371,9 +375,11 @@ final class LauncherDialogs extends LauncherViews {
 		final View decor = this.activity.getWindow().getDecorView();
 		final int[] at = new int[2];
 		decor.getLocationOnScreen(at);
-		final int keyboardTop = (at[1] + decor.getHeight()) - covered;
+		// In the pixels of the board, which cut-outs in the screen can make smaller.
+		final float shown = this.activity.root.getScaleY();
+		final int keyboardTop = Math.round(((at[1] + decor.getHeight()) - covered) / shown);
 		box.getLocationOnScreen(at);
-		final int top = at[1] - Math.round(box.getTranslationY());
+		final int top = Math.round(at[1] / shown) - Math.round(box.getTranslationY());
 		final int margin = px(this.activity.board.tablet ? 32 : 12);
 		// The field itself stays on the screen even where the buttons cannot fit above the keyboard too.
 		// A dialog with a fold keeps its title in sight, too: the box never rises above the screen's top.

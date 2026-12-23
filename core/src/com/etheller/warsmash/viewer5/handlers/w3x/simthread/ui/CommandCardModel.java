@@ -27,6 +27,8 @@ public final class CommandCardModel {
 	/** Raw codes of the skills the hero may still learn, for a script's learn-skill button effect. */
 	public int[] heroSkillIds = new int[8];
 	public int heroSkillCount;
+	/** The buttons from this one on are as {@link #clear} leaves them; a card is made every step with few of them. */
+	private int clearFrom = BUILD_CAPACITY;
 
 	public CommandCardModel() {
 		for (int i = 0; i < BUILD_CAPACITY; i++) {
@@ -40,14 +42,19 @@ public final class CommandCardModel {
 		heroSkillPoints = 0;
 		heroAbilityHandle = 0;
 		heroSkillCount = 0;
-		for (final CommandButtonModel button : buttons) {
-			button.clear();
+		for (int i = 0; i < clearFrom; i++) {
+			buttons[i].clear();
 		}
+		clearFrom = 0;
 	}
 
 	/** Next free button, cleared; the simulation fills it. Null when the card is full. */
 	public CommandButtonModel nextButton() {
-		return buttonCount < BUILD_CAPACITY ? buttons[buttonCount++] : null;
+		if (buttonCount == BUILD_CAPACITY) {
+			return null;
+		}
+		clearFrom = Math.max(clearFrom, buttonCount + 1);
+		return buttons[buttonCount++];
 	}
 
 	public void addHeroSkill(final int skillId) {
@@ -70,5 +77,6 @@ public final class CommandCardModel {
 		for (int i = 0; i < SLOTS; i++) {
 			buttons[i].copyFrom(other.buttons[i]);
 		}
+		clearFrom = Math.max(clearFrom, SLOTS);
 	}
 }

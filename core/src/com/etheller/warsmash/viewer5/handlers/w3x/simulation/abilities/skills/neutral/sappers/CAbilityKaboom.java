@@ -41,6 +41,12 @@ public class CAbilityKaboom extends CAbilityUnitOrPointTargetSpellBase implement
 		super(handleId, alias);
 	}
 
+	// The blast is no magic: magic-immune units are blown up like others.
+	@Override
+	protected boolean isResistedByMagicImmunity() {
+		return false;
+	}
+
 	@Override
 	public int getBaseOrderId() {
 		return OrderIds.selfdestruct;

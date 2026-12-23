@@ -241,7 +241,7 @@ class DataPackageTest {
 	void setsOfAnImportThatStoppedBeforeTakingThemAreKept() throws IOException {
 		final File target = new File(this.temp, "data");
 		importZip(zip("classic.zip", gameFiles("", "3")), target);
-		final File old = new File(this.temp, "data.old");
+		final File old = new File(this.temp, "data.import-old");
 		new File(old, "_de.w3mod/units").mkdirs();
 		Files.write(new File(old, "_de.w3mod/units/kept.blp").toPath(), new byte[] { 1 });
 		importZip(zip("set.zip", setFiles("", "_hd.w3mod", "_de.w3mod")), target);
@@ -530,9 +530,34 @@ class DataPackageTest {
 		final File old = new File(this.temp, "data.old");
 		old.mkdirs();
 		Files.write(new File(old, "kept.txt").toPath(), new byte[] { 1 });
-		assertTrue(DataPackage.restoreInterrupted(target));
+		DataPackage.recover(target);
 		assertTrue(new File(target, "kept.txt").isFile());
 		assertFalse(old.exists());
-		assertFalse(DataPackage.restoreInterrupted(target));
+	}
+
+	private void setAside(final String name, final String version) throws IOException {
+		final File folder = new File(this.temp, name);
+		new File(folder, "units").mkdirs();
+		Files.write(new File(folder, "units/UnitData.slk").toPath(), version.getBytes(StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void anEmptyFolderInItsPlaceDoesNotCostTheOldData() throws IOException {
+		final File target = new File(this.temp, "data");
+		assertTrue(target.mkdirs());
+		setAside("data.old", "old");
+		DataPackage.recover(target);
+		assertEquals("old", new String(Files.readAllBytes(new File(target, "units/UnitData.slk").toPath()),
+				StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void theNewestOfTwoFoldersSetAsideComesBack() throws IOException {
+		final File target = new File(this.temp, "data");
+		setAside("data.old", "older");
+		setAside("data.import-replaced", "newer");
+		DataPackage.recover(target);
+		assertEquals("newer", new String(Files.readAllBytes(new File(target, "units/UnitData.slk").toPath()),
+				StandardCharsets.UTF_8));
 	}
 }

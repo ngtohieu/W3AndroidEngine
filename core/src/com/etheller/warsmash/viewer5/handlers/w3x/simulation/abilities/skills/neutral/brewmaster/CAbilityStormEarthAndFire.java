@@ -76,6 +76,7 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 			if (spirit == null) {
 				continue;
 			}
+			spirit.leaveOutOfUnitCount();
 			spirit.add(simulation, new CBuffTimedLife(simulation.getHandleIdAllocator().createId(), this.buffId,
 					getDuration(), false));
 			simulation.createTemporarySpellEffectOnUnit(spirit, getAlias(), CEffectType.SPECIAL);
@@ -125,11 +126,12 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 			}
 		}
 		this.spirits.clear();
+		// Also when a script has shown him in the meantime.
+		caster.removeStateModBuff(HIDDEN_INVULNERABLE);
+		caster.computeUnitState(game, StateModBuffType.INVULNERABLE);
 		if (!caster.isHidden()) {
 			return;
 		}
-		caster.removeStateModBuff(HIDDEN_INVULNERABLE);
-		caster.computeUnitState(game, StateModBuffType.INVULNERABLE);
 		caster.setHidden(false);
 		// Measured on 1.29: exactly on the spirit's spot, which that spirit just made walkable.
 		caster.setPoint(this.lastX, this.lastY, game.getWorldCollision(), game.getRegionManager());

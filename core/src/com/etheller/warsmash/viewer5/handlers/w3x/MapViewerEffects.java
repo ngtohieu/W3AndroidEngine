@@ -73,9 +73,13 @@ final class MapViewerEffects {
 		if (type == null) {
 			return SimulationRenderComponentWeather.DO_NOTHING;
 		}
-		final MdxModel model = new MdxModel((MdxHandler) viewer.findHandler(".mdx")[0], viewer, ".mdx", viewer.mapPathSolver,
-				"<weather:" + type.getKey() + ">");
-		model.loadData(new ByteArrayInputStream(type.buildModel().saveMdx().array()), null);
+		MdxModel model = viewer.weatherModels.get(weatherId);
+		if (model == null) {
+			model = new MdxModel((MdxHandler) viewer.findHandler(".mdx")[0], viewer, ".mdx", viewer.mapPathSolver,
+					"<weather:" + type.getKey() + ">");
+			model.loadData(new ByteArrayInputStream(type.buildModel().saveMdx().array()), null);
+			viewer.weatherModels.put(weatherId, model);
+		}
 		if (!model.ok) {
 			return SimulationRenderComponentWeather.DO_NOTHING;
 		}
@@ -94,17 +98,17 @@ final class MapViewerEffects {
 		return splat;
 	}
 
-	/** Draws a script image as it is now, or stops drawing it once destroyed. */
-	static void updateImage(final War3MapViewer viewer, final CImage image) {
+	/** Draws a script image as {@code look} has it, or stops drawing it once destroyed. */
+	static void updateImage(final War3MapViewer viewer, final CImage image, final CImage look) {
 		RenderImage renderImage = viewer.scriptImages.get(image);
 		if (renderImage == null) {
-			if (image.isDestroyed() || !image.isValid()) {
+			if (look.isDestroyed() || !look.isValid()) {
 				return;
 			}
-			renderImage = new RenderImage(viewer, image);
+			renderImage = new RenderImage(viewer);
 			viewer.scriptImages.put(image, renderImage);
 		}
-		if (!renderImage.update()) {
+		if (!renderImage.update(look)) {
 			viewer.scriptImages.remove(image);
 		}
 	}
@@ -116,6 +120,19 @@ final class MapViewerEffects {
 
 	static SimulationRenderComponentLightning createLightning(final War3MapViewer viewer, final String lightningId,
 			final RenderUnit renderPeerSource, final RenderWidget renderPeerTarget, final Float duration) {
+		if ((renderPeerSource == null) || (renderPeerTarget == null)) {
+			return SimulationRenderComponentLightning.DO_NOTHING;
+		}
+		return createLightning(viewer, lightningId, renderPeerSource, renderPeerTarget, duration,
+				viewer.simulation.getUnitData()
+						.getProjectileLaunchZ(viewer.simulation, renderPeerSource.getSimulationUnit()),
+				viewer.simulation.getUnitData().getProjectileImpactZ(viewer.simulation,
+						renderPeerTarget.getSimulationWidget()));
+	}
+
+	static SimulationRenderComponentLightning createLightning(final War3MapViewer viewer, final String lightningId,
+			final RenderUnit renderPeerSource, final RenderWidget renderPeerTarget, final Float duration,
+			final float sourceHeight, final float targetHeight) {
 		final LightningEffectModel lightningEffectModel = viewer.lightningTypeToModel.get(lightningId);
 		if ((lightningEffectModel != null) && (renderPeerSource != null) && (renderPeerTarget != null)) {
 			// A negative duration lasts until removed; one of zero shows no bolt at all.
@@ -140,10 +157,9 @@ final class MapViewerEffects {
 			target.setFriend(source);
 			source.setSource(true);
 			source.setParent(renderPeerSource.getInstance());
-			source.setLocation(0, 0, viewer.simulation.getUnitData()
-					.getProjectileLaunchZ(renderPeerSource.getSimulationUnit().getTypeId()));
+			source.setLocation(0, 0, sourceHeight);
 			target.setParent(renderPeerTarget.getInstance());
-			target.setLocation(0, 0, renderPeerTarget.getSimulationWidget().getImpactZ());
+			target.setLocation(0, 0, targetHeight);
 			source.setScene(viewer.worldScene);
 			target.setScene(viewer.worldScene);
 			return viewer.addLightning(new RenderLightningEffect(source, target, viewer, lightningId,
@@ -214,19 +230,20 @@ final class MapViewerEffects {
 
 	static RenderSpellEffect spawnSpellEffectOnUnitEx(final War3MapViewer viewer, final CWidget unit, final War3ID alias,
 			final CEffectType effectType, final int index) {
-		final EffectAttachmentUI effectAttachmentUI = getEffectAttachmentUI(viewer, alias, effectType, index);
+		final EffectAttachmentUI effectAttachmentUI = viewer.getEffectAttachmentUI(alias, effectType, index);
 		if (effectAttachmentUI == null) {
 			return null;
 		}
 		final String modelPath = effectAttachmentUI.getModelPath();
 		final List<String> attachmentPoint = effectAttachmentUI.getAttachmentPoint();
-		final RenderSpellEffect specialEffect = addSpecialEffectTarget(viewer, modelPath, unit, attachmentPoint);
+		final RenderSpellEffect specialEffect = addSpecialEffectTarget(viewer, modelPath, unit, attachmentPoint,
+				getEffectAttachmentUIList(viewer, alias, effectType).size() > 1);
 		return specialEffect;
 	}
 
 	static RenderSpellEffect spawnSpellEffectOnUnitEx(final War3MapViewer viewer, final CWidget unit, final War3ID alias,
 			final CEffectType effectType, final int index, final String attachPointName) {
-		final EffectAttachmentUI effectAttachmentUI = getEffectAttachmentUI(viewer, alias, effectType, index);
+		final EffectAttachmentUI effectAttachmentUI = viewer.getEffectAttachmentUI(alias, effectType, index);
 		if (effectAttachmentUI == null) {
 			return null;
 		}
@@ -246,7 +263,8 @@ final class MapViewerEffects {
 		for (final EffectAttachmentUI effect : effectAttachmentUI) {
 			final String modelPath = effect.getModelPath();
 			final List<String> attachmentPoint = effect.getAttachmentPoint();
-			final RenderSpellEffect specialEffect = addSpecialEffectTarget(viewer, modelPath, unit, attachmentPoint);
+			final RenderSpellEffect specialEffect = addSpecialEffectTarget(viewer, modelPath, unit, attachmentPoint,
+					effectAttachmentUI.size() > 1);
 			if (specialEffect != null) {
 				renderEffects.add(specialEffect);
 			}
@@ -267,7 +285,7 @@ final class MapViewerEffects {
 				break;
 			}
 			final RenderSpellEffect effect = addSpecialEffectTarget(viewer, art.getModelPath(), unit,
-					art.getAttachmentPoint());
+					art.getAttachmentPoint(), buffUI.getTargetArt().size() > 1);
 			if (effect != null) {
 				effect.setOrigin(null, null, null, 0, 0, 0);
 				renderEffects.add(effect);
@@ -278,7 +296,7 @@ final class MapViewerEffects {
 
 	static RenderSpellEffect spawnSpellEffectEx(final War3MapViewer viewer, final float x, final float y, final float facing, final War3ID alias,
 			final CEffectType effectType, final int index) {
-		final EffectAttachmentUI effectAttachmentUI = getEffectAttachmentUI(viewer, alias, effectType, index);
+		final EffectAttachmentUI effectAttachmentUI = viewer.getEffectAttachmentUI(alias, effectType, index);
 		if (effectAttachmentUI == null) {
 			return null;
 		}
@@ -340,8 +358,9 @@ final class MapViewerEffects {
 		return effectAttachmentUI;
 	}
 
-	static EffectAttachmentUI getEffectAttachmentUI(final War3MapViewer viewer, final War3ID alias, final CEffectType effectType, final int index) {
-		final AbilityUI abilityUI = viewer.abilityDataUI.getUI(alias);
+	/** @param buffUI the buff of the rawcode, read only when there is no such ability */
+	static EffectAttachmentUI getEffectAttachmentUI(final AbilityUI abilityUI, final BuffUI buffUI,
+			final CEffectType effectType, final int index) {
 		EffectAttachmentUI effectAttachmentUI = null;
 		if (abilityUI != null) {
 			switch (effectType) {
@@ -367,7 +386,6 @@ final class MapViewerEffects {
 				throw new IllegalArgumentException("Unsupported effect type: " + effectType);
 			}
 		} else {
-			final BuffUI buffUI = viewer.abilityDataUI.getBuffUI(alias);
 			if (buffUI != null) {
 				switch (effectType) {
 				case EFFECT:
@@ -392,28 +410,6 @@ final class MapViewerEffects {
 		return effectAttachmentUI;
 	}
 
-	/** The attachment point of the model that best fits the names, -1 when none does. */
-	private static int bestAttachment(final MdxModel model, final List<String> attachPointNames) {
-		model.finishPending();
-		int index = -1;
-		int bestFitAttachmentNameLength = Integer.MAX_VALUE;
-		for (int i = 0; i < model.attachments.size(); i++) {
-			final Attachment attachment = model.attachments.get(i);
-			boolean match = true;
-			for (final String attachmentPointNameToken : attachPointNames) {
-				if (!attachment.getName().contains(attachmentPointNameToken)) {
-					match = false;
-				}
-			}
-			final int attachmentNameLength = attachment.getName().length();
-			if (match && (attachmentNameLength < bestFitAttachmentNameLength)) {
-				index = i;
-				bestFitAttachmentNameLength = attachmentNameLength;
-			}
-		}
-		return index;
-	}
-
 	/**
 	 * Puts an effect on the widget's attachment point that best fits the names. A widget whose model has no such point
 	 * shows no effect: the script still gets its handle, but nothing is drawn.
@@ -421,8 +417,10 @@ final class MapViewerEffects {
 	 * @return whether the effect sits on a point
 	 */
 	private static boolean attachToWidget(final MdxComplexInstance widgetInstance, final MdxComplexInstance modelInstance,
-			final List<String> attachPointNames) {
-		final int index = bestAttachment((MdxModel) widgetInstance.model, attachPointNames);
+			final List<String> attachPointNames, final boolean everyName) {
+		final MdxModel widgetModel = (MdxModel) widgetInstance.model;
+		widgetModel.finishPending();
+		final int index = AttachmentPoints.best(widgetModel.attachments, attachPointNames, everyName);
 		if (index == -1) {
 			return false;
 		}
@@ -437,7 +435,7 @@ final class MapViewerEffects {
 	 * a script). Without such a point the effect is not drawn.
 	 */
 	private static void attachWhenBuilt(final RenderSpellEffect effect, final MdxComplexInstance modelInstance,
-			final MdxComplexInstance widgetInstance, final List<String> attachPointNames) {
+			final MdxComplexInstance widgetInstance, final List<String> attachPointNames, final boolean everyName) {
 		if (widgetInstance.isWaiting()) {
 			modelInstance.setParent(widgetInstance);
 			modelInstance.setLocation(0, 0, 0);
@@ -446,12 +444,12 @@ final class MapViewerEffects {
 				if (before != null) {
 					before.run();
 				}
-				if ((modelInstance.scene != null) && !attachToWidget(widgetInstance, modelInstance, attachPointNames)) {
+				if ((modelInstance.scene != null) && !attachToWidget(widgetInstance, modelInstance, attachPointNames, everyName)) {
 					drawNothing(effect, modelInstance);
 				}
 			};
 		}
-		else if (!attachToWidget(widgetInstance, modelInstance, attachPointNames)) {
+		else if (!attachToWidget(widgetInstance, modelInstance, attachPointNames, everyName)) {
 			drawNothing(effect, modelInstance);
 		}
 	}
@@ -480,7 +478,13 @@ final class MapViewerEffects {
 	}
 
 	static RenderSpellEffect addSpecialEffectTarget(final War3MapViewer viewer, final String modelName, final CWidget targetWidget,
-			List<String> attachPointNames) {
+			final List<String> attachPointNames) {
+		return addSpecialEffectTarget(viewer, modelName, targetWidget, attachPointNames, false);
+	}
+
+	/** @param everyName see {@link AttachmentPoints#best} */
+	static RenderSpellEffect addSpecialEffectTarget(final War3MapViewer viewer, final String modelName, final CWidget targetWidget,
+			List<String> attachPointNames, final boolean everyName) {
 		if (targetWidget instanceof CUnit) {
 			if (attachPointNames.isEmpty() || ((attachPointNames.size() == 1) && attachPointNames.get(0).isEmpty())) {
 				attachPointNames = War3MapViewer.ORIGIN_STRING_LIST;
@@ -514,9 +518,11 @@ final class MapViewerEffects {
 						: renderUnit.getTypeData().getRequiredAnimationNamesForAttachments();
 				final RenderSpellEffect renderAttackInstant = new RenderSpellEffect(modelInstance, viewer,
 						0, RenderSpellEffect.DEFAULT_ANIMATION_QUEUE, requiredAnimationNamesForAttachments);
-				renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0);
+				renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0)
+						.setEveryAttachPoint(everyName);
 				if (renderUnit != null) {
-					attachWhenBuilt(renderAttackInstant, modelInstance, renderUnit.instance, attachPointNames);
+					attachWhenBuilt(renderAttackInstant, modelInstance, renderUnit.instance, attachPointNames,
+							everyName);
 				}
 				viewer.projectiles.add(renderAttackInstant);
 				return renderAttackInstant;
@@ -539,7 +545,8 @@ final class MapViewerEffects {
 			modelInstance.setScene(viewer.worldScene);
 			final RenderSpellEffect renderAttackInstant = new RenderSpellEffect(modelInstance, viewer, 0,
 					RenderSpellEffect.DEFAULT_ANIMATION_QUEUE, SequenceUtils.EMPTY);
-			renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0);
+			renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0)
+					.setEveryAttachPoint(everyName);
 			// An effect on an item is never drawn, wherever the item is or whatever point is asked for; the script still
 			// gets its handle.
 			drawNothing(renderAttackInstant, modelInstance);
@@ -572,9 +579,11 @@ final class MapViewerEffects {
 				modelInstance.setScene(viewer.worldScene);
 				final RenderSpellEffect renderAttackInstant = new RenderSpellEffect(modelInstance, viewer,
 						0, RenderSpellEffect.DEFAULT_ANIMATION_QUEUE, SequenceUtils.EMPTY);
-				renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0);
+				renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0)
+						.setEveryAttachPoint(everyName);
 				if (renderDest != null) {
-					attachWhenBuilt(renderAttackInstant, modelInstance, renderDest.getInstance(), attachPointNames);
+					attachWhenBuilt(renderAttackInstant, modelInstance, renderDest.getInstance(), attachPointNames,
+							everyName);
 				}
 				viewer.projectiles.add(renderAttackInstant);
 				return renderAttackInstant;

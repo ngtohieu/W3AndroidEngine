@@ -126,13 +126,27 @@ public class CBehaviorAttackMove implements CRangedBehavior {
 		this.laneY = laneY;
 	}
 
+	CGroupMove getGroup() {
+		return this.group;
+	}
+
 	@Override
 	public void begin(final CSimulation game) {
 
 	}
 
+	/** The same attack-move was given again: its walk goes on with the next update. */
+	boolean isGivenAgain() {
+		return this.continueMove;
+	}
+
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
+		if (this.continueMove) {
+			// it does not walk on after all: a fight or another order came first
+			this.continueMove = false;
+			this.unit.getMoveBehavior().withdrawSearch(game);
+		}
 	}
 
 	@Override

@@ -30,6 +30,7 @@ public class CPlayerCommandTest {
 			l -> l.unitCancelTrainingItem(7, 2), l -> l.issueGuiPlayerEvent(17),
 			l -> l.selectUnits(new int[] { 10, 11 }, new int[0]), l -> l.chatMessage(3, 5, "gg äö |cffff0000x|r"),
 			l -> l.clickDialogButton(2, 1), l -> l.setAlliance(4, CAllianceType.SHARED_VISION.ordinal(), true),
+			l -> l.setAlliedVictory(true), l -> l.setAlliedVictory(false),
 			l -> l.transferResources(1, 100, 50), l -> l.fireGameEvent(42), l -> l.saveGame("My Save"),
 			l -> l.leaveGame(), l -> l.cheat("greedisgood 500"), l -> l.setGamePaused(true),
 			l -> l.minimapSignal(-1024f, 2048.25f), l -> l.trackableEvent(1048600, true),
@@ -38,7 +39,7 @@ public class CPlayerCommandTest {
 			l -> l.mouseEvent(JassGameEventsWar3.EVENT_PLAYER_MOUSE_MOVE.getEventId(), 7f, -7f, 0),
 			l -> l.syncData("PREFIX", "data äö 1,2,3"), l -> l.keyEvent(0x41, 2, true),
 			l -> l.keyEvent(0x70, 0, false), l -> l.frameEvent(3, 9, 0.5f, "text"),
-			l -> l.frameEvent(7, 1, 0f, ""));
+			l -> l.frameEvent(7, 1, 0f, ""), l -> l.setAlliedVictory(true));
 
 	private static byte[] encode(final Consumer<CPlayerUnitOrderListener> command) {
 		final CPlayerCommandCodec.Encoder encoder = new CPlayerCommandCodec.Encoder();
@@ -148,6 +149,29 @@ public class CPlayerCommandTest {
 		executor.setAlliance(1, CAllianceType.PASSIVE.ordinal(), true);
 		executor.setAlliance(1, CAllianceType.RESCUABLE.ordinal(), true);
 		executor.setAlliance(0, CAllianceType.SHARED_VISION.ordinal(), true);
+		executor.setAlliedVictory(true);
+		assertEquals(0, game.getPlayer(0).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
+		flags.put(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, false);
+		executor.setAlliedVictory(true);
+		assertEquals(1, game.getPlayer(0).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
+		executor.setAlliedVictory(false);
+		assertEquals(0, game.getPlayer(0).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
+	}
+
+	@Test
+	public void alliedVictoryIsAStateOfThePlayer() {
+		final CSimulation game = gameWithPlayers(0);
+		new CPlayerUnitOrderExecutor(game, 1).setAlliedVictory(true);
+		assertEquals(1, game.getPlayer(1).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
+		assertEquals(0, game.getPlayer(0).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
+		new CPlayerUnitOrderExecutor(game, 1).setAlliedVictory(false);
+		assertEquals(0, game.getPlayer(1).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
+		@SuppressWarnings("unchecked")
+		final EnumMap<CMapFlag, Boolean> flags = (EnumMap<CMapFlag, Boolean>) TestObjects
+				.get(TestObjects.get(game, "mapConfig"), "mapFlagToEnabled");
+		flags.put(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, true);
+		new CPlayerUnitOrderExecutor(game, 1).setAlliedVictory(true);
+		assertEquals(0, game.getPlayer(1).getPlayerState(game, CPlayerState.ALLIED_VICTORY));
 	}
 
 	@Test

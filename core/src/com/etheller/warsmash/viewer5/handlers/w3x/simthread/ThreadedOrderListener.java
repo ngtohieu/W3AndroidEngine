@@ -210,6 +210,12 @@ public final class ThreadedOrderListener implements CPlayerUnitOrderListener {
 	}
 
 	@Override
+	public synchronized void setAlliedVictory(final boolean value) {
+		this.encoder.setAlliedVictory(value);
+		submit();
+	}
+
+	@Override
 	public synchronized void transferResources(final int otherPlayerIndex, final int gold, final int lumber) {
 		this.encoder.transferResources(otherPlayerIndex, gold, lumber);
 		submit();

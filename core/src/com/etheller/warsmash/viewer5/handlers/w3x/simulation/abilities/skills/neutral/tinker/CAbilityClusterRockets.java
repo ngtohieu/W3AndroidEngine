@@ -24,8 +24,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 	private static final float MISSILE_ARRIVAL_DELAY = 1.0f;
@@ -98,7 +96,7 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 		final int gameTurnTick = simulation.getGameTurnTick();
 		if ((gameTurnTick >= this.nextMissileTick) && (this.currentMissile < this.missileCount)) {
 			final Random seededRandom = simulation.getSeededRandom();
-			final float elapsedTimeRatio = 1.0f
+			final float elapsedTimeRatio = this.missileLaunchDurationTicks == 0 ? 0 : 1.0f
 					- ((this.missileLaunchingEndTick - gameTurnTick) / (float) this.missileLaunchDurationTicks);
 			final float targetingAngle = (float) ((unit.angleTo(target) + StrictMath.PI)
 					- (elapsedTimeRatio * (StrictMath.PI * 2)));
@@ -135,8 +133,7 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 								public boolean call(final CUnit possibleTarget) {
 									if (possibleTarget.canReach(target, CAbilityClusterRockets.this.areaOfEffect)
 											&& possibleTarget.canBeAreaTargetedBy(simulation, unit,
-													CAreaTargetVisibility.ANY, getTargetsAllowed(),
-													new BooleanAbilityTargetCheckReceiver<CWidget>())) {
+													CAreaTargetVisibility.ANY, getTargetsAllowed())) {
 										damageTargets.add(possibleTarget);
 									}
 									return false;

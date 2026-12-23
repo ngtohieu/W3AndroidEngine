@@ -1,7 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
-import java.util.Locale;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
@@ -42,11 +42,7 @@ public class RenderItemTypeData extends RenderWidgetTypeData<RenderItemType> {
 	}
 
 	private RenderItemType createTypeDataNow(final GameObject row) {
-		String path = row.getFieldAsString(ITEM_FILE, 0);
-
-		if (path.toLowerCase(Locale.ROOT).endsWith(".mdl") || path.toLowerCase(Locale.ROOT).endsWith(".mdx")) {
-			path = path.substring(0, path.length() - 4);
-		}
+		String path = AssetPathFallback.withoutModelExtension(row.getFieldAsString(ITEM_FILE, 0));
 		MdxModel model = this.mapViewer.loadModelMdx(path);
 		if (model == null) {
 			// The item still exists and can be picked up, it is just not seen.

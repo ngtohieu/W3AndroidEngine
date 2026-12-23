@@ -101,7 +101,8 @@ public final class HeadlessLauncher {
 		this.preferencesDirectory = preferencesDirectory;
 	}
 
-	public static void main(final String[] arg) {
+	public static void main(final String[] arguments) {
+		final String[] arg = LaunchArguments.of(arguments);
 		// War3MapViewer reads it once, when its class loads.
 		System.setProperty("warsmash.norender", "true");
 		String fileToLoad = null;

@@ -30,12 +30,16 @@ public class ABActionFireModifiedAttack implements ABAction {
 			theUnit = unit.callback(game, caster, localStore, castId);
 		}
 		CUnit theTarget = target.callback(game, caster, localStore, castId);
+		if (theTarget == null) {
+			// cast at something that is no unit
+			return;
+		}
 
 		for (final CUnitAttack attack : theUnit.getCurrentAttacks()) {
 			if (theUnit.canReach(theTarget, attack.getRange() + attack.getRangeMotionBuffer())
 					&& theTarget.canBeTargetedBy(game, theUnit, attack.getTargetsAllowed())
-					&& (theUnit.getUnitType().getMinimumAttackRange() == 0
-							|| theUnit.distance(theTarget) >= theUnit.getUnitType().getMinimumAttackRange())) {
+					&& (theUnit.getMinimumAttackRange() == 0
+							|| theUnit.distance(theTarget) >= theUnit.getMinimumAttackRange())) {
 				if (!theTarget.isImmuneToDamage(game, null, attack.getAttackType(),
 						attack.getWeaponType().getDamageType())) {
 					ABAttackModifier mod = null;

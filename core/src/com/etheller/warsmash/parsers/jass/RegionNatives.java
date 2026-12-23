@@ -416,7 +416,6 @@ final class RegionNatives extends CommonNatives {
 					if (whichLocation == null) {
 						return RealJassValue.ZERO;
 					}
-					war3MapViewer.simulation.getTerrainDeformations().sync(war3MapViewer.simulation);
 					return RealJassValue
 							.of(war3MapViewer.simulation.getTerrainData().getLocationZ(whichLocation.x,
 									whichLocation.y));
@@ -524,7 +523,7 @@ final class RegionNatives extends CommonNatives {
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final boolean addBlight = arguments.get(3).visit(BooleanJassValueVisitor.getInstance());
-					this.simulation.setBlight(x, y, 1, addBlight);
+					this.simulation.setBlightPoint(x, y, addBlight);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetBlightRect",
@@ -532,11 +531,7 @@ final class RegionNatives extends CommonNatives {
 					final Rectangle rect = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final boolean addBlight = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					if (rect != null) {
-						for (float x = rect.x; x <= (rect.x + rect.width); x += 128f) {
-							for (float y = rect.y; y <= (rect.y + rect.height); y += 128f) {
-								this.simulation.setBlight(x, y, 1, addBlight);
-							}
-						}
+						this.simulation.setBlightRect(rect, addBlight);
 					}
 					return null;
 				});
@@ -596,7 +591,7 @@ final class RegionNatives extends CommonNatives {
 					return null;
 				});
 		// Only the map's own terrain pathing counts (not units, buildings or trees); outside the playable area
-		// every type except floatability is blocked, and ANY is always blocked.
+		// every type except blight is blocked, and ANY is always blocked.
 		final JassFunction isTerrainPathable =
 				(arguments, globalScope, triggerScope) -> {
 					final float x = arguments.get(0).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -610,7 +605,7 @@ final class RegionNatives extends CommonNatives {
 						return BooleanJassValue.TRUE;
 					}
 					if (!this.simulation.getPlayableMapArea().contains(x, y)) {
-						return BooleanJassValue.of(pathingType != CPathingTypeJass.FLOATABILITY);
+						return BooleanJassValue.of(pathingType != CPathingTypeJass.BLIGHTPATHING);
 					}
 					final short pathing = this.simulation.getPathingGrid().getTerrainPathing(x,
 							y);

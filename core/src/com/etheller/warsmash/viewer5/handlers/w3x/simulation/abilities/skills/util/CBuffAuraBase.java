@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -30,6 +31,11 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 		this.auraSourceUnit = auraSourceUnit;
 	}
 
+	/** Whether this very aura, now perhaps at another level, gave the buff. */
+	boolean isFrom(final CAbilityAuraBase aura) {
+		return this.auraSourceAbility == aura;
+	}
+
 	public void setAuraSourceAbility(final CAbilityAuraBase auraSourceAbility) {
 		this.auraSourceAbility = auraSourceAbility;
 	}
@@ -55,8 +61,8 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 		final int gameTurnTick = game.getGameTurnTick();
 		if (gameTurnTick >= this.nextCheckTick) {
 			// Measured on 1.29 (auras of the ability templates): after the source's death or removal the units around
-			// it keep the buff until the second check after it. A source that lost the aura, or a unit out of range,
-			// no longer renews it at once.
+			// it keep the buff until the second check after it. A source that lost the aura, or a unit out of range or no
+			// longer of those the aura names (given away, an ally no more), no longer renews it at once.
 			if (this.auraSourceUnit.isDead() || this.auraSourceUnit.isRemovedFromGame()) {
 				this.checksSinceSourceGone++;
 				if (this.checksSinceSourceGone >= 2) {
@@ -64,8 +70,10 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 				}
 			}
 			else if (!this.auraSourceUnit.getAbilities().contains(this.auraSourceAbility)
-					|| !this.auraSourceUnit.bestowsAuras(game)
-					|| !this.auraSourceUnit.canReach(unit, this.auraSourceAbility.getAreaOfEffect())) {
+					|| this.auraSourceAbility.isDisabled() || !this.auraSourceUnit.bestowsAuras(game)
+					|| !this.auraSourceUnit.canReach(unit, this.auraSourceAbility.getAreaOfEffect())
+					|| !unit.canBeAreaTargetedBy(game, this.auraSourceUnit, CAreaTargetVisibility.ANY,
+							this.auraSourceAbility.getTargetsAllowed())) {
 				unit.remove(game, this);
 			}
 			else {

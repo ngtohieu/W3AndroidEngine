@@ -12,9 +12,9 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffSpellArt;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CStrikeRhythm;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
@@ -24,17 +24,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 
 /**
  * Monsoon: while channeled, a storm over the target area strikes every enemy inside it with lightning bolts. Each
- * unit is struck on its own irregular rhythm, about once per strike interval; the bolt lands a short delay after it
- * appears.
+ * unit is struck to an irregular clock of its own, about once per strike interval.
  */
 public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 	private float damagePerBolt;
 	private float strikeInterval;
+	/** No longer used; saved games have it. */
 	private float boltDelay;
 	private float areaOfEffect;
 	private War3ID buffId;
@@ -58,7 +57,6 @@ public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.damagePerBolt = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
 		this.strikeInterval = Math.max(0.1f, worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0));
-		this.boltDelay = Math.max(0f, worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0));
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 		this.effectId = AbstractCAbilityTypeDefinition.getEffectId(worldEditorAbility, level);
@@ -84,9 +82,7 @@ public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 		final Set<CUnit> inArea = new LinkedHashSet<>();
 		simulation.getWorldCollision().enumUnitsInRange(this.centerX, this.centerY, this.areaOfEffect,
 				(enumUnit) -> {
-					if (enumUnit.canReach(this.centerX, this.centerY, this.areaOfEffect)
-							&& enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.NOT_HIDDEN_GHOST, getTargetsAllowed(),
-									new BooleanAbilityTargetCheckReceiver<CWidget>())) {
+					if (enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.NOT_HIDDEN_GHOST, getTargetsAllowed())) {
 						inArea.add(enumUnit);
 					}
 					return false;
@@ -103,9 +99,7 @@ public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 		for (final CUnit unit : inArea) {
 			Strike strike = this.strikes.get(unit);
 			if (strike == null) {
-				// Measured on 1.29: the first bolt on a unit lands one to two strike intervals after it enters the
-				// storm, later bolts 0.6 to 1.6 intervals apart.
-				strike = new Strike(tick + ticks(this.strikeInterval * (1f + random.nextFloat())));
+				strike = new Strike(tick + CStrikeRhythm.firstMissile(random, this.strikeInterval));
 				if (isSet(this.buffId)) {
 					strike.buff = new CBuffSpellArt(simulation.getHandleIdAllocator().createId(), this.buffId, false,
 							false);
@@ -113,17 +107,22 @@ public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 				}
 				this.strikes.put(unit, strike);
 			}
-			if (!strike.boltShown && (tick >= (strike.landTick - ticks(this.boltDelay)))) {
+			if (strike.boltShown && (tick >= strike.landTick)) {
+				strike.boltShown = false;
+				strike.boltTick = tick + CStrikeRhythm.nextMissile(random, this.strikeInterval);
+				unit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.LIGHTNING,
+						CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerBolt);
+				if (this.strikes.get(unit) != strike) {
+					// The bolt ended the channel.
+					break;
+				}
+			}
+			if (!strike.boltShown && (tick >= strike.boltTick)) {
 				strike.boltShown = true;
+				strike.landTick = tick + CStrikeRhythm.landing(random);
 				if (isSet(this.buffId)) {
 					simulation.createTemporarySpellEffectOnUnit(unit, this.buffId, CEffectType.TARGET);
 				}
-			}
-			if (tick >= strike.landTick) {
-				strike.landTick = tick + ticks(this.strikeInterval * (0.6f + random.nextFloat()));
-				strike.boltShown = false;
-				unit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.LIGHTNING,
-						CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerBolt);
 			}
 		}
 		return tick < this.channelEndTick;
@@ -167,9 +166,10 @@ public class CAbilityMonsoon extends CAbilityPointTargetSpellBase {
 		private int landTick;
 		private boolean boltShown;
 		private CBuffSpellArt buff;
+		private int boltTick;
 
-		private Strike(final int landTick) {
-			this.landTick = landTick;
+		private Strike(final int boltTick) {
+			this.boltTick = boltTick;
 		}
 
 		private void removeBuff(final CSimulation simulation, final CUnit unit) {

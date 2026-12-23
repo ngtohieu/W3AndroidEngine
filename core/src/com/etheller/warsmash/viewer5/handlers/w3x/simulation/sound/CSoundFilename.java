@@ -16,6 +16,9 @@ public class CSoundFilename extends AbstractCSound {
 		void watchKilled(CSoundFilename handle);
 
 		void releaseSound(Sound sound);
+
+		/** The handle started its loop again without stopping it: that one goes on and no handle can stop it. */
+		void loopLeft(Sound sound, long id);
 	}
 
 	private Sound sound;
@@ -39,6 +42,11 @@ public class CSoundFilename extends AbstractCSound {
 	private boolean playOnBind;
 	@SavedTransient
 	private boolean releaseOnBind;
+	// The start that waits is that of a sound a loaded game goes on with, which played by this step.
+	@SavedTransient
+	private boolean resumeOnBind;
+	@SavedTransient
+	private int resumeTick;
 
 	/**
 	 * @param fileDuration the length of the file in seconds (0 when it is missing); the sound may be null when this
@@ -84,8 +92,15 @@ public class CSoundFilename extends AbstractCSound {
 		this.sound = bound;
 		if (this.playOnBind) {
 			this.playOnBind = false;
-			if ((bound != null) && isPlaying(gameTurnTick)) {
-				play();
+			// The first frame of a loaded game may not be shown yet, and its step is then not known here.
+			final int tick = this.resumeOnBind ? Math.max(gameTurnTick, this.resumeTick) : gameTurnTick;
+			if ((bound != null) && isPlaying(tick)) {
+				if (this.resumeOnBind) {
+					resume(tick);
+				}
+				else {
+					play();
+				}
 			}
 		}
 	}
@@ -220,6 +235,7 @@ public class CSoundFilename extends AbstractCSound {
 	protected void play() {
 		if (this.soundPending) {
 			this.playOnBind = true;
+			this.resumeOnBind = false;
 			return;
 		}
 		if ((this.audioContext == null) || (this.sound == null)) {
@@ -229,8 +245,29 @@ public class CSoundFilename extends AbstractCSound {
 		if (!this.looping && (getPlayPosition() >= getDuration())) {
 			return;
 		}
+		playFrom(this.audioContext.createBufferSource());
+	}
+
+	@Override
+	protected void resume(final int gameTurnTick) {
+		if (this.looping) {
+			play();
+			return;
+		}
+		if (this.soundPending) {
+			this.playOnBind = true;
+			this.resumeOnBind = true;
+			this.resumeTick = gameTurnTick;
+			return;
+		}
+		if ((this.audioContext == null) || (this.sound == null)) {
+			return;
+		}
+		playFrom(new ResumedSource(gameTurnTick));
+	}
+
+	private void playFrom(final AudioBufferSource source) {
 		final AudioPanner panner = this.audioContext.createPanner(this.stopWhenOutOfRange);
-		final AudioBufferSource source = this.audioContext.createBufferSource();
 
 		this.parameters.updatePositionFromUnit();
 		if (this.parameters.attachedLocation != null) {
@@ -256,6 +293,9 @@ public class CSoundFilename extends AbstractCSound {
 
 		// Make a sound.
 		if (this.looping) {
+			if ((this.lastSoundId != -1) && (this.owner != null)) {
+				this.owner.loopLeft(this.sound, this.lastSoundId);
+			}
 			this.lastSoundId = source.startLoop(this.parameters.unmixedVolume(1.0f, this.audioContext),
 					this.parameters.channel, this.parameters.startPitch(), false);
 		}
@@ -272,6 +312,7 @@ public class CSoundFilename extends AbstractCSound {
 			// Handles of the same file share its sound, so without an id there is nothing of this one to stop.
 			if (this.lastSoundId != -1) {
 				SoundLoops.stop(this.sound, this.lastSoundId);
+				this.lastSoundId = -1;
 			}
 		}
 	}

@@ -1,14 +1,17 @@
 package com.etheller.warsmash.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -73,7 +76,7 @@ class MatchLogTest {
 	void headerNamesTheVersionAndTheColumns() throws IOException {
 		new MatchLog(this.temp).append(match(1, "victory"));
 		final String[] lines = text().split("\n");
-		assertEquals("#v4", lines[0]);
+		assertEquals("#v5", lines[0]);
 		assertTrue(lines[1].startsWith("#columns\ttime\tsource\tresult\trace\t"));
 		assertEquals(MatchLog.COLUMNS.length + 1, lines[1].split("\t").length);
 		assertEquals(MatchLog.COLUMNS.length, lines[2].split("\t", -1).length);
@@ -356,7 +359,59 @@ class MatchLogTest {
 		assertEquals("custom", read.get(1).kind);
 		assertEquals(55, read.get(2).actions);
 		assertEquals(-1, read.get(0).chosenRace);
-		// The columns of this version are named once more, not again for every game.
-		assertEquals(2, text().split("#columns", -1).length - 1);
+		// The older game is written again with the columns of this version, which are named once.
+		assertEquals(1, text().split("#columns", -1).length - 1);
+	}
+
+	/** The log grows at its end, so damage there costs the last game and never one before or after it. */
+	@Test
+	void theResults() throws IOException {
+		final MatchLog log = new MatchLog(this.temp);
+		assertTrue(log.append(match(1, "victory")));
+		assertTrue(log.append(match(2, "victory")));
+		final byte[] two = Files.readAllBytes(log.file().toPath());
+		assertTrue(log.append(match(3, "victory")));
+		final byte[] three = Files.readAllBytes(log.file().toPath());
+		for (final boolean zeros : new boolean[] { false, true }) {
+			for (int at = two.length; at < three.length; at++) {
+				final byte[] damaged = Arrays.copyOf(three, at);
+				Files.write(log.file().toPath(), zeros ? Arrays.copyOf(damaged, three.length) : damaged);
+				assertTrue(log.append(match(4, "victory")));
+				final StringBuilder times = new StringBuilder();
+				for (final MatchLog.Match match : log.read()) {
+					times.append(match.time);
+				}
+				assertEquals("124", times.toString().replace("3", ""), (zeros ? "zeros from " : "cut at ") + at);
+			}
+		}
+	}
+
+	@Test
+	void aDamagedLineOfTheResultsCostsThatGameOnly() throws IOException {
+		final MatchLog log = new MatchLog(this.temp);
+		log.append(match(1, "victory"));
+		log.append(match(2, "victory"));
+		final byte[] bytes = Files.readAllBytes(log.file().toPath());
+		bytes[bytes.length - 3] = (byte) 0xFF;
+		Files.write(log.file().toPath(), bytes);
+		assertTrue(log.append(match(3, "victory")));
+		assertEquals(3, log.read().get(log.read().size() - 1).time);
+	}
+
+	@Test
+	void aDamagedLineOfTheStatisticsCostsThatGameOnly() throws IOException {
+		final File folder = new File(this.temp, "Player");
+		folder.mkdirs();
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		bytes.write("1\tvictory\t1\n2\tvictory\tx\n".getBytes(StandardCharsets.UTF_8));
+		bytes.write(new byte[] { (byte) 0xFF, '\n' });
+		bytes.write("4\tdefeat\t1\n".getBytes(StandardCharsets.UTF_8));
+		Files.write(new File(this.temp, "Player/stats").toPath(), bytes.toByteArray());
+		final Profiles profiles = new Profiles(null, null, this.temp);
+		assertArrayEquals(new int[] { 2, 1 }, profiles.statistics("Player", 5)[1]);
+		// The log takes them over, and a new game follows them.
+		final MatchLog log = new MatchLog(folder);
+		assertTrue(log.append(match(5, "victory")));
+		assertEquals(3, log.read().size());
 	}
 }

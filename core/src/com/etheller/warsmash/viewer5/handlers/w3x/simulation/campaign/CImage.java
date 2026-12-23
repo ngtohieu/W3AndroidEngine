@@ -47,6 +47,23 @@ public final class CImage implements CHandle {
 		this.imageType = imageType;
 	}
 
+	/** The image as it is now, for the render side to draw while the script goes on changing it. */
+	public CImage copy() {
+		final CImage copy = new CImage(this.file, this.sizeX, this.sizeY, this.x, this.y, this.z, this.originX,
+				this.originY, this.imageType);
+		copy.handleId = this.handleId;
+		copy.shown = this.shown;
+		copy.render = this.render;
+		copy.renderAlways = this.renderAlways;
+		copy.constantHeight = this.constantHeight;
+		copy.height = this.height;
+		copy.aboveWater = this.aboveWater;
+		copy.useWaterAlpha = this.useWaterAlpha;
+		copy.color = this.color;
+		copy.destroyed = this.destroyed;
+		return copy;
+	}
+
 	public static boolean isKnownType(final int imageType) {
 		return (imageType >= TYPE_SELECTION) && (imageType <= TYPE_UBERSPLAT);
 	}

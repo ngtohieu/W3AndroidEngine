@@ -2,6 +2,7 @@ package com.etheller.warsmash.android;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +14,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.RouteInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.PowerManager;
@@ -90,6 +92,40 @@ public final class AndroidLanNetwork extends DefaultLanNetwork {
 			if ((broadcast != null) && !result.contains(broadcast)) {
 				result.add(broadcast);
 			}
+		}
+		return result;
+	}
+
+	/** The router's name service and its own page: nearly every router has one of them, or refuses at once. */
+	private static final int[] ROUTER_PORTS = { 53, 80 };
+
+	@SuppressWarnings("deprecation")
+	@Override
+	public List<InetSocketAddress> routers() {
+		final List<InetSocketAddress> result = new ArrayList<InetSocketAddress>();
+		try {
+			final ConnectivityManager manager = this.context.getSystemService(ConnectivityManager.class);
+			for (final Network network : manager.getAllNetworks()) {
+				final NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+				final LinkProperties properties = manager.getLinkProperties(network);
+				if ((capabilities == null) || (properties == null)
+						|| capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+						|| !(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+								|| capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+					continue;
+				}
+				for (final RouteInfo route : properties.getRoutes()) {
+					final InetAddress gateway = route.getGateway();
+					if (route.isDefaultRoute() && (gateway instanceof Inet4Address) && !gateway.isAnyLocalAddress()) {
+						for (final int port : ROUTER_PORTS) {
+							result.add(new InetSocketAddress(gateway, port));
+						}
+					}
+				}
+			}
+		}
+		catch (final RuntimeException e) {
+			Log.w(TAG, "Cannot read the routers", e);
 		}
 		return result;
 	}
@@ -238,6 +274,11 @@ public final class AndroidLanNetwork extends DefaultLanNetwork {
 			// Android 12+ refuses it when the app is not on the screen; the game still plays.
 			Log.w(TAG, "Cannot start the session service", e);
 		}
+	}
+
+	/** Whether a network game or its lobby is open. */
+	synchronized boolean inSession() {
+		return this.sessionHolds > 0;
 	}
 
 	@Override

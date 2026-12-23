@@ -48,6 +48,10 @@ public class ABActionCreateUnitTargetedProjectile implements ABSingleAction {
 		}
 
 		final CUnit theTarget = this.target.callback(game, caster, localStore, castId);
+		if (theTarget == null) {
+			// cast at something that is no unit: there is nobody to fly to
+			return;
+		}
 
 		final CAbilityProjectileListener listener = new ABProjectileListener(this.onLaunch, this.onHit, caster,
 				localStore, castId);
@@ -75,7 +79,7 @@ public class ABActionCreateUnitTargetedProjectile implements ABSingleAction {
 					(float) AbilityTarget.angleBetween(sourceLocation, theTarget), theTarget, listener);
 		}
 
-		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE + castId, proj);
+		localStore.put(ABLocalStoreKeys.LASTCREATEDPROJECTILE, proj);
 	}
 
 	@Override

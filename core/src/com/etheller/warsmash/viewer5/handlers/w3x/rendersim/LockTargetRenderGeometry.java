@@ -5,27 +5,28 @@ import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.viewer5.GenericNode;
 
 public class LockTargetRenderGeometry implements LockTarget {
-	private final GenericNode node;
-	private final Vector3 offset;
+	/** The unit and not its model: it has another one once it changes its type. */
+	final RenderUnit target;
+	final Vector3 offset;
 
-	public LockTargetRenderGeometry(GenericNode node, Vector3 offset) {
-		this.node = node;
+	public LockTargetRenderGeometry(RenderUnit target, Vector3 offset) {
+		this.target = target;
 		this.offset = offset;
 	}
 
 	@Override
 	public float getX() {
-		return this.node.worldLocationX() + this.offset.x;
+		return this.target.instance.worldLocationX() + this.offset.x;
 	}
 
 	@Override
 	public float getY() {
-		return this.node.worldLocationY() + this.offset.y;
+		return this.target.instance.worldLocationY() + this.offset.y;
 	}
 
 	@Override
 	public float getZ() {
-		return this.node.worldLocationZ() + this.offset.z;
+		return this.target.instance.worldLocationZ() + this.offset.z;
 	}
 
 	@Override

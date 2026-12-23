@@ -19,6 +19,8 @@ public class LightningEffectModel extends Model<LightningEffectModelHandler> {
 	private final float duration;
 	private final int version;
 	public int elementBuffer;
+	/** How many lightnings the element buffer has the triangles of. */
+	int elementBufferLightnings;
 	protected Texture texture;
 	private boolean textureLoaded;
 
@@ -109,8 +111,12 @@ public class LightningEffectModel extends Model<LightningEffectModelHandler> {
 		loadTexture();
 	}
 
-	/** The texture and buffer come with the first effect of the type, not with the map's whole table of types. */
-	private void loadTexture() {
+	/**
+	 * The texture and buffer come with the first effect of the type, or shortly before it when a unit in play can cast it,
+	 * not with the map's whole table of types. While the game goes on the texture is decoded aside, and the lightning
+	 * draws nothing until it is there.
+	 */
+	public void loadTexture() {
 		if (this.textureLoaded) {
 			return;
 		}
@@ -121,7 +127,7 @@ public class LightningEffectModel extends Model<LightningEffectModelHandler> {
 		}
 
 		try {
-			this.texture = (Texture) viewer.load(path, pathSolver, solverParams);
+			this.texture = (Texture) viewer.loadInstanceTexture(path, pathSolver, solverParams);
 			this.texture.setWrapS(true);
 
 			this.bounds.fromExtents(new float[]{-width, -width, -width}, new float[]{width, width, width}, width);

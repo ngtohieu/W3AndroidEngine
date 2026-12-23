@@ -1,15 +1,25 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
+import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+
+import com.etheller.warsmash.util.KeptFile;
+import com.etheller.warsmash.util.Log;
 
 /**
  * Campaign state scripts change as missions end: what the campaign menu shows. It is the player's profile file, kept
@@ -42,6 +52,8 @@ public final class CCampaignProgress {
 		/** SetDefaultDifficulty, or -1 while the game difficulty is the default. */
 		private int defaultDifficulty = -1;
 		private final Set<Integer> customCampaignButtons = new HashSet<>();
+		/** A custom campaign's won missions by their maps, each with the button it was then and its difficulty. */
+		private final Map<String, MapWin> wonMaps = new TreeMap<>();
 
 		private void write(final DataOutputStream out) throws IOException {
 			writeMissions(out, this.missions);
@@ -84,18 +96,80 @@ public final class CCampaignProgress {
 				}
 			}
 		}
+
+		/** Takes over what differs between the two. */
+		private void merge(final Progress before, final Progress after) {
+			mergeSet(before.missions, after.missions, this.missions);
+			mergeSet(before.campaigns, after.campaigns, this.campaigns);
+			mergeSet(before.openingCinematics, after.openingCinematics, this.openingCinematics);
+			mergeSet(before.endingCinematics, after.endingCinematics, this.endingCinematics);
+			mergeSet(before.wonMissions, after.wonMissions, this.wonMissions);
+			mergeSet(before.customCampaignButtons, after.customCampaignButtons, this.customCampaignButtons);
+			for (final Map.Entry<Long, Integer> won : after.wonDifficulties.entrySet()) {
+				this.wonDifficulties.merge(won.getKey(), won.getValue(), Math::max);
+			}
+			for (final Map.Entry<String, MapWin> won : after.wonMaps.entrySet()) {
+				final MapWin own = won.getValue();
+				final MapWin earlier = before.wonMaps.get(won.getKey());
+				if ((earlier == null) || (earlier.button != own.button) || (earlier.difficulty != own.difficulty)) {
+					final MapWin there = this.wonMaps.get(won.getKey());
+					this.wonMaps.put(won.getKey(), there == null ? own
+							: new MapWin(own.button, Math.max(there.difficulty, own.difficulty)));
+				}
+			}
+			if (before.tutorialCleared != after.tutorialCleared) {
+				this.tutorialCleared = after.tutorialCleared;
+			}
+			if (before.defaultDifficulty != after.defaultDifficulty) {
+				this.defaultDifficulty = after.defaultDifficulty;
+			}
+			if (before.menuCampaignIndex != after.menuCampaignIndex) {
+				this.menuCampaignIndex = after.menuCampaignIndex;
+			}
+			if (before.classicMenuCampaignIndex != after.classicMenuCampaignIndex) {
+				this.classicMenuCampaignIndex = after.classicMenuCampaignIndex;
+			}
+			if (before.lastMenuChoice != after.lastMenuChoice) {
+				this.lastMenuChoice = after.lastMenuChoice;
+			}
+		}
+
+		private static <T> void mergeSet(final Set<T> before, final Set<T> after, final Set<T> into) {
+			for (final T value : before) {
+				if (!after.contains(value)) {
+					into.remove(value);
+				}
+			}
+			for (final T value : after) {
+				if (!before.contains(value)) {
+					into.add(value);
+				}
+			}
+		}
+	}
+
+	private static final class MapWin {
+		private final int button;
+		private final int difficulty;
+
+		private MapWin(final int button, final int difficulty) {
+			this.button = button;
+			this.difficulty = difficulty;
+		}
 	}
 
 	// Scripts of the simulation thread and the launcher both reach the progress; an ordered map keeps the file as it was.
 	private static final Map<CampaignList, Progress> PROGRESS = new java.util.concurrent.ConcurrentSkipListMap<>();
 	private static volatile CampaignList campaignList = CampaignList.COMBINED;
-	private static final String STORE_FILE = "Campaigns.w3v";
+	public static final String STORE_FILE = "Campaigns.w3v";
 	private static final int STORE_VERSION = 6;
 	/**
 	 * After the lists a file may hold the menu choice order of each list: builds that know only the version 6 layout stop
 	 * reading after the lists and lose nothing but this order.
 	 */
 	private static final int MENU_ORDER_MARK = 0x4D454E55;
+	/** After the custom campaigns a file may hold the maps of the missions won, which older builds do not read. */
+	private static final int WON_MAPS_MARK = 0x4D415053;
 	private static final int MENU_CLASSIC = 1;
 	private static final int MENU_EXPANSION = 2;
 	private static volatile boolean loaded;
@@ -116,6 +190,22 @@ public final class CCampaignProgress {
 		allMissionsOpen = open;
 	}
 
+	private static final BackgroundStore STORE = new BackgroundStore(STORE_FILE,
+			in -> BackgroundStore.bytesOf(in, content -> parse(content, campaignList)), (known, own, current) -> {
+				final KeptFile.Reader<Map<CampaignList, Progress>> reader = in -> parse(in, campaignList);
+				// The order the lists are written in.
+				final Map<CampaignList, Progress> merged = new EnumMap<>(CampaignList.class);
+				merged.putAll(merged(parsed(known, reader), parsed(own, reader), parsed(current, reader)));
+				return bytesOf(out -> writeLists(out, merged));
+			});
+	private static final BackgroundStore CUSTOM_STORE = new BackgroundStore(CUSTOM_STORE_FILE,
+			in -> BackgroundStore.bytesOf(in, CCampaignProgress::parseCustom), (known, own, current) -> {
+				final KeptFile.Reader<Map<String, Progress>> reader = CCampaignProgress::parseCustom;
+				final Map<String, Progress> merged = merged(parsed(known, reader), parsed(own, reader),
+						parsed(current, reader));
+				return bytesOf(out -> writeCustom(out, merged));
+			});
+
 	private CCampaignProgress() {
 	}
 
@@ -129,7 +219,7 @@ public final class CCampaignProgress {
 		if (custom != null) {
 			if (!customLoaded) {
 				customLoaded = true;
-				CSaveStorage.read(CSaveStorage.profileFile(CUSTOM_STORE_FILE), CCampaignProgress::readAllCustom);
+				CUSTOM_PROGRESS.putAll(parsed(CUSTOM_STORE.read(), CCampaignProgress::parseCustom));
 			}
 			return CUSTOM_PROGRESS.computeIfAbsent(custom, key -> new Progress());
 		}
@@ -152,16 +242,61 @@ public final class CCampaignProgress {
 	private static void loadOnce() {
 		if (!loaded) {
 			loaded = true;
-			CSaveStorage.read(CSaveStorage.profileFile(STORE_FILE), CCampaignProgress::readAll);
+			PROGRESS.putAll(parsed(STORE.read(), in -> parse(in, campaignList)));
 		}
 	}
 
 	private static void save() {
 		if (customCampaign != null) {
-			CSaveStorage.writeAtomically(CSaveStorage.profileFile(CUSTOM_STORE_FILE), CCampaignProgress::writeAllCustom);
+			write(CUSTOM_STORE, CCampaignProgress::writeAllCustom);
 			return;
 		}
-		CSaveStorage.writeAtomically(CSaveStorage.profileFile(STORE_FILE), CCampaignProgress::writeAll);
+		write(STORE, CCampaignProgress::writeAll);
+	}
+
+	private static void write(final BackgroundStore store, final CSaveStorage.Writer writer) {
+		try {
+			store.write(bytesOf(writer));
+		}
+		catch (final IOException e) {
+			Log.error(e);
+		}
+	}
+
+	private static byte[] bytesOf(final CSaveStorage.Writer writer) throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		writer.write(new DataOutputStream(bytes));
+		return bytes.toByteArray();
+	}
+
+	private static <K> Map<K, Progress> parsed(final byte[] bytes, final KeptFile.Reader<Map<K, Progress>> reader) {
+		if (bytes == null) {
+			return new HashMap<>();
+		}
+		try {
+			return reader.read(new DataInputStream(new ByteArrayInputStream(bytes)));
+		}
+		catch (final IOException e) {
+			// The store has read them before.
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Puts what differs between the first two into the third. */
+	private static <K> Map<K, Progress> merged(final Map<K, Progress> known, final Map<K, Progress> own,
+			final Map<K, Progress> current) {
+		for (final Map.Entry<K, Progress> entry : own.entrySet()) {
+			final Progress before = known.get(entry.getKey());
+			current.computeIfAbsent(entry.getKey(), key -> new Progress()).merge(before != null ? before : new Progress(),
+					entry.getValue());
+		}
+		return current;
+	}
+
+	/** What could not be written into the folder of a profile that is renamed or deleted goes nowhere. */
+	static void leaveFolder(final String folder) {
+		STORE.forget(folder);
+		CUSTOM_STORE.forget(folder);
 	}
 
 	/** Another player profile has its own progress. */
@@ -170,14 +305,32 @@ public final class CCampaignProgress {
 		loaded = false;
 		CUSTOM_PROGRESS.clear();
 		customLoaded = false;
+		STORE.writeLeftOver();
+		CUSTOM_STORE.writeLeftOver();
 	}
 
 	public static void writeAllCustom(final DataOutputStream out) throws IOException {
+		writeCustom(out, CUSTOM_PROGRESS);
+	}
+
+	private static void writeCustom(final DataOutputStream out, final Map<String, Progress> progress)
+			throws IOException {
 		out.writeInt(STORE_VERSION);
-		out.writeInt(CUSTOM_PROGRESS.size());
-		for (final Map.Entry<String, Progress> entry : CUSTOM_PROGRESS.entrySet()) {
+		out.writeInt(progress.size());
+		for (final Map.Entry<String, Progress> entry : progress.entrySet()) {
 			out.writeUTF(entry.getKey());
 			entry.getValue().write(out);
+		}
+		out.writeInt(WON_MAPS_MARK);
+		out.writeInt(progress.size());
+		for (final Map.Entry<String, Progress> entry : progress.entrySet()) {
+			out.writeUTF(entry.getKey());
+			out.writeInt(entry.getValue().wonMaps.size());
+			for (final Map.Entry<String, MapWin> won : entry.getValue().wonMaps.entrySet()) {
+				out.writeUTF(won.getKey());
+				out.writeInt(won.getValue().button);
+				out.writeInt(won.getValue().difficulty);
+			}
 		}
 	}
 
@@ -201,12 +354,44 @@ public final class CCampaignProgress {
 			progress.read(in, version);
 			read.put(key, progress);
 		}
+		readWonMaps(in, read);
 		return read;
+	}
+
+	private static void readWonMaps(final DataInputStream in, final Map<String, Progress> read) throws IOException {
+		try {
+			if (in.readInt() != WON_MAPS_MARK) {
+				return;
+			}
+			final int campaigns = in.readInt();
+			for (int i = 0; i < campaigns; i++) {
+				final Progress progress = read.get(in.readUTF());
+				final int maps = in.readInt();
+				for (int k = 0; k < maps; k++) {
+					final String map = in.readUTF();
+					final MapWin won = new MapWin(in.readInt(), in.readInt());
+					if (progress != null) {
+						progress.wonMaps.put(map, won);
+					}
+				}
+			}
+		}
+		catch (final EOFException e) {
+			// A file written before the maps were kept, or by a build that drops them.
+		}
 	}
 
 	/** The progress of one custom campaign as a profile's file of them holds it, read as {@link #readSnapshot}. */
 	public static Snapshot readCustomSnapshot(final DataInputStream in, final String key) throws IOException {
 		return new Snapshot(parseCustom(in).get(key));
+	}
+
+	/** The progress of every campaign a profile folder's file of them holds, by campaign key; empty without one. */
+	public static Map<String, Snapshot> readCustomSnapshots(final File profileFolder) {
+		CSaveStorage.finishSmallWrites();
+		final Map<String, Snapshot> read = KeptFile.read(new File(profileFolder, CUSTOM_STORE_FILE),
+				CCampaignProgress::readCustomSnapshots);
+		return read != null ? read : Collections.emptyMap();
 	}
 
 	/** The progress of every campaign a profile's file of them holds, by campaign key, from one read of the file. */
@@ -219,15 +404,20 @@ public final class CCampaignProgress {
 	}
 
 	public static void writeAll(final DataOutputStream out) throws IOException {
+		writeLists(out, PROGRESS);
+	}
+
+	private static void writeLists(final DataOutputStream out, final Map<CampaignList, Progress> progress)
+			throws IOException {
 		out.writeInt(STORE_VERSION);
-		out.writeInt(PROGRESS.size());
-		for (final Map.Entry<CampaignList, Progress> entry : PROGRESS.entrySet()) {
+		out.writeInt(progress.size());
+		for (final Map.Entry<CampaignList, Progress> entry : progress.entrySet()) {
 			out.writeUTF(entry.getKey().name());
 			entry.getValue().write(out);
 		}
 		out.writeInt(MENU_ORDER_MARK);
-		out.writeInt(PROGRESS.size());
-		for (final Map.Entry<CampaignList, Progress> entry : PROGRESS.entrySet()) {
+		out.writeInt(progress.size());
+		for (final Map.Entry<CampaignList, Progress> entry : progress.entrySet()) {
 			out.writeUTF(entry.getKey().name());
 			out.writeInt(entry.getValue().lastMenuChoice);
 		}
@@ -305,24 +495,64 @@ public final class CCampaignProgress {
 		private final Progress progress;
 		/** Campaigns opened by hand ({@link CampaignUnlock}), by number: shown as played through, never saved here. */
 		private final Set<Integer> unlocked;
+		/** The maps of a custom campaign's missions as its file lists them now; null for the game's own campaigns. */
+		private final List<String> maps;
 
 		private Snapshot(final Progress progress) {
-			this(progress, Collections.emptySet());
+			this(progress, Collections.emptySet(), null);
 		}
 
-		private Snapshot(final Progress progress, final Set<Integer> unlocked) {
+		private Snapshot(final Progress progress, final Set<Integer> unlocked, final List<String> maps) {
 			this.progress = progress != null ? progress : new Progress();
 			this.unlocked = unlocked;
+			this.maps = maps;
+		}
+
+		/**
+		 * The same progress for a custom campaign whose missions play these maps: a newer version of its file may list
+		 * them in another order, and a mission won stays won with its map.
+		 */
+		public Snapshot ofMaps(final List<String> missionMaps) {
+			return new Snapshot(this.progress, this.unlocked, new ArrayList<>(missionMaps));
+		}
+
+		private MapWin wonMap(final int mission) {
+			return (this.maps == null) || (mission < 0) || (mission >= this.maps.size()) ? null
+					: this.progress.wonMaps.get(mapKey(this.maps.get(mission)));
+		}
+
+		/**
+		 * Whether the win recorded for a button is told by its map, which now may be another button's. A map the campaign
+		 * no longer has tells nothing: a new version may have renamed its files.
+		 */
+		private boolean isWonByMap(final int mission) {
+			if (this.maps != null) {
+				for (final Map.Entry<String, MapWin> won : this.progress.wonMaps.entrySet()) {
+					if ((won.getValue().button == mission) && isListed(won.getKey())) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		private boolean isListed(final String wonMap) {
+			for (final String map : this.maps) {
+				if (wonMap.equals(mapKey(map))) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		/** The same progress with these campaigns opened by hand; the progress itself is not touched. */
 		public Snapshot unlocking(final Set<Integer> campaigns) {
-			return new Snapshot(this.progress, new HashSet<>(campaigns));
+			return new Snapshot(this.progress, new HashSet<>(campaigns), this.maps);
 		}
 
 		/** What the profile has reached, without the campaigns opened by hand. */
 		public Snapshot real() {
-			return this.unlocked.isEmpty() ? this : new Snapshot(this.progress);
+			return this.unlocked.isEmpty() ? this : new Snapshot(this.progress, Collections.emptySet(), this.maps);
 		}
 
 		public boolean isUnlocked(final int campaign) {
@@ -348,12 +578,18 @@ public final class CCampaignProgress {
 
 		/** A mission the player has won; scripts do not tell for every campaign's last mission. */
 		public boolean isMissionWon(final int campaign, final int mission) {
-			return this.progress.wonMissions.contains(missionKey(campaign, mission));
+			return (wonMap(mission) != null) || (!isWonByMap(mission)
+					&& this.progress.wonMissions.contains(missionKey(campaign, mission)));
 		}
 
 		/** The ordinal of the hardest difficulty a mission was won on; -1 when none is recorded (older files). */
 		public int getMissionWonDifficulty(final int campaign, final int mission) {
-			return this.progress.wonDifficulties.getOrDefault(missionKey(campaign, mission), -1);
+			final MapWin won = wonMap(mission);
+			if (won != null) {
+				return won.difficulty;
+			}
+			return isWonByMap(mission) ? -1
+					: this.progress.wonDifficulties.getOrDefault(missionKey(campaign, mission), -1);
 		}
 
 		/** Scripts open a campaign's ending cinematic when its last mission is won. */
@@ -392,6 +628,13 @@ public final class CCampaignProgress {
 	/** An empty progress, as a new profile has. */
 	public static Snapshot emptySnapshot() {
 		return new Snapshot(null);
+	}
+
+	/** The progress a profile folder's file holds of the list; the start of a new profile without one. */
+	public static Snapshot readSnapshot(final File profileFolder, final CampaignList list) {
+		CSaveStorage.finishSmallWrites();
+		final Snapshot read = KeptFile.read(new File(profileFolder, STORE_FILE), in -> readSnapshot(in, list));
+		return read != null ? read : emptySnapshot();
 	}
 
 	public static Snapshot readSnapshot(final DataInputStream in, final CampaignList list) throws IOException {
@@ -458,6 +701,33 @@ public final class CCampaignProgress {
 		if (changed) {
 			save();
 		}
+	}
+
+	/** The player won a mission of the custom campaign being played, by its button and the map it plays. */
+	public static void setCustomMissionWon(final int campaign, final int mission, final String map,
+			final int difficulty) {
+		final Progress progress = current();
+		final MapWin earlier = progress.wonMaps.get(mapKey(map));
+		final long key = missionKey(campaign, mission);
+		// A win from before the maps were kept is taken to be this map's.
+		final int before = earlier != null ? earlier.difficulty
+				: isButtonsWinUntold(progress, mission) ? progress.wonDifficulties.getOrDefault(key, -1) : -1;
+		progress.wonMaps.put(mapKey(map), new MapWin(mission, Math.max(before, difficulty)));
+		save();
+		setMissionWon(campaign, mission, difficulty);
+	}
+
+	private static boolean isButtonsWinUntold(final Progress progress, final int button) {
+		for (final MapWin won : progress.wonMaps.values()) {
+			if (won.button == button) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static String mapKey(final String map) {
+		return map.replace('/', '\\').toLowerCase(Locale.ROOT);
 	}
 
 	public static void setCampaignAvailable(final int campaign, final boolean available) {

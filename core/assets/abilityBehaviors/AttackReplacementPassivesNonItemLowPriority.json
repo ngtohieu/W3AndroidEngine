@@ -234,13 +234,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		},
 		"onAddDisabledAbility": [{
@@ -315,7 +324,21 @@
 					"type": "createStateModBuff",
 					"buffType": "BLOCK_REPAIR",
 					"value": {
-						"type": "playerMaskAllPlayers"
+						"type": "inlineConditionLong",
+						"condition": {
+							"type": "bool",
+							"bool": {
+								"type": "getAbilityDataAsBoolean",
+								"dataField": "D"
+							}
+						},
+						"pass": {
+							"type": "rawLong",
+							"value": 0
+						},
+						"fail": {
+							"type": "playerMaskAllPlayers"
+						}
 					}
 				},{
 					"type": "createNonStackingStatBuff",
@@ -458,13 +481,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		},
 		"onAddDisabledAbility": [{
@@ -1012,13 +1044,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
-						"type": "getAttackedUnit"
+					"type": "if",
+					"condition": {
+						"type": "isUnitAlive",
+						"unit": {
+							"type": "getAttackedUnit"
+						}
 					},
-					"buff": {
-						"type": "getLastCreatedBuff"
-					}
+					"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+					}]
 				},{
 					"type": "createTimedTickingBuff",
 					"buffId": {
@@ -1117,13 +1158,22 @@
 							}
 					}]
 				},{
-					"type": "addBuff",
-					"target": {
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
 						"type": "getAttackedUnit"
-					},
-					"buff": {
-						"type": "getLastCreatedBuff"
 					}
+				},
+				"thenActions": [{
+						"type": "addBuff",
+						"target": {
+							"type": "getAttackedUnit"
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						}
+				}]
 			}]
 		},
 		"onAddDisabledAbility": [{
@@ -1228,81 +1278,90 @@
 		"onAddDisabledAbility": [{
 				"type": "createAttackPreDamageListener",
 				"actions": [{
-						"type": "damageSplash",
-						"source": {
-							"type": "getAttackingUnit"
-						},
-						"target": {
-							"type": "getUnitLocation",
-							"unit": {
+						"type": "if",
+						"condition": {
+							"type": "notNull",
+							"value": {
 								"type": "getAttackedUnit"
 							}
 						},
-						"validTarget": {
-							"type": "and",
-							"conditions": [{
-									"type": "isUnitValidTarget",
-									"target": {
-										"type": "getEnumUnit"
-									}
-								},{
-									"type": "not",
-									"condition": {
-										"type": "isUnitEqual",
-										"unit1": {
-											"type": "getAttackedUnit"
-										},
-										"unit2": {
+						"thenActions": [{
+							"type": "damageSplash",
+							"source": {
+								"type": "getAttackingUnit"
+							},
+							"target": {
+								"type": "getUnitLocation",
+								"unit": {
+									"type": "getAttackedUnit"
+								}
+							},
+							"validTarget": {
+								"type": "and",
+								"conditions": [{
+										"type": "isUnitValidTarget",
+										"target": {
 											"type": "getEnumUnit"
 										}
-									}
+									},{
+										"type": "not",
+										"condition": {
+											"type": "isUnitEqual",
+											"unit1": {
+												"type": "getAttackedUnit"
+											},
+											"unit2": {
+												"type": "getEnumUnit"
+											}
+										}
+								}]
+							},
+							"isAttack": {
+								"type": "rawBoolean",
+								"value": "true"
+							},
+							"isRanged": {
+								"type": "isAttackRanged"
+							},
+							"attackType": {
+								"type": "getAttackType"
+							},
+							"damageType": {
+								"type": "getDamageType"
+							},
+							"fullDamage": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "C"
+							},
+							"fullDamageRadius": {
+								"type": "getAbilityArea"
+							},
+							"mediumDamage": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "D"
+							},
+							"mediumDamageRadius": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "A"
+							},
+							"smallDamage": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "E"
+							},
+							"smallDamageRadius": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "B"
+							},
+							"extraActions": [{
+								"type": "createTemporarySpellEffectOnUnit",
+								"target": {
+									"type": "getEnumUnit"
+								},
+								"id": {
+									"type": "getAlias"
+								},
+								"effectType": "SPECIAL"
 							}]
-						},
-						"isAttack": {
-							"type": "rawBoolean",
-							"value": "true"
-						},
-						"isRanged": {
-							"type": "isAttackRanged"
-						},
-						"attackType": {
-							"type": "getAttackType"
-						},
-						"damageType": {
-							"type": "getDamageType"
-						},
-						"fullDamage": {
-							"type": "getAbilityDataAsFloat",
-							"dataField": "C"
-						},
-						"fullDamageRadius": {
-							"type": "getAbilityArea"
-						},
-						"mediumDamage": {
-							"type": "getAbilityDataAsFloat",
-							"dataField": "D"
-						},
-						"mediumDamageRadius": {
-							"type": "getAbilityDataAsFloat",
-							"dataField": "A"
-						},
-						"smallDamage": {
-							"type": "getAbilityDataAsFloat",
-							"dataField": "E"
-						},
-						"smallDamageRadius": {
-							"type": "getAbilityDataAsFloat",
-							"dataField": "B"
-						},
-						"extraActions": [{
-							"type": "createTemporarySpellEffectOnUnit",
-							"target": {
-								"type": "getEnumUnit"
-							},
-							"id": {
-								"type": "getAlias"
-							},
-							"effectType": "SPECIAL"
 						}]
 					},{
 						"type": "setStacking",

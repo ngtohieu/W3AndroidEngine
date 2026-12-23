@@ -34,11 +34,6 @@ public class CBehaviorUndeadBuild extends AbstractCBehaviorBuild {
 	}
 
 	@Override
-	protected float getRangeWithoutPathing(final CUnitType unitType) {
-		return unitType.getCollisionSize();
-	}
-
-	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (this.doneTick != 0) {
 			if (simulation.getGameTurnTick() > this.doneTick) {
@@ -64,6 +59,6 @@ public class CBehaviorUndeadBuild extends AbstractCBehaviorBuild {
 	@Override
 	protected void onStructureStarted(final CSimulation simulation, final CUnit constructedStructure,
 			final CUnitType unitTypeToCreate, final CAbilityBuildInProgress abilityBuildInProgress) {
-		stepAside(simulation, unitTypeToCreate);
+		stepAside(simulation);
 	}
 }

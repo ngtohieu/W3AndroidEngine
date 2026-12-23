@@ -8,8 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -124,6 +128,31 @@ class FolderDataSourceTest {
 		assertTrue(second.has("units/u3/f150.txt"));
 		assertNotNull(second.getFile("ui/worldeditgamestrings.txt"));
 		assertEquals(new java.util.HashSet<>(first.getListfile()), new java.util.HashSet<>(second.getListfile()));
+	}
+
+	/** Files whose names differ in case alone are told apart by the order in which the folders list them. */
+	@Test
+	void theFilesComeInTheOrderTheFoldersListThem() throws Exception {
+		for (int i = 0; i < 200; i++) {
+			write(this.game, "maps/m" + (i % 70) + "/deep/d" + (i % 3) + "/map" + i + ".w3x");
+			write(this.game, "maps/m" + (i % 70) + "/Map" + i + ".w3x");
+		}
+		final List<String> expected = new ArrayList<>();
+		list(this.game.toPath(), this.game.toPath(), expected);
+		assertEquals(expected, new ArrayList<>(restart(this.game).getListfile()));
+	}
+
+	private static void list(final Path root, final Path dir, final List<String> into) throws Exception {
+		try (DirectoryStream<Path> listed = Files.newDirectoryStream(dir)) {
+			for (final Path child : listed) {
+				if (Files.isDirectory(child)) {
+					list(root, child, into);
+				}
+				else {
+					into.add(root.relativize(child).toString());
+				}
+			}
+		}
 	}
 
 	@Test

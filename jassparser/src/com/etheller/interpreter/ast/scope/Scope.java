@@ -40,6 +40,9 @@ public interface Scope {
 
 	NativeJassFunction getNative(String functionName);
 
+	/** A function returns what may be an integer as a handle. */
+	void noteNumberReadAsHandle();
+
 	JassException createException(String message, Exception cause);
 
 	void defineFunction(int lineNo, String sourceFile, String name, UserJassFunction function, Scope scope);

@@ -35,6 +35,12 @@ public class CAbilityTaunt extends CAbilityNoTargetSpellBase {
 		super(handleId, alias);
 	}
 
+	// Magic immunity is no help against a taunt.
+	@Override
+	protected boolean isResistedByMagicImmunity() {
+		return false;
+	}
+
 	@Override
 	public int getBaseOrderId() {
 		return OrderIds.taunt;

@@ -31,30 +31,31 @@ public class ABDamageTakenListener implements CUnitAttackDamageTakenListener {
 	@Override
 	public void onDamage(CSimulation simulation, CUnit attacker, CUnit target, final CDamageFlags flags,
 			CDamageType damageType, float damage, float bonusDamage, float trueDamage) {
-		localStore.put(ABLocalStoreKeys.DAMAGINGUNIT+triggerId, attacker);
-		localStore.put(ABLocalStoreKeys.DAMAGEDUNIT+triggerId, target);
-		localStore.put(ABLocalStoreKeys.DAMAGEISATTACK+triggerId, flags.isAttack());
-		localStore.put(ABLocalStoreKeys.DAMAGEISRANGED+triggerId, flags.isRanged());
-		localStore.put(ABLocalStoreKeys.DAMAGETYPE+triggerId, damageType);
-		localStore.put(ABLocalStoreKeys.BASEDAMAGEDEALT+triggerId, damage);
-		localStore.put(ABLocalStoreKeys.BONUSDAMAGEDEALT+triggerId, bonusDamage);
-		localStore.put(ABLocalStoreKeys.TOTALDAMAGEDEALT+triggerId, trueDamage);
-		if (actions != null) {
-			for (ABAction action : actions) {
-				action.runAction(simulation, target, localStore, triggerId);
-			}
-		}
-		localStore.remove(ABLocalStoreKeys.DAMAGINGUNIT+triggerId);
-		localStore.remove(ABLocalStoreKeys.DAMAGEDUNIT+triggerId);
-		localStore.remove(ABLocalStoreKeys.DAMAGEISATTACK+triggerId);
-		localStore.remove(ABLocalStoreKeys.DAMAGEISRANGED+triggerId);
-		localStore.remove(ABLocalStoreKeys.DAMAGETYPE+triggerId);
-		localStore.remove(ABLocalStoreKeys.BASEDAMAGEDEALT+triggerId);
-		localStore.remove(ABLocalStoreKeys.BONUSDAMAGEDEALT+triggerId);
-		localStore.remove(ABLocalStoreKeys.TOTALDAMAGEDEALT+triggerId);
+		final int id = this.triggerId;
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
+		final Object damagingUnitBefore = localStore.put(ABLocalStoreKeys.DAMAGINGUNIT + id, attacker);
+		final Object damagedUnitBefore = localStore.put(ABLocalStoreKeys.DAMAGEDUNIT + id, target);
+		final Object isAttackBefore = localStore.put(ABLocalStoreKeys.DAMAGEISATTACK + id, flags.isAttack());
+		final Object isRangedBefore = localStore.put(ABLocalStoreKeys.DAMAGEISRANGED + id, flags.isRanged());
+		final Object damageTypeBefore = localStore.put(ABLocalStoreKeys.DAMAGETYPE + id, damageType);
+		final Object baseBefore = localStore.put(ABLocalStoreKeys.BASEDAMAGEDEALT + id, damage);
+		final Object bonusBefore = localStore.put(ABLocalStoreKeys.BONUSDAMAGEDEALT + id, bonusDamage);
+		final Object totalBefore = localStore.put(ABLocalStoreKeys.TOTALDAMAGEDEALT + id, trueDamage);
+		if (actions != null) {
+			for (ABAction action : actions) {
+				action.runAction(simulation, target, localStore, id);
+			}
+		}
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGINGUNIT + id, damagingUnitBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGEDUNIT + id, damagedUnitBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGEISATTACK + id, isAttackBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGEISRANGED + id, isRangedBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGETYPE + id, damageTypeBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.BASEDAMAGEDEALT + id, baseBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.BONUSDAMAGEDEALT + id, bonusBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.TOTALDAMAGEDEALT + id, totalBefore);
 	}
 
 }

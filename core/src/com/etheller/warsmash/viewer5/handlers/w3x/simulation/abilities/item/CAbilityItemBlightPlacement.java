@@ -92,6 +92,11 @@ public class CAbilityItemBlightPlacement extends CAbilityPointTargetSpellBase {
 		}
 
 		@Override
+		protected boolean isExactTiming() {
+			return true;
+		}
+
+		@Override
 		public void onFire(final CSimulation simulation) {
 			grow(simulation);
 			if (isDone()) {

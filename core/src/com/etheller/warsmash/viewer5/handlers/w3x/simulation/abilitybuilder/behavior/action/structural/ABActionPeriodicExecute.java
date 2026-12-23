@@ -9,6 +9,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.stringcallbacks.ABCallbackGetUnitHandleAsString;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABTimedBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
@@ -26,24 +28,16 @@ public class ABActionPeriodicExecute implements ABAction {
 	@Override
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
-		double nextActiveTick = 0;
-		Object u = null;
-		if (this.unique != null) {
-			u = this.unique.callback(game, caster, localStore, castId);
-			if (localStore.containsKey(ABLocalStoreKeys.PERIODICNEXTTICK + castId + "$" + u)) {
-				nextActiveTick = ((Number) localStore.get(ABLocalStoreKeys.PERIODICNEXTTICK + castId + "$" + u))
-						.doubleValue();
-			}
-		}
-		else {
-			if (localStore.containsKey(ABLocalStoreKeys.PERIODICNEXTTICK + castId)) {
-				nextActiveTick = ((Number) localStore.get(ABLocalStoreKeys.PERIODICNEXTTICK + castId)).doubleValue();
-			}
-		}
+		final Object buff = localStore.get(ABLocalStoreKeys.BUFF);
+		final ABTimedBuff owner = buff instanceof ABTimedBuff ? (ABTimedBuff) buff : null;
+		final String key = key(owner, game, caster, localStore, castId);
+		final Number stored = (Number) localStore.get(key);
+		double nextActiveTick = stored == null ? 0 : stored.doubleValue();
 
 		final int currentTick = game.getGameTurnTick();
 		int iter = 0;
 		boolean run = true;
+		boolean ended = false;
 		while (run && currentTick >= (int)nextActiveTick && iter < HARD_LOOP_CAP) {
 			final boolean wasChanneling = Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING));
 			if (nextActiveTick <= 0) {
@@ -73,17 +67,36 @@ public class ABActionPeriodicExecute implements ABAction {
 			}
 			if (wasChanneling && !Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING))) {
 				// The channel ended in this period: the periods that were still owed belong to a channel that is over.
+				ended = true;
 				break;
 			}
 			iter++;
 		}
 
-		if (this.unique != null) {
-			localStore.put(ABLocalStoreKeys.PERIODICNEXTTICK + castId + "$" + u, nextActiveTick);
+		if (ended) {
+			localStore.remove(key);
+		}
+		else if (owner == null) {
+			localStore.put(key, nextActiveTick);
 		}
 		else {
-			localStore.put(ABLocalStoreKeys.PERIODICNEXTTICK + castId, nextActiveTick);
+			// A period that killed the unit has ended the buff as well.
+			owner.storePeriodicTick(key, nextActiveTick);
 		}
+	}
+
+	private String key(final ABTimedBuff owner, final CSimulation game, final CUnit caster,
+			final Map<String, Object> localStore, final int castId) {
+		if ((owner != null) && (this.unique == null)) {
+			return owner.getPeriodicTickKey(castId, -1);
+		}
+		if ((owner != null) && (this.unique instanceof ABCallbackGetUnitHandleAsString)) {
+			return owner.getPeriodicTickKey(castId,
+					((ABCallbackGetUnitHandleAsString) this.unique).handleId(game, caster, localStore, castId));
+		}
+		final String castKey = ABLocalStoreKeys.PERIODICNEXTTICK + castId;
+		return this.unique == null ? castKey
+				: castKey + "$" + this.unique.callback(game, caster, localStore, castId);
 	}
 
 	/**

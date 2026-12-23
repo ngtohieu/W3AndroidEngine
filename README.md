@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Platform: Windows, macOS and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android%208.0%2B-3DDC84?logo=android&logoColor=white">
-  <img alt="Version 0.6.29-hotfix2" src="https://img.shields.io/badge/version-0.6.29--hotfix2-blue">
+  <img alt="Version 0.6.163" src="https://img.shields.io/badge/version-0.6.163-blue">
   <img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-orange">
   <img alt="Engine: Warsmash" src="https://img.shields.io/badge/engine-Warsmash-8a2be2">
   <img alt="Languages: Java 17, JASS2, GLSL" src="https://img.shields.io/badge/code-Java%2017%20%7C%20JASS2%20%7C%20GLSL-lightgrey">
@@ -156,7 +156,7 @@ Legend: **Working** — used in the regular test runs or played on real devices 
 | Launcher | View Replay | Working | Games are recorded automatically; playback on Android and Windows with any graphics set |
 | Launcher | Bug reports | Working | Session logs of the last 5 runs are kept on the device; Capture a Bug marks the moment in the game with a screenshot; Report a Bug packs logs, crashes, replay and settings into one ZIP of at most 24 MB, saved in Download/Warsmash for a GitHub issue |
 | Game | Campaigns: cinematics, missions, victory and defeat, carry-over to the next mission | Working | Every Reign of Chaos and The Frozen Throne mission can be completed; tweaking required |
-| Game | Forsaken Kingdom campaigns | Planned | Listed as coming soon; needs Reforged 3.0 data |
+| Game | Forsaken Kingdom campaigns | Sooner or later™ | Listed as coming soon; needs Reforged 3.0 data |
 | Game | Custom games against computer players | Working | Score screen at the end; full melee AI (expanding, buying items, attack waves) is planned |
 | Game | Popular custom maps (DotA, Pudge Wars, Bleach, Naruto arenas) | Working | Fixed-settings lobbies let the host close slots or add computer players; platform (DzAPI) natives are provided, and a map that needs memory reading is refused before it starts, with the reason; some heavy maps are still slow on phones |
 | Game | Custom maps with Lua scripts (Reforged-era maps) | In progress | Some heavy Lua maps still have script errors or run slowly |
@@ -329,7 +329,7 @@ docs/images/            images used in this file
 
 ## Status and roadmap
 
-Current version: **v0.6.29-hotfix2**
+Current version: **v0.6.163**
 
 - **Custom games:** work end-to-end.
 - **Campaigns:** Reign of Chaos and The Frozen Throne can be completed to the end. Tweaking required.

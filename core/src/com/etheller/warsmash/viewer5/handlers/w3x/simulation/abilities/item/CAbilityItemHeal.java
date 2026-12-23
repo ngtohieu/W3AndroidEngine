@@ -83,9 +83,10 @@ public class CAbilityItemHeal extends AbstractGenericSingleIconNoSmartActiveAbil
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
-		final float cooldownRemaining = CAbilitySpellBase.getCooldownRemaining(game, unit, cooldownKey());
+		final float cooldownRemaining = unit.getCooldownRemainingTicks(game, this, cooldownKey())
+				* WarsmashConstants.SIMULATION_STEP_TIME;
 		if (cooldownRemaining > 0) {
-			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, cooldownKey())
+			final float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, cooldownKey())
 					* WarsmashConstants.SIMULATION_STEP_TIME;
 			receiver.cooldownNotYetReady(cooldownRemaining, cooldownLengthDisplay);
 		}
@@ -107,7 +108,7 @@ public class CAbilityItemHeal extends AbstractGenericSingleIconNoSmartActiveAbil
 
 	@Override
 	public int getBaseOrderId() {
-		return OrderIds.heal;
+		return OrderIds.itemheal;
 	}
 
 	@Override

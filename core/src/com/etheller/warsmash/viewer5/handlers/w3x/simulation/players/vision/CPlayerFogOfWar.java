@@ -8,12 +8,12 @@ import java.util.Set;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedPending;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CFogMaskSettings;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSightWorld;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
-public class CPlayerFogOfWar implements SavedAddedFields {
+public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	public static final int PATHING_RATIO = 4;
 	public static final int GRID_STEP = PATHING_RATIO * 32;
 
@@ -53,6 +53,35 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 	@SavedTransient
 	private ByteBuffer fogOfWarBuffer;
 
+	// The cells again, one bit each: what every change is made in, 64 cells at a time. The array gets the changes only when
+	// it is asked for, which for most players is in a save.
+	@SavedTransient
+	private long[] visible;
+	/** Not masked. */
+	@SavedTransient
+	private long[] explored;
+	/** The two as the array has them. */
+	@SavedTransient
+	private long[] writtenVisible;
+	@SavedTransient
+	private long[] writtenExplored;
+	/** The array the bits belong to, and the state of every cell while there is none. */
+	@SavedTransient
+	private byte[] bitsOf;
+	@SavedTransient
+	private byte bitsOfAllCells;
+	@SavedTransient
+	private int firstChanged = Integer.MAX_VALUE;
+	@SavedTransient
+	private int lastChanged = -1;
+	/** The detection again: for each bit of it one per cell, null where no cell has it; and the array they belong to. */
+	@SavedTransient
+	private long[][] detectedBy;
+	@SavedTransient
+	private byte[] detectedByOf;
+	@SavedTransient
+	private boolean detectionChanged;
+
 	public CPlayerFogOfWar(final PathingGrid pathingGrid) {
 		this.width = (pathingGrid.getWidth() / PATHING_RATIO) + 1;
 		this.height = (pathingGrid.getHeight() / PATHING_RATIO) + 1;
@@ -69,21 +98,159 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 
 	private byte cell(final int index) {
 		final byte[] cells = this.fogOfWar;
-		return cells == null ? this.allCells : cells[index];
+		if (cells == null) {
+			return this.allCells;
+		}
+		if (this.bitsOf != cells) {
+			return cells[index];
+		}
+		return stateOf(index & 63, this.visible[index >>> 6], this.explored[index >>> 6]);
 	}
 
-	private void putCell(final int index, final byte state) {
-		if ((this.fogOfWar != null) || (state != this.allCells)) {
-			cells()[index] = state;
+	private static byte stateOf(final int bit, final long visible, final long explored) {
+		return ((visible >>> bit) & 1) != 0 ? 0 : ((explored >>> bit) & 1) != 0 ? (byte) 127 : (byte) -1;
+	}
+
+	private int getWordCount() {
+		return (this.cellCount + 63) >>> 6;
+	}
+
+	/** The bits of the last word that are cells. */
+	private long getLastWordMask() {
+		return -1L >>> (63 - ((this.cellCount - 1) & 63));
+	}
+
+	/** Reads the bits from the cells, unless they are the bits of these cells already (a loaded game brings others). */
+	private void openBits() {
+		if ((this.visible != null) && (this.bitsOf == this.fogOfWar)
+				&& ((this.fogOfWar != null) || (this.bitsOfAllCells == this.allCells))) {
+			return;
+		}
+		if (this.visible == null) {
+			this.visible = new long[getWordCount()];
+			this.explored = new long[getWordCount()];
+			this.writtenVisible = new long[getWordCount()];
+			this.writtenExplored = new long[getWordCount()];
+		}
+		Arrays.fill(this.visible, this.allCells == 0 ? -1L : 0L);
+		Arrays.fill(this.explored, this.allCells >= 0 ? -1L : 0L);
+		final byte[] cells = this.fogOfWar;
+		if (cells != null) {
+			Arrays.fill(this.visible, 0L);
+			Arrays.fill(this.explored, 0L);
+			for (int i = 0; i < cells.length; i++) {
+				if (cells[i] == 0) {
+					this.visible[i >>> 6] |= 1L << i;
+				}
+				if (cells[i] >= 0) {
+					this.explored[i >>> 6] |= 1L << i;
+				}
+			}
+		}
+		this.visible[this.visible.length - 1] &= getLastWordMask();
+		this.explored[this.explored.length - 1] &= getLastWordMask();
+		this.bitsOf = cells;
+		this.bitsOfAllCells = this.allCells;
+		System.arraycopy(this.visible, 0, this.writtenVisible, 0, this.visible.length);
+		System.arraycopy(this.explored, 0, this.writtenExplored, 0, this.explored.length);
+		this.firstChanged = Integer.MAX_VALUE;
+		this.lastChanged = -1;
+	}
+
+	/** Changes the cells of one word of the bits that the mask has. */
+	private void putCells(final int word, final long mask, final byte state) {
+		long visible = this.visible[word];
+		long explored = this.explored[word];
+		if (state == 0) {
+			visible |= mask;
+			explored |= mask;
+		}
+		else {
+			visible &= ~mask;
+			if (state > 0) {
+				explored |= mask;
+			}
+			else {
+				explored &= ~mask;
+			}
+		}
+		if ((this.fogOfWar == null) && ((visible != this.visible[word]) || (explored != this.explored[word]))) {
+			this.bitsOf = cells();
+		}
+		this.visible[word] = visible;
+		this.explored[word] = explored;
+		this.firstChanged = Math.min(this.firstChanged, word);
+		this.lastChanged = Math.max(this.lastChanged, word);
+	}
+
+	/** Brings the arrays up to date with the bits. */
+	private void writeChanges() {
+		if ((this.fogOfWar != null) && (this.bitsOf == this.fogOfWar)) {
+			for (int word = this.firstChanged; word <= this.lastChanged; word++) {
+				final long visible = this.visible[word];
+				final long explored = this.explored[word];
+				long changed = (visible ^ this.writtenVisible[word]) | (explored ^ this.writtenExplored[word]);
+				while (changed != 0) {
+					final int bit = Long.numberOfTrailingZeros(changed);
+					changed &= changed - 1;
+					this.fogOfWar[(word << 6) + bit] = stateOf(bit, visible, explored);
+				}
+				this.writtenVisible[word] = visible;
+				this.writtenExplored[word] = explored;
+			}
+			this.firstChanged = Integer.MAX_VALUE;
+			this.lastChanged = -1;
+		}
+		if (this.detectionChanged && (this.detection != null) && (this.detectedByOf == this.detection)) {
+			this.detectionChanged = false;
+			Arrays.fill(this.detection, (byte) 0);
+			for (int i = 0; i < this.detectedBy.length; i++) {
+				final long[] detected = this.detectedBy[i];
+				for (int word = 0; (detected != null) && (word < detected.length); word++) {
+					for (long bits = detected[word]; bits != 0; bits &= bits - 1) {
+						this.detection[(word << 6) + Long.numberOfTrailingZeros(bits)] |= 1 << i;
+					}
+				}
+			}
 		}
 	}
 
-	private byte[] detection() {
+	@Override
+	public void beforeSave() {
+		writeChanges();
+	}
+
+	private void openDetection() {
 		if (this.detection == null) {
 			this.detection = new byte[this.cellCount];
 		}
+		if (this.detectedByOf != this.detection) {
+			this.detectedBy = new long[Byte.SIZE][];
+			for (int i = 0; i < this.detection.length; i++) {
+				if (this.detection[i] != 0) {
+					putDetected(i >>> 6, 1L << i, this.detection[i]);
+				}
+			}
+			this.detectedByOf = this.detection;
+			this.detectionChanged = false;
+		}
+	}
+
+	private void putDetected(final int word, final long mask, final int levels) {
+		for (int i = 0; i < Byte.SIZE; i++) {
+			if ((levels & (1 << i)) != 0) {
+				if (this.detectedBy[i] == null) {
+					this.detectedBy[i] = new long[getWordCount()];
+				}
+				this.detectedBy[i][word] |= mask;
+			}
+		}
+	}
+
+	private void detect(final int word, final long mask, final int levels) {
+		putDetected(word, mask, levels);
 		this.detectedSinceUpdate = true;
-		return this.detection;
+		this.detectionChanged = true;
 	}
 
 	/**
@@ -110,6 +277,7 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 		}
 		else {
 			Arrays.fill(this.fogOfWar, (byte) 0);
+			this.bitsOf = null;
 		}
 	}
 
@@ -120,9 +288,11 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 	public void showMostVisibleOf(final List<CPlayerFogOfWar> sources) {
 		final byte[] shown = cells();
 		Arrays.fill(shown, (byte) -1);
+		this.bitsOf = null;
 		for (final CPlayerFogOfWar source : sources) {
+			source.writeChanges();
 			for (int i = 0, n = Math.min(source.cellCount, shown.length); i < n; i++) {
-				final byte cell = source.cell(i);
+				final byte cell = source.fogOfWar == null ? source.allCells : source.fogOfWar[i];
 				if ((cell & 0xFF) < (shown[i] & 0xFF)) {
 					shown[i] = cell;
 				}
@@ -140,6 +310,7 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 
 	public ByteBuffer getFogOfWarBuffer() {
 		// A loaded game brings the cells as a new array, which the buffer of the game before it does not wrap.
+		writeChanges();
 		final byte[] cells = cells();
 		if ((this.fogOfWarBuffer == null) || (this.fogOfWarBuffer.array() != cells)) {
 			this.fogOfWarBuffer = ByteBuffer.wrap(cells);
@@ -164,10 +335,19 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 
 	private byte getDetectionState(final int indexX, final int indexY) {
 		final int index = (indexY * getWidth()) + indexX;
-		if ((this.detection != null) && (index >= 0) && (index < this.detection.length)) {
+		if ((this.detection == null) || (index < 0) || (index >= this.detection.length)) {
+			return 0;
+		}
+		if (this.detectedByOf != this.detection) {
 			return this.detection[index];
 		}
-		return 0;
+		byte levels = 0;
+		for (int i = 0; i < Byte.SIZE; i++) {
+			if ((this.detectedBy[i] != null) && ((this.detectedBy[i][index >>> 6] & (1L << index)) != 0)) {
+				levels |= 1 << i;
+			}
+		}
+		return levels;
 	}
 
 	public CFogState getFogState(CFogMaskSettings fogMaskSettings, final PathingGrid pathingGrid, final float x,
@@ -207,34 +387,63 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 		setState(indexX, indexY, fogOfWarState);
 	}
 
+	private boolean isOnMap(final int indexX, final int indexY) {
+		return (indexX >= 0) && (indexX < this.width) && (indexY >= 0) && (indexY < this.height);
+	}
+
 	private void setState(final int indexX, final int indexY, final byte fogOfWarState) {
-		final int writeIndex = (indexY * getWidth()) + indexX;
-		if ((writeIndex >= 0) && (writeIndex < this.cellCount)) {
-			if (this.privateCells != null) {
-				// A cell that is visible only through a modifier made without shared vision stays out of what
-				// allies get; a cell something else already shows stays shared.
-				if (this.writingPrivate && (fogOfWarState == 0)) {
-					if (cell(writeIndex) != 0) {
-						this.privateCells[writeIndex] = 1;
-						this.anyPrivateCells = true;
-					}
-				}
-				else {
-					this.privateCells[writeIndex] = 0;
-				}
-			}
-			putCell(writeIndex, fogOfWarState);
+		if (isOnMap(indexX, indexY)) {
+			final int writeIndex = (indexY * this.width) + indexX;
+			openBits();
+			setCells(writeIndex >>> 6, 1L << writeIndex, fogOfWarState);
 		}
 	}
 
-	private byte[] privateCells;
+	private void setCells(final int word, final long mask, final byte fogOfWarState) {
+		if (this.hiddenFromAllies != null) {
+			// A cell that is visible only through a modifier made without shared vision stays out of what
+			// allies get; a cell something else already shows stays shared.
+			if (this.writingPrivate && (fogOfWarState == 0)) {
+				this.hiddenFromAllies[word] |= mask & ~this.visible[word];
+				this.firstHidden = Math.min(this.firstHidden, word);
+				this.lastHidden = Math.max(this.lastHidden, word);
+			}
+			else {
+				this.hiddenFromAllies[word] &= ~mask;
+			}
+		}
+		putCells(word, mask, fogOfWarState);
+	}
+
+	private void setCellRun(final int from, final int to, final byte fogOfWarState) {
+		for (int word = from >>> 6; word <= (to >>> 6); word++) {
+			long mask = -1L;
+			if (word == (from >>> 6)) {
+				mask &= -1L << from;
+			}
+			if (word == (to >>> 6)) {
+				mask &= -1L >>> (63 - (to & 63));
+			}
+			setCells(word, mask, fogOfWarState);
+		}
+	}
+
+	/** During an update: the cells only a modifier made without shared vision shows. Made with the first of these. */
+	@SavedTransient
+	private long[] hiddenFromAllies;
+	/** Outside of these words of it there is none. */
+	@SavedTransient
+	private int firstHidden;
+	@SavedTransient
+	private int lastHidden;
 	private boolean writingPrivate;
-	private boolean anyPrivateCells;
 
 	/** Cells set from now on by a modifier made without shared vision (until set false). */
 	public void setPrivateWrite(final boolean privateWrite) {
-		if (privateWrite && (this.privateCells == null)) {
-			this.privateCells = new byte[this.cellCount];
+		if (privateWrite && (this.hiddenFromAllies == null)) {
+			this.hiddenFromAllies = new long[getWordCount()];
+			this.firstHidden = Integer.MAX_VALUE;
+			this.lastHidden = -1;
 		}
 		this.writingPrivate = privateWrite;
 	}
@@ -250,13 +459,14 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 	public void setFogStateRect(PathingGrid pathingGrid, Rectangle rectangle, CFogState fogOfWarState) {
 		// Measured on 1.29: the cells from the one holding the minimum edge up to, but not including, the one holding
 		// the maximum edge; a rect inside one cell covers nothing.
-		final int xMin = pathingGrid.getFogOfWarIndexX(rectangle.x);
-		final int yMin = pathingGrid.getFogOfWarIndexY(rectangle.y);
-		final int xMax = pathingGrid.getFogOfWarIndexX(rectangle.x + rectangle.width) - 1;
-		final int yMax = pathingGrid.getFogOfWarIndexY(rectangle.y + rectangle.height) - 1;
-		for (int i = xMin; i <= xMax; i += 1) {
-			for (int j = yMin; j <= yMax; j += 1) {
-				setVisible(i, j, fogOfWarState);
+		final int xMin = Math.max(pathingGrid.getFogOfWarIndexX(rectangle.x), 0);
+		final int yMin = Math.max(pathingGrid.getFogOfWarIndexY(rectangle.y), 0);
+		final int xEnd = Math.min(pathingGrid.getFogOfWarIndexX(rectangle.x + rectangle.width), this.width);
+		final int yEnd = Math.min(pathingGrid.getFogOfWarIndexY(rectangle.y + rectangle.height), this.height);
+		openBits();
+		if (xMin < xEnd) {
+			for (int j = yMin; j < yEnd; j++) {
+				setCellRun((j * this.width) + xMin, ((j * this.width) + xEnd) - 1, fogOfWarState.getMask());
 			}
 		}
 	}
@@ -269,190 +479,153 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 	}
 
 	public void setDetecting(final int indexX, final int indexY, final CFogState fogOfWarState, byte detectLevels) {
-		final int writeIndex = (indexY * getWidth()) + indexX;
-		if ((writeIndex >= 0) && (writeIndex < this.cellCount)) {
-			putCell(writeIndex, fogOfWarState.getMask());
+		if (isOnMap(indexX, indexY)) {
+			final int writeIndex = (indexY * this.width) + indexX;
+			openBits();
+			if (this.hiddenFromAllies != null) {
+				this.hiddenFromAllies[writeIndex >>> 6] &= ~(1L << writeIndex);
+			}
+			putCells(writeIndex >>> 6, 1L << writeIndex, fogOfWarState.getMask());
 			if (detectLevels != 0) {
-				detection()[writeIndex] |= detectLevels;
-			}
-			if (this.privateCells != null) {
-				this.privateCells[writeIndex] = 0;
+				openDetection();
+				detect(writeIndex >>> 6, 1L << writeIndex, detectLevels);
 			}
 		}
 	}
 
-	// A cell another unit already made visible cannot change by being seen again (unless detection is added), and
-	// units of one player mostly stand within each other's sight, so the terrain and line of sight checks are skipped.
-	private boolean isAlreadyVisible(final int indexX, final int indexY) {
-		final int index = (indexY * this.width) + indexX;
-		return (index >= 0) && (index < this.cellCount) && (cell(index) == 0)
-				&& ((this.privateCells == null) || (this.privateCells[index] == 0));
-	}
-
-	public void checkCardinalVision(final CSightWorld game, final PathingGrid pathingGrid, final boolean flying,
-			final int dx, final int dy, final int dxp, final int dyp, final float dxf, final float dyf,
-			final float dxfp, final float dyfp, final int myZ) {
-		if (isAlreadyVisible(dx, dy)) {
+	/** Shows cells, given as the first cell and the 64 bits from it on of each part. */
+	public void showCells(final int[] firstCells, final long[] masks, final int count) {
+		openBits();
+		if ((this.fogOfWar != null) && !this.writingPrivate) {
+			showSharedCells(firstCells, masks, count);
 			return;
 		}
-		if ((flying || game.isTerrainWater(dxf, dyf) || (myZ > game.getTerrainHeight(dxf, dyf))
-				|| (!game.isTerrainRomp(dxf, dyf) && (myZ == game.getTerrainHeight(dxf, dyf))))
-				&& (flying || !pathingGrid.isBlockVision(dxfp, dyfp)) && this.isVisible(game, dxp, dyp)) {
-			this.setVisible(dx, dy, CFogState.VISIBLE);
+		for (int i = 0; i < count; i++) {
+			final int word = firstCells[i] >>> 6;
+			final int shift = firstCells[i] & 63;
+			final long low = masks[i] << shift;
+			if (low != 0) {
+				setCells(word, low, (byte) 0);
+			}
+			final long high = shift == 0 ? 0 : masks[i] >>> (64 - shift);
+			if (high != 0) {
+				setCells(word + 1, high, (byte) 0);
+			}
 		}
 	}
 
-	// The fog cell the viewing unit stands in: its own sight blockers do not hide what lies beyond it (1.29 sees out of a
-	// tree line it stands against), only the blockers of the cells the sight passes through.
-	private int viewerX = Integer.MIN_VALUE;
-	private int viewerY = Integer.MIN_VALUE;
-
-	public void setViewerCell(final int indexX, final int indexY) {
-		this.viewerX = indexX;
-		this.viewerY = indexY;
-	}
-
-	public void clearViewerCell() {
-		this.viewerX = Integer.MIN_VALUE;
-		this.viewerY = Integer.MIN_VALUE;
-	}
-
-	private boolean blocksSightFrom(final PathingGrid pathingGrid, final int indexX, final int indexY, final float x,
-			final float y) {
-		return ((indexX != this.viewerX) || (indexY != this.viewerY)) && pathingGrid.isBlockVision(x, y);
-	}
-
-	public void checkCardinalVision(final CSightWorld game, final PathingGrid pathingGrid, final byte detections,
-			final boolean flying, final int dx, final int dy, final int dxp, final int dyp, final float dxf,
-			final float dyf, final float dxfp, final float dyfp, final int myZ) {
-		if ((detections == 0) && isAlreadyVisible(dx, dy)) {
-			return;
+	/** What every unit in sight does at every update, so without the questions {@link #setCells} asks for each word. */
+	private void showSharedCells(final int[] firstCells, final long[] masks, final int count) {
+		final long[] visible = this.visible;
+		final long[] explored = this.explored;
+		int first = Integer.MAX_VALUE;
+		int last = -1;
+		for (int i = 0; i < count; i++) {
+			final int word = firstCells[i] >>> 6;
+			final int shift = firstCells[i] & 63;
+			final long low = masks[i] << shift;
+			visible[word] |= low;
+			explored[word] |= low;
+			first = Math.min(first, word);
+			last = Math.max(last, word);
+			// in two steps, as a shift by 64 is one by 0
+			final long high = (masks[i] >>> 1) >>> (63 - shift);
+			if (high != 0) {
+				visible[word + 1] |= high;
+				explored[word + 1] |= high;
+				last = Math.max(last, word + 1);
+			}
 		}
-		if ((flying || game.isTerrainWater(dxf, dyf) || (myZ > game.getTerrainHeight(dxf, dyf))
-				|| (!game.isTerrainRomp(dxf, dyf) && (myZ == game.getTerrainHeight(dxf, dyf))))
-				&& (flying || !blocksSightFrom(pathingGrid, dxp, dyp, dxfp, dyfp)) && this.isVisible(game, dxp, dyp)) {
-			this.setDetecting(dx, dy, CFogState.VISIBLE, detections);
+		this.firstChanged = Math.min(this.firstChanged, first);
+		this.lastChanged = Math.max(this.lastChanged, last);
+		if ((this.hiddenFromAllies != null) && (first <= this.lastHidden) && (last >= this.firstHidden)) {
+			for (int i = 0; i < count; i++) {
+				final int word = firstCells[i] >>> 6;
+				final int shift = firstCells[i] & 63;
+				this.hiddenFromAllies[word] &= ~(masks[i] << shift);
+				final long high = (masks[i] >>> 1) >>> (63 - shift);
+				if (high != 0) {
+					this.hiddenFromAllies[word + 1] &= ~high;
+				}
+			}
 		}
-	}
-
-	public void checkDiagonalVision(final CSightWorld game, final PathingGrid pathingGrid, final boolean flying,
-			final int x, final int y, final int dx, final int dy, final int dxp, final int dyp, final float dxf,
-			final float dyf, final float dxfp, final float dyfp, final int myZ) {
-		if (isAlreadyVisible(dx, dy)) {
-			return;
-		}
-		if ((flying || game.isTerrainWater(dxf, dyf) || (myZ > game.getTerrainHeight(dxf, dyf))
-				|| (!game.isTerrainRomp(dxf, dyf) && (myZ == game.getTerrainHeight(dxf, dyf))))
-				&& (flying || !blocksSightFrom(pathingGrid, dxp, dyp, dxfp, dyfp)) && this.isVisible(game, dxp, dyp)
-				&& ((x == y)
-						|| ((x > y) && this.isVisible(game, dxp, dy)
-								&& (flying || !pathingGrid.isBlockVision(dxfp, dyf)))
-						|| ((x < y) && this.isVisible(game, dx, dyp)
-								&& (flying || !pathingGrid.isBlockVision(dxf, dyfp))))) {
-			this.setVisible(dx, dy, CFogState.VISIBLE);
-		}
-	}
-
-	public void checkDiagonalVision(final CSightWorld game, final PathingGrid pathingGrid, final byte detections,
-			final boolean flying, final int x, final int y, final int dx, final int dy, final int dxp, final int dyp,
-			final float dxf, final float dyf, final float dxfp, final float dyfp, final int myZ) {
-		if ((detections == 0) && isAlreadyVisible(dx, dy)) {
-			return;
-		}
-		if ((flying || game.isTerrainWater(dxf, dyf) || (myZ > game.getTerrainHeight(dxf, dyf))
-				|| (!game.isTerrainRomp(dxf, dyf) && (myZ == game.getTerrainHeight(dxf, dyf))))
-				&& (flying || !blocksSightFrom(pathingGrid, dxp, dyp, dxfp, dyfp)) && this.isVisible(game, dxp, dyp)
-				&& ((x == y)
-						|| ((x > y) && this.isVisible(game, dxp, dy)
-								&& (flying || !pathingGrid.isBlockVision(dxfp, dyf)))
-						|| ((x < y) && this.isVisible(game, dx, dyp)
-								&& (flying || !pathingGrid.isBlockVision(dxf, dyfp))))) {
-			this.setDetecting(dx, dy, CFogState.VISIBLE, detections);
-		}
-	}
-
-	/** What a unit's sight has found out about one cell: not looked at yet, cut off by terrain or a blocker, or clear. */
-	public static final byte SIGHT_UNKNOWN = 0;
-	public static final byte SIGHT_BLOCKED = 1;
-	public static final byte SIGHT_OPEN = 2;
-
-	private boolean isTerrainAndBlockerOpen(final CSightWorld game, final PathingGrid pathingGrid,
-			final boolean flying, final int dxp, final int dyp, final float dxf, final float dyf, final float dxfp,
-			final float dyfp, final int myZ) {
-		return (flying || game.isTerrainWater(dxf, dyf) || (myZ > game.getTerrainHeight(dxf, dyf))
-				|| (!game.isTerrainRomp(dxf, dyf) && (myZ == game.getTerrainHeight(dxf, dyf))))
-				&& (flying || !blocksSightFrom(pathingGrid, dxp, dyp, dxfp, dyfp));
 	}
 
 	/**
-	 * As the check above, with what depends only on the terrain, the sight blockers and the viewer kept in the notes
-	 * (a slot per cell, filled when first needed); what depends on the cells already shown is read every time.
+	 * Detects in the shown cells, by detection levels which hold the reach in cells above their low byte.
 	 */
-	public void checkCardinalVision(final CSightWorld game, final PathingGrid pathingGrid, final byte detections,
-			final boolean flying, final int dx, final int dy, final int dxp, final int dyp, final float dxf,
-			final float dyf, final float dxfp, final float dyfp, final int myZ, final byte[] notes, final int slot) {
-		if ((detections == 0) && isAlreadyVisible(dx, dy)) {
-			return;
-		}
-		byte note = notes[slot];
-		if (note == SIGHT_UNKNOWN) {
-			note = isTerrainAndBlockerOpen(game, pathingGrid, flying, dxp, dyp, dxf, dyf, dxfp, dyfp, myZ)
-					? SIGHT_OPEN : SIGHT_BLOCKED;
-			notes[slot] = note;
-		}
-		if ((note == SIGHT_OPEN) && this.isVisible(game, dxp, dyp)) {
-			this.setDetecting(dx, dy, CFogState.VISIBLE, detections);
+	public void detectCells(final int[] firstCells, final long[] masks, final int count, final int viewerX,
+			final int viewerY, final List<Integer> detectorLevels) {
+		for (int d = 0, dn = detectorLevels.size(); d < dn; d++) {
+			final int detectionLevel = detectorLevels.get(d);
+			final int reach = detectionLevel >> 8;
+			final byte levels = (byte) detectionLevel;
+			if ((reach <= 0) || (levels == 0)) {
+				continue;
+			}
+			openDetection();
+			for (int i = 0; i < count; i++) {
+				final int row = (firstCells[i] + Long.numberOfTrailingZeros(masks[i])) / this.width;
+				final int dy = row - viewerY;
+				if (Math.abs(dy) >= reach) {
+					continue;
+				}
+				// The farthest cell each way in this row that is nearer than the reach.
+				int dx = reach - 1;
+				while (((dx * dx) + (dy * dy)) >= (reach * reach)) {
+					dx--;
+				}
+				final int middle = ((row * this.width) + viewerX) - firstCells[i];
+				if (((middle + dx) < 0) || ((middle - dx) > 63)) {
+					continue;
+				}
+				final long near = masks[i] & (-1L << Math.max(middle - dx, 0)) & (-1L >>> (63 - Math.min(middle + dx, 63)));
+				final int word = firstCells[i] >>> 6;
+				final int shift = firstCells[i] & 63;
+				if ((near << shift) != 0) {
+					detect(word, near << shift, levels);
+				}
+				if ((shift != 0) && ((near >>> (64 - shift)) != 0)) {
+					detect(word + 1, near >>> (64 - shift), levels);
+				}
+			}
 		}
 	}
 
-	public void checkDiagonalVision(final CSightWorld game, final PathingGrid pathingGrid, final byte detections,
-			final boolean flying, final int x, final int y, final int dx, final int dy, final int dxp, final int dyp,
-			final float dxf, final float dyf, final float dxfp, final float dyfp, final int myZ, final byte[] notes,
-			final int slot) {
-		if ((detections == 0) && isAlreadyVisible(dx, dy)) {
-			return;
-		}
-		byte note = notes[slot];
-		if (note == SIGHT_UNKNOWN) {
-			note = (isTerrainAndBlockerOpen(game, pathingGrid, flying, dxp, dyp, dxf, dyf, dxfp, dyfp, myZ)
-					&& ((x == y) || ((x > y) && (flying || !pathingGrid.isBlockVision(dxfp, dyf)))
-							|| ((x < y) && (flying || !pathingGrid.isBlockVision(dxf, dyfp))))) ? SIGHT_OPEN
-									: SIGHT_BLOCKED;
-			notes[slot] = note;
-		}
-		if ((note == SIGHT_OPEN) && this.isVisible(game, dxp, dyp)
-				&& ((x == y) || ((x > y) && this.isVisible(game, dxp, dy))
-						|| ((x < y) && this.isVisible(game, dx, dyp)))) {
-			this.setDetecting(dx, dy, CFogState.VISIBLE, detections);
-		}
-	}
-
-	public void convertVisibleToFogged() {
-		final byte[] cells = this.fogOfWar;
-		if (cells == null) {
+	/** Begins an update: what was visible is fogged, and nothing is detected. */
+	public void beginUpdate() {
+		if (this.fogOfWar == null) {
 			if (this.allCells == 0) {
 				this.allCells = 127;
 			}
 		}
 		else {
-			for (int i = 0; i < cells.length; i++) {
-				if (cells[i] == 0) {
-					cells[i] = 127;
-				}
-			}
+			openBits();
+			Arrays.fill(this.visible, 0L);
+			this.firstChanged = 0;
+			this.lastChanged = this.visible.length - 1;
 		}
 		if (this.detection != null) {
 			if (this.detectedSinceUpdate) {
-				Arrays.fill(this.detection, (byte) 0);
+				openDetection();
+				for (final long[] detected : this.detectedBy) {
+					if (detected != null) {
+						Arrays.fill(detected, 0L);
+					}
+				}
+				this.detectionChanged = true;
 			}
 			else {
 				this.detection = null;
+				this.detectedBy = null;
+				this.detectedByOf = null;
 			}
 			this.detectedSinceUpdate = false;
 		}
-		if (this.anyPrivateCells) {
-			Arrays.fill(this.privateCells, (byte) 0);
-			this.anyPrivateCells = false;
+		if (this.hiddenFromAllies != null) {
+			Arrays.fill(this.hiddenFromAllies, 0L);
+			this.firstHidden = Integer.MAX_VALUE;
+			this.lastHidden = -1;
 		}
 	}
 
@@ -462,72 +635,84 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 	// cells are the same.
 	private long[] ownVisible;
 	private boolean ownAllVisible;
-	private byte[] ownDetection;
+	@SavedTransient
+	private long[][] ownDetectedBy;
 
 	public void keepOwnVision() {
-		if ((this.fogOfWar == null) && !this.anyPrivateCells) {
+		if (this.fogOfWar == null) {
 			this.ownVisible = null;
 			this.ownAllVisible = this.allCells == 0;
 		}
 		else {
+			openBits();
 			if (this.ownVisible == null) {
-				this.ownVisible = new long[(this.cellCount + 63) >>> 6];
+				this.ownVisible = new long[getWordCount()];
+			}
+			for (int word = 0; word < this.ownVisible.length; word++) {
+				this.ownVisible[word] = this.hiddenFromAllies == null ? this.visible[word]
+						: this.visible[word] & ~this.hiddenFromAllies[word];
+			}
+		}
+		if ((this.detection == null) || !this.detectedSinceUpdate) {
+			this.ownDetectedBy = null;
+			return;
+		}
+		openDetection();
+		if (this.ownDetectedBy == null) {
+			this.ownDetectedBy = new long[Byte.SIZE][];
+		}
+		for (int i = 0; i < Byte.SIZE; i++) {
+			final long[] detected = this.detectedBy[i];
+			if (detected == null) {
+				this.ownDetectedBy[i] = null;
 			}
 			else {
-				Arrays.fill(this.ownVisible, 0L);
-			}
-			final long[] visible = this.ownVisible;
-			final byte[] privateCells = this.anyPrivateCells ? this.privateCells : null;
-			for (int i = 0; i < this.cellCount; i++) {
-				if ((cell(i) == 0) && ((privateCells == null) || (privateCells[i] == 0))) {
-					visible[i >>> 6] |= 1L << i;
+				if (this.ownDetectedBy[i] == null) {
+					this.ownDetectedBy[i] = new long[detected.length];
 				}
+				System.arraycopy(detected, 0, this.ownDetectedBy[i], 0, detected.length);
 			}
-		}
-		if (this.detection != null) {
-			if (this.ownDetection == null) {
-				this.ownDetection = new byte[this.detection.length];
-			}
-			System.arraycopy(this.detection, 0, this.ownDetection, 0, this.detection.length);
-		}
-		else {
-			this.ownDetection = null;
 		}
 	}
 
 	public void addOwnVisionOf(final CPlayerFogOfWar giver) {
-		final long[] giverVisible = giver.ownVisible;
-		final byte[] giverDetection = giver.ownDetection;
-		if (giverVisible == null) {
-			if (!giver.ownAllVisible) {
-				// The giver sees no cell of its own.
-				return;
+		if ((giver.ownVisible == null) && !giver.ownAllVisible) {
+			// The giver sees no cell of its own.
+			return;
+		}
+		openBits();
+		if (giver.ownVisible == null) {
+			setCellRun(0, this.cellCount - 1, (byte) 0);
+		}
+		else if (this.fogOfWar == null) {
+			for (int word = 0; word < this.visible.length; word++) {
+				putCells(word, giver.ownVisible[word], (byte) 0);
 			}
-			if (this.fogOfWar == null) {
-				this.allCells = 0;
+		}
+		else {
+			for (int word = 0; word < this.visible.length; word++) {
+				this.visible[word] |= giver.ownVisible[word];
+				this.explored[word] |= giver.ownVisible[word];
 			}
-			else {
-				Arrays.fill(this.fogOfWar, (byte) 0);
-			}
-			if (giverDetection != null) {
-				for (int i = 0; i < this.cellCount; i++) {
-					if (giverDetection[i] != 0) {
-						detection()[i] |= giverDetection[i];
+			this.firstChanged = 0;
+			this.lastChanged = this.visible.length - 1;
+		}
+		if (giver.ownDetectedBy != null) {
+			openDetection();
+			for (int i = 0; i < Byte.SIZE; i++) {
+				final long[] given = giver.ownDetectedBy[i];
+				if (given != null) {
+					if (this.detectedBy[i] == null) {
+						this.detectedBy[i] = new long[given.length];
+					}
+					final long[] detected = this.detectedBy[i];
+					for (int word = 0; word < given.length; word++) {
+						detected[word] |= given[word] & (giver.ownVisible == null ? -1L : giver.ownVisible[word]);
 					}
 				}
 			}
-			return;
-		}
-		for (int word = 0; word < giverVisible.length; word++) {
-			long bits = giverVisible[word];
-			while (bits != 0) {
-				final int i = (word << 6) + Long.numberOfTrailingZeros(bits);
-				bits &= bits - 1;
-				putCell(i, (byte) 0);
-				if ((giverDetection != null) && (giverDetection[i] != 0)) {
-					detection()[i] |= giverDetection[i];
-				}
-			}
+			this.detectedSinceUpdate = true;
+			this.detectionChanged = true;
 		}
 	}
 
@@ -549,13 +734,14 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 		final int centerY = pathingGrid.getFogOfWarIndexY(myY);
 		if (cells < SMALL_RADIUS_CELLS.length) {
 			for (final int[] offset : SMALL_RADIUS_CELLS[cells]) {
-				setCell(centerX + offset[0], centerY + offset[1], state);
+				setState(centerX + offset[0], centerY + offset[1], state.getMask());
 			}
 			return;
 		}
 		final int rowMin = Math.max(-cells, -centerY);
 		final int rowMax = Math.min(cells - 1, (this.height - 1) - centerY);
 		final long radiusSq = (long) cells * cells;
+		openBits();
 		for (int dy = rowMin; dy <= rowMax; dy++) {
 			final int near = Math.abs(dy);
 			// How far along the row isInSight still holds: past the row's own distance the reach of its rounded
@@ -567,16 +753,10 @@ public class CPlayerFogOfWar implements SavedAddedFields {
 			}
 			final int fromX = Math.max(-reach, -centerX);
 			final int toX = Math.min(reach, (this.width - 1) - centerX);
-			final byte mask = state.getMask();
-			for (int dx = fromX; dx <= toX; dx++) {
-				setState(centerX + dx, centerY + dy, mask);
+			if (fromX <= toX) {
+				final int middle = ((centerY + dy) * this.width) + centerX;
+				setCellRun(middle + fromX, middle + toX, state.getMask());
 			}
-		}
-	}
-
-	private void setCell(final int indexX, final int indexY, final CFogState state) {
-		if ((indexX >= 0) && (indexX < this.width) && (indexY >= 0) && (indexY < this.height)) {
-			setState(indexX, indexY, state.getMask());
 		}
 	}
 }

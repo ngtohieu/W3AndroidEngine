@@ -3,7 +3,6 @@ package com.etheller.warsmash.android;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -11,6 +10,8 @@ import com.etheller.warsmash.input.touch.TouchHudEditor;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
+import com.etheller.warsmash.input.touch.TouchHudPicture;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.HeroArenaPlaces;
 
 /**
  * A picture of the game screen on which the touch buttons are moved and resized, the same editor the game opens on its
@@ -23,20 +24,22 @@ final class TouchLayoutView extends View {
 	}
 
 	private final TouchHudEditor editor;
-	private final float[] screen;
+	private final TouchHudPicture picture;
+	private final HeroArenaPlaces arena;
+	private final float[] circle = new float[3];
 	private final int gold;
 	private final int text;
 	private final Listener listener;
 	private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-	private final RectF area = new RectF();
 	private final float[] handle = new float[2];
 	private int activePointer = -1;
 
-	TouchLayoutView(final Context context, final TouchHudEditor editor, final float[] screen, final int gold,
-			final int text, final Listener listener) {
+	TouchLayoutView(final Context context, final TouchHudEditor editor, final TouchHudPicture picture,
+			final HeroArenaPlaces arena, final int gold, final int text, final Listener listener) {
 		super(context);
 		this.editor = editor;
-		this.screen = screen;
+		this.picture = picture;
+		this.arena = arena;
 		this.gold = gold;
 		this.text = text;
 		this.listener = listener;
@@ -55,37 +58,29 @@ final class TouchLayoutView extends View {
 	}
 
 	private float unit() {
-		return this.area.height() / this.screen[2];
-	}
-
-	private void fit() {
-		final float aspect = (this.screen[1] - this.screen[0]) / this.screen[2];
-		float w = getWidth();
-		float h = w / aspect;
-		if (h > getHeight()) {
-			h = getHeight();
-			w = h * aspect;
-		}
-		this.area.set((getWidth() - w) / 2, (getHeight() - h) / 2, (getWidth() + w) / 2, (getHeight() + h) / 2);
+		return this.picture.unit();
 	}
 
 	private float px(final float designX) {
-		return this.area.left + ((designX - this.screen[0]) * unit());
+		return this.picture.x(designX);
 	}
 
 	private float py(final float designY) {
-		return this.area.bottom - (designY * unit());
+		return this.picture.y(designY);
 	}
 
 	@Override
 	protected void onDraw(final Canvas canvas) {
-		fit();
+		this.picture.fit(0, 0, getWidth(), getHeight());
+		final float left = this.picture.left();
+		final float right = this.picture.right();
+		final float bottom = this.picture.bottom();
 		this.paint.setStyle(Paint.Style.FILL);
 		this.paint.setColor(0xFF263E22);
-		canvas.drawRect(this.area, this.paint);
+		canvas.drawRect(left, this.picture.top(), right, bottom, this.paint);
 		// The console: its strip, the minimap and the command card stay where the original has them.
 		this.paint.setColor(0xFF2A211B);
-		canvas.drawRect(this.area.left, py(this.screen[3]), this.area.right, this.area.bottom, this.paint);
+		canvas.drawRect(left, this.picture.consoleTop(), right, bottom, this.paint);
 		this.paint.setColor(0xFF14281E);
 		canvas.drawRect(px(0.01f), py(0.12f), px(0.15f), py(0.01f), this.paint);
 		this.paint.setColor(0xFF1A1A1A);
@@ -141,13 +136,29 @@ final class TouchLayoutView extends View {
 			}
 			break;
 		}
+		case STICK: {
+			final float radius = (right - left) / 2;
+			this.paint.setStyle(Paint.Style.STROKE);
+			canvas.drawCircle(left + radius, top + radius, radius, this.paint);
+			canvas.drawCircle(left + radius, top + radius, radius * 0.4f, this.paint);
+			break;
+		}
+		case ABILITIES: {
+			this.paint.setStyle(Paint.Style.STROKE);
+			for (int i = 0; i < this.arena.buttons(); i++) {
+				this.arena.button(i, this.circle);
+				canvas.drawCircle(left + (this.circle[0] * (right - left)), bottom - (this.circle[1] * (right - left)),
+						this.circle[2] * (right - left), this.paint);
+			}
+			break;
+		}
 		case SHIFT:
 			canvas.drawText("Shift", (left + right) / 2, ((top + bottom) / 2) + (this.paint.getTextSize() * 0.35f),
 					this.paint);
 			break;
 		default:
-			canvas.drawText("Idle", (left + right) / 2, ((top + bottom) / 2) + (this.paint.getTextSize() * 0.35f),
-					this.paint);
+			canvas.drawText(getResources().getString(R.string.touch_idle), (left + right) / 2,
+					((top + bottom) / 2) + (this.paint.getTextSize() * 0.35f), this.paint);
 			break;
 		}
 		this.editor.handle(element, this.handle);
@@ -163,11 +174,11 @@ final class TouchLayoutView extends View {
 	}
 
 	private float designX(final float x) {
-		return this.screen[0] + ((x - this.area.left) / unit());
+		return this.picture.designX(x);
 	}
 
 	private float designY(final float y) {
-		return (this.area.bottom - y) / unit();
+		return this.picture.designY(y);
 	}
 
 	@Override

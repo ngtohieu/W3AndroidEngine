@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.buffcallbacks;
 
 import java.util.Map;
+import java.util.Objects;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -22,7 +23,7 @@ public class ABCallbackGetBuffById extends ABBuffCallback {
 		if (theUnit != null) {
 			for (CAbility ability : theUnit.getAbilities()) {
 				if (ability instanceof CBuff) {
-					if (((CBuff)ability).getAlias() == theId) {
+					if (Objects.equals(((CBuff)ability).getAlias(), theId)) {
 						return (CBuff)ability;
 					}
 				}

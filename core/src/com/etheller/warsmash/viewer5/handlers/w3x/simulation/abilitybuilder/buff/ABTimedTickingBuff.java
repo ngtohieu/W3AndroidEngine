@@ -49,6 +49,27 @@ public class ABTimedTickingBuff extends ABTimedBuff {
 		super.onTick(game, unit);
 	}
 
+	@Override
+	protected void onBuffRemove(final CSimulation game, final CUnit unit) {
+		super.onBuffRemove(game, unit);
+		forgetPeriodsOf(unit);
+	}
+
+	/**
+	 * An attack ability gives all its buffs one cast id, so the periods counted for the unit would still be there for its
+	 * next buff, which would make up for all the time in between.
+	 */
+	private void forgetPeriodsOf(final CUnit unit) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability != this) && (ability instanceof ABTimedTickingBuff)
+					&& (((ABTimedTickingBuff) ability).localStore == this.localStore)
+					&& (((ABTimedTickingBuff) ability).castId == this.castId)) {
+				return;
+			}
+		}
+		this.localStore.remove(ABLocalStoreKeys.PERIODICNEXTTICK + this.castId + "$" + unit.getHandleId());
+	}
+
 	/**
 	 * Measured on 1.29: a paused unit takes no periodic damage and none is made up afterwards; the next period comes
 	 * as late as the pause was long.

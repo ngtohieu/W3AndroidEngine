@@ -52,8 +52,9 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 
 		final long replaceableId = emitter.getReplaceableId();
 
-		this.columns = emitter.getColumns();
-		this.rows = emitter.getRows();
+		// a file that gives none has its texture in one piece
+		this.columns = Math.max(1, emitter.getColumns());
+		this.rows = Math.max(1, emitter.getRows());
 
 		if (replaceableId == 0) {
 			this.internalTexture = model.getTextures()

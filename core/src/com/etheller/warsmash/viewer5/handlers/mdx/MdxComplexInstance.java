@@ -22,6 +22,7 @@ import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.GenericNode;
+import com.etheller.warsmash.viewer5.Emitter;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.RenderBatch;
@@ -74,6 +75,8 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 	// Particles do not spawn when the sequence is -1, or when the sequence finished
 	// and it's not repeating
 	public boolean allowParticleSpawn = false;
+	/** Whether an emitter of models made it, or it is attached to such a one: its own emitters of models emit nothing. */
+	public boolean emitted = false;
 	// If forced is true, everything will update regardless of variancy.
 	// Any later non-forced update can then use variancy to skip updating things.
 	// It is set to true every time the sequence is set with setSequence().
@@ -105,6 +108,11 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 	private BoneAtlas packedAtlas;
 	private int packedStamp;
 	private int packedBase;
+	/** Where it is packed in that atlas, and whether the matrices are other ones since. */
+	private BoneAtlas.Place packedPlace;
+	/** What the nodes were taken from, if they were another instance's before. */
+	private MdxSkeleton skeleton;
+	private boolean packedStale = true;
 	/** Nothing is replaced in most instances: they read this one array, which nothing writes to. */
 	private static final Texture[] NO_REPLACEABLE_TEXTURES = new Texture[WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT];
 	public Texture[] replaceableTextures = NO_REPLACEABLE_TEXTURES;
@@ -125,15 +133,34 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 	public boolean additiveOverrideMeshMode = false;
 	/** A still copy of a model (a fog ghost) shows no particles, ribbons or event effects of its own. */
 	public boolean emittersSuppressed = false;
+	/** The sounds of the model's event objects are not heard. */
+	public boolean eventSoundsOff;
 	private boolean hasAnyUnselectableMesh = false;
 	/** Only the particles and ribbons made before it was taken out of the world are drawn, until they are gone. */
 	private boolean afterlife;
+
+	/**
+	 * The sequence, and what the camera faced, since when only the nodes of the {@link SequenceMotion} are updated: the
+	 * others came out the same as the frame before. What it faced is null while every node is.
+	 */
+	private Object settledOrientation;
+	private int settledSequence;
 
 	/** Per node: 0 nothing to update, 1 the node's object is updated hidden, 2 visible (see updateShared). */
 	private byte[] heldObjects;
 	private float heldDt;
 	private boolean heldForced;
 	private Scene heldScene;
+
+	/** Whether the nodes and batches hold what the values below give, so the same ones again change nothing. */
+	private boolean poseKept;
+	private int poseSequence;
+	private int poseFrame;
+	private int poseCounter;
+	/** The part of the blend into the sequence, 0 without one. */
+	private float poseBlendRatio;
+	/** The {@link Camera#getOrientation()} the billboarded nodes were turned to; null without one. */
+	private Object poseOrientation;
 
 	/** Most instances have none of a kind of these, so they share the empty list until the first one is added. */
 	private static <T> List<T> growable(final List<T> list) {
@@ -169,6 +196,7 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		}
 
 		this.bonesPosed = false;
+		this.poseKept = false;
 		this.attachingContext = attachingModels.isEmpty() ? null : attachingModels.toArray(new MdxModel[0]);
 		this.skeletonPending = true;
 
@@ -210,13 +238,23 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		this.attachingContext = null;
 
 		final int nodeCount = model.genericObjects.size();
-		this.nodeMatrices = new float[nodeCount * SkeletalNode.MATRIX_STRIDE];
-		this.nodeExtras = new float[nodeCount * SkeletalNode.EXTRA_STRIDE];
-		this.nodes = new MdxNode[nodeCount];
+		final MdxSkeleton spare = model.takeSpareSkeleton();
 		this.hiddenBones = 0;
-		for (int i = 0; i < nodeCount; i++) {
-			this.nodes[i] = new MdxNode(this.nodeMatrices, i * SkeletalNode.MATRIX_STRIDE, this.nodeExtras,
-					i * SkeletalNode.EXTRA_STRIDE);
+		if (spare != null) {
+			this.nodeMatrices = spare.nodeMatrices;
+			this.nodeExtras = spare.nodeExtras;
+			this.nodes = spare.nodes;
+			this.particleEmitters2 = spare.particleEmitters2;
+			this.skeleton = spare;
+		}
+		else {
+			this.nodeMatrices = new float[nodeCount * SkeletalNode.MATRIX_STRIDE];
+			this.nodeExtras = new float[nodeCount * SkeletalNode.EXTRA_STRIDE];
+			this.nodes = new MdxNode[nodeCount];
+			for (int i = 0; i < nodeCount; i++) {
+				this.nodes[i] = new MdxNode(this.nodeMatrices, i * SkeletalNode.MATRIX_STRIDE, this.nodeExtras,
+						i * SkeletalNode.EXTRA_STRIDE);
+			}
 		}
 		int nodeIndex = 0;
 
@@ -261,11 +299,18 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 			this.initNode(this.nodes, this.nodes[nodeIndex++], emitterObject, emitter);
 		}
 
-		for (final ParticleEmitter2Object emitterObject : model.particleEmitters2) {
-			final ParticleEmitter2 emitter = new ParticleEmitter2(this, emitterObject);
-
-			this.particleEmitters2 = growable(this.particleEmitters2);
-			this.particleEmitters2.add(emitter);
+		for (int i = 0, l = model.particleEmitters2.size(); i < l; i++) {
+			final ParticleEmitter2Object emitterObject = model.particleEmitters2.get(i);
+			final ParticleEmitter2 emitter;
+			if (spare != null) {
+				emitter = this.particleEmitters2.get(i);
+				emitter.instance = this;
+			}
+			else {
+				emitter = new ParticleEmitter2(this, emitterObject);
+				this.particleEmitters2 = growable(this.particleEmitters2);
+				this.particleEmitters2.add(emitter);
+			}
 
 			this.initNode(this.nodes, this.nodes[nodeIndex++], emitterObject, emitter);
 		}
@@ -309,11 +354,16 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		// Save a sorted array of all of the nodes, such that every child node comes
 		// after its parent.
 		// This allows for flat iteration when updating.
-		final List<Integer> hierarchy = model.hierarchy;
+		if (spare != null) {
+			this.sortedNodes = spare.sortedNodes;
+		}
+		else {
+			final List<Integer> hierarchy = model.hierarchy;
 
-		this.sortedNodes = new SkeletalNode[nodeCount];
-		for (int i = 0; i < nodeCount; i++) {
-			this.sortedNodes[i] = this.nodes[hierarchy.get(i)];
+			this.sortedNodes = new SkeletalNode[nodeCount];
+			for (int i = 0; i < nodeCount; i++) {
+				this.sortedNodes[i] = this.nodes[hierarchy.get(i)];
+			}
 		}
 
 		// Below, we allow attachments to initialize after the node tree
@@ -346,6 +396,80 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 				}
 			}
 		}
+	}
+
+	/**
+	 * Gives the nodes and the particle emitters to the model for its next instance. This one is left as it was when it
+	 * was loaded, so if it is used again after all it makes new ones.
+	 */
+	@Override
+	public void retire() {
+		final MdxModel model = (MdxModel) this.model;
+		if ((this.scene != null) || (this.sortedNodes == null) || !model.ok || !model.keepsSpareSkeletons()
+				|| !isLetGo()) {
+			return;
+		}
+		Arrays.fill(this.nodeMatrices, 0);
+		Arrays.fill(this.nodeExtras, 0);
+		for (final MdxNode node : this.nodes) {
+			node.renew();
+		}
+		for (int i = 0, l = this.particleEmitters2.size(); i < l; i++) {
+			this.particleEmitters2.get(i).renew();
+		}
+		final MdxSkeleton spare = this.skeleton != null ? this.skeleton
+				: new MdxSkeleton(this.nodes, this.sortedNodes, this.nodeMatrices, this.nodeExtras, this.particleEmitters2);
+		if (this.heldObjects != null) {
+			Arrays.fill(this.heldObjects, (byte) 0);
+			spare.heldObjects = this.heldObjects;
+		}
+		if (this.packedPlace != null) {
+			spare.packedPlace = this.packedPlace;
+		}
+		model.keepSpareSkeleton(spare);
+		this.skeleton = null;
+		this.nodes = null;
+		this.sortedNodes = null;
+		this.nodeMatrices = null;
+		this.nodeExtras = null;
+		this.heldObjects = null;
+		this.settledOrientation = null;
+		this.poseKept = false;
+		this.lights = Collections.emptyList();
+		this.particleEmitters = Collections.emptyList();
+		this.particleEmitters2 = Collections.emptyList();
+		this.ribbonEmitters = Collections.emptyList();
+		this.eventObjectEmitters = Collections.emptyList();
+		this.packedAtlas = null;
+		this.packedPlace = null;
+		this.packedStale = true;
+		this.bonesPosed = false;
+		this.boneTextureStale = true;
+		this.forced = true;
+		this.skeletonPending = true;
+	}
+
+	/** Whether nothing else hangs on the nodes any more: another model, or a particle, splat or sound still going. */
+	private boolean isLetGo() {
+		if (!this.attachments.isEmpty() || (this.facePlayback != null)) {
+			return false;
+		}
+		for (final MdxNode node : this.nodes) {
+			if ((node.children != null) && !node.children.isEmpty()) {
+				return false;
+			}
+		}
+		return !anyAlive(this.particleEmitters) && !anyAlive(this.particleEmitters2) && !anyAlive(this.ribbonEmitters)
+				&& !anyAlive(this.eventObjectEmitters);
+	}
+
+	private static boolean anyAlive(final List<? extends Emitter<?, ?>> emitters) {
+		for (int i = 0, n = emitters.size(); i < n; i++) {
+			if (emitters.get(i).alive > 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean contains(final MdxModel[] models, final MdxModel model) {
@@ -441,20 +565,107 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 	}
 
 	/**
-	 * Updates all of this instance internal nodes and objects. Nodes that are
-	 * determined to not be visible will not be updated, nor will any of their
-	 * children down the hierarchy.
+	 * Updates the nodes, their objects and the batches. While the game is paused, and once a sequence that does not
+	 * loop has ended, the time of an instance stands still: its pose is kept then and only the objects of its nodes
+	 * and what hangs on them go on.
 	 */
-	/**
-	 * @return whether any node transformation was recalculated, so the bone texture needs an upload
-	 */
-	public boolean updateNodes(final float dt, final boolean forced) {
-		return updateNodes(dt, forced, false);
+	private void updatePose(final float dt, final boolean forced, final boolean holdObjects) {
+		final long nodesStart = PerfStats.microStart();
+		if (!forced && isPoseKept()) {
+			updateObjectsOfKeptPose(dt, holdObjects);
+			PerfStats.micro(PerfStats.Micro.NODE_UPDATE, nodesStart);
+			PerfStats.count(PerfStats.Count.INSTANCES_UPDATED, 1);
+			if (!leavesOutLook() && takeLookOutdated()) {
+				// nobody saw it when it took this pose
+				updateBatches(true);
+			}
+			return;
+		}
+		if (updateNodes(dt, forced, holdObjects)) {
+			updateBoneTexture();
+		}
+		PerfStats.micro(PerfStats.Micro.NODE_UPDATE, nodesStart);
+		PerfStats.count(PerfStats.Count.INSTANCES_UPDATED, 1);
+		updateLook(forced);
+	}
+
+	private void updateLook(final boolean forced) {
+		if (leavesOutLook()) {
+			return;
+		}
+		final long batchesStart = PerfStats.microStart();
+		updateBatches(takeLookOutdated() || forced);
+		PerfStats.micro(PerfStats.Micro.BATCH_UPDATE, batchesStart);
+	}
+
+	/** Whether everything the nodes and batches are worked out from is as it was the last time. */
+	private boolean isPoseKept() {
+		if (!this.poseKept || (this.poseSequence != this.sequence) || (this.poseFrame != this.frame)
+				|| (this.poseCounter != this.counter) || (this.poseBlendRatio != blendRatio()) || this.wasDirty
+				|| (this.facePlayback != null)
+				|| ((this.poseOrientation != null) && (this.poseOrientation != orientationSeen()))) {
+			return false;
+		}
+		// a turret that began to turn by itself since then
+		for (final SkeletalNode node : this.sortedNodes) {
+			if (node.overrideWorldRotation != null) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** How much of the pose is still the one of the sequence before, 0 when none is. */
+	private float blendRatio() {
+		final float ratio = this.blendTimeRemaining / this.blendTime;
+		return ratio > 0 ? ratio : 0;
+	}
+
+	private Object orientationSeen() {
+		// the nodes of an instance outside of a scene are not turned to a camera
+		return this.scene == null ? this : this.scene.camera.getOrientation();
+	}
+
+	/** What {@link #updateNodes} does for nodes that all stay as they are. */
+	private void updateObjectsOfKeptPose(final float dt, final boolean holdObjects) {
+		final SkeletalNode[] sortedNodes = this.sortedNodes;
+		for (int i = 0, l = sortedNodes.length; i < l; i++) {
+			final SkeletalNode node = sortedNodes[i];
+			if (node.visible) {
+				node.wasDirty = false;
+				updateNodeObject(node, i, true, dt, holdObjects);
+				node.updateChildren(dt, this.scene);
+			}
+		}
+		PerfStats.count(PerfStats.Count.NODES, sortedNodes.length);
+	}
+
+	/** Updates the object of a node that was updated (an attachment or an emitter), or leaves it to updateShared. */
+	private void updateNodeObject(final SkeletalNode node, final int index, final boolean nodeVisible, final float dt,
+			final boolean holdObjects) {
+		final UpdatableObject object = node.object;
+		if ((object != null) && !(this.emittersSuppressed && (object instanceof MdxEmitter))
+				&& !(this.afterlife && (object instanceof AttachmentInstance))) {
+			if (holdObjects) {
+				if (this.heldObjects == null) {
+					this.heldObjects = heldObjects(this.sortedNodes.length);
+				}
+				this.heldObjects[index] = (byte) (nodeVisible ? 2 : 1);
+			}
+			else {
+				object.update(dt, nodeVisible);
+			}
+		}
 	}
 
 	/**
+	 * Updates all of this instance internal nodes and objects. Nodes that are
+	 * determined to not be visible will not be updated, nor will any of their
+	 * children down the hierarchy.
+	 *
 	 * @param holdObjects whether the objects of the nodes (emitters, attachments) are left to
 	 *                    {@link #updateShared()} instead of being updated with their node
+	 * @return whether any node transformation was recalculated, so the bone texture needs an upload
 	 */
 	private boolean updateNodes(final float dt, final boolean forced, final boolean holdObjects) {
 		// A model that finishes loading late loads its instances afterwards; until then they have no nodes.
@@ -481,15 +692,25 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		// A blend changes every node it covers each frame, and its end puts them back on the sequence's own pose.
 		final boolean blendChanged = blending || this.blendedLastUpdate;
 		this.blendedLastUpdate = blending;
+		final boolean calm = !forced && !this.wasDirty && !blendChanged && (facePlayback == null) && (sequence != -1)
+				&& (scene != null) && (this.parent == null) && this.childrenInstances.isEmpty();
+		final int[] moving = calm && isSettled(sequence, scene.camera) ? model.sequenceMotion(sequence).nodes : null;
+		final int visited = moving != null ? moving.length : sortedNodes.length;
+		boolean settles = calm;
+		boolean repeatable = facePlayback == null;
+		// While only some nodes are updated, those left out may be the ones that face the camera.
+		boolean billboarding = (moving != null) && (this.poseOrientation != null);
 
 		GeosetAnimation lastVisibilitySource = null;
 		float lastVisibility = 0;
 
 		// Update the nodes
-		for (int i = 0, l = sortedNodes.length; i < l; i++) {
+		for (int n = 0; n < visited; n++) {
+			final int i = moving != null ? moving[n] : n;
 			final GenericObject genericObject = sortedGenericObjects.get(i);
 			final SkeletalNode node = sortedNodes[i];
 			final GenericNode parent = node.parent;
+			settles &= (node.overrideWorldRotation == null) && ((node.children == null) || node.children.isEmpty());
 
 			// The bones of a model mostly follow the alpha of a few geoset animations, one after another in the
 			// hierarchy, so a bone with the same one as the last takes its value.
@@ -522,7 +743,7 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 				else if (!nodeVisible && (node.object instanceof AttachmentInstance)) {
 					if (holdObjects) {
 						if (this.heldObjects == null) {
-							this.heldObjects = new byte[sortedNodes.length];
+							this.heldObjects = heldObjects(sortedNodes.length);
 						}
 						this.heldObjects[i] = 1;
 					}
@@ -538,6 +759,10 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 			// Incoming messy code for optimizations!
 			if (forced || nodeVisible) {
 				boolean wasDirty = false;
+				// A bone that was turned by hand goes back when it is let go of in a sequence without keys for it; one
+				// with a single key stays.
+				final boolean goesBack = node.letGo && !forced && genericObject.isRotationWithoutKeys(sequence);
+				node.letGo = false;
 				final GenericObject.Variants variants = genericObject.variants;
 				// A face bone is read from the sequence every frame: its pose is overwritten below and the sequence's is
 				// what the line blends in from and out to.
@@ -551,7 +776,7 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 				final Vector3 localScale = node.localScale;
 
 				// Only update the local node data if there is a need to
-				if (forced || faceDriven || variants.generic[sequence]) {
+				if (forced || faceDriven || goesBack || variants.generic[sequence]) {
 					wasDirty = true;
 
 					// Translation
@@ -564,7 +789,7 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 					}
 
 					// Rotation
-					if (forced || faceDriven || variants.rotation[sequence]) {
+					if (forced || faceDriven || goesBack || variants.rotation[sequence]) {
 						genericObject.getRotation(rotationHeap, sequence, frame, counter);
 
 						localRotation.x = rotationHeap[0];
@@ -595,6 +820,8 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 					}
 				}
 
+				repeatable &= overrideWorldRotation == null;
+				billboarding |= genericObject.anyBillboarding;
 				final boolean wasReallyDirty = forced || wasDirty || parent.wasDirty || genericObject.anyBillboarding
 						|| (overrideWorldRotation != null) || blendChanged || shown;
 
@@ -612,31 +839,56 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 				// visible (which might not be the case for a forced update!), update the
 				// object.
 				// This includes attachments and emitters.
-				final UpdatableObject object = node.object;
-
-				if ((object != null) && !(this.emittersSuppressed && (object instanceof MdxEmitter))
-						&& !(this.afterlife && (object instanceof AttachmentInstance))) {
-					if (holdObjects) {
-						if (this.heldObjects == null) {
-							this.heldObjects = new byte[sortedNodes.length];
-						}
-						this.heldObjects[i] = (byte) (nodeVisible ? 2 : 1);
-					}
-					else {
-						object.update(dt, nodeVisible);
-					}
-				}
+				updateNodeObject(node, i, nodeVisible, dt, holdObjects);
 
 				// Update all of the node's non-skeletal children, which will update their
 				// children, and so on.
 				node.updateChildren(dt, scene);
 			}
 		}
+		if (moving == null) {
+			this.settledOrientation = null;
+			if (settles) {
+				settle(sequence, scene.camera);
+			}
+		}
+		this.poseKept = repeatable;
+		this.poseSequence = sequence;
+		this.poseFrame = frame;
+		this.poseCounter = counter;
+		this.poseBlendRatio = blendRatio();
+		this.poseOrientation = billboarding ? orientationSeen() : null;
 		if (PerfStats.ENABLED) {
-			PerfStats.count(PerfStats.Count.NODES, sortedNodes.length);
+			PerfStats.count(PerfStats.Count.NODES, visited);
 			PerfStats.count(PerfStats.Count.NODES_RECALCULATED, recalculated);
 		}
 		return updated;
+	}
+
+	private boolean isSettled(final int sequence, final com.etheller.warsmash.viewer5.Camera camera) {
+		return (this.settledOrientation == camera.getOrientation()) && (this.settledSequence == sequence);
+	}
+
+	/** After an update in which nothing but the sequence itself, and what faces the camera, moved a node. */
+	private void settle(final int sequence, final com.etheller.warsmash.viewer5.Camera camera) {
+		this.settledOrientation = camera.getOrientation();
+		this.settledSequence = sequence;
+		final int[] moving = ((MdxModel) this.model).sequenceMotion(sequence).nodes;
+		for (int i = 0, next = 0; i < this.sortedNodes.length; i++) {
+			if ((next < moving.length) && (moving[next] == i)) {
+				next++;
+			}
+			else {
+				// one that faces the camera was worked out again; what hangs on it need not be, from now on
+				this.sortedNodes[i].wasDirty = false;
+			}
+		}
+	}
+
+	/** To be called when a node was changed by hand, so that the next update looks at all of them. */
+	void unsettle() {
+		this.settledOrientation = null;
+		this.poseKept = false;
 	}
 
 	/**
@@ -665,8 +917,11 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		final int textureCount = model.textures.size();
 		final float[][] uvAnims = this.uvAnims;
 
+		final SequenceMotion motion = forced ? null : model.sequenceMotion(sequence);
+
 		// Geoset
-		for (int i = 0, l = geosets.size(); i < l; i++) {
+		for (int n = 0, l = forced ? geosets.size() : motion.geosets.length; n < l; n++) {
+			final int i = forced ? n : motion.geosets[n];
 			final Geoset geoset = geosets.get(i);
 			final GeosetAnimation geosetAnimation = geoset.geosetAnimation;
 			final float[] geosetColor = geosetColors[i];
@@ -697,7 +952,8 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		}
 
 		// Layers
-		for (int i = 0, l = layers.size(); i < l; i++) {
+		for (int n = 0, l = forced ? layers.size() : motion.layers.length; n < l; n++) {
+			final int i = forced ? n : motion.layers[n];
 			final Layer layer = layers.get(i);
 			final TextureAnimation textureAnimation = layer.textureAnimation;
 			final float[] uvAnim = uvAnims[i];
@@ -764,6 +1020,11 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		return boneUploadScratch;
 	}
 
+	private byte[] heldObjects(final int nodeCount) {
+		return (this.skeleton != null) && (this.skeleton.heldObjects != null) ? this.skeleton.heldObjects
+				: new byte[nodeCount];
+	}
+
 	private static int boneTextureTexels(final int bones) {
 		final int texels = bones * 4;
 		if (texels <= BoneAtlas.WIDTH) {
@@ -820,6 +1081,7 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		if (this.hasBones) {
 			this.bonesPosed = true;
 			this.boneTextureStale = true;
+			this.packedStale = true;
 		}
 	}
 
@@ -828,8 +1090,19 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		if (this.hasBones) {
 			final int floats = ((MdxModel) this.model).bones.size() * 16;
 			this.packedAtlas = atlas;
+			if ((this.packedPlace == null) && (this.skeleton != null)) {
+				this.packedPlace = this.skeleton.packedPlace;
+			}
+			if ((this.packedPlace == null) || !this.packedPlace.isIn(atlas)) {
+				this.packedPlace = new BoneAtlas.Place(atlas);
+			}
 			this.packedStamp = atlas.getStamp();
-			this.packedBase = atlas.add(boneMatrices(floats), floats);
+			// hidden bones lie where the instance is, also when none that is shown moved with it
+			if (!atlas.keeps(this.packedPlace, floats, this.packedStale || this.wasDirty)) {
+				atlas.add(this.packedPlace, boneMatrices(floats));
+			}
+			this.packedStale = false;
+			this.packedBase = this.packedPlace.getBase();
 		}
 	}
 
@@ -923,6 +1196,21 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 			final int glGetError = Gdx.gl.glGetError();
 			if (glGetError != GL20.GL_NO_ERROR) {
 				throw new IllegalStateException("GL ERROR: " + glGetError + " ON " + model.name + " (Opaque)");
+			}
+		}
+	}
+
+	@Override
+	public void stageEmitters(final EmitterStaging staging) {
+		if (DynamicShadowManager.IS_SHADOW_MAPPING) {
+			return;
+		}
+		ensureSkeleton();
+		final List<GenericGroup> groups = ((MdxModel) this.model).translucentGroups;
+		for (int i = 0, n = groups.size(); i < n; i++) {
+			final GenericGroup group = groups.get(i);
+			if (group instanceof EmitterGroup) {
+				staging.add(this.nodes, group.getObjectArray());
 			}
 		}
 	}
@@ -1128,15 +1416,7 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 				this.heldScene = scene;
 			}
 			else {
-				final long nodesStart = PerfStats.microStart();
-				if (updateNodes(dt, forced)) {
-					updateBoneTexture();
-				}
-				PerfStats.micro(PerfStats.Micro.NODE_UPDATE, nodesStart);
-				PerfStats.count(PerfStats.Count.INSTANCES_UPDATED, 1);
-				final long batchesStart = PerfStats.microStart();
-				updateBatches(forced);
-				PerfStats.micro(PerfStats.Micro.BATCH_UPDATE, batchesStart);
+				updatePose(dt, forced, false);
 			}
 		}
 
@@ -1165,15 +1445,15 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		if (this.heldObjects != null) {
 			Arrays.fill(this.heldObjects, (byte) 0);
 		}
-		final long nodesStart = PerfStats.microStart();
-		if (updateNodes(this.heldDt, this.heldForced, true)) {
-			updateBoneTexture();
+		updatePose(this.heldDt, this.heldForced, true);
+	}
+
+	@Override
+	protected void updateOutdatedLook() {
+		// a queued update does it
+		if ((this.heldScene == null) && takeLookOutdated()) {
+			updateBatches(true);
 		}
-		PerfStats.micro(PerfStats.Micro.NODE_UPDATE, nodesStart);
-		PerfStats.count(PerfStats.Count.INSTANCES_UPDATED, 1);
-		final long batchesStart = PerfStats.microStart();
-		updateBatches(this.heldForced);
-		PerfStats.micro(PerfStats.Micro.BATCH_UPDATE, batchesStart);
 	}
 
 	@Override
@@ -1257,17 +1537,18 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 		}
 	}
 
+	/** The team color it was given, or -1. */
+	public int getTeamColor() {
+		return this.teamColor;
+	}
+
 	/**
 	 * Set the team color of this instance.
 	 */
 	public MdxComplexInstance setTeamColor(final int id) {
 		this.teamColor = id;
-		ownReplaceableTextures()[1] = (Texture) this.model.viewer.loadInstanceTexture(
-				ReplaceableIds.getTeamTexturePath(this.model.viewer.dataSource, 1, id),
-				PathSolver.DEFAULT, null);
-		ownReplaceableTextures()[2] = (Texture) this.model.viewer.loadInstanceTexture(
-				ReplaceableIds.getTeamTexturePath(this.model.viewer.dataSource, 2, id),
-				PathSolver.DEFAULT, null);
+		ownReplaceableTextures()[1] = (Texture) this.model.viewer.loadTeamTexture(1, id);
+		ownReplaceableTextures()[2] = (Texture) this.model.viewer.loadTeamTexture(2, id);
 		for (final AttachmentInstance attachmentInstance : this.attachments) {
 			if (attachmentInstance.internalInstance != null) {
 				attachmentInstance.internalInstance.setTeamColor(id);
@@ -1641,6 +1922,10 @@ public class MdxComplexInstance extends ModelInstance implements SceneUpdateWork
 
 	public float getAnimationSpeed() {
 		return this.animationSpeed;
+	}
+
+	public float getBlendTime() {
+		return this.blendTime;
 	}
 
 	public void setBlendTime(final float blendTime) {

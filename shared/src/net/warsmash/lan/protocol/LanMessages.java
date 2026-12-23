@@ -92,12 +92,15 @@ public final class LanMessages {
 		public int haveTurns;
 		/** The last turn the client's game has played every step of, -1 for none; it is all the host may count on. */
 		public int doneTurn = -1;
+		/** What the turns held were ({@code TurnArchive.digest}), 0 when that is not said. */
+		public long digest;
 
 		void write(final ByteWriter w) throws LanProtocolException {
 			if (this.token.length != LanProtocol.TOKEN_BYTES) {
 				throw new LanProtocolException("bad token length");
 			}
-			w.i64(this.gameId).bytes(this.token).i32(this.haveTurns).i32(this.doneTurn);
+			w.i64(this.gameId).bytes(this.token).i32(this.haveTurns).i32(this.doneTurn)
+					.i64(this.digest);
 		}
 
 		static RejoinData read(final ByteReader r) throws LanProtocolException {
@@ -106,6 +109,7 @@ public final class LanMessages {
 			d.token = r.fixed(LanProtocol.TOKEN_BYTES);
 			d.haveTurns = r.i32(0, Integer.MAX_VALUE);
 			d.doneTurn = r.i32(-1, Integer.MAX_VALUE);
+			d.digest = r.i64();
 			return d;
 		}
 	}
@@ -680,10 +684,13 @@ public final class LanMessages {
 	public static final class Checksum extends LanMessage {
 		public final int tick;
 		public final int crc;
+		/** The sums of the parts it is made of, which tell what differs when it does; empty when there are none. */
+		public final int[] parts;
 
-		public Checksum(final int tick, final int crc) {
+		public Checksum(final int tick, final int crc, final int[] parts) {
 			this.tick = tick;
 			this.crc = crc;
+			this.parts = parts;
 		}
 
 		@Override
@@ -694,6 +701,22 @@ public final class LanMessages {
 		@Override
 		public void write(final ByteWriter w) throws LanProtocolException {
 			w.i32(this.tick).i32(this.crc);
+			writeParts(w, this.parts);
+		}
+
+		static void writeParts(final ByteWriter w, final int[] parts) throws LanProtocolException {
+			w.u16(parts.length);
+			for (final int part : parts) {
+				w.i32(part);
+			}
+		}
+
+		static int[] readParts(final ByteReader r) throws LanProtocolException {
+			final int[] parts = new int[r.count(LanProtocol.MAX_CHECKSUM_PARTS, 4)];
+			for (int i = 0; i < parts.length; i++) {
+				parts[i] = r.i32();
+			}
+			return parts;
 		}
 	}
 
@@ -821,6 +844,7 @@ public final class LanMessages {
 				for (final int p : g.participants) {
 					w.u8(p);
 				}
+				Checksum.writeParts(w, g.parts);
 			}
 		}
 	}
@@ -940,12 +964,15 @@ public final class LanMessages {
 	 * are written one after another and deflated; a block never inflates to more than {@link LanProtocol#MAX_BLOCK_RAW}.
 	 */
 	public static final class TurnBlock extends LanMessage {
+		/** The turns, or null in a block that is kept packed (see {@link #pack}). */
 		public final List<TurnData> turns;
+		private final int count;
 		private final int rawLength;
 		private final byte[] packed;
 
-		private TurnBlock(final List<TurnData> turns, final int rawLength, final byte[] packed) {
+		private TurnBlock(final List<TurnData> turns, final int count, final int rawLength, final byte[] packed) {
 			this.turns = turns;
+			this.count = count;
 			this.rawLength = rawLength;
 			this.packed = packed;
 		}
@@ -959,9 +986,18 @@ public final class LanMessages {
 			for (final TurnData t : turns) {
 				t.write(raw);
 			}
+			final TurnBlock block = pack(turns.size(), raw.toByteArray());
+			return block == null ? null : new TurnBlock(turns, block.count, block.rawLength, block.packed);
+		}
+
+		/** The packed block of so many consecutive turns written one after the other, or null when they do not fit. */
+		public static TurnBlock pack(final int count, final byte[] raw) {
+			if (count == 0 || count > LanProtocol.MAX_BLOCK_TURNS || raw.length > LanProtocol.MAX_BLOCK_RAW) {
+				return null;
+			}
 			final java.util.zip.Deflater d = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
 			try {
-				d.setInput(raw.toByteArray());
+				d.setInput(raw);
 				d.finish();
 				final byte[] out = new byte[LanProtocol.MAX_BLOCK_PACKED + 1];
 				int n = 0;
@@ -971,11 +1007,27 @@ public final class LanMessages {
 				if (!d.finished() || n > LanProtocol.MAX_BLOCK_PACKED) {
 					return null;
 				}
-				return new TurnBlock(turns, raw.size(), java.util.Arrays.copyOf(out, n));
+				return new TurnBlock(null, count, raw.length, java.util.Arrays.copyOf(out, n));
 			}
 			finally {
 				d.end();
 			}
+		}
+
+		/** How many turns are in the block. */
+		public int count() {
+			return this.count;
+		}
+
+		/** The turns of the block, unpacked again when it is kept packed. */
+		public List<TurnData> unpack() throws LanProtocolException {
+			return this.turns != null ? this.turns : unpack(this.count, this.rawLength, this.packed);
+		}
+
+		/** Whether both hold the same turns: the packing of the same bytes is the same. */
+		public boolean samePacked(final TurnBlock other) {
+			return this.count == other.count && this.rawLength == other.rawLength
+					&& java.util.Arrays.equals(this.packed, other.packed);
 		}
 
 		/** Bytes this block takes on the wire. */
@@ -990,7 +1042,7 @@ public final class LanMessages {
 
 		@Override
 		public void write(final ByteWriter w) throws LanProtocolException {
-			w.u16(this.turns.size()).i32(this.rawLength).bytes(this.packed);
+			w.u16(this.count).i32(this.rawLength).bytes(this.packed);
 		}
 
 		@Override
@@ -1005,6 +1057,11 @@ public final class LanMessages {
 			if (count == 0 || count > LanProtocol.MAX_BLOCK_TURNS || (long) count * 9 > rawLen) {
 				throw new LanProtocolException("bad turn block");
 			}
+			return new TurnBlock(unpack(count, rawLen, packed), count, rawLen, packed);
+		}
+
+		private static List<TurnData> unpack(final int count, final int rawLen, final byte[] packed)
+				throws LanProtocolException {
 			final byte[] raw = new byte[rawLen];
 			final java.util.zip.Inflater inf = new java.util.zip.Inflater();
 			try {
@@ -1038,7 +1095,7 @@ public final class LanMessages {
 				turns.add(t);
 			}
 			in.expectEnd();
-			return new TurnBlock(turns, rawLen, packed);
+			return turns;
 		}
 	}
 
@@ -1053,6 +1110,8 @@ public final class LanMessages {
 		public final List<CmdEntry> pending;
 		/** The port this participant listens on, for the case it is the next one to take the game over. */
 		public final int listenPort;
+		/** What the turns up to {@link #lastTurn} were ({@code TurnArchive.digest}), 0 when that is not said. */
+		public long digest;
 
 		public MigrateHello(final int participantId, final byte[] token, final int lastTurn,
 				final List<CmdEntry> pending) {
@@ -1084,8 +1143,8 @@ public final class LanMessages {
 			if (this.token.length != LanProtocol.TOKEN_BYTES) {
 				throw new LanProtocolException("bad token length");
 			}
-			w.u8(this.participantId).bytes(this.token).i32(this.lastTurn).i32(this.doneTurn).u16(this.listenPort)
-					.u16(this.pending.size());
+			w.u8(this.participantId).bytes(this.token).i32(this.lastTurn).i32(this.doneTurn).i64(this.digest)
+					.u16(this.listenPort).u16(this.pending.size());
 			for (final CmdEntry c : this.pending) {
 				c.write(w);
 			}
@@ -1107,6 +1166,24 @@ public final class LanMessages {
 		@Override
 		public void write(final ByteWriter w) throws LanProtocolException {
 			w.i32(this.firstTurn);
+		}
+	}
+
+	public static final class CmdLeftOut extends LanMessage {
+		public final int seq;
+
+		public CmdLeftOut(final int seq) {
+			this.seq = seq;
+		}
+
+		@Override
+		public int type() {
+			return LanProtocol.CMD_LEFT_OUT;
+		}
+
+		@Override
+		public void write(final ByteWriter w) throws LanProtocolException {
+			w.i32(this.seq);
 		}
 	}
 
@@ -1152,9 +1229,16 @@ public final class LanMessages {
 
 	public static final class TurnFill extends LanMessage {
 		public final List<TurnData> turns;
+		/** What the turns before these were ({@code TurnArchive.digest}), 0 when that is not said. */
+		public final long digest;
 
 		public TurnFill(final List<TurnData> turns) {
+			this(turns, 0);
+		}
+
+		public TurnFill(final List<TurnData> turns, final long digest) {
 			this.turns = turns;
+			this.digest = digest;
 		}
 
 		@Override
@@ -1164,7 +1248,7 @@ public final class LanMessages {
 
 		@Override
 		public void write(final ByteWriter w) throws LanProtocolException {
-			w.u16(this.turns.size());
+			w.i64(this.digest).u16(this.turns.size());
 			for (final TurnData t : this.turns) {
 				t.write(w);
 			}
@@ -1242,7 +1326,7 @@ public final class LanMessages {
 		case LanProtocol.TURN_DONE:
 			return end(new TurnDone(r.i32(0, Integer.MAX_VALUE)), r);
 		case LanProtocol.CHECKSUM:
-			return end(new Checksum(r.i32(0, Integer.MAX_VALUE), r.i32()), r);
+			return end(new Checksum(r.i32(0, Integer.MAX_VALUE), r.i32(), Checksum.readParts(r)), r);
 		case LanProtocol.STATE:
 			return end(new AppState(r.u8(3)), r);
 		case LanProtocol.VOTE:
@@ -1272,7 +1356,7 @@ public final class LanMessages {
 				for (int j = 0; j < pc; j++) {
 					ids[j] = r.u8();
 				}
-				groups.add(new ChecksumGroup(crc, ids));
+				groups.add(new ChecksumGroup(crc, ids, Checksum.readParts(r)));
 			}
 			return end(new Desync(tick, groups), r);
 		}
@@ -1296,14 +1380,19 @@ public final class LanMessages {
 			final byte[] token = r.fixed(LanProtocol.TOKEN_BYTES);
 			final int lastTurn = r.i32(-1, Integer.MAX_VALUE);
 			final int doneTurn = r.i32(-1, Integer.MAX_VALUE);
+			final long digest = r.i64();
 			final int listenPort = r.u16();
 			final int n = r.count(LanProtocol.MAX_COMMANDS_PER_TURN * 64, 7);
 			final List<CmdEntry> pending = new ArrayList<CmdEntry>(Math.min(n, 64));
 			for (int i = 0; i < n; i++) {
 				pending.add(CmdEntry.read(r));
 			}
-			return end(new MigrateHello(id, token, lastTurn, doneTurn, pending, listenPort), r);
+			final MigrateHello h = new MigrateHello(id, token, lastTurn, doneTurn, pending, listenPort);
+			h.digest = digest;
+			return end(h, r);
 		}
+		case LanProtocol.CMD_LEFT_OUT:
+			return end(new CmdLeftOut(r.i32(0, Integer.MAX_VALUE)), r);
 		case LanProtocol.MIGRATE_WELCOME:
 			return end(new MigrateWelcome(r.i32(0, Integer.MAX_VALUE)), r);
 		case LanProtocol.REDIRECT:
@@ -1311,12 +1400,13 @@ public final class LanMessages {
 		case LanProtocol.TURN_FILL_REQUEST:
 			return end(new TurnFillRequest(r.i32(0, Integer.MAX_VALUE), r.i32(0, Integer.MAX_VALUE)), r);
 		case LanProtocol.TURN_FILL: {
+			final long digest = r.i64();
 			final int n = r.count(4096, 9);
 			final List<TurnData> turns = new ArrayList<TurnData>(Math.min(n, 64));
 			for (int i = 0; i < n; i++) {
 				turns.add(TurnData.read(r));
 			}
-			return end(new TurnFill(turns), r);
+			return end(new TurnFill(turns, digest), r);
 		}
 		default:
 			throw new LanProtocolException("unknown message type " + type);

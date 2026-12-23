@@ -39,8 +39,7 @@ public class ABActionCreateSpellEffectOnUnit implements ABAction {
 					this.effectType);
 			localStore.put(ABLocalStoreKeys.LASTCREATEDFX, ret);
 		} else {
-			SimulationRenderComponent ret = game.createPersistentSpellEffectOnUnit(targetUnit,
-					this.id.callback(game, caster, localStore, castId), this.effectType,
+			SimulationRenderComponent ret = game.createPersistentSpellEffectOnUnit(targetUnit, theId, this.effectType,
 					this.index.callback(game, caster, localStore, castId));
 			localStore.put(ABLocalStoreKeys.LASTCREATEDFX, ret);
 		}

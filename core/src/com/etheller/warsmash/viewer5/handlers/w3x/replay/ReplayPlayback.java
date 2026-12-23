@@ -114,6 +114,11 @@ public final class ReplayPlayback implements GameTurnManager, ReplaySession {
 		return this.player;
 	}
 
+	/** Whether the recorded game was a network game. */
+	public boolean isNetworkGame() {
+		return this.replay.getHeader().isNetworkGame();
+	}
+
 	public CReplay getReplay() {
 		return this.replay;
 	}
@@ -180,6 +185,21 @@ public final class ReplayPlayback implements GameTurnManager, ReplaySession {
 	@Override
 	public float localValue(final float value) {
 		return this.player.localValue(value);
+	}
+
+	@Override
+	public int localInt(final int value) {
+		return this.player.localInt(value);
+	}
+
+	@Override
+	public String localText(final String text) {
+		return this.player.localText(text);
+	}
+
+	@Override
+	public byte[] localFile(final byte[] bytes) {
+		return this.player.localFile(bytes);
 	}
 
 	@Override

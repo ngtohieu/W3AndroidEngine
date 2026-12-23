@@ -25,7 +25,7 @@ public final class PalmFilter {
 	/** Fingers are accepted again when no pen event arrived for this long, so a lost hover-exit cannot block them. */
 	static final long PEN_SILENCE_MILLIS = 5000;
 
-	private final float palmTouchMajorPx;
+	private float palmTouchMajorPx;
 	private final PenFingerPolicy policy;
 	private final SizeRejection sizeRejection;
 	private boolean penCapable;
@@ -43,6 +43,10 @@ public final class PalmFilter {
 		this.palmTouchMajorPx = palmTouchMajorPx;
 		this.policy = policy;
 		this.sizeRejection = sizeRejection;
+	}
+
+	void setPalmTouchMajorPx(final float palmTouchMajorPx) {
+		this.palmTouchMajorPx = palmTouchMajorPx;
 	}
 
 	public void setPenCapable(final boolean penCapable) {

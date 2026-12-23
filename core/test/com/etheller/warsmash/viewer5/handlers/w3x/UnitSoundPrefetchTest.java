@@ -48,10 +48,30 @@ class UnitSoundPrefetchTest {
 			}
 
 			@Override
+			public com.badlogic.gdx.audio.Sound newSound(final FileHandle file) {
+				return UnitSoundPrefetchTest.silence();
+			}
+
+			@Override
 			public void prefetchSound(final FileHandle file) {
 				UnitSoundPrefetchTest.this.prefetched.incrementAndGet();
 			}
 		};
+	}
+
+	private static com.badlogic.gdx.audio.Sound silence() {
+		return (com.badlogic.gdx.audio.Sound) java.lang.reflect.Proxy.newProxyInstance(
+				UnitSoundPrefetchTest.class.getClassLoader(), new Class<?>[] { com.badlogic.gdx.audio.Sound.class },
+				(proxy, method, args) -> {
+					switch (method.getName()) {
+					case "hashCode":
+						return System.identityHashCode(proxy);
+					case "equals":
+						return proxy == args[0];
+					default:
+						return method.getReturnType() == long.class ? (Object) 0L : null;
+					}
+				});
 	}
 
 	@AfterEach
@@ -117,5 +137,16 @@ class UnitSoundPrefetchTest {
 		final int openedByPrefetch = this.opened.get();
 		assertEquals(1f, sound.getDuration(0), 0.001f);
 		assertEquals(openedByPrefetch, this.opened.get(), "the first play reads no file");
+	}
+
+	@Test
+	void aSoundLetGoIsReadAheadAgain() {
+		final UnitSound sound = new UnitSound(source(), 1, 1, 0, 0, 0, 0, false);
+		TestObjects.set(sound, "unresolvedFiles", new String[] { "Sound\\Answer.wav" });
+		sound.prefetch();
+		sound.preload();
+		assertEquals(1, sound.releaseUnplayedFor(-1));
+		sound.prefetch();
+		assertEquals(2, this.prefetched.get());
 	}
 }

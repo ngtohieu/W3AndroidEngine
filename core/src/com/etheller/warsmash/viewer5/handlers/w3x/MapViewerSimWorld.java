@@ -132,11 +132,13 @@ final class MapViewerSimWorld implements BufferingRenderController.WorldFactory 
 			final CUnit source, final CUnitAttackSettings settings) {
 		final CWidget targetWidget = projectile.getTarget().visit(AbilityTargetWidgetVisitor.INSTANCE);
 		return new WorldPeerData.ProjectileLaunch(projectile.getX(), projectile.getY(), source.getFlyHeight(),
-				this.viewer.simulation.getUnitData().getProjectileLaunchZ(source.getTypeId()),
+				this.viewer.simulation.getUnitData().getProjectileLaunchZ(this.viewer.simulation, source),
 				this.viewer.simulation.getPlayer(source.getPlayerIndex()).getColor(), projectileId,
 				projectile.getTargetX(), projectile.getTargetY(),
 				targetWidget == null ? 0 : targetWidget.getFlyHeight(),
-				targetWidget == null ? 0 : targetWidget.getImpactZ(), this.viewer.simulation.getGameTurnTick(),
+				targetWidget == null ? 0
+						: this.viewer.simulation.getUnitData().getProjectileImpactZ(this.viewer.simulation, targetWidget),
+				this.viewer.simulation.getGameTurnTick(),
 				War3MapViewer.isDrawnOnFlyerHeight(source), War3MapViewer.isDrawnOnFlyerHeight(targetWidget));
 	}
 
@@ -152,7 +154,9 @@ final class MapViewerSimWorld implements BufferingRenderController.WorldFactory 
 		final float x = source.getX() + (projectileLaunchY * cosFacing) + (projectileLaunchX * sinFacing);
 		final float y = (source.getY() + (projectileLaunchY * sinFacing)) - (projectileLaunchX * cosFacing);
 		return new WorldPeerData.InstantAttack(attack.getProjectileArt(), x, y, target.getX(), target.getY(),
-				target.getFlyHeight(), target.getImpactZ(), source.getPlayerIndex(),
+				target.getFlyHeight(),
+				this.viewer.simulation.getUnitData().getProjectileImpactZ(this.viewer.simulation, target),
+				source.getPlayerIndex(),
 				War3MapViewer.isDrawnOnFlyerHeight(target));
 	}
 

@@ -98,6 +98,9 @@ public class CBehaviorMoveThroughWayGate extends CBehaviorMoveIntoRangeFor imple
 				return arriveAtGate(simulation, gate, wayGate);
 			}
 			if ((wayGate != null) && wayGate.teleport(simulation, gate, this.unit)) {
+				if (isOrderedAnew()) {
+					return this.unit.getCurrentBehavior();
+				}
 				if (this.returning) {
 					// back at the gate it was sent to, it walks on up to it like to any structure
 					return this.unit.getMoveBehavior().reset(OrderIds.move,
@@ -131,7 +134,18 @@ public class CBehaviorMoveThroughWayGate extends CBehaviorMoveIntoRangeFor imple
 					new AbilityPointTarget(destination.x, destination.y));
 		}
 		wayGate.teleport(simulation, gate, this.unit);
+		if (isOrderedAnew()) {
+			return this.unit.getCurrentBehavior();
+		}
 		return this.unit.pollNextOrderBehavior(simulation);
+	}
+
+	/** Whether a trigger of a region at the other side killed the unit, stopped it or gave it another order. */
+	private boolean isOrderedAnew() {
+		// The unit may still be on the walk that brought it to the gate, which a new order may have taken over.
+		final CBehavior current = this.unit.getCurrentBehavior();
+		return (current != this) && (!(current instanceof CBehaviorMove)
+				|| (((CBehaviorMove) current).getRangedBehavior() != this));
 	}
 
 	private float arriveDistance(final CUnit gate) {

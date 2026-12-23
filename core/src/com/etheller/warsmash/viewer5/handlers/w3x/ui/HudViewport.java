@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import com.badlogic.gdx.graphics.Camera;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
+import com.etheller.warsmash.input.touch.ScreenEdges;
+import com.etheller.warsmash.input.touch.TouchHudGeometry;
 
 /**
  * The interface's viewport with a size choice: the interface is laid out in the units of its 4:3 design, and a larger
@@ -14,8 +16,12 @@ public final class HudViewport extends ExtendViewport {
 	private final float designHeight;
 	private float requestedScale = 1;
 	private float scale = 1;
+	private float chosenScale = 1;
 	private boolean stretched;
 	private boolean unscaled;
+	private ScreenEdges edges = ScreenEdges.NONE;
+	private float sideShare;
+	private float cornerShare;
 	private int screenWidth;
 	private int screenHeight;
 	private Runnable scaleListener;
@@ -68,21 +74,44 @@ public final class HudViewport extends ExtendViewport {
 		return this.scale;
 	}
 
+	/**
+	 * The size chosen, as far as this screen can show it: what a touch control that is not part of the design is sized
+	 * by. It stays while a window is open and on the stretched design, which are drawn at the usual size.
+	 */
+	public float getChosenScale() {
+		return this.chosenScale;
+	}
+
+	/**
+	 * The scale that keeps the 4:3 design from getting wider than the screen; the stretched one is as wide already.
+	 *
+	 * @param wideness how many times wider than the design the screen is at the design's height
+	 */
+	static float scaleFor(final boolean stretched, final float requestedScale, final float wideness) {
+		return stretched ? 1 : Math.max(1, Math.min(requestedScale, wideness));
+	}
+
 	@Override
 	public void update(final int screenWidth, final int screenHeight, final boolean centerCamera) {
 		this.screenWidth = screenWidth;
 		this.screenHeight = screenHeight;
+		final float requestedScale = this.unscaled ? 1 : this.requestedScale;
+		this.edges = ScreenEdges.current();
+		final float aspect = screenWidth / (float) Math.max(1, screenHeight);
+		this.sideShare = this.edges.side(aspect, TouchHudGeometry.SIDE_CLEAR) / Math.max(0.001f, aspect);
+		this.cornerShare = this.edges.side(aspect, 0) / Math.max(0.001f, aspect);
+		final float fits = TouchHudGeometry.fittingScale(aspect);
+		this.scale = scaleFor(this.stretched, requestedScale, fits);
+		this.chosenScale = scaleFor(false, this.requestedScale, fits);
 		if (this.stretched) {
-			// Stretched, the design is already as wide as the screen: a larger one would lose both its sides.
-			this.scale = 1;
-			setWorldSize(this.designWidth, this.designHeight);
+			setWorldSize(this.designWidth / (1 - (2 * this.cornerShare)), this.designHeight);
 			setScreenBounds(0, 0, screenWidth, screenHeight);
 			apply(centerCamera);
 			return;
 		}
-		final float requestedScale = this.unscaled ? 1 : this.requestedScale;
-		final float wideness = (screenWidth * this.designHeight) / (Math.max(1, screenHeight) * this.designWidth);
-		this.scale = Math.max(1, Math.min(requestedScale, wideness));
+		if (fits < 1) {
+			this.scale = fits;
+		}
 		setMinWorldWidth(this.designWidth / this.scale);
 		setMinWorldHeight(this.designHeight / this.scale);
 		super.update(screenWidth, screenHeight, centerCamera);
@@ -96,6 +125,21 @@ public final class HudViewport extends ExtendViewport {
 	@Override
 	public float getMinWorldHeight() {
 		return this.designHeight;
+	}
+
+	/** Whether the screen's cut-outs or corners are others than those the interface was fitted to. */
+	public boolean isOutdated() {
+		return this.edges != ScreenEdges.current();
+	}
+
+	/** The share of the screen's width that each side loses to them for what hangs from it. */
+	float getSideShare() {
+		return this.sideShare;
+	}
+
+	/** The same for what stands in the very corner. */
+	float getCornerShare() {
+		return this.cornerShare;
 	}
 
 	/** Where the camera of the interface looks: the design's middle sideways, the visible middle upwards. */

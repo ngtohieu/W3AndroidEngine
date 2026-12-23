@@ -27,7 +27,7 @@ public final class SerialSimThread implements SimThreadRunner {
 	private volatile boolean stopped;
 
 	public SerialSimThread() {
-		this.thread = new Thread(this::loop, "warsmash-sim");
+		this.thread = new Thread(null, this::loop, "warsmash-sim", STACK_BYTES);
 		this.thread.setDaemon(true);
 		this.thread.start();
 		SimThreadGuard.threadsAlternate(true);

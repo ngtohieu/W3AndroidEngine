@@ -17,6 +17,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,7 +64,10 @@ public class CAbilityCleansingFire extends CAbilityNoTargetSpellBase {
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.AREA_EFFECT);
 		simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.area, (enumUnit) -> {
-			if (enumUnit.isDead() || enumUnit.isBuilding() || enumUnit.isMagicImmune()) {
+			if (enumUnit.isDead() || enumUnit.isMagicImmune()
+					|| (enumUnit.isBuilding() && !getTargetsAllowed().contains(CTargetType.STRUCTURE))
+					|| !enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
+							getTargetsAllowed())) {
 				return false;
 			}
 			final boolean ally = enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()));

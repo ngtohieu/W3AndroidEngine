@@ -3,6 +3,8 @@ package com.hiveworkshop.rms.util;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 
 public class BinaryReader {
 	ByteBuffer buffer;
@@ -85,7 +87,27 @@ public class BinaryReader {
 			}
 		}
 
-		return value.toString();
+		return decode(value);
+	}
+
+	/**
+	 * The text of the bytes a model names something with, each given as one character: UTF-8, or left a character a byte
+	 * when it is none (the code pages of older maps), so that the name of a file still has the bytes the archive has.
+	 */
+	public static String decode(final CharSequence bytes) {
+		final String text = bytes.toString();
+		for (int i = 0; i < text.length(); i++) {
+			if (text.charAt(i) > 0x7F) {
+				try {
+					return StandardCharsets.UTF_8.newDecoder()
+							.decode(ByteBuffer.wrap(text.getBytes(StandardCharsets.ISO_8859_1))).toString();
+				}
+				catch (final CharacterCodingException e) {
+					return text;
+				}
+			}
+		}
+		return text;
 	}
 
 	public String readBytes(final int count) {

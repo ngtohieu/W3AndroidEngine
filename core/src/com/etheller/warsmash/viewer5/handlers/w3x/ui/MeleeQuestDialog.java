@@ -3,8 +3,11 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
@@ -37,12 +40,14 @@ public class MeleeQuestDialog {
 	private static final float LIST_ICON_SIZE = 0.035f;
 	private static final float LIST_ITEM_FRAME_HEIGHT = 0.033f;
 	private static final float BUTTON_INSET = 0.003f;
+	private static final float LIST_TEXT_RIGHT = 0.004f;
 	// Measured places of the texts; this engine does not apply FDF FontJustificationOffset.
 	private static final float LIST_TITLE_LEFT = 0.007f;
 	private static final float LIST_TITLE_RAISE = 0.002f;
 	private static final float LIST_STATUS_LEFT = 0.008f;
 	private static final float LIST_STATUS_BOTTOM = 0.005f;
 	private static final float REQUIREMENT_LEFT = 0.012f;
+	private static final float REQUIREMENT_RIGHT = 0.002f;
 	private static final int REQUIREMENT_ROWS = 4;
 	private static final float REQUIREMENT_LINE_HEIGHT = 0.013f;
 
@@ -59,12 +64,22 @@ public class MeleeQuestDialog {
 	private final List<StringFrame> requirementLines = new ArrayList<>();
 	private final List<Requirement> requirements = new ArrayList<>();
 	private int firstRequirement;
+	private int hiddenRequirements;
+	/** The quest whose texts are on the page, which stay scrolled as they are while the script changes the log. */
+	private CQuest shown;
 	private final TextAreaFrame display;
 	private final Texture undiscoveredIcon;
 	private CQuest selected;
 	/** Set by the script's thread, read by the interface's. */
 	private volatile boolean changed;
+	/** Until the dialog was opened once, the text its opening shows is broken into lines ahead. */
+	private boolean opened;
 	private final Consumer<Runnable> simulationHold;
+	/** Runs the action when no step runs and says whether it did; for the look ahead, which can wait. */
+	private Predicate<Runnable> idleHold = action -> {
+		action.run();
+		return true;
+	};
 
 	/**
 	 * @param simulationHold runs the action while the simulation makes no step: the quest log is changed by its thread
@@ -125,8 +140,13 @@ public class MeleeQuestDialog {
 		text.addSetPoint(new SetPoint(FramePoint.LEFT, line, FramePoint.LEFT,
 				GameUI.convertX(this.uiViewport, REQUIREMENT_LEFT), 0));
 		text.addSetPoint(new SetPoint(FramePoint.RIGHT, line, FramePoint.RIGHT,
-				GameUI.convertX(this.uiViewport, -0.002f), 0));
+				GameUI.convertX(this.uiViewport, -REQUIREMENT_RIGHT), 0));
 		return text;
+	}
+
+	/** How the quests are read while the dialog is closed: between two steps only, saying whether the action ran. */
+	public void setIdleHold(final Predicate<Runnable> hold) {
+		this.idleHold = hold;
 	}
 
 	public UIFrame getFrame() {
@@ -141,9 +161,18 @@ public class MeleeQuestDialog {
 		return isVisible() && ((AbstractRenderableFrame) this.dialog).getRenderBounds().contains(uiX, uiY);
 	}
 
+	/** Lays the dialog out behind the loading screen, so that its first opening only has to show the quests. */
+	void prepare() {
+		refresh();
+		this.selected = null;
+		this.shown = null;
+	}
+
 	public void setVisible(final boolean visible) {
 		this.container.setVisible(visible);
 		if (visible) {
+			this.opened = true;
+			this.shown = null;
 			refresh();
 		}
 	}
@@ -152,8 +181,21 @@ public class MeleeQuestDialog {
 	 * Shows what the script changed while the dialog is open.
 	 */
 	public void update() {
-		if (this.changed && isVisible()) {
-			refresh();
+		if (isVisible()) {
+			if (this.changed) {
+				refresh();
+			}
+			this.mainList.showReadyIcon();
+			this.optionalList.showReadyIcon();
+		}
+		else if (this.changed && !this.opened) {
+			final String[] text = new String[1];
+			if (this.idleHold.test(() -> {
+				this.changed = false;
+				text[0] = description(firstOf(listed(true), listed(false)));
+			})) {
+				this.display.prepareText(text[0], this.rootFrame);
+			}
 		}
 	}
 
@@ -168,27 +210,39 @@ public class MeleeQuestDialog {
 
 	private void refreshHeld() {
 		this.changed = false;
-		final List<CQuest> main = new ArrayList<>();
-		final List<CQuest> optional = new ArrayList<>();
-		// Measured: open quests first, then failed, then completed, each in the order the script made them.
-		for (int pass = 0; pass < 3; pass++) {
-			for (final CQuest quest : this.questLog.getQuests()) {
-				if (quest.isEnabled() && (listPass(quest) == pass)) {
-					(quest.isRequired() ? main : optional).add(quest);
-				}
-			}
-		}
+		final List<CQuest> main = listed(true);
+		final List<CQuest> optional = listed(false);
 		if ((this.selected == null) || !(main.contains(this.selected) || optional.contains(this.selected))) {
-			this.selected = !main.isEmpty() ? main.get(0) : (!optional.isEmpty() ? optional.get(0) : null);
+			this.selected = firstOf(main, optional);
 		}
 		this.mainList.show(main);
 		this.optionalList.show(optional);
-		showDetails();
+		showTitle();
 		this.container.positionBounds(this.rootFrame, this.uiViewport);
+		showRequirements();
 		this.mainList.positionItems();
 		this.optionalList.positionItems();
-		showRequirementLines();
 		showDescription();
+		this.shown = this.selected;
+	}
+
+	/** The quests of one of the two lists, in the order they are shown. */
+	private List<CQuest> listed(final boolean required) {
+		final List<CQuest> quests = new ArrayList<>();
+		// Measured: open quests first, then failed, then completed, each in the order the script made them.
+		for (int pass = 0; pass < 3; pass++) {
+			for (final CQuest quest : this.questLog.getQuests()) {
+				if (quest.isEnabled() && (quest.isRequired() == required) && (listPass(quest) == pass)) {
+					quests.add(quest);
+				}
+			}
+		}
+		return quests;
+	}
+
+	/** The quest shown until the player picks one, or null. */
+	private static CQuest firstOf(final List<CQuest> main, final List<CQuest> optional) {
+		return !main.isEmpty() ? main.get(0) : (!optional.isEmpty() ? optional.get(0) : null);
 	}
 
 	private static int listPass(final CQuest quest) {
@@ -198,36 +252,66 @@ public class MeleeQuestDialog {
 		return quest.isFailed() ? 1 : 0;
 	}
 
-	private void showDetails() {
+	private void showTitle() {
 		final CQuest quest = this.selected;
-		this.requirements.clear();
 		if (quest == null) {
 			this.rootFrame.setText(this.detailsTitle, "");
 		}
 		else if (quest.isDiscovered()) {
-			this.rootFrame.setText(this.detailsTitle, quest.getTitle());
+			// The title stands over the requirements and is as wide as they are.
+			FrameTextFit.line(this.rootFrame, this.detailsTitle, quest.getTitle(),
+					this.requirementsContainer.getAssignedWidth());
+		}
+		else {
+			FrameTextFit.line(this.rootFrame, this.detailsTitle,
+					this.rootFrame.getTemplates().getDecoratedString("UNDISCOVERED_QUEST"),
+					this.requirementsContainer.getAssignedWidth());
+		}
+	}
+
+	private void showRequirements() {
+		final CQuest quest = this.selected;
+		this.requirements.clear();
+		if ((quest != null) && quest.isDiscovered()) {
 			final String completed = this.rootFrame.getTemplates().getDecoratedString("QUESTCOMPLETED");
 			for (final CQuestItem item : quest.getItems()) {
 				if (item.isCompleted()) {
-					this.requirements
-							.add(new Requirement("- " + item.getDescription() + " ( " + completed + " )", true));
+					addRequirement("- " + item.getDescription() + " ( " + completed + " )", true);
 				}
 				else {
-					this.requirements.add(new Requirement("- " + item.getDescription(), false));
+					addRequirement("- " + item.getDescription(), false);
 				}
 			}
 			for (final CDefeatCondition condition : this.questLog.getDefeatConditions()) {
-				this.requirements.add(new Requirement("- " + condition.getDescription(), false));
+				addRequirement("- " + condition.getDescription(), false);
 			}
 		}
-		else {
-			this.rootFrame.setDecoratedText(this.detailsTitle, "UNDISCOVERED_QUEST");
+		final int hidden = Math.max(0, this.requirements.size() - REQUIREMENT_ROWS);
+		if (quest != this.shown) {
+			this.firstRequirement = 0;
 		}
-		this.firstRequirement = 0;
-		final boolean scrolls = this.requirements.size() > REQUIREMENT_ROWS;
-		this.requirementsScrollBar.setVisible(scrolls);
-		if (scrolls) {
-			this.requirementsScrollBar.setValue(this.rootFrame, this.uiViewport, 100);
+		this.firstRequirement = Math.min(this.firstRequirement, hidden);
+		this.requirementsScrollBar.setVisible(hidden > 0);
+		if ((hidden > 0) && ((quest != this.shown) || (hidden != this.hiddenRequirements))) {
+			this.requirementsScrollBar.setValue(this.rootFrame, this.uiViewport,
+					100 - Math.round((this.firstRequirement * 100f) / hidden));
+		}
+		this.hiddenRequirements = hidden;
+		showRequirementLines();
+	}
+
+	/** A requirement takes as many rows as its text needs in the width of the list. */
+	private void addRequirement(final String text, final boolean completed) {
+		final BitmapFont font = this.requirementLines.get(0).getFrameFont();
+		final GlyphLayout glyphLayout = this.rootFrame.getGlyphLayout();
+		final float width = this.requirementsContainer.getFramePointX(FramePoint.RIGHT)
+				- this.requirementsContainer.getFramePointX(FramePoint.LEFT)
+				- GameUI.convertX(this.uiViewport, REQUIREMENT_LEFT + REQUIREMENT_RIGHT);
+		for (final String row : TextAreaFrame.wrap(text, width, shown -> {
+			glyphLayout.setText(font, shown);
+			return glyphLayout.width;
+		})) {
+			this.requirements.add(new Requirement(row, completed));
 		}
 	}
 
@@ -249,16 +333,20 @@ public class MeleeQuestDialog {
 
 	private void showDescription() {
 		final CQuest quest = this.selected;
-		String text = "";
-		if (quest != null) {
-			text = quest.isDiscovered() ? quest.getDescription()
-					: this.rootFrame.getTemplates().getDecoratedString("QUESTNOTDISCOVERED");
-		}
+		final String text = description(quest);
 		final ScrollBarFrame scrollBar = this.display.getScrollBarFrame();
-		if (scrollBar != null) {
+		if ((scrollBar != null) && ((quest != this.shown) || !text.equals(this.display.getText()))) {
 			scrollBar.setValue(this.rootFrame, this.uiViewport, 100);
 		}
 		this.display.setText(text, this.rootFrame, this.uiViewport);
+	}
+
+	private String description(final CQuest quest) {
+		if (quest == null) {
+			return "";
+		}
+		return quest.isDiscovered() ? quest.getDescription()
+				: this.rootFrame.getTemplates().getDecoratedString("QUESTNOTDISCOVERED");
 	}
 
 	private void select(final CQuest quest) {
@@ -282,17 +370,23 @@ public class MeleeQuestDialog {
 		private final List<ListItem> items = new ArrayList<>();
 		private List<CQuest> quests = new ArrayList<>();
 		private int firstRow;
+		private int hiddenRows;
 
 		private QuestList(final UIFrame listContainer, final String scrollBarName) {
 			this.listContainer = listContainer;
 			this.scrollBar = (ScrollBarFrame) MeleeQuestDialog.this.rootFrame.createFrame(scrollBarName,
 					MeleeQuestDialog.this.container, 0, 0);
 			MeleeQuestDialog.this.container.add(this.scrollBar);
+			// One for each row on the screen: a frame for each quest of a long log took longer than a frame may.
+			for (int row = 0; row < LIST_ROWS; row++) {
+				this.items.add(new ListItem());
+			}
 			this.scrollBar.setChangeListener((gameUI, uiViewport, newValue) -> {
 				final int hiddenRows = Math.max(0, this.quests.size() - LIST_ROWS);
 				final int firstRow = Math.round(((100 - newValue) / 100f) * hiddenRows);
 				if (firstRow != this.firstRow) {
 					this.firstRow = firstRow;
+					showItems();
 					positionItems();
 				}
 			});
@@ -300,24 +394,40 @@ public class MeleeQuestDialog {
 
 		private void show(final List<CQuest> quests) {
 			this.quests = quests;
-			while (this.items.size() < quests.size()) {
-				this.items.add(new ListItem());
+			final int hidden = Math.max(0, quests.size() - LIST_ROWS);
+			this.firstRow = Math.min(this.firstRow, hidden);
+			this.scrollBar.setVisible(hidden > 0);
+			if ((hidden > 0) && (hidden != this.hiddenRows)) {
+				// The list stays where it is; the bar, which starts in its middle, goes to the place of the list.
+				this.scrollBar.setRange(100, 100 - Math.round((this.firstRow * 100f) / hidden));
 			}
-			for (int i = 0; i < this.items.size(); i++) {
-				this.items.get(i).show(i < quests.size() ? quests.get(i) : null);
+			this.hiddenRows = hidden;
+			showItems();
+		}
+
+		private void showItems() {
+			for (int row = 0; row < LIST_ROWS; row++) {
+				final int index = this.firstRow + row;
+				this.items.get(row).show(index < this.quests.size() ? this.quests.get(index) : null);
 			}
-			this.firstRow = Math.min(this.firstRow, Math.max(0, quests.size() - LIST_ROWS));
-			this.scrollBar.setVisible(quests.size() > LIST_ROWS);
+		}
+
+		/** One a frame, as each has to be uploaded. */
+		private void showReadyIcon() {
+			for (final ListItem item : this.items) {
+				if (item.showReadyIcon()) {
+					return;
+				}
+			}
 		}
 
 		private void positionItems() {
 			final GameUI rootFrame = MeleeQuestDialog.this.rootFrame;
 			final Viewport viewport = MeleeQuestDialog.this.uiViewport;
 			this.scrollBar.positionBounds(rootFrame, viewport);
-			for (int i = 0; i < this.quests.size(); i++) {
-				final ListItem item = this.items.get(i);
-				final int row = i - this.firstRow;
-				final boolean onList = (row >= 0) && (row < LIST_ROWS);
+			for (int row = 0; row < LIST_ROWS; row++) {
+				final ListItem item = this.items.get(row);
+				final boolean onList = item.quest != null;
 				item.frame.setVisible(onList);
 				item.selectedHighlight.setVisible(onList && (item.quest == MeleeQuestDialog.this.selected));
 				if (onList) {
@@ -341,6 +451,8 @@ public class MeleeQuestDialog {
 		private final StringFrame status;
 		private final StringFrame title;
 		private CQuest quest;
+		/** The icon still being decoded, or null. */
+		private String awaitedIcon;
 
 		private ListItem() {
 			final GameUI rootFrame = MeleeQuestDialog.this.rootFrame;
@@ -386,6 +498,7 @@ public class MeleeQuestDialog {
 
 		private void show(final CQuest quest) {
 			this.quest = quest;
+			this.awaitedIcon = null;
 			if (quest == null) {
 				this.frame.setVisible(false);
 				this.selectedHighlight.setVisible(false);
@@ -393,12 +506,11 @@ public class MeleeQuestDialog {
 			}
 			final GameUI rootFrame = MeleeQuestDialog.this.rootFrame;
 			if (quest.isDiscovered()) {
-				rootFrame.setText(this.title, quest.getTitle());
-				this.icon.setBackground(
-						quest.getIconPath().isEmpty() ? null : rootFrame.loadTexture(quest.getIconPath()));
+				setLine(this.title, quest.getTitle(), LIST_TITLE_LEFT);
+				showIcon(quest.getIconPath());
 			}
 			else {
-				rootFrame.setDecoratedText(this.title, "UNDISCOVERED_QUEST");
+				setLine(this.title, rootFrame.getTemplates().getDecoratedString("UNDISCOVERED_QUEST"), LIST_TITLE_LEFT);
 				this.icon.setBackground(MeleeQuestDialog.this.undiscoveredIcon);
 			}
 			UIFrame backdrop = this.normalBackdrop;
@@ -413,7 +525,34 @@ public class MeleeQuestDialog {
 			}
 			this.button.setControlBackdrop(backdrop);
 			this.button.setControlPushedBackdrop(backdrop);
-			rootFrame.setDecoratedText(this.status, status);
+			setLine(this.status, rootFrame.getTemplates().getDecoratedString(status), LIST_STATUS_LEFT);
+		}
+
+		private void setLine(final StringFrame frame, final String text, final float left) {
+			FrameTextFit.line(MeleeQuestDialog.this.rootFrame, frame, text,
+					GameUI.convertX(MeleeQuestDialog.this.uiViewport,
+							LIST_ITEM_WIDTH - LIST_ICON_SIZE - left - LIST_TEXT_RIGHT));
+		}
+
+		private void showIcon(final String path) {
+			final GameUI rootFrame = MeleeQuestDialog.this.rootFrame;
+			if (!path.isEmpty() && rootFrame.prefetchTexture(path)) {
+				this.awaitedIcon = path;
+				this.icon.setBackground(null);
+			}
+			else {
+				this.icon.setBackground(path.isEmpty() ? null : rootFrame.loadTexture(path));
+			}
+		}
+
+		private boolean showReadyIcon() {
+			final GameUI rootFrame = MeleeQuestDialog.this.rootFrame;
+			if ((this.awaitedIcon == null) || rootFrame.isTexturePrefetching(this.awaitedIcon)) {
+				return false;
+			}
+			this.icon.setBackground(rootFrame.loadTexture(this.awaitedIcon));
+			this.awaitedIcon = null;
+			return true;
 		}
 	}
 }

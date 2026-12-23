@@ -36,6 +36,8 @@ public class ABActionIterateUnitsInRangeOfUnitMatchingConditionWithSort implemen
 		final CUnit originUnitTarget = this.originUnit.callback(game, caster, localStore, castId);
 		final Float rangeVal = this.range.callback(game, caster, localStore, castId);
 
+		final String matchingUnitKey = ABLocalStoreKeys.combineKey(ABLocalStoreKeys.MATCHINGUNIT, castId);
+		final String enumUnitKey = ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ENUMUNIT, castId);
 		List<CUnit> foundUnits = new ArrayList<>();
 		recycleRect.set(originUnitTarget.getX() - rangeVal, originUnitTarget.getY() - rangeVal, rangeVal * 2,
 				rangeVal * 2);
@@ -43,7 +45,7 @@ public class ABActionIterateUnitsInRangeOfUnitMatchingConditionWithSort implemen
 			@Override
 			public boolean call(final CUnit enumUnit) {
 				if (originUnitTarget.canReach(enumUnit, rangeVal)) {
-					localStore.put(ABLocalStoreKeys.MATCHINGUNIT+castId, enumUnit);
+					localStore.put(matchingUnitKey, enumUnit);
 					if (condition == null || condition.callback(game, caster, localStore, castId)) {
 						foundUnits.add(enumUnit);
 					}
@@ -53,18 +55,18 @@ public class ABActionIterateUnitsInRangeOfUnitMatchingConditionWithSort implemen
 		});
 		if (sort != null) {
 			ABUnitComparator comp = new ABUnitComparator(game, caster, localStore, castId, sort);
-			foundUnits.sort(comp);
+			comp.sort(foundUnits);
 		}
 		
 		for (CUnit unit : foundUnits) {
-			localStore.put(ABLocalStoreKeys.ENUMUNIT+castId, unit);
+			localStore.put(enumUnitKey, unit);
 			for (ABAction iterationAction : iterationActions) {
 				iterationAction.runAction(game, caster, localStore, castId);
 			}
 		}
 		
-		localStore.remove(ABLocalStoreKeys.ENUMUNIT + castId);
-		localStore.remove(ABLocalStoreKeys.MATCHINGUNIT + castId);
+		localStore.remove(enumUnitKey);
+		localStore.remove(matchingUnitKey);
 	}
 
 	@Override

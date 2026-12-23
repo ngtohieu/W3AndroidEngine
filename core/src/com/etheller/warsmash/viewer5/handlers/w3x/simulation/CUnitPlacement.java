@@ -30,10 +30,17 @@ final class CUnitPlacement {
 	static RegionCheckerImpl regionCheckerImpl = new RegionCheckerImpl();
 
 	static void regeneratePathingInstance(final CUnit self, final CSimulation game, final ArgbImage buildingPathingPixelMap) {
+		if (buildingPathingPixelMap == null) {
+			// A map may give the root ability to a unit without a ground of its own.
+			return;
+		}
 		final float unitX = AbstractCAbilityBuild.roundToBuildGrid(self.getX(), buildingPathingPixelMap.getWidth());
 		final float unitY = AbstractCAbilityBuild.roundToBuildGrid(self.getY(), buildingPathingPixelMap.getHeight());
 		self.placement.pathingInstance = game.getPathingGrid().blitRemovablePathingOverlayTexture(unitX, unitY,
 				270 /* no rotation, face forward */, buildingPathingPixelMap);
+		if (self.unitType.getOccluderHeight() > 0) {
+			self.placement.pathingInstance.setOccluderHeight(self.unitType.getOccluderHeight());
+		}
 		self.setX(unitX);
 		self.setY(unitY);
 	}
@@ -67,7 +74,7 @@ final class CUnitPlacement {
 			collisionSize = self.unitType.getCollisionSize();
 		}
 		if (!self.isBuilding()) {
-			final float[] free = findNearestFreeCell(self, newX, newY, collision, pathingGrid, collisionSize, self.getMovementType());
+			final float[] free = findNearestFreeCell(self, newX, newY, game, collisionSize, self.getMovementType());
 			setPoint(self, free[0], free[1], collision, game.getRegionManager());
 			game.unitRepositioned(self);
 			return;
@@ -122,8 +129,7 @@ final class CUnitPlacement {
 		if (fitsAt(self, self.getX(), self.getY(), collision, pathingGrid, collisionSize, MovementType.FOOT)) {
 			return;
 		}
-		final float[] free = findNearestFreeCell(self, fromX, fromY, collision, pathingGrid, collisionSize,
-				MovementType.FOOT);
+		final float[] free = findNearestFreeCell(self, fromX, fromY, game, collisionSize, MovementType.FOOT);
 		setPoint(self, free[0], free[1], collision, game.getRegionManager());
 		game.unitRepositioned(self);
 	}
@@ -161,8 +167,7 @@ final class CUnitPlacement {
 		else {
 			CWidget.tempRect.setSize(16, 16);
 		}
-		return findNearestFreeCell(self, x, y, game.getWorldCollision(), game.getPathingGrid(),
-				self.unitType.getCollisionSize(), self.getMovementType());
+		return findNearestFreeCell(self, x, y, game, self.unitType.getCollisionSize(), self.getMovementType());
 	}
 
 	static float[] findFreePointBeyond(final CUnit self, final float x, final float y, final CSimulation game,
@@ -206,15 +211,42 @@ final class CUnitPlacement {
 	 * A unit that cannot stand where it is put keeps that point when it is free; otherwise it goes to the centre of the
 	 * first free 32 pathing cell along the square spiral the original game uses (from the point's own cell: down 1,
 	 * right 1, up 2, left 2, down 3, ...), which is not always the nearest one. Measured: the original tests the
-	 * pathing map at the cell's lower left corner but other units at the cell centre.
+	 * pathing map at the cell's lower left corner but other units at the cell centre. For a unit that
+	 * walks only cells on the cliff level of the point count, and a point outside the map is first pulled onto its edge
+	 * cells.
 	 */
-	static float[] findNearestFreeCell(final CUnit self, final float x, final float y, final CWorldCollision collision,
-			final PathingGrid pathingGrid, final float collisionSize, final MovementType movementType) {
+	static float[] findNearestFreeCell(final CUnit self, final float askedX, final float askedY, final CSimulation game,
+			final float collisionSize, final MovementType movementType) {
+		final CWorldCollision collision = game.getWorldCollision();
+		final PathingGrid pathingGrid = game.getPathingGrid();
+		final float x = insideMapX(pathingGrid, askedX);
+		final float y = insideMapY(pathingGrid, askedY);
 		if (fitsAt(self, x, y, collision, pathingGrid, collisionSize, movementType)) {
 			return new float[] { x, y };
 		}
-		final float[] free = findFreeCellBeyond(self, x, y, collision, pathingGrid, collisionSize, movementType, 0);
+		final CTerrainData terrain = game.getTerrainData();
+		final boolean walking = isWalking(movementType);
+		final int level = walking ? terrain.getNearestLayerHeight(x, y) : 0;
+		final float[] free = firstFreeCellBeyond(x, y, 0,
+				(cx, cy) -> fitsOnCell(self, cx, cy, collision, pathingGrid, collisionSize, movementType)
+						&& (!walking || (terrain.getNearestLayerHeight(cx + 16f, cy + 16f) == level)));
 		return free != null ? free : new float[] { x, y };
+	}
+
+	/**
+	 * Whether a unit is kept on the cliff level it is put on: the water a ship can use may lie on another level than the
+	 * shipyard, and a flyer crosses cliffs.
+	 */
+	static boolean isWalking(final MovementType movementType) {
+		return (movementType != MovementType.FLOAT) && (movementType != MovementType.FLY)
+				&& (movementType != MovementType.DISABLED);
+	}
+
+	private static boolean fitsOnCell(final CUnit self, final float cellX, final float cellY,
+			final CWorldCollision collision, final PathingGrid pathingGrid, final float collisionSize,
+			final MovementType movementType) {
+		return !blockedByUnit(self, cellX + 16f, cellY + 16f, collision, pathingGrid, collisionSize, movementType)
+				&& pathingGrid.isPathable(cellX, cellY, movementType, collisionSize);
 	}
 
 	/** Whether the unit may stand on the 32 cell whose lower left corner is given. */
@@ -229,8 +261,18 @@ final class CUnitPlacement {
 	static float[] findFreeCellBeyond(final CUnit self, final float x, final float y, final CWorldCollision collision,
 			final PathingGrid pathingGrid, final float collisionSize, final MovementType movementType,
 			final int skipCells) {
-		return firstFreeCellBeyond(x, y, skipCells, (cx, cy) -> !blockedByUnit(self, cx + 16f, cy + 16f, collision,
-				pathingGrid, collisionSize, movementType) && pathingGrid.isPathable(cx, cy, movementType, collisionSize));
+		return firstFreeCellBeyond(x, y, skipCells,
+				(cx, cy) -> fitsOnCell(self, cx, cy, collision, pathingGrid, collisionSize, movementType));
+	}
+
+	static float insideMapX(final PathingGrid pathingGrid, final float x) {
+		return Math.max(pathingGrid.getWorldXFromCorner(0),
+				Math.min(pathingGrid.getWorldXFromCorner(pathingGrid.getWidth() - 1), x));
+	}
+
+	static float insideMapY(final PathingGrid pathingGrid, final float y) {
+		return Math.max(pathingGrid.getWorldYFromCorner(0),
+				Math.min(pathingGrid.getWorldYFromCorner(pathingGrid.getHeight() - 1), y));
 	}
 
 	static float[] firstFreeCellBeyond(final float x, final float y, final int skipCells, final CellTest test) {
@@ -294,8 +336,8 @@ final class CUnitPlacement {
 				return;
 			}
 		}
-		final float[] free = findNearestFreeCell(self, structure.getX(), structure.getY(), collision, pathingGrid,
-				collisionSize, movementType);
+		final float[] free = findNearestFreeCell(self, structure.getX(), structure.getY(), game, collisionSize,
+				movementType);
 		setPoint(self, free[0], free[1], collision, game.getRegionManager());
 		game.unitRepositioned(self);
 	}
@@ -337,6 +379,11 @@ final class CUnitPlacement {
 
 	static void dispatchRegionEvent(final CUnit self, final CRegionManager regionManager, final CRegion region, final boolean enter) {
 		if (!self.regionEventsDeferred) {
+			if (isRegionEventPending(self, region)) {
+				// Seen to leave a region its triggers do not know it to have entered yet, or the other way round.
+				self.pendingRegionEvents.add(new PendingRegionEvent(region, enter));
+				return;
+			}
 			if (enter) {
 				regionManager.onUnitEnterRegion(self, region);
 			}
@@ -366,27 +413,102 @@ final class CUnitPlacement {
 		self.pendingRegionEvents.add(new PendingRegionEvent(region, enter));
 	}
 
+	/**
+	 * Moved by a trigger of its last move: the events that one still owes count as not seen, and their place is taken
+	 * by the ones from where the triggers know the unit to be.
+	 */
+	private static void takeOverRunningMove(final CUnit self, final CRegionManager regionManager) {
+		final CRegionManager.UnitMove outer = regionManager.getRunningMove(self);
+		if (outer != null) {
+			self.priorContainingRegions.removeAll(outer.entered);
+			self.priorContainingRegions.addAll(outer.left);
+			outer.entered.clear();
+			outer.left.clear();
+		}
+	}
+
+	private static boolean isAnyoneToldOf(final List<CRegion> entered, final List<CRegion> left) {
+		if (entered != null) {
+			for (int i = 0; i < entered.size(); i++) {
+				if (!entered.get(i).getEnterTriggers().isEmpty()) {
+					return true;
+				}
+			}
+		}
+		if (left != null) {
+			for (int i = 0; i < left.size(); i++) {
+				if (!left.get(i).getLeaveTriggers().isEmpty()) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean isRegionEventPending(final CUnit self, final CRegion region) {
+		if (self.pendingRegionEvents != null) {
+			for (final PendingRegionEvent event : self.pendingRegionEvents) {
+				if (event.region == region) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * What a move changes is worked out before any trigger hears of it: a trigger may move this unit or another one,
+	 * or change the regions, and must neither break off the look at the regions nor turn it to the other unit.
+	 */
 	static void checkRegionEvents(final CUnit self, final CRegionManager regionManager) {
 		final Set<CRegion> temp = self.containingRegions;
 		self.containingRegions = self.priorContainingRegions;
 		self.priorContainingRegions = temp;
 		self.containingRegions.clear();
-		regionManager.checkRegionsAt(self.getX(), self.getY(), regionCheckerImpl.reset(self, regionManager));
-		// A leave trigger may move the unit again, which swaps and clears both sets, so the leaving regions are
-		// collected before any of them is dispatched.
+		if (regionManager.isRunningMoves()) {
+			takeOverRunningMove(self, regionManager);
+		}
+		regionManager.checkRegionsAt(self.getX(), self.getY(), regionCheckerImpl.reset(self));
+		final List<CRegion> entered = regionCheckerImpl.takeEntered();
 		List<CRegion> left = null;
-		for (final CRegion region : self.priorContainingRegions) {
-			if (!self.containingRegions.contains(region)) {
-				if (left == null) {
-					left = new ArrayList<>();
+		if (!self.priorContainingRegions.isEmpty()) {
+			for (final CRegion region : self.priorContainingRegions) {
+				if (!self.containingRegions.contains(region)) {
+					if (left == null) {
+						left = new ArrayList<>();
+					}
+					left.add(region);
 				}
-				left.add(region);
 			}
 		}
-		if (left != null) {
-			for (final CRegion region : left) {
-				dispatchRegionEvent(self, regionManager, region, false);
+		if ((entered != null) || (left != null)) {
+			tellRegionEvents(self, regionManager, entered, left);
+		}
+	}
+
+	private static void tellRegionEvents(final CUnit self, final CRegionManager regionManager,
+			final List<CRegion> entered, final List<CRegion> left) {
+		if (!self.regionEventsDeferred && (self.pendingRegionEvents == null) && !isAnyoneToldOf(entered, left)) {
+			return;
+		}
+		final CRegionManager.UnitMove move = regionManager.beginMove(self, entered, left);
+		try {
+			while (!move.entered.isEmpty()) {
+				final CRegion region = move.entered.remove(0);
+				// An earlier trigger may have removed the region or taken the place out of it.
+				if (region.contains(self.getX(), self.getY(), regionManager)) {
+					dispatchRegionEvent(self, regionManager, region, true);
+				}
+				else {
+					self.containingRegions.remove(region);
+				}
 			}
+			while (!move.left.isEmpty()) {
+				dispatchRegionEvent(self, regionManager, move.left.remove(0), false);
+			}
+		}
+		finally {
+			regionManager.endMove(move);
 		}
 	}
 
@@ -516,8 +638,8 @@ final class CUnitPlacement {
 						final boolean near = (((dx * dx) + (dy * dy)) <= rangeInCellsSquare)
 								|| (((fx * fx) + (fy * fy)) <= (touching ? rangeInCellsSquare : (rangeInCellsSquare - 1)));
 						if (near) {
-							if (((getRGBFromPixelData(self, buildingPathingPixelMap, checkX, checkY, rotation)
-									& 0xFF0000) >>> 16) > 127) {
+							if (PathingGrid.textureBlocksWalking(
+									getRGBFromPixelData(self, buildingPathingPixelMap, checkX, checkY, rotation))) {
 								return true;
 							}
 						}
@@ -639,22 +761,30 @@ final class CUnitPlacement {
 		}
 	}
 
+	/** Only takes down which regions the unit is in and which of them are new; the events come after the look. */
 	static final class RegionCheckerImpl implements CRegionEnumFunction {
 		CUnit unit;
-		CRegionManager regionManager;
+		private List<CRegion> entered;
 
-		public RegionCheckerImpl reset(final CUnit unit, final CRegionManager regionManager) {
+		RegionCheckerImpl reset(final CUnit unit) {
 			this.unit = unit;
-			this.regionManager = regionManager;
+			this.entered = null;
 			return this;
+		}
+
+		List<CRegion> takeEntered() {
+			final List<CRegion> taken = this.entered;
+			this.entered = null;
+			return taken;
 		}
 
 		@Override
 		public boolean call(final CRegion region) {
-			if (this.unit.containingRegions.add(region)) {
-				if (!this.unit.priorContainingRegions.contains(region)) {
-					this.unit.dispatchRegionEvent(this.regionManager, region, true);
+			if (this.unit.containingRegions.add(region) && !this.unit.priorContainingRegions.contains(region)) {
+				if (this.entered == null) {
+					this.entered = new ArrayList<>();
 				}
+				this.entered.add(region);
 			}
 			return false;
 		}

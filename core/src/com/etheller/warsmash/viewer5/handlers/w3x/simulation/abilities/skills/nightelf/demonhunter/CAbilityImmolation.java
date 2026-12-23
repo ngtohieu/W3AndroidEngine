@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import java.util.EnumSet;
 
 import com.etheller.warsmash.util.War3ID;
@@ -59,8 +60,10 @@ public class CAbilityImmolation extends AbstractGenericSingleIconNoSmartActiveAb
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		this.buffImmolationCaster = new CBuffImmolationCaster(game.getHandleIdAllocator().createId(), this.buffId,
-				this);
+		if (!this.active) {
+			this.buffImmolationCaster = new CBuffImmolationCaster(game.getHandleIdAllocator().createId(), this.buffId,
+					this);
+		}
 	}
 
 	@Override
@@ -72,6 +75,16 @@ public class CAbilityImmolation extends AbstractGenericSingleIconNoSmartActiveAb
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		if (this.active && isDisabled(CAbilityDisableType.PLAYER)) {
+			deactivate(game, unit);
+		}
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
+		if (this.active) {
+			deactivate(game, unit);
+		}
 	}
 
 	@Override
@@ -112,6 +125,11 @@ public class CAbilityImmolation extends AbstractGenericSingleIconNoSmartActiveAb
 	}
 
 	public void activate(final CSimulation game, final CUnit caster) {
+		if (!this.buffId.equals(this.buffImmolationCaster.getAlias())) {
+			// of another level
+			this.buffImmolationCaster = new CBuffImmolationCaster(game.getHandleIdAllocator().createId(), this.buffId,
+					this);
+		}
 		this.active = true;
 		caster.add(game, this.buffImmolationCaster);
 	}

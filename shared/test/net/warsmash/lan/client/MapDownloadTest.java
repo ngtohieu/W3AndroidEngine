@@ -136,6 +136,24 @@ class MapDownloadTest {
 		assertEquals(1, countOf(this.events, "verifying"));
 	}
 
+	/** Two programs that share the folder take the same map from the host. */
+	@Test
+	void theSameMapFetchedByAnotherProgramHasAPartOfItsOwn() throws Exception {
+		final MapDownload first = create(10000);
+		assertEquals(0, (int) onLoop(first::begin));
+		feed(first, 0, LanProtocol.MAX_MAP_CHUNK);
+		final MapDownload second = create(10000);
+		assertEquals(0, (int) onLoop(second::begin), "the part of the first is not continued by the second");
+		feed(second, 0, this.bytes.length);
+		waitFor("finished", () -> this.finished != null);
+		assertArrayEquals(this.bytes, Files.readAllBytes(this.finished.toPath()));
+		this.finished = null;
+		feed(first, LanProtocol.MAX_MAP_CHUNK, this.bytes.length);
+		waitFor("finished", () -> this.finished != null);
+		assertArrayEquals(this.bytes, Files.readAllBytes(this.finished.toPath()));
+		assertArrayEquals(new String[] { this.info.name }, listing());
+	}
+
 	private static int countOf(final List<String> l, final String s) {
 		int n = 0;
 		for (final String e : l) {
@@ -319,6 +337,36 @@ class MapDownloadTest {
 		});
 		assertFalse(part().exists());
 		assertEquals(0, countOf(this.events, "failed"), "an abort is not a failure");
+	}
+
+	@Test
+	void aMapThatDoesNotFitOnTheDiskIsNotBegunAndGoesOnOnceThereIsRoom() throws Exception {
+		final long[] free = { 60000 };
+		this.dir = new File(this.dir.getPath()) {
+			@Override
+			public long getUsableSpace() {
+				return free[0];
+			}
+		};
+		assertEquals(-1, (int) onLoop(create(10000)::begin));
+		assertEquals(MapDownload.FAIL_IO, this.failure);
+		free[0] = 200000;
+		final MapDownload d = create(10000);
+		assertEquals(0, (int) onLoop(d::begin));
+		feed(d, 0, 65536);
+		onLoop(() -> {
+			d.abort(false);
+			return null;
+		});
+		// only the rest has to fit
+		free[0] = this.bytes.length - 65536 - 1;
+		assertEquals(-1, (int) onLoop(create(10000)::begin));
+		assertEquals(65536, part().length(), "what is there is kept");
+		free[0]++;
+		final MapDownload rest = create(10000);
+		assertEquals(65536, (int) onLoop(rest::begin));
+		feed(rest, 65536, this.bytes.length);
+		waitFor("the map", 3000, () -> countOf(this.events, "finished") == 1);
 	}
 
 	@Test

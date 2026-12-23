@@ -31,6 +31,12 @@ public interface WarsmashBaseUI {
 
 	boolean keyUp(int keycode);
 
+	/** Presses a key that no keyboard has: no letter follows it. */
+	default void tapKey(final int keycode) {
+		keyDown(keycode);
+		keyUp(keycode);
+	}
+
 	boolean touchDown(int screenX, int screenY, float worldScreenY, int button);
 
 	boolean touchUp(int screenX, int screenY, float worldScreenY, int button);

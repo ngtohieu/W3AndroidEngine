@@ -6,13 +6,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -123,11 +123,10 @@ public final class FolderIndexStore {
 			text.append(name).append('\n');
 		}
 		text.append("end\n");
-		final File temp = new File(file.getParentFile(), file.getName() + ".tmp");
 		try {
 			file.getParentFile().mkdirs();
-			Files.write(temp.toPath(), text.toString().getBytes(StandardCharsets.UTF_8));
-			Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			AtomicFileWrite.sweep(file, ".tmp");
+			AtomicFileWrite.write(file, text.toString().getBytes(StandardCharsets.UTF_8));
 			trim(file);
 		}
 		catch (final IOException e) {

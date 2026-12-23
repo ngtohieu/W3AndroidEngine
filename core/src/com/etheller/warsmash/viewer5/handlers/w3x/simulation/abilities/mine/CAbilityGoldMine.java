@@ -20,6 +20,7 @@ public class CAbilityGoldMine extends AbstractGenericNoIconAbility implements CA
 	private float miningDuration;
 	private int miningCapacity;
 	private final List<CBehaviorHarvest> activeMiners;
+	private final List<CBehaviorHarvest> waitingMiners = new ArrayList<>();
 	private boolean wasEmpty;
 
 	public CAbilityGoldMine(final int handleId, final War3ID code, final War3ID alias, final int maxGold,
@@ -60,7 +61,7 @@ public class CAbilityGoldMine extends AbstractGenericNoIconAbility implements CA
 		}
 		for (int i = this.activeMiners.size() - 1; i >= 0; i--) {
 			final CBehaviorHarvest activeMiner = this.activeMiners.get(i);
-			if (activeMiner.isRemovedFrom(game)) {
+			if (activeMiner.hasStoppedInMine(game)) {
 				this.activeMiners.remove(i);
 			}
 			else if (game.getGameTurnTick() >= activeMiner.getPopoutFromMineTurnTick()) {
@@ -79,6 +80,9 @@ public class CAbilityGoldMine extends AbstractGenericNoIconAbility implements CA
 		}
 		if (this.gold <= 0) {
 			unit.setLife(game, 0);
+		}
+		else {
+			CBehaviorHarvest.enterFromLine(game, unit, this, this.waitingMiners);
 		}
 	}
 
@@ -150,6 +154,28 @@ public class CAbilityGoldMine extends AbstractGenericNoIconAbility implements CA
 	}
 
 	@Override
+	public void letMinersOut(final CSimulation game) {
+		CBehaviorHarvest.letAllOut(game, this.activeMiners);
+	}
+
+	@Override
+	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
+		letMinersOut(game);
+	}
+
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		letMinersOut(game);
+	}
+
+	@Override
+	public void waitForPlace(final CBehaviorHarvest miner) {
+		if (!this.waitingMiners.contains(miner)) {
+			this.waitingMiners.add(miner);
+		}
+	}
+
+	@Override
 	public int getMiningCapacity() {
 		return this.miningCapacity;
 	}
@@ -169,6 +195,7 @@ public class CAbilityGoldMine extends AbstractGenericNoIconAbility implements CA
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit cUnit) {
+		letMinersOut(game);
 	}
 
 	@Override

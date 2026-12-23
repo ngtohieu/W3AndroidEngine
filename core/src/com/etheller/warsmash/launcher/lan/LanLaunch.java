@@ -1,6 +1,7 @@
 package com.etheller.warsmash.launcher.lan;
 
 import java.io.File;
+import java.io.IOException;
 
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.lan.LanSession;
@@ -16,12 +17,22 @@ public final class LanLaunch {
 	private LanLaunch() {
 	}
 
-	/** @return false when there is no session or the map is not on this device */
+	/** Why there is no game to start, which is nothing the map is to blame for; null when there is one. */
+	static IOException lostGame(final boolean connected, final boolean started) {
+		if (!connected) {
+			return new IOException("The connection to the LAN game is gone");
+		}
+		return started ? null : new IOException("The host has not started the LAN game");
+	}
+
+	/** @return false when there is no session, which the menu is told, or the map is not on this device */
 	public static boolean start(final MenuUI menu, final LaunchRequest request) {
 		final LanSession session = LanSessions.current();
 		final LanClient client = session == null ? null : session.client();
-		if ((client == null) || (client.setup() == null)) {
+		final IOException lost = lostGame(client != null, (client != null) && (client.setup() != null));
+		if (lost != null) {
 			LauncherLog.w("No LAN game to start");
+			menu.noteStartFailure(lost);
 			return false;
 		}
 		final File map = client.mapFile();
@@ -40,17 +51,7 @@ public final class LanLaunch {
 				LauncherLog.w("No game to start over");
 			}
 		});
-		session.addListener(new LanClient.Listener() {
-			@Override
-			public void onGo() {
-				start.onGo();
-			}
-
-			@Override
-			public void onLoadProgress(final int participant, final int percent) {
-				start.onLoadProgress(participant, percent);
-			}
-		});
+		session.setGameListener(start.listener());
 		return menu.startLan(start);
 	}
 }

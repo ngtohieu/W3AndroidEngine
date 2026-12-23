@@ -4,8 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class RandomUnitTable {
@@ -15,13 +15,13 @@ public class RandomUnitTable {
 	private int[] columnTypes;
 	private final List<RandomUnit> units = new ArrayList<>();
 
-	public void load(final LittleEndianDataInputStream stream) throws IOException {
+	public void load(final MapFileInput stream) throws IOException {
 		this.id = stream.readInt(); // TODO is this a War3ID?
-		this.name = ParseUtils.readUntilNull(stream);
+		this.name = stream.readString();
 		this.positions = stream.readInt();
-		this.columnTypes = ParseUtils.readInt32Array(stream, this.positions);
+		this.columnTypes = stream.readInts(this.positions);
 
-		for (long i = 0, l = ParseUtils.readUInt32(stream); i < l; i++) {
+		for (long i = 0, l = stream.readUInt32(); i < l; i++) {
 			final RandomUnit unit = new RandomUnit();
 
 			unit.load(stream, this.positions);

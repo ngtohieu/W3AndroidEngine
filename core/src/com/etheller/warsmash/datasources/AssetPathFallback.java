@@ -12,6 +12,10 @@ import com.etheller.warsmash.util.DataSourceFileHandle;
  * graphics too. The packages are layers of the Classic data (war3.w3mod\_de.w3mod, war3.w3mod\_hd.w3mod in CASC, the
  * same folders in a prepared data folder), so a path below them resolves through the usual prefixes. Scripts also
  * write paths with doubled separators or with the absolute path of the editor's import folder.
+ * <p>
+ * The rule for the names of maps is here for all who read files. Slashes and letter case never matter to a data source.
+ * Beyond that a file that is there under the name as written comes first; then the name without blanks at its ends,
+ * doubled separators and a separator in front; then, for pictures and models, the other formats of the same name.
  */
 public final class AssetPathFallback {
 	// The DE package holds lighter versions of the same models.
@@ -23,6 +27,10 @@ public final class AssetPathFallback {
 	private static final String ART_FOLDER = "\\assets\\art\\";
 	private static final String BUILD_FOLDER = "\\bz\\";
 	private static final String GAME_FOLDER = "\\war3.w3mod\\";
+
+	/** For each extension the others that stand in for it; the .dds of a picture is among its {@link #textureNames}. */
+	private static final String[][] FORMATS = { { ".dds", ".blp", ".tga" }, { ".blp", ".tga" }, { ".tga", ".blp" },
+			{ ".mdx", ".mdl" }, { ".mdl", ".mdx" } };
 
 	private AssetPathFallback() {
 	}
@@ -36,6 +44,52 @@ public final class AssetPathFallback {
 			return null;
 		}
 		final String normalized = normalize(path);
+		final String found = findAs(dataSource, path, normalized);
+		if (found != null) {
+			return found;
+		}
+		// Only when no package has the file either: a model made for the packages may stand over Classic files.
+		for (final String[] formats : FORMATS) {
+			if (normalized.regionMatches(true, normalized.length() - 4, formats[0], 0, 4)) {
+				final String base = normalized.substring(0, normalized.length() - 4);
+				for (int i = 1; i < formats.length; i++) {
+					final String other = findAs(dataSource, path, base + formats[i]);
+					if (other != null) {
+						return other;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/** The path a file that has only one format (a table, an interface file) is there under; null when it is not. */
+	public static String findExact(final DataSource dataSource, final String path) {
+		if (dataSource.has(path)) {
+			return path;
+		}
+		final String normalized = normalize(path);
+		return !normalized.equals(path) && dataSource.has(normalized) ? normalized : null;
+	}
+
+	/** The path with the given extension in place of the one it may have; a dot of a folder's name is none. */
+	public static String withExtension(final String path, final String extension) {
+		final String trimmed = path.trim();
+		final int dot = trimmed.lastIndexOf('.');
+		return (dot > Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) ? trimmed.substring(0, dot) : trimmed)
+				+ extension;
+	}
+
+	/** The path of a model without its .mdl or .mdx; any other ending is part of the name. */
+	public static String withoutModelExtension(final String path) {
+		final String trimmed = path.trim();
+		return trimmed.regionMatches(true, trimmed.length() - 4, ".mdl", 0, 4)
+				|| trimmed.regionMatches(true, trimmed.length() - 4, ".mdx", 0, 4)
+						? trimmed.substring(0, trimmed.length() - 4)
+						: trimmed;
+	}
+
+	private static String findAs(final DataSource dataSource, final String path, final String normalized) {
 		final String[] candidates = textureNames(normalized);
 		for (final String candidate : candidates) {
 			if (!candidate.equals(path) && dataSource.has(candidate)) {
@@ -109,7 +163,7 @@ public final class AssetPathFallback {
 		return new String[] { path, base + ".dds", base + DIFFUSE_SUFFIX + ".dds" };
 	}
 
-	private static boolean isTexturePath(final String path) {
+	public static boolean isTexturePath(final String path) {
 		final int dotIndex = path.lastIndexOf('.');
 		if ((dotIndex == -1) || (dotIndex < path.lastIndexOf('\\'))) {
 			return false;
@@ -126,10 +180,11 @@ public final class AssetPathFallback {
 	}
 
 	/**
-	 * Backslash separated path without doubled separators, and relative to the map for an absolute path into the
+	 * Backslash separated path without blanks at its ends or doubled separators, and relative to the map for an absolute path into the
 	 * editor's import folder.
 	 */
-	public static String normalize(final String path) {
+	public static String normalize(final String written) {
+		final String path = written.trim();
 		final StringBuilder builder = new StringBuilder(path.length());
 		for (int i = 0; i < path.length(); i++) {
 			char c = path.charAt(i);

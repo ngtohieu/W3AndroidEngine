@@ -6,17 +6,20 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveAndTargetableVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackSettings;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.IgnoringAbilityTargetCheckReceiver;
 
 public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private static final double TIME_EPSILON = 1e-9;
@@ -42,6 +45,8 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private double cooldownReadyTimeBeforeSwing;
 	/** The cooldown length the ready time of the last swing was made with. */
 	private float swingCooldownTime;
+	/** The attack speed the running times of the last swing were made with; 0 in games saved before it was kept. */
+	private float swingSpeed;
 	/** Game time an attack order's first swing may start (1.29: after a random wait); 0 for none. */
 	private double firstSwingTime;
 	/** The first swing still waits its random time, counted once the unit stands in range and faces its target. */
@@ -71,6 +76,12 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private float orderX;
 	private float orderY;
 	private boolean besideAtOrder;
+	/** Where the target stood when the unit last had it in range and sight; nowhere yet while targetSeen is false. */
+	private boolean targetSeen;
+	private float targetSeenX;
+	private float targetSeenY;
+	/** Set while the unit walks to the last sighting of a target that went out of sight during the attack. */
+	private AbilityPointTarget lastSighting;
 
 	public CUnitAttack getUnitAttack() {
 		return this.unitAttack;
@@ -82,8 +93,18 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.attackListener = attackListener;
 		this.throughFog = false;
 		this.autoAcquired = false;
+		this.targetSeen = false;
+		this.lastSighting = null;
 
 		dropSwing(game);
+		if (unitAttack != this.unitAttack) {
+			// the cooldown running from the other weapon stands; only a later change of the attack speed alters it
+			followAttackSpeed(game);
+			if (this.swingCooldownTime > 0) {
+				this.swingCooldownTime = unitAttack.getCooldownTime();
+				this.swingSpeed = unitAttack.getTotalAttackSpeedPercent();
+			}
+		}
 		this.unitAttack = unitAttack;
 		this.damagePointLaunchTime = 0;
 		this.damagePoint.cancel(game);
@@ -118,6 +139,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	public void continueSwing() {
 		this.attackListener = CBehaviorAttackListener.DO_NOTHING;
 		setDisableMove(false);
+		this.throughFog = false;
 	}
 
 	/**
@@ -209,6 +231,9 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
+		if (this.lastSighting != null) {
+			return isFoundAgain(simulation);
+		}
 		float range = this.unitAttack.getRange();
 		// Measured on 1.29: the motion buffer only keeps a target already reached; a new one is approached during cooldown.
 		if (isWasInRange() && (simulation.getGameTurnTick() < this.unit.getCooldownEndTime())) {
@@ -222,7 +247,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		final boolean reached = ((targetUnit != null) && targetUnit.isBuilding())
 				? ((distance <= range) || (this.besideAtOrder && isAtOrderPoint() && this.unit.isBesideBuilding(targetUnit)))
 				: this.unit.canReach(this.target, range);
-		return reached && (distance >= this.unit.getUnitType().getMinimumAttackRange());
+		return reached && (distance >= this.unit.getMinimumAttackRange());
 	}
 
 	private boolean isAtOrderPoint() {
@@ -250,9 +275,13 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		}
 		final CUnit targetUnit = this.throughFog ? this.target.visit(AbilityTargetVisitor.UNIT) : null;
 		if (targetUnit != null) {
-			return !targetUnit.isDead() && !targetUnit.isHidden() && targetUnit.canBeTargetedBy(simulation, this.unit,
+			// a unit never takes an ally by itself, so a target that becomes one is lost; an order may name an ally
+			return !targetUnit.isDead() && !targetUnit.isHidden()
+					&& !simulation.getPlayer(this.unit.getPlayerIndex()).hasAlliance(targetUnit.getPlayerIndex(),
+							CAllianceType.PASSIVE)
+					&& targetUnit.canBeTargetedBy(simulation, this.unit,
 					true, this.unitAttack.getTargetsAllowed(),
-					new BooleanAbilityTargetCheckReceiver<CWidget>(), true);
+					IgnoringAbilityTargetCheckReceiver.<CWidget>getInstance(), true);
 		}
 		return this.target.visit(
 				this.abilityTargetStillAliveVisitor.reset(simulation, this.unit, this.unitAttack.getTargetsAllowed()));
@@ -269,13 +298,45 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	protected CBehavior updateOnInvalidTarget(final CSimulation simulation) {
 		if (this.damagePointLaunchTime != 0) {
 			dropSwing(simulation);
-			return this.attackListener.onFinish(simulation, this.unit);
+			return afterLostTarget(simulation);
 		}
 		if ((this.backSwingTime != 0) && !backswingOver(simulation)) {
 			return this;
 		}
 		this.backSwingTime = 0;
+		return afterLostTarget(simulation);
+	}
+
+	/**
+	 * A unit ordered to attack does not stop where it stands when the target goes out of its owner's sight during the
+	 * attack: it walks on to where it saw the target last, as it does when that happens on the way to the target.
+	 */
+	private CBehavior afterLostTarget(final CSimulation simulation) {
+		this.lastSighting = null;
+		if (this.targetSeen && !this.unit.isDisableAttacks() && !isDisableMove() && !this.unit.isMovementDisabled()
+				&& (this.unit.getMoveBehavior() != null) && isOrderedOntoTarget(simulation)) {
+			final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
+			if ((targetUnit != null) && !targetUnit.isDead() && !targetUnit.isHidden() && !targetUnit.isRemovedFromGame()
+					&& !targetUnit.isVisible(simulation, this.unit.getPlayerIndex())) {
+				this.targetSeen = false;
+				this.lastSighting = new AbilityPointTarget(this.targetSeenX, this.targetSeenY);
+				return this.unit.getMoveBehavior().reset(this.lastSighting, this, false);
+			}
+		}
 		return this.attackListener.onFinish(simulation, this.unit);
+	}
+
+	private boolean isOrderedOntoTarget(final CSimulation simulation) {
+		final COrder order = this.unit.getCurrentOrder();
+		return (order instanceof COrderTargetWidget) && (order.getTarget(simulation) == this.target);
+	}
+
+	/** Seen again close enough for the unit's own look, as for a target lost on the way to it. */
+	private boolean isFoundAgain(final CSimulation simulation) {
+		final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
+		return (targetUnit != null) && !targetUnit.isDead() && !targetUnit.isRemovedFromGame()
+				&& (this.unit.distance(targetUnit) <= this.unit.getAcquisitionRange())
+				&& checkTargetStillValid(simulation);
 	}
 
 	/**
@@ -304,7 +365,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		if (this.backswing == null) {
 			return simulation.getGameTurnTick() >= this.backSwingTime;
 		}
-		return this.backswing.check(simulation, this::endBackswingInStep);
+		return this.backswing.check(simulation, CBehaviorAttack::endBackswingInStep, this);
 	}
 
 	/**
@@ -318,7 +379,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		}
 		this.backSwingTime = 0;
 		final CBehavior next = checkTargetStillValid(simulation) ? this.attackListener.onFirstUpdateAfterBackswing(this)
-				: this.attackListener.onFinish(simulation, this.unit);
+				: afterLostTarget(simulation);
 		if (next != this) {
 			this.unit.beginBehavior(simulation, next);
 		}
@@ -346,9 +407,34 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	 */
 	private void launchAtDamagePoint(final CSimulation simulation) {
 		if ((this.damagePointLaunchTime != 0) && (this.unit.getCurrentBehavior() == this) && !this.unit.isDead()
-				&& checkTargetStillValid(simulation)) {
+				&& !this.unit.isPaused() && checkTargetStillValid(simulation)) {
 			launch(simulation);
 		}
+	}
+
+	/**
+	 * A change of the attack speed reaches a swing under way at once, whatever the unit does by then: the time left of
+	 * the cooldown, to the damage point and of the backswing all change by the same factor.
+	 */
+	public void followAttackSpeed(final CSimulation simulation) {
+		if (this.unitAttack == null) {
+			return;
+		}
+		rescaleCooldown(simulation);
+		final float speed = this.unitAttack.getTotalAttackSpeedPercent();
+		if (speed == this.swingSpeed) {
+			return;
+		}
+		if (this.swingSpeed > 0) {
+			final double factor = (double) this.swingSpeed / speed;
+			if (this.damagePointLaunchTime != 0) {
+				this.damagePoint.startRemaining(simulation, this.damagePoint.getRemaining(simulation) * factor);
+			}
+			if ((this.backSwingTime != 0) && (this.backswing != null)) {
+				this.backswing.startRemaining(simulation, this.backswing.getRemaining(simulation) * factor);
+			}
+		}
+		this.swingSpeed = speed;
 	}
 
 	/**
@@ -386,7 +472,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 			this.swingReadyTime = readyTime;
 			this.swingReady.startRemaining(simulation, readyTime - now);
 		}
-		return this.swingReady.check(simulation, this::swingInStep);
+		return this.swingReady.check(simulation, CBehaviorAttack::swingInStep, this);
 	}
 
 	private void cancelSwingReady(final CSimulation simulation) {
@@ -419,6 +505,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		// update before it.
 		final double now = CTimer.currentTime(simulation);
 		this.swingCooldownTime = cooldownTime;
+		this.swingSpeed = this.unitAttack.getTotalAttackSpeedPercent();
 		this.cooldownReadyTime = now + CTimer.exactLength(cooldownTime);
 		final int cooldownEndTick = Math.max(currentTurnTick + 1, (int) StrictMath
 				.ceil((this.cooldownReadyTime / WarsmashConstants.SIMULATION_STEP_TIME) - TIME_EPSILON) - 1);
@@ -453,14 +540,21 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.unit.fireBehaviorChangeEvent(simulation, this, true);
 		this.unit.getUnitAnimationListener().queueAnimation(PrimaryTag.STAND, SequenceUtils.READY, false);
 		if ((this.damagePointLaunchTime != 0)
-				&& this.damagePoint.check(simulation, this::launchAtDamagePoint)) {
+				&& this.damagePoint.check(simulation, CBehaviorAttack::launchAtDamagePoint, this)) {
 			launch(simulation);
 		}
 	}
 
 	@Override
 	public CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
-		int cooldownEndTime = this.unit.getCooldownEndTime();
+		if (this.lastSighting != null) {
+			this.lastSighting = null;
+			return innerReset(simulation, this.target);
+		}
+		this.targetSeen = true;
+		this.targetSeenX = this.target.getX();
+		this.targetSeenY = this.target.getY();
+		final int cooldownEndTime = this.unit.getCooldownEndTime();
 		final int currentTurnTick = simulation.getGameTurnTick();
 		this.lastWithinFacingWindow = withinFacingWindow;
 		if (this.autoAcquired && withinFacingWindow && (this.damagePointLaunchTime == 0) && (this.backSwingTime == 0)) {
@@ -471,7 +565,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		}
 		if (withinFacingWindow) {
 			if (this.damagePointLaunchTime != 0) {
-				if (this.damagePoint.check(simulation, this::launchAtDamagePoint)) {
+				if (this.damagePoint.check(simulation, CBehaviorAttack::launchAtDamagePoint, this)) {
 					launch(simulation);
 				}
 			}
@@ -485,8 +579,6 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 					this.firstSwingTime = Math.max(nextUnitTick(simulation, this.firstSwingTime),
 							nextUnitTick(simulation, CTimer.currentTime(simulation)));
 				}
-				rescaleCooldown(simulation);
-				cooldownEndTime = this.unit.getCooldownEndTime();
 				if ((currentTurnTick >= cooldownEndTime) && !this.unit.isWhirlingAttackSuppressed()
 						&& swingReadyNow(simulation)) {
 					startSwing(simulation);
@@ -525,7 +617,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 
 	@Override
 	public void endMove(final CSimulation game, final boolean interrupted) {
-
+		this.lastSighting = null;
 	}
 
 	@Override

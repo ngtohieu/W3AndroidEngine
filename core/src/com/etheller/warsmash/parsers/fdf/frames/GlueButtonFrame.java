@@ -29,6 +29,8 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 
 	private Runnable onClick;
 	private ButtonListener buttonListener = ButtonListener.DO_NOTHING;
+	private Runnable scriptOnClick;
+	private ButtonListener scriptButtonListener = ButtonListener.DO_NOTHING;
 
 	public GlueButtonFrame(final String name, final UIFrame parent) {
 		super(name, parent);
@@ -40,19 +42,24 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 	 * @return the new frame
 	 */
 	protected final UIFrame scriptChild(final UIFrame replaced, final UIFrame child) {
-		final int place = replaced == null ? -1 : this.scriptChildren.indexOf(replaced);
+		keepScriptChild(this.scriptChildren, replaced, child);
+		return child;
+	}
+
+	/** Puts a frame among the children scripts see, in the place of the one it replaces. */
+	static void keepScriptChild(final List<UIFrame> scriptChildren, final UIFrame replaced, final UIFrame child) {
+		final int place = replaced == null ? -1 : scriptChildren.indexOf(replaced);
 		if (child == null) {
 			if (place >= 0) {
-				this.scriptChildren.remove(place);
+				scriptChildren.remove(place);
 			}
 		}
 		else if (place >= 0) {
-			this.scriptChildren.set(place, child);
+			scriptChildren.set(place, child);
 		}
-		else if (!this.scriptChildren.contains(child)) {
-			this.scriptChildren.add(child);
+		else if (!scriptChildren.contains(child)) {
+			scriptChildren.add(child);
 		}
-		return child;
 	}
 
 	/** The children of the button as BlzFrameGetChild counts them: the frames of its definition, in its order. */
@@ -99,6 +106,7 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 
 	public void setEnabled(final boolean enabled) {
 		this.enabled = enabled;
+		notifyValues();
 		if (this.enabled) {
 			this.activeChild = this.controlBackdrop;
 		}
@@ -119,8 +127,18 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 		this.onClick = onClick;
 	}
 
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptOnClick(final Runnable scriptOnClick) {
+		this.scriptOnClick = scriptOnClick;
+	}
+
 	public void setButtonListener(final ButtonListener buttonListener) {
 		this.buttonListener = buttonListener;
+	}
+
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptButtonListener(final ButtonListener scriptButtonListener) {
+		this.scriptButtonListener = scriptButtonListener;
 	}
 
 	@Override
@@ -164,6 +182,7 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 				this.activeChild = this.controlPushedBackdrop;
 			}
 			this.buttonListener.mouseDown(gameUI, uiViewport);
+			this.scriptButtonListener.mouseDown(gameUI, uiViewport);
 		}
 	}
 
@@ -174,6 +193,18 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 				this.activeChild = this.controlBackdrop;
 			}
 			this.buttonListener.mouseUp(gameUI, uiViewport);
+			this.scriptButtonListener.mouseUp(gameUI, uiViewport);
+		}
+	}
+
+	@Override
+	public void mouseCalledOff(final GameUI gameUI, final Viewport uiViewport) {
+		if (this.enabled) {
+			if (this.controlBackdrop != null) {
+				this.activeChild = this.controlBackdrop;
+			}
+			this.buttonListener.mouseCalledOff(gameUI, uiViewport);
+			this.scriptButtonListener.mouseCalledOff(gameUI, uiViewport);
 		}
 	}
 
@@ -202,11 +233,15 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 		if (this.onClick != null) {
 			this.onClick.run();
 		}
+		if (this.scriptOnClick != null) {
+			this.scriptOnClick.run();
+		}
 	}
 
 	@Override
 	public void mouseDragged(final GameUI rootFrame, final Viewport uiViewport, final float x, final float y) {
 		this.buttonListener.mouseDragged(rootFrame, uiViewport, x, y);
+		this.scriptButtonListener.mouseDragged(rootFrame, uiViewport, x, y);
 	}
 
 	@Override
@@ -237,6 +272,11 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 		void mouseDown(GameUI gameUI, Viewport uiViewport);
 
 		void mouseUp(GameUI gameUI, Viewport uiViewport);
+
+		/** The button came up without having been clicked. */
+		default void mouseCalledOff(final GameUI gameUI, final Viewport uiViewport) {
+			mouseUp(gameUI, uiViewport);
+		}
 
 		void mouseDragged(GameUI rootFrame, Viewport uiViewport, float x, float y);
 

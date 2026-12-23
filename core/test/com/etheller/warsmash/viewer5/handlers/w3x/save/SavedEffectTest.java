@@ -60,7 +60,9 @@ class SavedEffectTest {
 		unsafeField.setAccessible(true);
 		final sun.misc.Unsafe unsafe = (sun.misc.Unsafe) unsafeField.get(null);
 		final MdxComplexInstance instance = (MdxComplexInstance) unsafe.allocateInstance(MdxComplexInstance.class);
+		instance.vertexColor = new float[] { 1, 1, 1, 1 };
 		instance.localLocation = new Vector3(x, y, z);
+		instance.sequence = -1;
 		return instance;
 	}
 
@@ -74,6 +76,13 @@ class SavedEffectTest {
 		assertEquals(20f, field(saved, SavedEffect.class, "y"));
 		assertEquals(5f, field(saved, SavedEffect.class, "z"));
 		assertFalse((boolean) field(saved, SavedEffect.class, "ended"));
+	}
+
+	@Test
+	void aPieceThatNeedsItsOwnPointStillDoesAfterLoading() throws Exception {
+		final RenderSpellEffect effect = effect(instance(10, 20, 5), 10, 20, 1.5f);
+		effect.setEveryAttachPoint(true);
+		assertTrue((boolean) field(SavedEffect.of(effect), SavedEffect.class, "everyAttachPoint"));
 	}
 
 	@Test

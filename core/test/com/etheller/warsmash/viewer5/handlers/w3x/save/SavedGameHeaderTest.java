@@ -104,7 +104,7 @@ class SavedGameHeaderTest {
 		header.write(new DataOutputStream(bytes));
 		final byte[] now = bytes.toByteArray();
 		final SavedGame.Header read = SavedGame.Header.read(new DataInputStream(new ByteArrayInputStream(now)));
-		assertEquals(SavedGame.PLAYER_SLOTS_FORMAT_VERSION, read.formatVersion);
+		assertEquals(SavedGame.FRAMES_FORMAT_VERSION, read.formatVersion);
 		assertEquals("/storage/Custom/Campaigns/Test Campaign.w3n", read.customCampaign);
 		assertEquals(1000, read.campaign);
 		assertEquals("Chapter2.w3x", read.mapFile);

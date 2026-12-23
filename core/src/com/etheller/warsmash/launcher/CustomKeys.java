@@ -1,39 +1,43 @@
 package com.etheller.warsmash.launcher;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
 import com.badlogic.gdx.Gdx;
+import com.etheller.warsmash.util.KeptFile;
+import com.etheller.warsmash.util.ProgramLock;
+import com.etheller.warsmash.util.SafeParse;
 
 /**
  * The player's own hotkeys, in the game's CustomKeys.txt format: sections by rawcode or command name with the fields
- * Hotkey, Researchhotkey (Learn) and Unhotkey (turn off). Only the keys the player changed are written; they are laid
- * over the game data. The grid layout gives each command the key of its button's place (Q W E R / A S D F / Z X C V)
- * unless the player set one.
+ * Hotkey, Researchhotkey (Learn) and Unhotkey (turn off). Only the keys the player changed are written, into the file
+ * as it is; they are laid over the game data. The grid layout gives each command the key of its button's place
+ * (Q W E R / A S D F / Z X C V) unless the player set one.
  */
 public final class CustomKeys {
 	public static final String FILE = "CustomKeys.txt";
 	/** In the engine's preferences: "grid" for the grid layout, else the keys of the game data. */
 	public static final String KEY_LAYOUT = "hotkeyLayout";
 	public static final String LAYOUT_GRID = "grid";
+	private static final String LAYOUT_CLASSIC = "classic";
 	public static final String LAYOUT_FILE = "CustomKeys.layout";
 	public static final String HOTKEY = "Hotkey";
 	public static final String RESEARCH = "Researchhotkey";
 	public static final String OFF = "Unhotkey";
 	private static final String[] GRID = { "QWER", "ASDF", "ZXCV" };
 	private static final String KEY_COLOUR = "|cffffcc00";
+	/** Tells a file whose last keys the player took out by hand from one that was cut off there. */
+	private static final String END = "// End";
 
 	private final Map<String, Map<String, String>> sections = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	/** What was set, or taken away with null, since the keys were last written. */
+	private final Map<String, Map<String, String>> changes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	/** All keys of the file go before the changes. */
+	private boolean cleared;
 	private static volatile File earlier;
 	private boolean grid;
 
@@ -76,11 +80,9 @@ public final class CustomKeys {
 	public static boolean gridLayout(final File keysFile, final String preference) {
 		final File file = layoutFile(keysFile);
 		if (file.isFile()) {
-			try {
-				return LAYOUT_GRID.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim());
-			}
-			catch (final IOException e) {
-				LauncherLog.w("Unable to read " + file, e);
+			final String layout = new String(KeptFile.readText(file, CustomKeys::isLayout), StandardCharsets.UTF_8).trim();
+			if (LAYOUT_GRID.equals(layout) || LAYOUT_CLASSIC.equals(layout)) {
+				return LAYOUT_GRID.equals(layout);
 			}
 		}
 		else if ((preference != null) && !preference.isEmpty()) {
@@ -89,11 +91,17 @@ public final class CustomKeys {
 		return LAYOUT_GRID.equals(preference);
 	}
 
+	private static boolean isLayout(final byte[] text) {
+		final String layout = new String(text, StandardCharsets.UTF_8).trim();
+		return LAYOUT_GRID.equals(layout) || LAYOUT_CLASSIC.equals(layout);
+	}
+
 	/** Keeps the layout beside the keys; false when the file cannot be written. */
 	public static boolean writeLayout(final File keysFile, final boolean grid) {
 		final File file = layoutFile(keysFile);
 		try {
-			Files.write(file.toPath(), (grid ? LAYOUT_GRID : "classic").getBytes(StandardCharsets.UTF_8));
+			KeptFile.writeText(file, (grid ? LAYOUT_GRID : LAYOUT_CLASSIC).getBytes(StandardCharsets.UTF_8),
+					CustomKeys::isLayout);
 			return true;
 		}
 		catch (final IOException e) {
@@ -110,65 +118,57 @@ public final class CustomKeys {
 		earlier = file;
 	}
 
+	private static File source(final File file) {
+		return (file != null) && !file.isFile() && (earlier != null) && earlier.isFile() ? earlier : file;
+	}
+
 	/** The player's file, or no keys of their own when there is none. */
 	public static CustomKeys read(final File file, final boolean grid) {
 		final CustomKeys keys = new CustomKeys(grid);
-		final File source = (file != null) && !file.isFile() && (earlier != null) && earlier.isFile() ? earlier : file;
+		final File source = source(file);
 		if ((source != null) && source.isFile()) {
-			try (InputStream in = new FileInputStream(source)) {
-				keys.read(in);
-			}
-			catch (final IOException e) {
-				LauncherLog.w("Unable to read " + source, e);
-			}
+			keys.take(new CustomKeysText(bytesOf(source)));
 		}
 		return keys;
 	}
 
-	public void read(final InputStream in) throws IOException {
-		final BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-		Map<String, String> section = null;
-		String line;
-		while ((line = reader.readLine()) != null) {
-			line = line.replace("\uFEFF", "").trim();
-			if (line.isEmpty() || line.startsWith("//")) {
-				continue;
-			}
-			if (line.startsWith("[") && line.endsWith("]")) {
-				section = this.sections.computeIfAbsent(line.substring(1, line.length() - 1).trim(),
-						name -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER));
-				continue;
-			}
-			final int equals = line.indexOf('=');
-			if ((section == null) || (equals <= 0)) {
-				continue;
-			}
-			final String field = line.substring(0, equals).trim();
-			if (HOTKEY.equalsIgnoreCase(field) || RESEARCH.equalsIgnoreCase(field) || OFF.equalsIgnoreCase(field)) {
-				final String value = line.substring(equals + 1).trim();
-				final int comma = value.indexOf(',');
-				section.put(canonical(field), (comma >= 0 ? value.substring(0, comma) : value).trim());
-			}
-		}
-		this.sections.values().removeIf(Map::isEmpty);
+	private static byte[] bytesOf(final File file) {
+		final byte[] bytes = KeptFile.readText(file);
+		return bytes == null ? new byte[0] : bytes;
 	}
 
-	/** Writes the keys the player changed; with none the file is removed, which restores the game's keys. */
+	private void take(final CustomKeysText text) {
+		text.read((section, field, key) -> this.sections
+				.computeIfAbsent(section, name -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)).put(field, key));
+	}
+
+	/**
+	 * Writes the keys changed since the last time into the file as it is now, which another program can have changed
+	 * meanwhile; everything else in it stays. With nothing left the file is removed.
+	 */
 	public void write(final File file) throws IOException {
-		if (this.sections.isEmpty()) {
-			if (file.exists() && !file.delete()) {
-				throw new IOException("Unable to delete " + file);
+		// Held from reading to writing, so that no key another program sets between them is lost.
+		try (ProgramLock lock = KeptFile.lock(file)) {
+			final CustomKeysText text = new CustomKeysText(bytesOf(source(file)));
+			text.removeLine(END);
+			if (this.cleared) {
+				text.removeAll();
 			}
-			return;
-		}
-		try (Writer out = Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8)) {
-			for (final Map.Entry<String, Map<String, String>> section : this.sections.entrySet()) {
-				out.write("[" + section.getKey() + "]\r\n");
-				for (final Map.Entry<String, String> field : section.getValue().entrySet()) {
-					out.write(field.getKey() + "=" + field.getValue() + "\r\n");
+			text.apply(this.changes);
+			// Without the empty file the keys of the earlier one would come back.
+			if (text.isEmpty() && ((earlier == null) || !earlier.isFile())) {
+				if (!KeptFile.deleteText(file)) {
+					throw new IOException("Unable to delete " + file);
 				}
-				out.write("\r\n");
 			}
+			else {
+				text.addLine(END);
+				KeptFile.writeText(file, text.bytes());
+			}
+			this.cleared = false;
+			this.changes.clear();
+			this.sections.clear();
+			take(text);
 		}
 	}
 
@@ -197,6 +197,11 @@ public final class CustomKeys {
 	public void set(final String section, final String field, final String key) {
 		this.sections.computeIfAbsent(section, name -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER))
 				.put(canonical(field), key);
+		change(section, field, key);
+	}
+
+	private void change(final String section, final String field, final String key) {
+		this.changes.computeIfAbsent(section, name -> new TreeMap<>()).put(canonical(field), key);
 	}
 
 	public void remove(final String section, final String field) {
@@ -207,10 +212,14 @@ public final class CustomKeys {
 				this.sections.remove(section);
 			}
 		}
+		change(section, field, null);
 	}
 
+	/** Takes all keys away, also those another program sets until this is written. */
 	public void clear() {
 		this.sections.clear();
+		this.changes.clear();
+		this.cleared = true;
 	}
 
 	/** Whether the player set a key of their own for the command. */
@@ -265,10 +274,26 @@ public final class CustomKeys {
 			return "";
 		}
 		if (keyCode(key)) {
-			final int code = Integer.parseInt(key);
-			return (code == 512) || (code == 27) ? "ESC" : String.valueOf((char) code).toUpperCase(Locale.ROOT);
+			final int code = SafeParse.parseInt(key, 0);
+			// A number that is no character is no key, in the game too.
+			return (code <= 0) || (code > Character.MAX_VALUE) ? "" : (code == 512) || (code == 27) ? "ESC" : String.valueOf((char) code).toUpperCase(Locale.ROOT);
 		}
 		return key.substring(0, 1).toUpperCase(Locale.ROOT);
+	}
+
+	/** The place of the code in the text, whatever its case; a text in lower case can be longer than the text itself. */
+	private static int indexOf(final String text, final String code, final int from) {
+		for (int i = from; i <= (text.length() - code.length()); i++) {
+			if (text.regionMatches(true, i, code, 0, code.length())) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** Translated titles can have the brackets around the key in full width. */
+	private static boolean isBracket(final char c, final char plain, final char fullWidth) {
+		return (c == plain) || (c == fullWidth);
 	}
 
 	/**
@@ -281,19 +306,19 @@ public final class CustomKeys {
 			return tip;
 		}
 		final String old = shown(dataKey);
-		final String lower = tip.toLowerCase(Locale.ROOT);
 		final String marker = KEY_COLOUR;
-		int at = lower.indexOf(marker);
+		int at = indexOf(tip, marker, 0);
 		while (at >= 0) {
 			final int start = at + marker.length();
-			final int end = lower.indexOf("|r", start);
+			final int end = indexOf(tip, "|r", start);
 			if (end < 0) {
 				break;
 			}
 			final String coloured = tip.substring(start, end);
 			if (!old.isEmpty() && coloured.equalsIgnoreCase(old)) {
-				final boolean bracketed = (at > 0) && (tip.charAt(at - 1) == '(') && ((end + 2) < tip.length())
-						&& (tip.charAt(end + 2) == ')');
+				final boolean bracketed = (at > 0) && ((end + 2) < tip.length())
+						&& isBracket(tip.charAt(at - 1), '(', '\uFF08')
+						&& isBracket(tip.charAt(end + 2), ')', '\uFF09');
 				if (bracketed) {
 					return tip.substring(0, start) + shown(key) + tip.substring(end);
 				}
@@ -302,7 +327,7 @@ public final class CustomKeys {
 				final int cut = level >= 0 ? level : plain.length();
 				return plain.substring(0, cut) + " (" + marker + shown(key) + "|r)" + plain.substring(cut);
 			}
-			at = lower.indexOf(marker, end);
+			at = indexOf(tip, marker, end);
 		}
 		return tip;
 	}
@@ -315,19 +340,18 @@ public final class CustomKeys {
 		if ((tip == null) || tip.isEmpty() || (key == null) || key.isEmpty()) {
 			return tip;
 		}
-		final String lower = tip.toLowerCase(Locale.ROOT);
 		final String old = shown(dataKey);
-		int at = lower.indexOf(KEY_COLOUR);
+		int at = indexOf(tip, KEY_COLOUR, 0);
 		while (at >= 0) {
 			final int start = at + KEY_COLOUR.length();
-			final int end = lower.indexOf("|r", start);
+			final int end = indexOf(tip, "|r", start);
 			if (end < 0) {
 				break;
 			}
 			if (tip.substring(start, end).equalsIgnoreCase(old)) {
 				return retip(tip, dataKey, key);
 			}
-			at = lower.indexOf(KEY_COLOUR, end);
+			at = indexOf(tip, KEY_COLOUR, end);
 		}
 		final int level = tip.indexOf(" - [");
 		final int cut = level >= 0 ? level : tip.length();

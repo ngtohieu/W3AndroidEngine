@@ -5,6 +5,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -67,7 +68,7 @@ public class CBehaviorDropItem extends CAbstractRangedBehavior {
 			this.dropPending = true;
 			this.dropTime.start(simulation, DROP_DELAY);
 		}
-		if (this.dropTime.check(simulation, this::dropInStep)) {
+		if (this.dropTime.isDue(simulation) && this.dropTime.check(simulation, this::dropInStep)) {
 			return drop(simulation);
 		}
 		return this;
@@ -75,7 +76,12 @@ public class CBehaviorDropItem extends CAbstractRangedBehavior {
 
 	private CBehavior drop(final CSimulation simulation) {
 		this.dropPending = false;
-		this.inventory.dropItem(simulation, this.unit, this.targetItem, this.target.getX(), this.target.getY(), true);
+		final AbilityTarget place = this.target;
+		this.inventory.dropItem(simulation, this.unit, this.targetItem, place.getX(), place.getY(), true);
+		if ((this.unit.getCurrentBehavior() != this) || (this.target != place)) {
+			// A script of the drop event gave the unit a new order.
+			return this.unit.getCurrentBehavior();
+		}
 		return this.unit.pollNextOrderBehavior(simulation);
 	}
 

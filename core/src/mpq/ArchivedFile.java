@@ -44,7 +44,8 @@ public class ArchivedFile implements Serializable {
 		if( fileSize < 0 || compressedSize < 0 ) throw new MPQException("invalid block: size out of range");
 		
 		// *** load complex values
-		archiveShift = archive.getBlockShift();
+		// a protector fills the bits a shift of the processor does not look at
+		archiveShift = archive.getBlockShift() & 31;
 		singleUnit = hasFlag(BlockTable.FLAG_SINGLE_UNIT);
 		if( singleUnit ) blockShift = -fileSize;
 		else blockShift = archiveShift;
@@ -80,7 +81,7 @@ public class ArchivedFile implements Serializable {
 				ready = true;
 			// table will need to be looked up
 			}else{
-				blockOffsets = new int[sectorCount() + 1];
+				blockOffsets = null;
 				ready = false;
 			}
 		}else{
@@ -93,7 +94,7 @@ public class ArchivedFile implements Serializable {
 	/** The bytes of a sector; a shift a protector made too large for a sector in memory only means one sector. */
 	public int sectorSize(){
 		if( singleUnit ) return fileSize;
-		return (int) Math.min(512L << Math.min(Math.max(archiveShift, 0), 40), 1 << 30);
+		return (int) Math.min(512L << archiveShift, 1 << 30);
 	}
 	
 	public boolean isSingleUnit(){
@@ -102,7 +103,7 @@ public class ArchivedFile implements Serializable {
 	
 	// the sectors of a file stored in sectors, with the one more of checksums that the CRC flag adds
 	private int sectorCount(){
-		int sectorSize = (int) Math.min(512L << Math.min(Math.max(archiveShift, 0), 40), 1 << 30);
+		int sectorSize = (int) Math.min(512L << archiveShift, 1 << 30);
 		int blockn = (int) (((long) fileSize + sectorSize - 1) / sectorSize);
 		
 		// if CRC is used, there is an additional checksum sector with checksums for all other sectors.
@@ -138,13 +139,16 @@ public class ArchivedFile implements Serializable {
 		
 		singleUnit = false;
 		blockShift = archiveShift;
-		blockOffsets = new int[sectorCount() + 1];
+		blockOffsets = null;
 		blockChecksums = null;
 		ready = false;
 	}
 	
 	public void loadOffsets( SeekableByteChannel in ) throws IOException, MPQException{
-		// read sector table from file
+		// read sector table from file; the size of a decoy block asks for a table of up to 16 MB
+		int sectors = sectorCount();
+		if( (sectors + 1) * 4L > in.size() - fileOffset ) throw new MPQException("block sector table located outside channel");
+		int[] blockOffsets = new int[sectors + 1];
 		ByteBuffer temp = ByteBuffer.allocate(blockOffsets.length * 4);
 		in.position( fileOffset );
 		while( temp.hasRemaining() )
@@ -179,6 +183,7 @@ public class ArchivedFile implements Serializable {
 			Log.warn("block sector CRC reading currently not supported");
 		}
 		
+		this.blockOffsets = blockOffsets;
 		ready = true;
 	}
 	

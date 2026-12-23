@@ -6,20 +6,26 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.nio.file.FileVisitResult;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 import com.badlogic.gdx.utils.IntSet;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.ManyFiles;
 
 public class FolderDataSource implements DataSource {
 
@@ -33,6 +39,11 @@ public class FolderDataSource implements DataSource {
 	private volatile Map<String, String> lowerCaseToStoredPath;
 	/** The hash codes of the keys of {@link #lowerCaseToStoredPath}, which answer most misses without a key. */
 	private volatile IntSet keyHashes;
+	/**
+	 * The stored paths that differ from another one in case alone, which a case sensitive file system has; null when
+	 * there are none. A path spelled as one of them is that file.
+	 */
+	private volatile Set<String> caseTwins;
 
 	public FolderDataSource(final Path folderPath) {
 		this.folderPath = folderPath;
@@ -51,6 +62,7 @@ public class FolderDataSource implements DataSource {
 		this.keyHashes = index.keyHashes;
 		this.lowerCaseToStoredPath = index.lowerCaseToStoredPath;
 		this.listfile = index.listfile;
+		this.caseTwins = index.caseTwins;
 	}
 
 	/**
@@ -111,11 +123,15 @@ public class FolderDataSource implements DataSource {
 		}
 	}
 
+	/** How many folders are listed together; what they hold is kept in memory meanwhile. */
+	private static final int FOLDERS_AT_ONCE = 64;
+
 	private static final class FolderIndex {
 		// In the order of the walk, so that names that differ in case alone are resolved as they were the first time.
 		private final Set<String> listfile = new LinkedHashSet<>();
 		private final Map<String, String> lowerCaseToStoredPath = new HashMap<>();
 		private final IntSet keyHashes = new IntSet();
+		private Set<String> caseTwins;
 		private final FolderSignature signature = new FolderSignature();
 		private final File folder;
 		/**
@@ -123,7 +139,7 @@ public class FolderDataSource implements DataSource {
 		 * modification time as it was (file systems stamp folders coarsely, FAT in two seconds).
 		 */
 		private boolean settled = true;
-		private boolean complete = true;
+		private volatile boolean complete = true;
 
 		private FolderIndex(final Path folderPath) {
 			this.folder = folderPath.toFile();
@@ -147,66 +163,130 @@ public class FolderDataSource implements DataSource {
 		private void add(final String relativePath) {
 			this.listfile.add(relativePath);
 			final String key = relativePath.toLowerCase(Locale.US);
-			this.lowerCaseToStoredPath.put(key, relativePath);
+			final String twin = this.lowerCaseToStoredPath.put(key, relativePath);
+			if ((twin != null) && !twin.equals(relativePath)) {
+				if (this.caseTwins == null) {
+					this.caseTwins = new HashSet<>();
+				}
+				this.caseTwins.add(twin);
+				this.caseTwins.add(relativePath);
+			}
 			this.keyHashes.add(key.hashCode());
 		}
 
 		private void walk(final Path folderPath) {
 			WALKS.incrementAndGet();
 			final long listedAt = System.currentTimeMillis();
-			try {
-				Files.walkFileTree(folderPath, new SimpleFileVisitor<Path>() {
-					@Override
-					public FileVisitResult preVisitDirectory(final Path dir, final BasicFileAttributes attrs) {
-						// Read before the folder is listed, so that a change during the walk shows at the next check, and
-						// as the signature reads it (File and the attributes round a time of less than a millisecond
-						// differently).
-						final String relative = FolderSignature.relative(FolderIndex.this.folder, dir.toFile());
-						if (relative == null) {
-							FolderIndex.this.complete = false;
-						}
-						else {
-							FolderIndex.this.signature.dirs.put(relative, dir.toFile().lastModified());
-						}
-						return FileVisitResult.CONTINUE;
+			final BasicFileAttributes attributes = attributesOf(folderPath);
+			if ((attributes != null) && attributes.isDirectory()) {
+				final Map<Path, Listing> listings = new HashMap<>();
+				List<Path> level = Collections.singletonList(folderPath);
+				while (!level.isEmpty()) {
+					final List<Path> below = new ArrayList<>();
+					for (int from = 0; from < level.size(); from += FOLDERS_AT_ONCE) {
+						list(folderPath, level.subList(from, Math.min(level.size(), from + FOLDERS_AT_ONCE)), listings, below);
 					}
-
-					@Override
-					public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) {
-						if (attrs.isRegularFile()) {
-							final String relativePath = folderPath.relativize(file).toString();
-							add(relativePath);
-							final String slashed = relativePath.replace(File.separatorChar, '/');
-							// A file that cannot be opened would make the index look changed at every check.
-							if (FolderSignature.isOpenedFile(slashed) && FolderSignature.isReadable(file.toFile())) {
-								FolderIndex.this.signature.keys.put(slashed,
-										new long[] { attrs.size(), file.toFile().lastModified() });
-							}
-						}
-						return FileVisitResult.CONTINUE;
-					}
-
-					@Override
-					public FileVisitResult visitFileFailed(final Path file, final IOException exc) {
-						Log.error("Data folder entry left out, it cannot be read: " + exc);
-						FolderIndex.this.complete = false;
-						return FileVisitResult.CONTINUE;
-					}
-
-					@Override
-					public FileVisitResult postVisitDirectory(final Path dir, final IOException exc) {
-						if (exc != null) {
-							Log.error("Data folder listed only in part, it cannot be read: " + exc);
-							FolderIndex.this.complete = false;
-						}
-						return FileVisitResult.CONTINUE;
-					}
-				});
-			}
-			catch (final IOException e) {
-				throw new RuntimeException(e);
+					level = below;
+				}
+				add(folderPath, listings);
 			}
 			this.settled = this.signature.settled(listedAt);
+		}
+
+		/** What a folder holds, in the order it lists it. */
+		private final class Listing {
+			// Read before the folder is listed, so that a change during the walk shows at the next check, and as the
+			// signature reads it (File and the attributes round a time of less than a millisecond differently).
+			private final long modified;
+			private List<Path> children = new ArrayList<>();
+			/** The path of a file below the root, or the Path of a folder. */
+			private final List<Object> found = new ArrayList<>();
+
+			private Listing(final Path dir) {
+				this.modified = dir.toFile().lastModified();
+				try (DirectoryStream<Path> listed = Files.newDirectoryStream(dir)) {
+					for (final Path child : listed) {
+						this.children.add(child);
+					}
+				}
+				catch (final IOException | DirectoryIteratorException e) {
+					Log.error("Data folder listed only in part, it cannot be read: " + e);
+					FolderIndex.this.complete = false;
+				}
+			}
+		}
+
+		/**
+		 * Lists folders and looks at what is in them, several at once: one by one, a data folder of thousands of folders
+		 * or a folder of thousands of maps took a minute on a slow disk.
+		 */
+		private void list(final Path root, final List<Path> dirs, final Map<Path, Listing> listings,
+				final List<Path> below) {
+			final List<Listing> listed = ManyFiles.look(dirs, dir -> new Listing(dir));
+			final List<Path> children = new ArrayList<>();
+			for (final Listing listing : listed) {
+				children.addAll(listing.children);
+			}
+			final List<BasicFileAttributes> attributes = ManyFiles.look(children, this::attributesOf);
+			int looked = 0;
+			for (int i = 0; i < listed.size(); i++) {
+				final Listing listing = listed.get(i);
+				for (final Path child : listing.children) {
+					final BasicFileAttributes attrs = attributes.get(looked++);
+					if (attrs == null) {
+						continue;
+					}
+					if (attrs.isDirectory()) {
+						listing.found.add(child);
+						below.add(child);
+					}
+					else if (attrs.isRegularFile()) {
+						listing.found.add(root.relativize(child).toString());
+					}
+				}
+				listing.children = null;
+				listings.put(dirs.get(i), listing);
+			}
+		}
+
+		/** Takes the files of a folder and those in it, each where the folder lists it. */
+		private void add(final Path dir, final Map<Path, Listing> listings) {
+			final Listing listing = listings.remove(dir);
+			final String relative = FolderSignature.relative(this.folder, dir.toFile());
+			if (relative == null) {
+				this.complete = false;
+			}
+			else {
+				this.signature.dirs.put(relative, listing.modified);
+			}
+			for (final Object found : listing.found) {
+				if (found instanceof Path) {
+					add((Path) found, listings);
+					continue;
+				}
+				final String relativePath = (String) found;
+				add(relativePath);
+				final String slashed = relativePath.replace(File.separatorChar, '/');
+				if (FolderSignature.isOpenedFile(slashed)) {
+					final File file = new File(this.folder, relativePath);
+					// A file that cannot be opened would make the index look changed at every check.
+					if (FolderSignature.isReadable(file)) {
+						this.signature.keys.put(slashed, new long[] { file.length(), file.lastModified() });
+					}
+				}
+			}
+		}
+
+		/** Null for a file that cannot be looked at, which is left out. */
+		private BasicFileAttributes attributesOf(final Path file) {
+			try {
+				return Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			}
+			catch (final IOException e) {
+				Log.error("Data folder entry left out, it cannot be read: " + e);
+				this.complete = false;
+				return null;
+			}
 		}
 
 		private boolean isCurrent() {
@@ -304,6 +384,13 @@ public class FolderDataSource implements DataSource {
 		final int hash = asciiKeyHash(filepath);
 		if ((hash != NOT_ASCII) && !this.keyHashes.contains(hash)) {
 			return null;
+		}
+		final Set<String> twins = this.caseTwins;
+		if (twins != null) {
+			final String exact = fixFilepath(filepath);
+			if (twins.contains(exact)) {
+				return exact;
+			}
 		}
 		return this.lowerCaseToStoredPath.get(lookupKey(filepath));
 	}

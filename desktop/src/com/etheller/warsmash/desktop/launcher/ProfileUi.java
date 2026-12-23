@@ -1,13 +1,16 @@
 package com.etheller.warsmash.desktop.launcher;
 
-import java.util.Locale;
+
+import java.util.List;
 
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Align;
+import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.CampaignMastery;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.PlayerIcons;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.ProfileLogic;
@@ -96,12 +99,7 @@ final class ProfileUi {
 
 	void fitLabel(final String value, final float size, final int color, final float x, final float cy, final float w,
 			final int align, final float least) {
-		float fitted = size;
-		final float natural = this.g.width(GlueText.plain(value == null ? "" : value), size);
-		if ((natural > w) && (w > 0)) {
-			fitted = Math.max(size * least, (size * w) / natural);
-		}
-		label(value, fitted, color, x, cy, w, align);
+		label(value, FittedLine.size(this.g, value == null ? "" : value, w, size, least), color, x, cy, w, align);
 	}
 
 	/** A label with a tip when the mouse stays on it. */
@@ -125,17 +123,12 @@ final class ProfileUi {
 		return GlueText.plain(this.s.glue(tier <= 0 ? "UNRANKED" : TIER_KEYS[Math.min(tier, TIER_KEYS.length) - 1]));
 	}
 
-	/** A count of weighted wins: whole when it is whole, else with its two decimals (0.25, 1.75). */
 	static String number(final double value) {
-		if (Math.abs(value - Math.rint(value)) < 1e-9) {
-			return Long.toString(Math.round(value));
-		}
-		final String text = String.format(Locale.ROOT, "%.2f", value);
-		return text.endsWith("0") ? text.substring(0, text.length() - 1) : text;
+		return LauncherNumbers.wins(value);
 	}
 
 	static String rating(final double rating) {
-		return String.format(Locale.ROOT, "%.2f", rating);
+		return LauncherNumbers.decimals(rating, 2);
 	}
 
 	/** How far a rating is from the tier it is in to the next one; 1 at the highest tier. */
@@ -216,7 +209,8 @@ final class ProfileUi {
 	/** A profile portrait in its frame. */
 	void portrait(final int index, final float x, final float y, final float size) {
 		final TextureRegion region = this.s.art.portrait(index);
-		framedAbs(region != null ? region : this.s.art.portrait(0), this.ox + x, this.oy + y, size, true, false, null);
+		final boolean own = (region != null) || this.s.art.has(SkinArt.portraitFile(index));
+		framedAbs(own ? region : this.s.art.portrait(0), this.ox + x, this.oy + y, size, true, false, null);
 	}
 
 	/** The classic gold or silver frame of the score screen's banners: its border line drawn along the four sides. */
@@ -243,10 +237,10 @@ final class ProfileUi {
 		final String name = SkinArt.badge(Math.max(0, Math.min(tier, 7)));
 		final TextureRegion art = (tier <= 0) || dim ? this.s.art.muted(name) : this.s.art.image(name);
 		if (reforged()) {
-			this.g.contain(art != null ? art : this.s.art.image(name), this.ox + x, this.oy + y, size, size, dim ? 0.8f : 1);
+			this.g.contain(art, this.ox + x, this.oy + y, size, size, dim ? 0.8f : 1);
 			return;
 		}
-		framedAbs(art != null ? art : this.s.art.image(name), this.ox + x, this.oy + y, size, false, false, null);
+		framedAbs(art, this.ox + x, this.oy + y, size, false, false, null);
 		if (tier >= 3) {
 			lineAbs(tier >= 5, this.ox + x, this.oy + y, size, size, Math.max(2, size * 0.05f), dim ? 0.5f : 1f);
 		}
@@ -254,15 +248,28 @@ final class ProfileUi {
 
 	/** The account's level icon in its frame: the Random line of the Battle.net icons, by the tier the wins reach. */
 	void levelIcon(final int iconTier, final float x, final float y, final float size) {
+		framedAbs(this.s.art.image(levelFile(reforged(), iconTier)), this.ox + x, this.oy + y, size, false, false, null);
+	}
+
+	/** The picture of the account's level icon. */
+	static String levelFile(final boolean reforged, final int iconTier) {
 		final int tier = Math.max(1, Math.min(iconTier, LEVEL_PORTRAITS.length));
-		final TextureRegion art = reforged() ? this.s.art.image(SkinArt.portraitFile(LEVEL_PORTRAITS[tier - 1]))
-				: this.s.art.image(SkinArt.badge(tier));
-		framedAbs(art, this.ox + x, this.oy + y, size, false, false, null);
+		return reforged ? SkinArt.portraitFile(LEVEL_PORTRAITS[tier - 1]) : SkinArt.badge(tier);
 	}
 
 	/** The name of the picture of a player icon in this skin, or null. */
 	String iconFile(final PlayerIcons.Icon icon) {
 		return ProfileLogic.iconFile(icon, reforged(), this.s.art::has);
+	}
+
+	/** The icons of a race in an edition this skin has a picture of. */
+	List<PlayerIcons.Icon> shownIcons(final boolean expansion, final int race) {
+		return ProfileLogic.shownIcons(expansion, race, reforged(), this.s.art::has);
+	}
+
+	/** The icon an edition's page opens on, or null. */
+	PlayerIcons.Icon firstIcon(final boolean expansion) {
+		return ProfileLogic.firstIcon(expansion, reforged(), this.s.art::has);
 	}
 
 	/** An icon in the frame all icons have; a locked one is grey and dimmed, the one in use has the gold frame. */
@@ -318,7 +325,7 @@ final class ProfileUi {
 			this.g.contain(ornament, this.ox + x + (h * 0.2f), this.oy + y + (h * 0.2f), h * 2.1f, h * 0.6f, 1);
 			textX = x + (h * 2.4f);
 		}
-		label(title, size, gold(), textX, y + (h / 2), w - (textX - x), LEFT);
+		fitLabel(title, size, gold(), textX, y + (h / 2), w - (textX - x), LEFT);
 	}
 
 	/** The skin's row background; a chosen row has the gold border. */

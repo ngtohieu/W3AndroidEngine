@@ -6,7 +6,6 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
 
 import com.badlogic.gdx.Gdx;
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -226,21 +226,18 @@ public final class TextureTranscoder {
 	}
 
 	private static void write(final File cacheFile, final CompressedMips blocks) {
-		final File temp = new File(cacheFile.getParentFile(), cacheFile.getName() + ".tmp");
 		try {
 			cacheFile.getParentFile().mkdirs();
-			try (DataOutputStream out = new DataOutputStream(
-					new BufferedOutputStream(new FileOutputStream(temp), 1 << 16))) {
+			AtomicFileWrite.write(cacheFile, file -> {
+				final DataOutputStream out = new DataOutputStream(new BufferedOutputStream(file, 1 << 16));
 				out.writeInt(MAGIC);
 				out.writeInt(VERSION);
 				blocks.write(out);
-			}
-			if (!temp.renameTo(cacheFile)) {
-				temp.delete();
-			}
+				out.flush();
+			});
 		}
 		catch (final IOException e) {
-			temp.delete();
+			// Only the next start is slower without it.
 		}
 	}
 

@@ -18,7 +18,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
  */
 public final class CUnitInRangeEvent extends RemovableTriggerEvent {
 	private final GlobalScope globalScope;
-	private final CUnit center;
+	/** Null once it has left the game. */
+	private CUnit center;
 	private final float range;
 	private final Trigger trigger;
 	private final TriggerBooleanExpression filter;
@@ -43,8 +44,28 @@ public final class CUnitInRangeEvent extends RemovableTriggerEvent {
 		this.simulation.removeUnitInRangeEvent(this);
 	}
 
+	public CUnit getCenter() {
+		return this.center;
+	}
+
+	@Override
+	public boolean isGone() {
+		return this.center == null;
+	}
+
+	/** The unit has left the game, and with it this event. */
+	public void centerGone() {
+		this.center = null;
+		this.inRange.clear();
+		this.trigger.eventGone();
+	}
+
 	public void update(final CSimulation game) {
-		if (this.center.isDead() || this.center.isRemovedFromGame()) {
+		if (this.center.isRemovedFromGame()) {
+			this.trigger.removeEvent(this);
+			return;
+		}
+		if (this.center.isDead()) {
 			this.inRange.clear();
 			this.swap.clear();
 			return;
@@ -56,7 +77,8 @@ public final class CUnitInRangeEvent extends RemovableTriggerEvent {
 			return false;
 		});
 		for (final CUnit unit : this.swap) {
-			if (!this.inRange.contains(unit)) {
+			// The trigger may be destroyed by its run for the unit before.
+			if (!this.inRange.contains(unit) && game.hasUnitInRangeEvent(this)) {
 				final CommonTriggerExecutionScope filterScope = CommonTriggerExecutionScope
 						.filterScope(com.etheller.interpreter.ast.scope.TriggerExecutionScope.EMPTY, unit);
 				final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.simpleUnitScope(

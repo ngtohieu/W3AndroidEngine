@@ -47,6 +47,11 @@ public final class LauncherText {
 		return found;
 	}
 
+	/** The name of the text for a count: the one for a single thing has a text of its own beside the one for more. */
+	public static String counted(final String name, final int count) {
+		return count == 1 ? name + "_one" : name;
+	}
+
 	/** The words by their resource name; the name itself when there are none. */
 	public static String get(final String name, final Object... arguments) {
 		final Source words = source();

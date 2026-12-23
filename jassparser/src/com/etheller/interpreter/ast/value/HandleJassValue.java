@@ -2,7 +2,7 @@ package com.etheller.interpreter.ast.value;
 
 public class HandleJassValue implements JassValue {
 	private final HandleJassType type;
-	private final Object javaValue;
+	private Object javaValue;
 
 	public HandleJassValue(final HandleJassType type, final Object javaValue) {
 		this.type = type;
@@ -15,6 +15,11 @@ public class HandleJassValue implements JassValue {
 
 	public Object getJavaValue() {
 		return this.javaValue;
+	}
+
+	/** For a loaded game, whose constants the save holds as copies: scripts compare handles by identity. */
+	public void replaceCopy(final Object original) {
+		this.javaValue = original;
 	}
 
 	@Override

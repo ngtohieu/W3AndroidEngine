@@ -62,6 +62,14 @@ public class CAbilitySunderingBlades extends CAbilityPassiveSpellBase implements
 	}
 
 	@Override
+	public void onTick(final CSimulation game, final CUnit unit) {
+		if ((this.casterArt == null) && !isDisabled() && !unit.isDead() && !unit.isRemovedFromGame()) {
+			// Raised again after its art ended with its death.
+			this.casterArt = game.createPersistentSpellEffectOnUnit(unit, getAlias(), CEffectType.CASTER);
+		}
+	}
+
+	@Override
 	public void onDeath(final CSimulation game, final CUnit cUnit) {
 		if (this.casterArt != null) {
 			this.casterArt.remove();

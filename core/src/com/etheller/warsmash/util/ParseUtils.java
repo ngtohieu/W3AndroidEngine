@@ -128,16 +128,20 @@ public class ParseUtils {
 	public static short[] readUInt8Array(final LittleEndianDataInputStream stream, final int length)
 			throws IOException {
 		short[] array = new short[firstCapacity(length)];
-		for (int i = 0; i < length; i++) {
-			if (i == array.length) {
+		final byte[] bytes = new byte[Math.min(length, 8192)];
+		int read = 0;
+		while (read < length) {
+			final int count = stream.read(bytes, 0, Math.min(bytes.length, length - read));
+			if (count < 0) {
+				throw countedEnd(read, length);
+			}
+			while ((read + count) > array.length) {
 				array = Arrays.copyOf(array, grownCapacity(array.length, length));
 			}
-			try {
-				array[i] = readUInt8(stream);
+			for (int i = 0; i < count; i++) {
+				array[read + i] = (short) (bytes[i] & 0xFF);
 			}
-			catch (final EOFException e) {
-				throw countedEnd(i, length);
-			}
+			read += count;
 		}
 		return array;
 	}
@@ -146,14 +150,14 @@ public class ParseUtils {
 	// file instead of reserving memory for it.
 	private static final int FIRST_CAPACITY = 1024;
 
-	private static int firstCapacity(final int length) throws IOException {
+	public static int firstCapacity(final int length) throws IOException {
 		if (length < 0) {
 			throw new IOException("a negative count of values: " + length);
 		}
 		return Math.min(length, FIRST_CAPACITY);
 	}
 
-	private static int grownCapacity(final int capacity, final int length) {
+	public static int grownCapacity(final int capacity, final int length) {
 		return (int) Math.min(length, capacity * 2L);
 	}
 

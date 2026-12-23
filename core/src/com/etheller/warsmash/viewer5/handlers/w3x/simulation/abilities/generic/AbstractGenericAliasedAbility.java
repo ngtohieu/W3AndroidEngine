@@ -10,7 +10,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractC
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 
 public abstract class AbstractGenericAliasedAbility extends AbstractCAbility implements CLevelingAbility {
-	private final War3ID alias;
+	private War3ID alias;
 	private int level = 1;
 	// Per-level values a script set on this one unit's ability; they outlast level changes.
 	private Map<Integer, Integer> manaCostOverrides;
@@ -30,6 +30,10 @@ public abstract class AbstractGenericAliasedAbility extends AbstractCAbility imp
 	@Override
 	public War3ID getAlias() {
 		return this.alias;
+	}
+
+	protected final void setAlias(final War3ID alias) {
+		this.alias = alias;
 	}
 
 	@Override

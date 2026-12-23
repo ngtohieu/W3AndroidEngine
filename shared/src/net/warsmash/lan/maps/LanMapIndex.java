@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import net.warsmash.lan.protocol.LanData;
 
@@ -206,8 +207,9 @@ public final class LanMapIndex {
 		save();
 	}
 
-	/** Deletes leftovers of interrupted downloads that nobody resumed for a week. */
+	/** Deletes leftovers of interrupted downloads that nobody resumed for a week, and of interrupted writes. */
 	public synchronized void cleanStaleParts() {
+		cleanStaleIndexes();
 		final File[] files = this.downloadDir == null ? null : this.downloadDir.listFiles();
 		if (files == null) {
 			return;
@@ -215,6 +217,21 @@ public final class LanMapIndex {
 		final long limit = System.currentTimeMillis() - STALE_PART_MS;
 		for (final File f : files) {
 			if (f.isFile() && f.getName().endsWith(".part") && f.lastModified() < limit) {
+				f.delete();
+			}
+		}
+	}
+
+	private void cleanStaleIndexes() {
+		final File[] files = this.cacheFile == null ? null
+				: this.cacheFile.getAbsoluteFile().getParentFile().listFiles();
+		if (files == null) {
+			return;
+		}
+		final long limit = System.currentTimeMillis() - STALE_PART_MS;
+		for (final File f : files) {
+			if (f.getName().startsWith(this.cacheFile.getName() + ".") && f.getName().endsWith(".tmp")
+					&& f.lastModified() < limit) {
 				f.delete();
 			}
 		}
@@ -304,7 +321,7 @@ public final class LanMapIndex {
 			return;
 		}
 		this.dirty = false;
-		final File tmp = new File(this.cacheFile.getPath() + ".tmp");
+		final File tmp = new File(this.cacheFile.getPath() + "." + UUID.randomUUID() + ".tmp");
 		try {
 			final File parent = this.cacheFile.getAbsoluteFile().getParentFile();
 			if (parent != null) {

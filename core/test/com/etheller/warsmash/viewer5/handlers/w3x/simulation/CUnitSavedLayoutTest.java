@@ -247,6 +247,10 @@ class CUnitSavedLayoutTest {
 			uniqueFlags#java.util.List
 			""";
 
+	/** Whole numbers before the split that hold fractions now; the saved whole number is read into them. */
+	private static final Set<String> FRACTIONS_NOW = Set.of("maxSpeed", "minSpeed", "baseSpeed", "finalSpeed",
+			"speedBonus");
+
 	/** A saved unit written by the engine before the split, as the class table and the bodies in base64. */
 	private static final String LEGACY_TABLE = """
 			AAAAEgAAAAUAO2NvbS5ldGhlbGxlci53YXJzbWFzaC52aWV3ZXI1LmhhbmRsZXJzLnczeC5zaW11bGF0aW9uLkNVbml0AAAA4ABk
@@ -625,6 +629,9 @@ class CUnitSavedLayoutTest {
 		int moved = 0;
 		for (final String entry : LEGACY_FIELDS.trim().split("\\s+")) {
 			final String[] parts = entry.split("#");
+			if (FRACTIONS_NOW.contains(parts[0])) {
+				parts[1] = "float";
+			}
 			final boolean own = declares(CUnit.class, parts[0], parts[1]);
 			boolean inComponent = false;
 			for (final Field component : components) {

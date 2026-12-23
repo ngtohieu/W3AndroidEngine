@@ -25,7 +25,6 @@ import android.widget.TextView;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.LauncherBoard;
-import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapListCache;
 import com.etheller.warsmash.launcher.MapSections;
@@ -39,7 +38,7 @@ final class CustomGamePage extends LauncherViews {
 	private final CustomGame lobby = new CustomGame();
 
 	/** The rows of the map list below the import row, made again when another folder is opened. */
-	private LinearLayout folderList;
+	private RowList folderList;
 	private float listRowW;
 	private float listRowH;
 
@@ -92,16 +91,17 @@ final class CustomGamePage extends LauncherViews {
 		rows.addView(importRow(rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
 		rows.addView(getMapsRow(rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
 		final List<MapListCache.Skipped> skipped = this.activity.catalog.skippedMaps();
-		final LinearLayout list = new LinearLayout(this.activity);
-		list.setOrientation(LinearLayout.VERTICAL);
-		rows.addView(list, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
-		this.folderList = list;
+		this.folderList = longList(rows);
 		this.listRowW = rowW;
 		this.listRowH = rowH;
 		fillMapList();
 		if (this.maps.isEmpty() && skipped.isEmpty()) {
-			place(listPanel, text(getString(R.string.game_no_maps), b.body, this.activity.art.text2()), frame, frame,
-					rowW, -1);
+			// Under the rows that import and get maps, which an empty list has too.
+			final TextView none = text(getString(R.string.game_no_maps), b.body, this.activity.art.text2());
+			none.setSingleLine(false);
+			none.setEllipsize(null);
+			none.setPadding(px(8), px(rowH * 0.25f), px(8), 0);
+			rows.addView(none, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 		}
 		final float rightX = t ? 656 : 430;
 		this.customRight = new FrameLayout(this.activity);
@@ -117,6 +117,7 @@ final class CustomGamePage extends LauncherViews {
 		if (chosen != null) {
 			loadMapDetails(chosen);
 		}
+		refresh();
 	}
 
 	/**
@@ -124,28 +125,33 @@ final class CustomGamePage extends LauncherViews {
 	 * are not maps. The folder is kept for the next visit.
 	 */
 	private void fillMapList() {
-		final String chosen = chosenMap();
-		final View chosenRow = fillFolderList(this.folderList, this.activity.catalog.mapFolders(), KEY_MAP_FOLDER,
-				chosen, this.listRowH, entry -> {
-					final View row = mapRow(entry, this.listRowW, this.listRowH);
-					onTap(row, false, v -> {
-						for (int i = 0; i < this.folderList.getChildCount(); i++) {
-							markRow(this.folderList.getChildAt(i), this.folderList.getChildAt(i) == v);
-						}
-						this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
-						loadMapDetails(entry.path);
-					});
-					markRow(row, entry.path.equals(chosenMap()));
-					return row;
-				}, left -> skippedRow(left, this.listRowW, this.listRowH));
-		if (chosenRow != null) {
-			reveal(chosenRow);
-		}
+		this.folderList.reveal(fillFolderList(this.folderList, this.activity.catalog.mapFolders(), KEY_MAP_FOLDER,
+				this::chosenMap, this.listRowH, entry -> mapRow(entry, this.listRowW, this.listRowH), entry -> {
+					this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
+					loadMapDetails(entry.path);
+				}, left -> skippedRow(left, this.listRowW, this.listRowH)));
 	}
 
 	/** The list is read again the next time the page is shown, as after a map was added. */
 	void forget() {
 		this.maps = null;
+	}
+
+	/** Draws the shown page again when the map files changed since it was drawn, with its folder and map kept. */
+	void refresh() {
+		if (this.maps == null) {
+			return;
+		}
+		final int generation = this.activity.generation;
+		this.activity.catalog.maps(found -> {
+			// The catalog answers with the very same list while the files are the same.
+			if ((generation != this.activity.generation) || this.activity.launching || (found == null)
+					|| (found == this.maps)) {
+				return;
+			}
+			this.maps = found;
+			showCustom();
+		});
 	}
 
 	/** The first row of the list: tapping it picks a map file to copy into the custom maps. */
@@ -155,7 +161,7 @@ final class CustomGamePage extends LauncherViews {
 		row.setPadding(px(6), 0, px(8), 0);
 		final float line = Math.min(rowH * 0.86f, 84);
 		final String label = getString(R.string.game_import_map);
-		final TextView title = text(label, line * 0.56f, this.activity.art.gold());
+		final TextView title = fitWidth(text(label, line * 0.56f, this.activity.art.gold()), 0.6f);
 		final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
 		titleParams.leftMargin = px(18);
@@ -172,7 +178,7 @@ final class CustomGamePage extends LauncherViews {
 		row.setPadding(px(6), 0, px(8), 0);
 		final float line = Math.min(rowH * 0.86f, 84);
 		final String label = getString(R.string.game_get_maps);
-		final TextView title = text(label, line * 0.56f, this.activity.art.gold());
+		final TextView title = fitWidth(text(label, line * 0.56f, this.activity.art.gold()), 0.6f);
 		final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
 		titleParams.leftMargin = px(18);
@@ -197,15 +203,27 @@ final class CustomGamePage extends LauncherViews {
 		final TextView mark = text("!", icon * 0.5f, this.activity.art.gold());
 		mark.setGravity(Gravity.CENTER);
 		row.addView(mark, new LinearLayout.LayoutParams(px(icon), px(icon)));
-		final TextView title = fitWidth(text(file + " · " + reason, line * 0.46f, this.activity.art.text2()), 0.7f);
-		title.setSingleLine(true);
-		title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-		final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-		titleParams.leftMargin = px(18);
-		row.addView(title, titleParams);
+		addWithReason(row, file, reason, reason, line);
 		row.setContentDescription(file + ", " + reason);
 		return row;
+	}
+
+	/** The name and, on a line of its own, why the map cannot be played; a long press shows both whole. */
+	private void addWithReason(final LinearLayout row, final CharSequence name, final String reason, final String whole,
+			final float line) {
+		final LinearLayout texts = new LinearLayout(this.activity);
+		texts.setOrientation(LinearLayout.VERTICAL);
+		texts.addView(fitWidth(text(name, line * 0.46f, this.activity.art.text2()), 0.7f),
+				new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
+		texts.addView(fitWidth(text(reason, line * 0.32f, this.activity.art.text2()), 0.7f),
+				new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
+		final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+		params.leftMargin = px(18);
+		row.addView(texts, params);
+		row.setOnLongClickListener(v -> {
+			showHint(v, name + "\n" + whole);
+			return true;
+		});
 	}
 
 	/** A map of the list: its kind of map, the number of players and the name, cut to the list's width. */
@@ -226,30 +244,41 @@ final class CustomGamePage extends LauncherViews {
 		row.addView(mark, new LinearLayout.LayoutParams(px(icon), px(icon)));
 		final CharSequence name = LauncherKit.glueText(entry.label);
 		final boolean playable = entry.issue == MapIssue.NONE;
-		// A map the engine cannot play stays in the list, greyed, with the reason beside its name; a long name is cut
-		// before the reason is.
-		final TextView title = fitWidth(
-				text(name, line * 0.56f, playable ? this.activity.art.text() : this.activity.art.text2()), 0.7f);
-		final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
-				ViewGroup.LayoutParams.WRAP_CONTENT, playable ? 1 : 3);
-		titleParams.leftMargin = px(18);
-		row.addView(title, titleParams);
-		if (!playable) {
-			final TextView reason = text("\u00b7 " + issueText(entry.issue, true), line * 0.36f,
-					this.activity.art.text2());
-			// The reason shares the row with the name, a little less of it.
-			reason.setSingleLine(true);
-			reason.setEllipsize(android.text.TextUtils.TruncateAt.END);
-			final LinearLayout.LayoutParams reasonParams = new LinearLayout.LayoutParams(0,
-					ViewGroup.LayoutParams.WRAP_CONTENT, 2);
-			reasonParams.leftMargin = px(10);
-			row.addView(reason, reasonParams);
+		if (playable) {
+			final TextView title = fitWidth(text(name, line * 0.56f, this.activity.art.text()), 0.7f);
+			final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0,
+					ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+			titleParams.leftMargin = px(18);
+			row.addView(title, titleParams);
+		}
+		else {
+			// A map the engine cannot play stays in the list, greyed, with the reason under its name.
+			addWithReason(row, name, issueText(entry.issue, true), issueText(entry.issue, false), line);
 		}
 		row.setContentDescription(playable ? name : name + ", " + issueText(entry.issue, false));
 		return row;
 	}
 
+	/** The map chosen is not the file its page was read with: it is started as it is now, or told to be gone. */
+	void launchAnew(final boolean gone) {
+		if (gone) {
+			forget();
+			if (this.activity.shown == LauncherActivity.PAGE_CUSTOM) {
+				showCustom();
+			}
+			this.activity.dialogs.showMessage(getString(R.string.game_not_started), issueText(MapIssue.MISSING, false));
+		}
+		else if (this.activity.shown == LauncherActivity.PAGE_CUSTOM) {
+			loadMapDetails(chosenMap(), this::startCustom);
+		}
+	}
+
 	private void loadMapDetails(final String path) {
+		loadMapDetails(path, null);
+	}
+
+	/** @param read runs once the map's page is filled in; may be null */
+	private void loadMapDetails(final String path, final Runnable read) {
 		this.mapDetails = null;
 		if (this.customStart != null) {
 			this.customStart.setEnabled(false);
@@ -267,6 +296,8 @@ final class CustomGamePage extends LauncherViews {
 			if (details == null) {
 				final TextView failed = text(getString(R.string.game_unreadable), this.activity.board.body, ERROR);
 				place(this.customRight, failed, 0, 0, -1, -1);
+				// It may have gone since the list was read.
+				refresh();
 				return;
 			}
 			this.mapDetails = details;
@@ -276,6 +307,9 @@ final class CustomGamePage extends LauncherViews {
 			fillMapDetails(details);
 			if (this.customStart != null) {
 				this.customStart.setEnabled(true);
+			}
+			if (read != null) {
+				read.run();
 			}
 		});
 	}
@@ -329,7 +363,7 @@ final class CustomGamePage extends LauncherViews {
 			final float textW = advancedX - 12 - factsX;
 			place(map, fitWidth(text(mapTitle(details), 28, this.activity.art.text()), 0.6f), factsX, frame - 2, textW,
 					-1);
-			final String line = LauncherKit.glueText(details.suggested) + " · " + details.size + " · " + details.tileset;
+			final String line = details.facts(LauncherKit.glueText(details.suggested));
 			place(map, fitWidth(text(line, 20, this.activity.art.text()), 0.6f), factsX, frame + 44, textW, -1);
 			final float advancedH = 56;
 			final LauncherKit.GlueButton advanced = button(getString(R.string.game_advanced), advancedH, 22,
@@ -495,7 +529,7 @@ final class CustomGamePage extends LauncherViews {
 	private void addAdvanced(final FrameLayout parent, final float x, final float y, final float w, final float h) {
 		final float frame = this.activity.board.pageInset;
 		final FrameLayout panel = framed(parent, x, y, w, h);
-		place(panel, text(glueLabel("ADVANCED_OPTIONS"), 34, this.activity.art.gold()), frame,
+		place(panel, fitWidth(text(glueLabel("ADVANCED_OPTIONS"), 34, this.activity.art.gold()), 0.6f), frame,
 				frame - 4,
 				w - (2 * frame), -1);
 		final CharSequence[] labels = optionLabels();
@@ -504,7 +538,8 @@ final class CustomGamePage extends LauncherViews {
 		final float top = frame + 37;
 		for (int i = 0; i < labels.length; i++) {
 			final int option = OPTION_SHOWN[i];
-			place(panel, checkLine(labels[i], this.lobby.advanced[option], 94, 27, on -> setOption(option, on)), frame,
+			place(panel, checkLine(labels[i], this.lobby.advanced[option], w - (2 * frame), 94, 27,
+					on -> setOption(option, on)), frame,
 					top + (i * step), w - (2 * frame), 94);
 		}
 		final float observersY = top + 19 + (labels.length * step) + 6;
@@ -532,7 +567,7 @@ final class CustomGamePage extends LauncherViews {
 		final float columnW = (1120 - (2 * edge) - 48) / 2;
 		for (int i = 0; i < labels.length; i++) {
 			final int option = i;
-			place(box, checkLine(labels[i], this.lobby.advanced[OPTION_SHOWN[i]], 96, 24,
+			place(box, checkLine(labels[i], this.lobby.advanced[OPTION_SHOWN[i]], columnW, 96, 24,
 					on -> setOption(OPTION_SHOWN[option], on)),
 					edge + 16 + ((i % 2) * (columnW + 16)), edge + 70 + ((i / 2) * 96), columnW, 96);
 		}

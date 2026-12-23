@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
@@ -32,6 +33,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -86,19 +88,21 @@ public class CUnitData {
 	private static final String MOVEMENT_SPEED_BASE = "spd"; // replaced from 'umvs'
 	private static final String MOVEMENT_SPEED_MAX = "maxSpd";
 	private static final String MOVEMENT_SPEED_MIN = "minSpd";
+	private static final int HIGHEST_UNIT_SPEED = 522;
 	private static final String PROPULSION_WINDOW = "propWin"; // replaced from 'uprw'
 	private static final String TURN_RATE = "turnRate"; // replaced from 'umvr'
 	private static final String ORIENTATION_INTERPOLATION = "orientInterp"; // replaced from 'uori'
+	private static final String OCCLUDER_HEIGHT = "occH"; // replaced from 'uocc'
 	private static final String CARGO_SIZE = "cargoSize"; // replaced from 'ucar'
 	private static final String IS_BLDG = "isbldg"; // replaced from 'ubdg'
 	private static final String UNIT_SHADOW = "unitShadow"; // replaced from 'ushu'
 	private static final String UBER_SPLAT = "uberSplat"; // replaced from 'uubs'
-	private static final String NAME = "Name"; // replaced from 'unam'
 	private static final String PROPER_NAMES = "Propernames"; // replaced from 'upro'
 	private static final String PROPER_NAMES_COUNT = "nameCount"; // replaced from 'upru'
 	private static final String PROJECTILE_LAUNCH_X = "launchX"; // replaced from 'ulpx'
 	private static final String PROJECTILE_LAUNCH_Y = "launchY"; // replaced from 'ulpy'
 	private static final String PROJECTILE_LAUNCH_Z = "launchZ"; // replaced from 'ulpz'
+	private static final String PROJECTILE_LAUNCH_SWIM_Z = "launchSwimZ"; // replaced from 'ulsz'
 	private static final String ATTACKS_ENABLED = "weapsOn"; // replaced from 'uaen'
 	private static final String ATTACK1_BACKSWING_POINT = "backSw1"; // replaced from 'ubs1'
 	private static final String ATTACK1_DAMAGE_POINT = "dmgpt1"; // replaced from 'udp1'
@@ -165,6 +169,7 @@ public class CUnitData {
 	private static final String MINIMUM_ATTACK_RANGE = "minRange"; // replaced from 'uamn'
 
 	private static final String PROJECTILE_IMPACT_Z = "impactZ"; // replaced from 'uimz'
+	private static final String PROJECTILE_IMPACT_SWIM_Z = "impactSwimZ"; // replaced from 'uisz'
 
 	private static final String DEATH_TYPE = "deathType"; // replaced from 'udea'
 	private static final String ARMOR_TYPE = "armor"; // replaced from 'uarm'
@@ -228,6 +233,7 @@ public class CUnitData {
 	private static final String CAN_FLEE = "canFlee"; // replaced from 'ufle'
 	private static final String CAN_SLEEP = "canSleep";
 	private static final String HIDE_ON_MINIMAP = "hideOnMinimap"; // replaced from 'uhom'
+	private static final String SELECTION_CIRCLE_ON_WATER = "selCircOnWater"; // replaced from 'usew'
 	private static final String HIDE_HERO_BAR = "hideHeroBar"; // replaced from 'uhhb'
 	private static final String HIDE_HERO_MINIMAP = "hideHeroMinimap"; // replaced from 'uhhm'
 	private static final String HIDE_HERO_DEATH_MSG = "hideHeroDeathMsg"; // replaced from 'uhhd'
@@ -262,11 +268,14 @@ public class CUnitData {
 	private final CGameplayConstants gameplayConstants;
 	private final ObjectData unitData;
 	private final Map<War3ID, CUnitType> unitIdToUnitType = new HashMap<>();
-	private final Map<War3ID, CUnitType> unitIdToUnitTypeLightweight = new HashMap<>();
+	private Map<War3ID, CUnitType> unitIdToUnitTypeLightweight = new HashMap<>();
 	private final Map<War3ID, int[]> unitIdToStockData = new HashMap<>();
-	private final Map<String, War3ID> jassLegacyNameToUnitId = new HashMap<>();
-	private final Set<String> jassLegacyNameMisses = new HashSet<>();
+	/** The type each legacy name stands for in a script, or null until a script asks for one. */
+	private Map<String, War3ID> jassLegacyNameToUnitId;
+	/** The first type of each legacy name with any case of its letters, for a name no type has as written. */
+	private Map<String, War3ID> jassLegacyNameToUnitIdAnyCase;
 	private final Map<War3ID, List<War3ID>> unitIdToTechEquivalents = new HashMap<>();
+	private Map<War3ID, String> techEquivalentNames = Collections.emptyMap();
 	private Map<War3ID, List<War3ID>> unitIdToUpgradedFrom;
 	private int lightweightScannedKeyCount = -1;
 	@SavedTransient
@@ -305,15 +314,15 @@ public class CUnitData {
 		final int manaInitial = unitTypeInstance.getManaInitial();
 		final int manaMaximum = unitTypeInstance.getManaMaximum();
 		final int speed = unitTypeInstance.getSpeed();
-		int maxSpeed = unitTypeInstance.getMaxSpeed();
+		float maxSpeed = unitTypeInstance.getMaxSpeed();
 		if (maxSpeed == 0) {
-			maxSpeed = (int) (unitTypeInstance.isBuilding() ? simulation.getGameplayConstants().getMaxBldgSpeed()
-					: simulation.getGameplayConstants().getMaxUnitSpeed());
+			maxSpeed = unitTypeInstance.isBuilding() ? simulation.getGameplayConstants().getMaxBldgSpeed()
+					: simulation.getGameplayConstants().getMaxUnitSpeed();
 		}
-		int minSpeed = unitTypeInstance.getMinSpeed();
+		float minSpeed = unitTypeInstance.getMinSpeed();
 		if (minSpeed == 0) {
-			minSpeed = (int) (unitTypeInstance.isBuilding() ? simulation.getGameplayConstants().getMinBldgSpeed()
-					: simulation.getGameplayConstants().getMinUnitSpeed());
+			minSpeed = unitTypeInstance.isBuilding() ? simulation.getGameplayConstants().getMinBldgSpeed()
+					: simulation.getGameplayConstants().getMinUnitSpeed();
 		}
 
 		final CUnit unit = new CUnit(handleId, playerIndex, x, y, life, typeId, facing,
@@ -326,12 +335,22 @@ public class CUnitData {
 			final CUnitType unitTypeInstance, final CUnit unit) {
 		final CPlayer player = simulation.getPlayer(playerIndex);
 		for (final War3ID upgradeId : unitTypeInstance.getUpgradesUsed()) {
-			final int techtreeUnlocked = player.getTechtreeUnlocked(upgradeId);
-			if (techtreeUnlocked > 0) {
-				final CUpgradeType upgradeType = this.upgradeData.getType(upgradeId);
-				if (upgradeType != null) {
-					upgradeType.apply(simulation, unit, techtreeUnlocked);
-				}
+			applyPlayerUpgradeToUnit(simulation, player, upgradeId, unit);
+		}
+		for (final War3ID upgradeId : this.upgradeData.getIdsForAllUnits()) {
+			if (!unitTypeInstance.getUpgradesUsed().contains(upgradeId)) {
+				applyPlayerUpgradeToUnit(simulation, player, upgradeId, unit);
+			}
+		}
+	}
+
+	private void applyPlayerUpgradeToUnit(final CSimulation simulation, final CPlayer player, final War3ID upgradeId,
+			final CUnit unit) {
+		final int techtreeUnlocked = player.getTechtreeUnlocked(upgradeId);
+		if (techtreeUnlocked > 0) {
+			final CUpgradeType upgradeType = this.upgradeData.getType(upgradeId);
+			if (upgradeType != null) {
+				upgradeType.apply(simulation, unit, techtreeUnlocked);
 			}
 		}
 	}
@@ -340,12 +359,22 @@ public class CUnitData {
 			final CUnitType unitTypeInstance, final CUnit unit) {
 		final CPlayer player = simulation.getPlayer(playerIndex);
 		for (final War3ID upgradeId : unitTypeInstance.getUpgradesUsed()) {
-			final int techtreeUnlocked = player.getTechtreeUnlocked(upgradeId);
-			if (techtreeUnlocked > 0) {
-				final CUpgradeType upgradeType = this.upgradeData.getType(upgradeId);
-				if (upgradeType != null) {
-					upgradeType.unapply(simulation, unit, techtreeUnlocked);
-				}
+			unapplyPlayerUpgradeFromUnit(simulation, player, upgradeId, unit);
+		}
+		for (final War3ID upgradeId : this.upgradeData.getIdsForAllUnits()) {
+			if (!unitTypeInstance.getUpgradesUsed().contains(upgradeId)) {
+				unapplyPlayerUpgradeFromUnit(simulation, player, upgradeId, unit);
+			}
+		}
+	}
+
+	private void unapplyPlayerUpgradeFromUnit(final CSimulation simulation, final CPlayer player,
+			final War3ID upgradeId, final CUnit unit) {
+		final int techtreeUnlocked = player.getTechtreeUnlocked(upgradeId);
+		if (techtreeUnlocked > 0) {
+			final CUpgradeType upgradeType = this.upgradeData.getType(upgradeId);
+			if (upgradeType != null) {
+				upgradeType.unapply(simulation, unit, techtreeUnlocked);
 			}
 		}
 	}
@@ -464,7 +493,7 @@ public class CUnitData {
 
 	public void addMissingDefaultAbilitiesToUnit(final CSimulation simulation,
 			final HandleIdAllocator handleIdAllocator, final CUnitType unitTypeInstance, final boolean resetMana,
-			final int manaInitial, final int speed, final CUnit unit) {
+			final int manaInitial, final float speed, final CUnit unit) {
 		final CAbilityMove preMove = unit.getFirstAbilityOfType(CAbilityMove.class);
 		if ((speed > 0) && (preMove == null)) {
 			unit.add(simulation, new CAbilityMove(handleIdAllocator.createId()));
@@ -539,6 +568,7 @@ public class CUnitData {
 					for (final CAbility habl : abil.getLearnedHeroAbilities()) {
 						unit.add(simulation, habl);
 					}
+					abil.unlearnForLevelsLostInForm(simulation, unit);
 				}
 				abil.setHeroName(unitTypeInstance);
 //				abil.setSkillsAvailable(heroAbilityList);
@@ -550,7 +580,6 @@ public class CUnitData {
 				unit.add(simulation, abil);
 				// reset initial mana after the value is adjusted for hero data
 				unit.setMana(manaInitial);
-				abil.recalculateAllStats(simulation, unit);
 			}
 		}
 		else {
@@ -561,7 +590,10 @@ public class CUnitData {
 				abil.setDisabled(true, CAbilityDisableType.TRANSFORMATION);
 				abil.setIconShowing(false);
 				for (final CAbility habl : abil.getLearnedHeroAbilities()) {
-					unit.remove(simulation, habl);
+					// The change of form has taken off most of them; one taken off twice would take its bonus twice.
+					if (unit.getAbilities().contains(habl)) {
+						unit.remove(simulation, habl);
+					}
 				}
 			}
 		}
@@ -597,16 +629,20 @@ public class CUnitData {
 			final GameObject unitType) {
 		CUnitType unitTypeInstance = this.unitIdToUnitType.get(typeId);
 		if (unitTypeInstance == null) {
-			unitTypeInstance = parseUnitType(typeId, buildingPathingPixelMap, unitType, false);
+			unitTypeInstance = parseUnitType(typeId, buildingPathingPixelMap, unitType);
 			this.unitIdToUnitType.put(typeId, unitTypeInstance);
 			this.unitIdToUnitTypeLightweight.put(typeId, unitTypeInstance);
-			this.jassLegacyNameToUnitId.put(getLegacyName(unitType), typeId);
 		}
 		return unitTypeInstance;
 	}
 
+	/** A type's own speed limit, held within what the game allows; 0 stands for the game's default. */
+	static int speedLimit(final int limit) {
+		return limit == 0 ? 0 : Math.max(1, Math.min(HIGHEST_UNIT_SPEED, limit));
+	}
+
 	private CUnitType parseUnitType(final War3ID typeId, final ArgbImage buildingPathingPixelMap,
-			final GameObject unitType, final boolean lightweight) {
+			final GameObject unitType) {
 		final String legacyName = getLegacyName(unitType);
 		final int life = unitType.getFieldAsInteger(HIT_POINT_MAXIMUM, 0);
 		final float lifeRegen = unitType.getFieldAsFloat(HIT_POINT_REGEN, 0);
@@ -616,8 +652,8 @@ public class CUnitData {
 		final int manaMaximum = unitType.getFieldAsInteger(MANA_MAXIMUM, 0);
 		final float manaRegen = unitType.getFieldAsFloat(MANA_REGEN, 0);
 		final int speed = unitType.getFieldAsInteger(MOVEMENT_SPEED_BASE, 0);
-		final int maxSpeed = unitType.getFieldAsInteger(MOVEMENT_SPEED_MAX, 0);
-		final int minSpeed = unitType.getFieldAsInteger(MOVEMENT_SPEED_MIN, 0);
+		final int maxSpeed = speedLimit(unitType.getFieldAsInteger(MOVEMENT_SPEED_MAX, 0));
+		final int minSpeed = speedLimit(unitType.getFieldAsInteger(MOVEMENT_SPEED_MIN, 0));
 		final int defense = unitType.getFieldAsInteger(DEFENSE, 0);
 		final String defaultAutocastAbility = unitType.getFieldAsString(ABILITIES_DEFAULT_AUTO, 0);
 		final List<String> abilityListString = unitType.getFieldAsList(ABILITIES_NORMAL);
@@ -656,7 +692,9 @@ public class CUnitData {
 		if (movementType == null) {
 			movementType = MovementType.DISABLED;
 		}
-		final String unitName = unitType.getFieldAsString(NAME, 0);
+		final String textFileName = unitType.getTextFileName();
+		// Measured on 1.29: a unit type the text files give no name.
+		final String unitName = textFileName == null ? WarsmashConstants.DEFAULT_STRING : textFileName;
 		final float acquisitionRange = unitType.getFieldAsFloat(ACQUISITION_RANGE, 0);
 		// note: uamn expected type int below, not exactly sure why that decision was
 		// made but I'll support it
@@ -753,8 +791,7 @@ public class CUnitData {
 		final List<War3ID> itemsMade = inMapVersion(unitType.getFieldAsList(ITEMS_MADE));
 
 		final War3ID defaultAutocastAbilityId;
-		if ((defaultAutocastAbility != null) && !defaultAutocastAbility.trim().isEmpty()
-				&& !defaultAutocastAbility.equals("_")) {
+		if ((defaultAutocastAbility != null) && (defaultAutocastAbility.trim().length() == 4)) {
 			defaultAutocastAbilityId = War3ID.fromString(defaultAutocastAbility.trim());
 		}
 		else {
@@ -767,7 +804,8 @@ public class CUnitData {
 		final List<String> requirementsLevelsString = unitType.getFieldAsList(REQUIRES_AMOUNT);
 		final List<CUnitTypeRequirement> requirements = parseRequirements(requirementsString,
 				requirementsLevelsString);
-		final int requirementsTiersCount = unitType.getFieldAsInteger(REQUIRES_TIER_COUNT, 0);
+		final int requirementsTiersCount = Math.min(REQUIRES_TIER_X.length,
+				unitType.getFieldAsInteger(REQUIRES_TIER_COUNT, 0));
 		final List<List<CUnitTypeRequirement>> requirementTiers = new ArrayList<>();
 		for (int i = 1; i <= requirementsTiersCount; i++) {
 			final List<String> requirementsTierString = unitType.getFieldAsList(REQUIRES_TIER_X[i - 1]);
@@ -777,9 +815,9 @@ public class CUnitData {
 		}
 
 		final EnumSet<CBuildingPathingType> preventedPathingTypes = CBuildingPathingType
-				.parsePathingTypeListSet(unitType.getFieldAsString(PREVENT_PLACE, 0));
+				.parsePathingTypeListSet(unitType.getFieldAsList(PREVENT_PLACE));
 		final EnumSet<CBuildingPathingType> requiredPathingTypes = CBuildingPathingType
-				.parsePathingTypeListSet(unitType.getFieldAsString(REQUIRE_PLACE, 0));
+				.parsePathingTypeListSet(unitType.getFieldAsList(REQUIRE_PLACE));
 
 		final String raceString = unitType.getFieldAsString(UNIT_RACE, 0);
 		final CUnitRace unitRace = CUnitRace.parseRace(raceString);
@@ -790,7 +828,7 @@ public class CUnitData {
 
 		final boolean neutralBuildingShowMinimapIcon = unitType.getFieldAsBoolean(NEUTRAL_BUILDING_SHOW_ICON, 0);
 
-		final String tilesets = lightweight ? unitType.getField(TILESETS) : unitType.getFieldAsString(TILESETS, 0);
+		final String tilesets = unitType.getField(TILESETS);
 		final boolean special = unitType.getFieldAsBoolean(SPECIAL, 0);
 
 		final CUnitType unitTypeInstance = new CUnitType(unitName, legacyName, typeId, life, lifeRegen, manaRegen, lifeRegenType,
@@ -810,10 +848,14 @@ public class CUnitData {
 		unitTypeInstance.setMoveFloor(moveFloor);
 		unitTypeInstance.setCanSleep(unitType.getFieldAsBoolean(CAN_SLEEP, 0));
 		unitTypeInstance.setHideOnMinimap(unitType.getFieldAsBoolean(HIDE_ON_MINIMAP, 0));
+		unitTypeInstance.setSelectionCircleOnWater(unitType.getFieldAsBoolean(SELECTION_CIRCLE_ON_WATER, 0));
 		unitTypeInstance.setHideHeroBar(unitType.getFieldAsBoolean(HIDE_HERO_BAR, 0));
 		unitTypeInstance.setHideHeroMinimap(unitType.getFieldAsBoolean(HIDE_HERO_MINIMAP, 0));
 		unitTypeInstance.setHideHeroDeathMsg(unitType.getFieldAsBoolean(HIDE_HERO_DEATH_MSG, 0));
 		unitTypeInstance.setOrientationInterpolation(unitType.getFieldAsInteger(ORIENTATION_INTERPOLATION, 0));
+		unitTypeInstance.setProjectileLaunch(unitType.getFieldAsFloat(PROJECTILE_LAUNCH_X, 0),
+				unitType.getFieldAsFloat(PROJECTILE_LAUNCH_Y, 0));
+		unitTypeInstance.setOccluderHeight(unitType.getFieldAsFloat(OCCLUDER_HEIGHT, 0));
 		unitTypeInstance.setCargoSize(unitType.getFieldAsInteger(CARGO_SIZE, 0));
 		unitTypeInstance.setStock(stockMaxOf(unitType),
 				unitType.getFieldAsInteger(STOCK_REPLENISH_INTERVAL, 0),
@@ -979,15 +1021,19 @@ public class CUnitData {
 		final float damageSpillRadius = unitType.getFieldAsFloat(keys.spillRadius, 0);
 		final int damageUpgradeAmount = unitType.getFieldAsInteger(keys.upgradeAmount, 0);
 		final int maximumNumberOfTargets = unitType.getFieldAsInteger(keys.targetCount, 0);
-		float projectileArc = unitType.getFieldAsFloat(keys.projectileArc, 0);
-		String projectileArt = unitType.getFieldAsString(keys.missileArt, 0);
-		int projectileSpeed = unitType.getFieldAsInteger(keys.projectileSpeed, 0);
-		if ((fallbackKeys != null) && ("_".equals(projectileArt) || projectileArt.isEmpty())) {
-			projectileArt = unitType.getFieldAsString(fallbackKeys.missileArt, 0);
-			projectileSpeed = unitType.getFieldAsInteger(fallbackKeys.projectileSpeed, 0);
-			projectileArc = unitType.getFieldAsFloat(fallbackKeys.projectileArc, 0);
+		// The missile fields are lists: the first value is the first attack's, the second the second one's.
+		final boolean second = fallbackKeys != null;
+		final int artIndex = second ? missileIndex(unitType, keys.missileArt) : 0;
+		final String projectileArt = unitType.getFieldAsString(keys.missileArt, artIndex);
+		final float projectileArc = unitType.getFieldAsFloat(keys.projectileArc,
+				second ? missileIndex(unitType, keys.projectileArc) : 0);
+		int projectileSpeed = unitType.getFieldAsInteger(keys.projectileSpeed,
+				second ? missileIndex(unitType, keys.projectileSpeed) : 0);
+		if (second && (artIndex == 0) && (projectileSpeed <= 0)) {
+			projectileSpeed = unitType.getFieldAsInteger(keys.projectileSpeed, 0);
 		}
-		final boolean projectileHomingEnabled = unitType.getFieldAsBoolean(keys.homing, 0);
+		final boolean projectileHomingEnabled = unitType.getFieldAsBoolean(keys.homing,
+				second ? missileIndex(unitType, keys.homing) : 0);
 		final int range = unitType.getFieldAsInteger(keys.range, 0);
 		final float rangeMotionBuffer = unitType.getFieldAsFloat(keys.rangeBuffer, 0);
 		boolean showUI = unitType.getFieldAsBoolean(keys.showUi, 0);
@@ -1016,6 +1062,16 @@ public class CUnitData {
 				damageSpillDistance, damageSpillRadius, damageUpgradeAmount, maximumNumberOfTargets, projectileArc,
 				projectileArt, projectileHomingEnabled, projectileSpeed, range, rangeMotionBuffer, showUI,
 				targetsAllowed, weaponSound, weaponType, attackIndex);
+	}
+
+	/** Where the second attack's value of a missile field is: a unit without one uses the first attack's. */
+	private static int missileIndex(final GameObject unitType, final String field) {
+		final List<String> values = unitType.getFieldAsList(field);
+		if ((values == null) || (values.size() < 2)) {
+			return 0;
+		}
+		final String value = values.get(1).trim();
+		return value.isEmpty() || "_".equals(value) || "-".equals(value) ? 0 : 1;
 	}
 
 	private CUnitAttack createAttack(final float animationBackswingPoint, final float animationDamagePoint,
@@ -1129,16 +1185,54 @@ public class CUnitData {
 		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsInteger(DEFENSE, 0);
 	}
 
+	/** The row of the type in the unit data, or null when they have none. */
+	public GameObject getTypeData(final War3ID unitTypeId) {
+		return this.unitData.get(unitTypeId.asStringValue());
+	}
+
 	public float getProjectileLaunchX(final War3ID unitTypeId) {
+		final CUnitType made = this.unitIdToUnitType.get(unitTypeId);
+		if (made != null) {
+			return made.getProjectileLaunchX();
+		}
 		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(PROJECTILE_LAUNCH_X, 0);
 	}
 
 	public float getProjectileLaunchY(final War3ID unitTypeId) {
+		final CUnitType made = this.unitIdToUnitType.get(unitTypeId);
+		if (made != null) {
+			return made.getProjectileLaunchY();
+		}
 		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(PROJECTILE_LAUNCH_Y, 0);
 	}
 
 	public float getProjectileLaunchZ(final War3ID unitTypeId) {
 		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(PROJECTILE_LAUNCH_Z, 0);
+	}
+
+	/** The height the unit's missiles start at where it is: one that swims has a height of its own for it. */
+	public float getProjectileLaunchZ(final CSimulation simulation, final CUnit unit) {
+		return isSwimming(simulation, unit)
+				? this.unitData.get(unit.getTypeId().asStringValue()).getFieldAsFloat(PROJECTILE_LAUNCH_SWIM_Z, 0)
+				: getProjectileLaunchZ(unit.getTypeId());
+	}
+
+	/** The height missiles hit the widget at where it is. */
+	public float getProjectileImpactZ(final CSimulation simulation, final CWidget widget) {
+		return (widget instanceof CUnit) && isSwimming(simulation, (CUnit) widget)
+				? this.unitData.get(((CUnit) widget).getTypeId().asStringValue())
+						.getFieldAsFloat(PROJECTILE_IMPACT_SWIM_Z, 0)
+				: widget.getImpactZ();
+	}
+
+	/** Whether a unit that both walks and swims is in water too deep to walk in. */
+	private static boolean isSwimming(final CSimulation simulation, final CUnit unit) {
+		if (unit.getUnitType().getMovementType() != MovementType.AMPHIBIOUS) {
+			return false;
+		}
+		final PathingGrid pathingGrid = simulation.getPathingGrid();
+		return pathingGrid.isPathable(unit.getX(), unit.getY(), PathingGrid.PathingType.SWIMMABLE)
+				&& !pathingGrid.isPathable(unit.getX(), unit.getY(), PathingGrid.PathingType.WALKABLE);
 	}
 
 	/**
@@ -1159,6 +1253,15 @@ public class CUnitData {
 		}
 	}
 
+	public void setTechEquivalentNames(final Map<War3ID, String> techEquivalentNames) {
+		this.techEquivalentNames = techEquivalentNames;
+	}
+
+	/** The name a requirement for a tech equivalent is shown with, or null when the data has none. */
+	public String getTechEquivalentName(final War3ID techEquivalent) {
+		return this.techEquivalentNames.get(techEquivalent);
+	}
+
 	private void applyTechEquivalents(final CUnitType unitType) {
 		final List<War3ID> equivalents = this.unitIdToTechEquivalents.get(unitType.getTypeId());
 		if (equivalents != null) {
@@ -1172,13 +1275,15 @@ public class CUnitData {
 
 	/**
 	 * The vertex color {r, g, b, a} units of the type are drawn with until something changes it: the type's tinting
-	 * color, opaque. White for a type the data does not have.
+	 * color, opaque. White for a type the data does not have. The color every player has: a graphics package can draw
+	 * the type in another one.
 	 */
 	public float[] getTintingColor(final War3ID rawcode) {
-		final GameObject unitType = this.unitData.get(rawcode.asStringValue());
-		if (unitType == null) {
+		final GameObject loaded = this.unitData.get(rawcode.asStringValue());
+		if (loaded == null) {
 			return new float[] { 1, 1, 1, 1 };
 		}
+		final GameObject unitType = loaded.getClassic();
 		return new float[] { unitType.getFieldAsInteger(TINT_RED, 0) / 255f,
 				unitType.getFieldAsInteger(TINT_GREEN, 0) / 255f, unitType.getFieldAsInteger(TINT_BLUE, 0) / 255f, 1 };
 	}
@@ -1193,7 +1298,7 @@ public class CUnitData {
 			return null;
 		}
 		final ArgbImage buildingPathingPixelMap = this.pathingTextures
-				.get(unitType.getFieldAsString(PATHING_TEXTURE, 0));
+				.getFootprint(unitType.getFieldAsString(PATHING_TEXTURE, 0));
 		return getUnitTypeInstance(rawcode, buildingPathingPixelMap, unitType);
 	}
 
@@ -1227,39 +1332,47 @@ public class CUnitData {
 		return stock.clone();
 	}
 
+	/**
+	 * The unit type a script names by its legacy name. Where types share a name it is the last of them in the order of
+	 * the data, whichever types were made before: a computer makes types for what its own player looks at, and the
+	 * answer has to be the same on every computer. A name no type has as written takes the first type that has it in
+	 * other letters, upper or lower case.
+	 */
 	public CUnitType getUnitTypeByJassLegacyName(final String jassLegacyName) {
 		if (jassLegacyName == null) {
 			return null;
 		}
-		final War3ID typeId = this.jassLegacyNameToUnitId.get(jassLegacyName);
-		if (typeId == null) {
-			if (this.jassLegacyNameMisses.contains(jassLegacyName)) {
-				return null;
-			}
-			// VERY inefficient, but this is a crazy system anyway, they should not be using
-			// this!
-			Log.warn(
-					"We are doing a highly inefficient lookup for a non-cached unit type based on its legacy string ID that I am pretty sure is not used by modding community: "
-							+ jassLegacyName);
-			for (final String key : this.unitData.keySet()) {
-				final GameObject gameObject = this.unitData.get(key);
-				final String legacyName = getLegacyName(gameObject);
-				if ((legacyName != null) && jassLegacyName.equalsIgnoreCase(legacyName)) {
-					final War3ID foundTypeId = War3ID.fromString(gameObject.getId());
-					this.jassLegacyNameToUnitId.put(jassLegacyName, foundTypeId);
-					return getUnitType(foundTypeId);
-				}
-			}
-			this.jassLegacyNameMisses.add(jassLegacyName);
-			return null;
+		if (this.jassLegacyNameToUnitId == null) {
+			readJassLegacyNames();
 		}
-		return getUnitType(typeId);
+		War3ID typeId = this.jassLegacyNameToUnitId.get(jassLegacyName);
+		if (typeId == null) {
+			typeId = this.jassLegacyNameToUnitIdAnyCase.get(jassLegacyName);
+		}
+		return typeId == null ? null : getUnitType(typeId);
+	}
+
+	private void readJassLegacyNames() {
+		this.jassLegacyNameToUnitId = new HashMap<>();
+		this.jassLegacyNameToUnitIdAnyCase = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		for (final String key : this.unitData.keySet()) {
+			final GameObject unitType = this.unitData.get(key);
+			final String legacyName = getLegacyName(unitType);
+			if (legacyName == null) {
+				continue;
+			}
+			final War3ID typeId = War3ID.fromString(key);
+			this.jassLegacyNameToUnitIdAnyCase.putIfAbsent(legacyName, typeId);
+			if (!WarsmashConstants.isOutOfMapVersion(unitType, this.mapGameVersion)) {
+				this.jassLegacyNameToUnitId.put(legacyName, typeId);
+			}
+		}
 	}
 
 	private CUnitType getUnitTypeInstanceLightweight(final War3ID typeId, final GameObject unitType) {
 		CUnitType unitTypeInstance = this.unitIdToUnitType.get(typeId);
 		if (unitTypeInstance == null) {
-			unitTypeInstance = parseUnitType(typeId, null, unitType, true);
+			unitTypeInstance = parseUnitType(typeId, null, unitType);
 			this.unitIdToUnitTypeLightweight.put(typeId, unitTypeInstance);
 		}
 		return unitTypeInstance;
@@ -1318,8 +1431,7 @@ public class CUnitData {
 	public boolean scanUnitTypesLightweightFor(final long nanos) {
 		final Set<String> keys = this.unitData.keySet();
 		if ((this.lightweightScannedKeyCount == keys.size()) || (this.unitIdToUnitTypeLightweight.size() >= keys.size())) {
-			this.lightweightScan = null;
-			this.lightweightScannedKeyCount = keys.size();
+			finishLightweightScan(keys);
 			return true;
 		}
 		if (this.lightweightScan == null) {
@@ -1332,8 +1444,7 @@ public class CUnitData {
 				return false;
 			}
 		}
-		this.lightweightScan = null;
-		this.lightweightScannedKeyCount = keys.size();
+		finishLightweightScan(keys);
 		return true;
 	}
 
@@ -1341,14 +1452,31 @@ public class CUnitData {
 		final Set<String> keys = this.unitData.keySet();
 		// Keys the map version hides never get a type, so the count of types stays below the count of keys and every
 		// call would parse the keys again; the keys are walked once for each size they have.
-		if ((this.lightweightScannedKeyCount != keys.size())
-				&& (this.unitIdToUnitTypeLightweight.size() < keys.size())) {
+		if (this.lightweightScannedKeyCount != keys.size()) {
 			for (final String key : keys) {
 				this.getUnitTypeLightweight(War3ID.fromString(key));
 			}
+			finishLightweightScan(keys);
 		}
-		this.lightweightScannedKeyCount = keys.size();
 		return this.unitIdToUnitTypeLightweight.values();
+	}
+
+	/**
+	 * Puts the types in the order they have when nothing made one before the scan: random choices are taken from their
+	 * order, and what was made before depends on what the player of this computer looked at.
+	 */
+	private void finishLightweightScan(final Set<String> keys) {
+		final Map<War3ID, CUnitType> made = new HashMap<>(this.unitIdToUnitTypeLightweight);
+		this.unitIdToUnitTypeLightweight = new HashMap<>();
+		for (final String key : keys) {
+			final War3ID typeId = War3ID.fromString(key);
+			final CUnitType unitType = made.get(typeId);
+			if (unitType != null) {
+				this.unitIdToUnitTypeLightweight.put(typeId, unitType);
+			}
+		}
+		this.lightweightScan = null;
+		this.lightweightScannedKeyCount = keys.size();
 	}
 
 	/**

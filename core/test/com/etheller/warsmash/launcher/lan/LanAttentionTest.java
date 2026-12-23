@@ -2,7 +2,6 @@ package com.etheller.warsmash.launcher.lan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
@@ -177,7 +176,6 @@ class LanAttentionTest {
 		attention.onEvent(LanAttention.Event.JOINED);
 		assertTrue(attention.isUnseen());
 		assertTrue(attention.isFlashing());
-		assertEquals("Lobby changed", attention.description());
 	}
 
 	@Test
@@ -186,7 +184,6 @@ class LanAttentionTest {
 		attention.setPageShown(true);
 		attention.onEvent(LanAttention.Event.JOINED);
 		assertFalse(attention.isUnseen());
-		assertNull(attention.description());
 	}
 
 	@Test
@@ -249,7 +246,6 @@ class LanAttentionTest {
 			assertTrue(attention.isLit(), "step " + i);
 			attention.update(0.3f);
 		}
-		assertEquals("Lobby changed", attention.description());
 		attention.setPageShown(true);
 		assertFalse(attention.isLit());
 	}

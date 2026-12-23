@@ -19,7 +19,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.mountainking.CAbilityThunderBolt;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.lich.CAbilityFrostNova;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster.CAbilityMirrorImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster.CBuffWhirlWindCaster;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -73,6 +75,17 @@ public interface CCreepCastAbility {
 	// Measured on 1.29: Ensnare is cast on an enemy that has come to within its cast range plus this far between the two
 	// centers (an enemy 720 away was ensnared, one 738 away not yet).
 	float ARRIVAL_REACH_EXTRA = 228;
+	// The circle a creep watches for Ensnare reaches this far beyond its cast range, to the edge of the enemy.
+	float WATCH_REACH_EXTRA = 200;
+	// After a creep's spell at an enemy no creep of the player asks for another one this long, and
+	// the enemy stays the caster's until the third beat after it.
+	int ENEMY_SPELL_SPACING_TICKS = CTimer.wholeSteps(1.0f);
+	int CLAIM_BEAT_TICKS = CTimer.wholeSteps(0.5f);
+	int CLAIM_BEATS = 3;
+	float FIREBOLT_LIFE_OVER_DAMAGE_MINIMUM = 50;
+	float FIREBOLT_LIFE_OVER_DAMAGE_MAXIMUM = 150;
+	int NOVA_MINIMUM_TARGETS = 3;
+	float ENSNARED_HERO_LIFE = 300;
 	// Thinks after which a hero stops waiting for a summon he cannot cast yet.
 	int SUMMON_WAIT_THINKS = 2;
 
@@ -256,7 +269,8 @@ public interface CCreepCastAbility {
 				return true;
 			}
 			// A flyer is ensnared at any later thought too.
-			return (thinks >= 1) && tryEnemyCast(game, creep, ability, orderId, attackTarget, false, Rule.ENEMY_AIR);
+			return (thinks >= 1) && tryEnemyCast(game, creep, ability, orderId, attackTarget, false,
+					game.isNeutralAggressive(creep.getPlayerIndex()) ? Rule.ENEMY_AIR_WEAK : Rule.ENEMY_AIR);
 		}
 		case ENEMY_AIR:
 		case ENEMY_RANGED:
@@ -293,10 +307,17 @@ public interface CCreepCastAbility {
 			return isFighting(game, creep) && isHitInReach(game, creep) && tryTreeCast(game, creep, ability, orderId);
 		case CORPSE_TARGET:
 			return tryCorpseCast(game, creep, ability, orderId);
-		case CORPSES:
+		case CORPSES: {
+			// With no corpse near, the order would come to nothing and still take the turn of the creep's other spells.
+			final BooleanAbilityTargetCheckReceiver<Void> corpses = new BooleanAbilityTargetCheckReceiver<Void>();
+			ability.checkCanTargetNoTarget(game, creep, creep.getPlayerIndex(), orderId, true, corpses);
+			if (!corpses.isTargetable()) {
+				return false;
+			}
 			creep.order(game, new COrderNoTarget(creep.getPlayerIndex(), ability.getHandleId(), orderId, false, true),
 					false, true);
 			return true;
+		}
 		default:
 			return false;
 		}
@@ -433,6 +454,12 @@ public interface CCreepCastAbility {
 
 	static boolean tryAllyCast(final CSimulation game, final CUnit creep, final CAbility ability, final int orderId,
 			final boolean heal, final boolean onlyAttacked, final boolean self) {
+		final CUnit target = findAlly(game, creep, ability, orderId, heal, onlyAttacked, self);
+		return (target != null) && creep.order(game, orderId, target, true);
+	}
+
+	static CUnit findAlly(final CSimulation game, final CUnit creep, final CAbility ability, final int orderId,
+			final boolean heal, final boolean onlyAttacked, final boolean self) {
 		// a healer also walks to a hurt ally a little out of its reach
 		final float range = getCastRange(ability) + (heal ? HEAL_EXTRA_REACH : 0);
 		final CPlayer player = game.getPlayer(creep.getPlayerIndex());
@@ -444,7 +471,7 @@ public interface CCreepCastAbility {
 		else {
 			game.getWorldCollision().enumUnitsInRange(creep.getX(), creep.getY(), range + 128, (enumUnit) -> {
 				if ((enumUnit == creep) || enumUnit.isDead() || enumUnit.isHidden() || !enumUnit.isUnitAlly(player)
-						|| !creep.canReach(enumUnit, range)) {
+						|| !creep.canReach(enumUnit, range) || creep.isCastGivenUp(game, enumUnit)) {
 					return false;
 				}
 				final double value;
@@ -476,7 +503,7 @@ public interface CCreepCastAbility {
 				&& canTarget(game, creep, ability, orderId, creep)) {
 			target = creep;
 		}
-		return (target != null) && creep.order(game, orderId, target, true);
+		return target;
 	}
 
 	/**
@@ -491,7 +518,7 @@ public interface CCreepCastAbility {
 		final List<CUnit> allies = new ArrayList<>();
 		collision.enumUnitsInRange(creep.getX(), creep.getY(), range + 128, (enumUnit) -> {
 			if ((enumUnit == creep) || enumUnit.isDead() || enumUnit.isHidden() || !enumUnit.isUnitAlly(player)
-					|| !creep.canReach(enumUnit, range)
+					|| !creep.canReach(enumUnit, range) || creep.isCastGivenUp(game, enumUnit)
 					|| (heal && (enumUnit.getLife() >= (enumUnit.getMaximumLife() * healLimit(game, creep, orderId))))) {
 				return false;
 			}
@@ -578,6 +605,11 @@ public interface CCreepCastAbility {
 
 	static boolean tryEnemyCast(final CSimulation game, final CUnit creep, final CAbility ability, final int orderId,
 			final CUnit attackTarget, final boolean onlyAttackers, final Rule only, final float extraReach) {
+		final boolean creepRules = game.isNeutralAggressive(creep.getPlayerIndex());
+		final boolean gated = creepRules && isGated(orderId);
+		if (gated && !isGateOpen(game, creep)) {
+			return false;
+		}
 		final float range = getCastRange(ability) + extraReach;
 		// Measured on 1.29: a creep that shoots from afar casts Faerie Fire only on flyers, one that fights in melee
 		// on anyone.
@@ -593,6 +625,7 @@ public interface CCreepCastAbility {
 			}
 			final double distance = creep.distance(enumUnit);
 			if (((best[0] == null) || (distance < bestDistance[0]))
+					&& (!creepRules || isWorth(game, creep, ability, orderId, enumUnit))
 					&& canTarget(game, creep, ability, orderId, enumUnit)) {
 				best[0] = enumUnit;
 				bestDistance[0] = distance;
@@ -602,62 +635,169 @@ public interface CCreepCastAbility {
 		CUnit target = best[0];
 		if ((target == null) && creep.canReach(attackTarget, range)
 				&& (!onlyAttackers || isAttacking(game, attackTarget, player)) && isRuleTarget(rule, attackTarget)
+				&& (!creepRules || isWorth(game, creep, ability, orderId, attackTarget))
 				&& canTarget(game, creep, ability, orderId, attackTarget)) {
 			target = attackTarget;
 		}
-		if (target == null) {
+		if ((target == null) || (gated && isClaimed(game, creep, target))) {
 			return false;
 		}
 		// Carrion Swarm and Crushing Wave are aimed at a point here; 1.29 creeps aim them at the unit.
-		return creep.order(game, orderId, target, true)
+		final boolean cast = creep.order(game, orderId, target, true)
 				|| creep.order(game, orderId, new AbilityPointTarget(target.getX(), target.getY()), true);
+		if (cast && gated) {
+			claim(game, creep, target);
+		}
+		return cast;
+	}
+
+	/** Slow, Curse and Faerie Fire are autocast by a clock of their own and pass by the player's other spells. */
+	private static boolean isGated(final int orderId) {
+		final Rule rule = Rule.of(orderId);
+		return (rule != Rule.ENEMY_ATTACKING) && (rule != Rule.ENEMY_FAERIE);
+	}
+
+	private static boolean isGateOpen(final CSimulation game, final CUnit creep) {
+		return (game.getGameTurnTick() - game.getPlayer(creep.getPlayerIndex())
+				.getLastCreepOpeningCastTick()) >= ENEMY_SPELL_SPACING_TICKS;
+	}
+
+	/** Whether the player's last spell at an enemy went to this one, was another creep's and still counts. */
+	private static boolean isClaimed(final CSimulation game, final CUnit creep, final CUnit target) {
+		final CPlayer player = game.getPlayer(creep.getPlayerIndex());
+		return (player.getLastCreepSpellTarget() == target.getHandleId())
+				&& (player.getLastCreepSpellCaster() != creep.getHandleId())
+				&& (game.getGameTurnTick() < ((Math.floorDiv(player.getLastCreepOpeningCastTick(), CLAIM_BEAT_TICKS)
+						+ CLAIM_BEATS) * CLAIM_BEAT_TICKS));
+	}
+
+	private static void claim(final CSimulation game, final CUnit creep, final CUnit target) {
+		final CPlayer player = game.getPlayer(creep.getPlayerIndex());
+		player.setLastCreepOpeningCastTick(game.getGameTurnTick());
+		player.setLastCreepSpell(creep.getHandleId(), target.getHandleId());
+	}
+
+	/** A spell at an enemy with which the creep answers a hit, held back like the others while one was just cast. */
+	static boolean tryAnswer(final CSimulation game, final CUnit creep, final CAbility ability, final int orderId,
+			final CUnit enemy) {
+		if (!isGateOpen(game, creep) || isClaimed(game, creep, enemy)
+				|| !canTarget(game, creep, ability, orderId, enemy) || !creep.order(game, orderId, enemy, true)) {
+			return false;
+		}
+		claim(game, creep, enemy);
+		return true;
+	}
+
+	/** The conditions a creep's spell has on the enemy, apart from what it may target. */
+	private static boolean isWorth(final CSimulation game, final CUnit creep, final CAbility ability,
+			final int orderId, final CUnit enemy) {
+		final boolean hero = enemy.getHeroData() != null;
+		switch (orderId) {
+		case OrderIds.firebolt: {
+			if (hero || !(ability instanceof CAbilityThunderBolt)) {
+				return true;
+			}
+			final float overDamage = enemy.getLife() - ((CAbilityThunderBolt) ability).getDamage();
+			return (overDamage >= FIREBOLT_LIFE_OVER_DAMAGE_MINIMUM) && (overDamage <= FIREBOLT_LIFE_OVER_DAMAGE_MAXIMUM)
+					&& (attackedUnit(enemy) == creep);
+		}
+		case OrderIds.frostnova: {
+			if (hero || !(ability instanceof CAbilityFrostNova)) {
+				return true;
+			}
+			final CAbilityFrostNova nova = (CAbilityFrostNova) ability;
+			return (enemy.getLife() >= nova.getAreaDamage())
+					&& (countArmedEnemies(game, creep, enemy, nova.getAreaOfEffect()) >= NOVA_MINIMUM_TARGETS);
+		}
+		default:
+			return true;
+		}
+	}
+
+	private static int countArmedEnemies(final CSimulation game, final CUnit creep, final CUnit around,
+			final float area) {
+		final CPlayer player = game.getPlayer(creep.getPlayerIndex());
+		final int[] count = { 0 };
+		game.getWorldCollision().enumUnitsInRange(around.getX(), around.getY(), area, (enumUnit) -> {
+			if (!enumUnit.isDead() && !enumUnit.isHidden() && !enumUnit.isUnitAlly(player) && !enumUnit.isInvulnerable()
+					&& !enumUnit.isBuilding() && !enumUnit.getCurrentAttacks().isEmpty()) {
+				count[0]++;
+			}
+			return count[0] >= NOVA_MINIMUM_TARGETS;
+		});
+		return count[0];
 	}
 
 	/**
-	 * Measured on 1.29: a fighting creep looks at the enemies in reach of its Ensnare on every half second of its age
-	 * (the beat of its opening cast) and casts it on the nearest one that was not in reach at the look before, walking
-	 * up to it if it must. Enemies that stood in reach when the fight began are never chosen later, whatever they do;
-	 * the one that comes walking in, or is made there, is. The creep that comes first of those of one owner casts it:
-	 * the others wait out the second between two such casts. The original game lets the cast fail on some looks for a
-	 * reason that is not known, this does not.
+	 * The spell of a creep or hero that is cast on an enemy coming into its reach (Ensnare), or null; found again only
+	 * when its abilities are not the ones looked at last.
+	 */
+	static CAbility findArrivalSpell(final CUnit creep, final ArrivalSpell known) {
+		final List<CAbility> abilities = creep.getAbilities();
+		if (!known.isFor(abilities)) {
+			known.set(abilities, firstArrivalSpell(abilities, false));
+		}
+		final CAbility spell = known.getSpell();
+		return ((spell != null) && spell.isDisabled()) ? firstArrivalSpell(abilities, true) : spell;
+	}
+
+	/** Whether any of the creep's abilities is one it could cast: most creeps have none and are asked every step. */
+	static boolean hasActiveAbility(final CUnit creep, final ArrivalSpell known) {
+		final List<CAbility> abilities = creep.getAbilities();
+		if (!known.isFor(abilities)) {
+			known.set(abilities, firstArrivalSpell(abilities, false));
+		}
+		return known.isActive();
+	}
+
+	static CAbility firstArrivalSpell(final List<CAbility> abilities, final boolean enabled) {
+		for (final CAbility candidate : abilities) {
+			if ((candidate instanceof GenericSingleIconActiveAbility) && !(enabled && candidate.isDisabled())
+					&& (Rule.of(((GenericSingleIconActiveAbility) candidate).getBaseOrderId()) == Rule.ENEMY_OPENING)) {
+				return candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Measured on 1.29: on every half second of its age (the beat of its opening cast) a creep looks at the enemies in
+	 * reach of its Ensnare and casts it on the nearest one that was not in reach at the look before, walking up to it
+	 * if it must. A creep looks whether it fights or not, and such an enemy is asked about at that look only: when the
+	 * creep attacks nobody then (unless it has no attack at all), when its spell is not ready or when another creep of
+	 * the player has just cast, it is left alone until it goes out of reach and comes back. A hero of a campaign
+	 * computer player looks only while he fights, and never at his own target.
 	 *
+	 * @param attackTarget the unit the creep attacks, or null
 	 * @param watch what was seen at the last look
 	 * @return true when the creep was ordered to cast
 	 */
-	static boolean tryArrivalCast(final CSimulation game, final CUnit creep, final CUnit attackTarget,
-			final ArrivalWatch watch) {
-		CAbility found = null;
-		int foundOrder = 0;
-		for (final CAbility candidate : creep.getAbilities()) {
-			if (!candidate.isDisabled() && (candidate instanceof GenericSingleIconActiveAbility)) {
-				final int candidateOrder = ((GenericSingleIconActiveAbility) candidate).getBaseOrderId();
-				if (Rule.of(game, creep, candidateOrder) == Rule.ENEMY_OPENING) {
-					found = candidate;
-					foundOrder = candidateOrder;
-					break;
-				}
-			}
+	static boolean tryArrivalCast(final CSimulation game, final CUnit creep, final CAbility ability,
+			final CUnit attackTarget, final ArrivalWatch watch) {
+		final boolean creepRules = game.isNeutralAggressive(creep.getPlayerIndex());
+		final int orderId = ((GenericSingleIconActiveAbility) ability).getBaseOrderId();
+		boolean ready = (attackTarget != null) || (creepRules && creep.getCurrentAttacks().isEmpty());
+		if (ready) {
+			final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
+			ability.checkCanUse(game, creep, creep.getPlayerIndex(), orderId, true, activation);
+			ready = activation.isOk();
 		}
-		if (found == null) {
-			return false;
-		}
-		final CAbility ability = found;
-		final int orderId = foundOrder;
-		final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
-		ability.checkCanUse(game, creep, creep.getPlayerIndex(), orderId, true, activation);
-		final boolean ready = activation.isOk();
-		final boolean started = watch.isStarted();
-		final float range = getCastRange(ability) + ARRIVAL_REACH_EXTRA;
+		final boolean chooses = ready && watch.isStarted();
+		final float range = getCastRange(ability) + (creepRules ? WATCH_REACH_EXTRA : ARRIVAL_REACH_EXTRA);
 		final CPlayer player = game.getPlayer(creep.getPlayerIndex());
 		watch.beginLook();
-		game.getWorldCollision().enumUnitsInRange(creep.getX(), creep.getY(), range + 64, (enumUnit) -> {
+		final float side = range + 64;
+		final int owner = creep.getPlayerIndex();
+		game.getWorldCollision().enumUnitsInRectReadOnly(new Rectangle(creep.getX() - side, creep.getY() - side,
+				side * 2, side * 2), (enumUnit) -> {
 			if (enumUnit.isDead() || enumUnit.isHidden() || enumUnit.isUnitAlly(player)
-					|| (StrictMath.hypot(enumUnit.getX() - creep.getX(), enumUnit.getY() - creep.getY()) > range)) {
+					|| (creepRules ? !isInCircle(creep, enumUnit, range + enumUnit.getUnitType().getCollisionSize())
+							: (StrictMath.hypot(enumUnit.getX() - creep.getX(), enumUnit.getY() - creep.getY()) > range))) {
 				return false;
 			}
 			final int id = enumUnit.getHandleId();
 			watch.record(id);
-			if (started && ready && (enumUnit != attackTarget) && !watch.wasSeen(id)) {
+			if (chooses && (creepRules || (enumUnit != attackTarget)) && !watch.wasSeen(id)) {
 				final double distance = creep.distance(enumUnit);
 				if (((watch.best == null) || (distance < watch.bestDistance))
 						&& canTarget(game, creep, ability, orderId, enumUnit)) {
@@ -666,11 +806,18 @@ public interface CCreepCastAbility {
 				}
 			}
 			return false;
-		});
+		}, (owner < CWorldCollision.MAX_OWNER_MASK_BIT) ? (1 << owner) : 0);
 		final CUnit best = watch.best;
 		watch.endLook();
 		if (best == null) {
 			return false;
+		}
+		if (creepRules) {
+			if (!isGateOpen(game, creep) || isClaimed(game, creep, best) || !creep.order(game, orderId, best, true)) {
+				return false;
+			}
+			claim(game, creep, best);
+			return true;
 		}
 		final int tick = game.getGameTurnTick();
 		if ((tick - player.getLastCreepOpeningCastTick()) < OPENING_CAST_SPACING_TICKS) {
@@ -681,6 +828,12 @@ public interface CCreepCastAbility {
 			return true;
 		}
 		return false;
+	}
+
+	private static boolean isInCircle(final CUnit creep, final CUnit unit, final double radius) {
+		final double dx = unit.getX() - creep.getX();
+		final double dy = unit.getY() - creep.getY();
+		return ((dx * dx) + (dy * dy)) <= (radius * radius);
 	}
 
 	static boolean isHitCastOrder(final int orderId) {
@@ -790,6 +943,10 @@ public interface CCreepCastAbility {
 	static boolean isRuleTarget(final Rule rule, final CUnit target) {
 		if (rule == Rule.ENEMY_AIR) {
 			return target.getMovementType() == MovementType.FLY;
+		}
+		if (rule == Rule.ENEMY_AIR_WEAK) {
+			return (target.getMovementType() == MovementType.FLY)
+					&& ((target.getHeroData() == null) || (target.getLife() < ENSNARED_HERO_LIFE));
 		}
 		if (rule == Rule.ENEMY_RANGED) {
 			return !isMelee(target);
@@ -1007,7 +1164,8 @@ public interface CCreepCastAbility {
 	 * creep itself) at the second;
 	 * Faerie Fire and Raise Dead (with corpses near) at the third; Carrion Swarm and Crushing Wave at the fourth.
 	 * Frost Armor also goes on an ally an enemy is sent against before the fight, like Heal. Polymorph, Hex, Roar,
-	 * Abolish Magic and Rejuvenation on allies were never seen cast. Heroes of such a player also cast Mirror Image,
+	 * Abolish Magic and Rejuvenation on allies were never seen cast; Banish answers hits, see CCreepCasting. Heroes of
+	 * such a player also cast Mirror Image,
 	 * Bladestorm, Divine Shield, Feral Spirit, Summon Phoenix and Spirit of Vengeance once they fight, Blizzard and
 	 * Inferno at once (Bladestorm from the second thought on, Mirror Image goes first even when learned later), Storm
 	 * Bolt, Entangling Roots and Mana Burn like the blasts, Force of Nature on the nearest tree once an enemy hits them
@@ -1020,7 +1178,7 @@ public interface CCreepCastAbility {
 		ENEMY(false, 1), TOGGLE_ON(false, 1), ENEMY_AIR(false, 1), ENEMY_RANGED(false, 0), ENEMY_FAERIE(false, 2),
 		ENEMY_FIRST(false, 0), ENEMY_OPENING(false, 0), ENEMY_LATE(false, 3), ENEMY_HERO(false, 1), ARMOR(false, 1),
 		SELF_BUFF(false, 1), SELF_HEAL(true, 0), CORPSES(false, 2), SLEEP(false, 1), FIGHT(false, 0),
-		BLADESTORM(false, 1), TREE(false, 0), CORPSE_TARGET(false, 0), SUMMON(false, 0);
+		BLADESTORM(false, 1), TREE(false, 0), CORPSE_TARGET(false, 0), SUMMON(false, 0), ENEMY_AIR_WEAK(false, 1);
 
 		private final boolean everyTick;
 		private final int minimumThinks;

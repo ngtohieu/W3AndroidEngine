@@ -12,6 +12,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
@@ -24,6 +25,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffTy
  * acquiring targets, so that it stays hidden.
  */
 public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
+	/** The fade starts this long after the unit came to rest. */
+	private static final float REST_SECONDS = 0.01f;
+
 	private float fadeDuration;
 	private float dayNightDuration;
 	private float actionDuration;
@@ -32,7 +36,12 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 	private final StateModBuff invisibility = new StateModBuff(StateModBuffType.INVISIBLE, 1);
 	private boolean melded;
 	private boolean eligible;
-	private boolean lastBlockedByDay = true;
+	private boolean lastBlockedByDay;
+	private boolean lastBlockedByAction;
+	/** An action that began while the unit stood holds the fade back until then. */
+	private int actionWaitEndTick;
+	private COrder lastSeenOrder;
+	private boolean orderSeen;
 	private int meldTick;
 	private int unseenUntilTick = Integer.MIN_VALUE;
 
@@ -113,22 +122,40 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		if (isDisabled()) {
+			return;
+		}
 		final boolean dark = this.permanent || game.isNight();
 		final boolean acting = isActing(unit);
 		final boolean nowEligible = dark && !acting && !unit.isDead();
 		final int tick = game.getGameTurnTick();
+		final boolean ordered = takeNewOrder(unit);
 		if (nowEligible && !this.eligible) {
-			final float delay;
 			if (this.lastBlockedByDay) {
-				delay = Math.max(this.fadeDuration, this.dayNightDuration);
+				this.meldTick = tick + CTimer.wholeSteps(this.dayNightDuration);
+			}
+			else if (this.lastBlockedByAction) {
+				this.meldTick = Math.max(tick + CTimer.ceilSteps(this.fadeDuration + REST_SECONDS),
+						this.actionWaitEndTick + CTimer.wholeSteps(this.fadeDuration));
 			}
 			else {
-				delay = this.actionDuration + this.fadeDuration;
+				this.meldTick = tick + CTimer.wholeSteps(this.fadeDuration);
 			}
-			this.meldTick = tick + CTimer.wholeSteps(delay);
+		}
+		else if (nowEligible && ordered) {
+			// An order the unit carries out where it stands (hold position) shows it like any other.
+			this.actionWaitEndTick = tick + CTimer.wholeSteps(this.actionDuration);
+			this.meldTick = this.actionWaitEndTick + CTimer.wholeSteps(this.fadeDuration);
+			if (this.melded) {
+				unmeld(game, unit);
+			}
 		}
 		else if (!nowEligible) {
+			if (this.eligible && acting) {
+				this.actionWaitEndTick = tick + CTimer.wholeSteps(this.actionDuration);
+			}
 			this.lastBlockedByDay = !dark;
+			this.lastBlockedByAction = acting;
 			if (this.melded) {
 				unmeld(game, unit);
 			}
@@ -139,6 +166,16 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 			unit.addStateModBuff(this.invisibility);
 			unit.computeUnitState(game, StateModBuffType.INVISIBLE);
 		}
+	}
+
+	/** Whether the unit took an order since the last step, a stop and the hide order aside. */
+	private boolean takeNewOrder(final CUnit unit) {
+		final COrder order = unit.getCurrentOrder();
+		final boolean ordered = this.orderSeen && (order != this.lastSeenOrder) && (order != null)
+				&& (order.getOrderId() != OrderIds.stop) && (order.getOrderId() != OrderIds.ambush);
+		this.lastSeenOrder = order;
+		this.orderSeen = true;
+		return ordered;
 	}
 
 	private boolean isActing(final CUnit unit) {
@@ -162,7 +199,10 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 			unmeld(game, unit);
 		}
 		this.eligible = false;
-		this.lastBlockedByDay = true;
+		this.lastBlockedByDay = false;
+		this.lastBlockedByAction = false;
+		this.lastSeenOrder = null;
+		this.orderSeen = false;
 	}
 
 }

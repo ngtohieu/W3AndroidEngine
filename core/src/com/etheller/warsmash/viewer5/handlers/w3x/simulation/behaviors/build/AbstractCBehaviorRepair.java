@@ -14,12 +14,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 
 /**
  * Repairing a unit or destructable: the cost is paid step by step while the life goes up, and the work stops when the
  * player cannot pay.
  */
 public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
+	/** Keeps the rounding of many small steps from reaching the next whole unit before the work is over. */
+	private static final float COST_ROUNDING = 1e-3f;
+
 	private final AbstractCAbilityRepair ability;
 	private final AbilityTargetStillAliveAndTargetableVisitor stillAliveVisitor;
 
@@ -31,7 +36,14 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 	protected float goldPerUpdate = 0;
 	protected float lumberPerUpdate = 0;
 	protected float hpPerUpdate = 0;
+	/** Whether the rates are those of helping to build. False in older saves, which count them again when they build. */
+	private boolean buildRates;
 	private boolean autoOrder;
+	/** The worker has yet to play its cast point. False in games saved before there was one: those work already. */
+	private boolean waitsForWork;
+	private boolean castPointStarted;
+	/** Null until the first cast point, also in games saved before there was one. */
+	private CExactExpiry castPoint;
 
 	public AbstractCBehaviorRepair(final CUnit unit, final AbstractCAbilityRepair ability) {
 		super(unit);
@@ -44,13 +56,25 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 	}
 
 	public CBehavior reset(final CSimulation game, final CWidget target, final boolean autoOrder) {
+		if (isWorking()) {
+			// The same behavior goes on with the new order, so nothing else ends the work on the old target.
+			leaveWork();
+		}
+		cancelCastPoint(game);
+		this.waitsForWork = true;
 		this.autoOrder = autoOrder;
 		this.nextNotifyTick = 0;
 		this.totalGoldCharged = 0;
 		this.totalLumberCharged = 0;
+		setRates(target);
+		return innerReset(game, target, false);
+	}
+
+	private void setRates(final CWidget target) {
 		if (target instanceof CUnit) {
 			final CUnit taru = (CUnit) target;
-			if (!setBuildRates(taru)) {
+			this.buildRates = setBuildRates(taru);
+			if (!this.buildRates) {
 				this.goldPerUpdate = taru.getUnitType().getGoldRepairCost()
 						* (WarsmashConstants.SIMULATION_STEP_TIME / taru.getUnitType().getRepairTime())
 						* this.ability.getRepairCostRatio() / this.ability.getRepairTimeRatio();
@@ -79,7 +103,29 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 			this.lumberPerUpdate = 0;
 			this.hpPerUpdate = 0;
 		}
-		return innerReset(game, target, false);
+	}
+
+	/** A building that is finished after the order was given is repaired at the speed and the price of a repair. */
+	private void keepRates(final CUnit targetUnit, final boolean building) {
+		if ((targetUnit != null) && (building != this.buildRates)) {
+			setRates(targetUnit);
+		}
+	}
+
+	/**
+	 * For the worker that has just started the target building. Measured on 1.29: it builds from the start, with no cast
+	 * point before it.
+	 */
+	public void workAtOnce() {
+		this.waitsForWork = false;
+		if (isWorking()) {
+			// A trigger of the construction start event ordered the repair already: this behavior does not begin again.
+			joinWork();
+		}
+	}
+
+	private boolean isWorking() {
+		return !this.waitsForWork && (this.unit.getCurrentBehavior() == this);
 	}
 
 	protected AbstractCAbilityRepair getAbility() {
@@ -91,9 +137,9 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		return false;
 	}
 
-	/** Whole gold or lumber paid for a running repair cost: a started unit is paid at once. */
+	/** Whole gold or lumber paid for a running repair cost: the first at the start, the next once that one is used up. */
 	static int chargedSoFar(final float cost) {
-		return (int) Math.ceil(cost);
+		return Math.max(1, (int) Math.ceil(cost - COST_ROUNDING));
 	}
 
 	@Override
@@ -110,29 +156,16 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
+		if (this.waitsForWork) {
+			return updateCastPoint(simulation, withinFacingWindow);
+		}
 		final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
 		final boolean building = isBuildTarget(targetUnit);
-		if (this.target instanceof CWidget) {
-			final CWidget targetWidget = (CWidget) this.target;
-			if ((targetWidget.getLife() >= targetWidget.getMaxLife()) && !building && stopsWhenUndamaged()) {
-				return this.unit.pollNextOrderBehavior(simulation);
-			}
+		if (!building && isUndamaged()) {
+			return this.unit.pollNextOrderBehavior(simulation);
 		}
-		if (!building || (targetUnit.getWorker() != this.unit)) {
-			final float ng = this.totalGoldCharged + this.goldPerUpdate
-					+ extraCharge(targetUnit, this.goldPerUpdate);
-			final float nl = this.totalLumberCharged + this.lumberPerUpdate
-					+ extraCharge(targetUnit, this.lumberPerUpdate);
-			final int gdx = chargedSoFar(ng) - chargedSoFar(this.totalGoldCharged);
-			final int ldx = chargedSoFar(nl) - chargedSoFar(this.totalLumberCharged);
-			this.totalGoldCharged = ng;
-			this.totalLumberCharged = nl;
-			if (!simulation.getPlayer(this.unit.getPlayerIndex()).charge(gdx, ldx)) {
-				return this.unit.pollNextOrderBehavior(simulation);
-			}
-		}
-		this.unit.getUnitAnimationListener().playAnimation(false, AnimationTokens.PrimaryTag.STAND, SequenceUtils.WORK,
-				1.0f, true);
+		keepRates(targetUnit, building);
+		playWorkAnimation();
 		if ((this.nextNotifyTick == 0) || (simulation.getGameTurnTick() >= this.nextNotifyTick)) {
 			if (this.nextNotifyTick == 0) {
 				this.nextNotifyTick = simulation.getGameTurnTick()
@@ -142,13 +175,15 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 				this.unit.fireBehaviorChangeEvent(simulation, this, true);
 			}
 		}
-		if (this.target instanceof CWidget) {
-			if (building) {
-				return buildStep(simulation, targetUnit);
+		if (building) {
+			if (buildStep(simulation, targetUnit)) {
+				return this;
 			}
+		}
+		else if (this.target instanceof CWidget) {
 			final CWidget targetWidget = (CWidget) this.target;
 			float newLifeValue = targetWidget.getLife() + this.hpPerUpdate;
-			final boolean done = newLifeValue > targetWidget.getMaxLife();
+			final boolean done = newLifeValue >= targetWidget.getMaxLife();
 			if (done) {
 				newLifeValue = targetWidget.getMaxLife();
 			}
@@ -157,16 +192,133 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
 		}
+		if ((!building || (targetUnit.getWorker() != this.unit)) && !payStep(simulation, targetUnit)) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
 		return this;
+	}
+
+	/** Pays what is due of the running cost; false when the player cannot. */
+	private boolean payStep(final CSimulation simulation, final CUnit targetUnit) {
+		final float ng = this.totalGoldCharged + this.goldPerUpdate + extraCharge(targetUnit, this.goldPerUpdate);
+		final float nl = this.totalLumberCharged + this.lumberPerUpdate
+				+ extraCharge(targetUnit, this.lumberPerUpdate);
+		final int gdx = chargedSoFar(ng) - chargedSoFar(this.totalGoldCharged);
+		final int ldx = chargedSoFar(nl) - chargedSoFar(this.totalLumberCharged);
+		this.totalGoldCharged = ng;
+		this.totalLumberCharged = nl;
+		return ((gdx == 0) && (ldx == 0)) || pay(simulation, gdx, ldx);
+	}
+
+	/** Measured on 1.29: every payment, also one of gold alone, needs one of each that the work costs. */
+	private boolean pay(final CSimulation simulation, final int gold, final int lumber) {
+		final CPlayer player = simulation.getPlayer(this.unit.getPlayerIndex());
+		if (((this.goldPerUpdate > 0) && (player.getGold() < 1))
+				|| ((this.lumberPerUpdate > 0) && (player.getLumber() < 1))) {
+			return false;
+		}
+		return player.charge(gold, lumber);
+	}
+
+	/** Measured on 1.29: the work starts one cast point of the worker after it reached and faced the target. */
+	private CBehavior updateCastPoint(final CSimulation simulation, final boolean withinFacingWindow) {
+		if (!this.castPointStarted) {
+			if (isTurningToCast(withinFacingWindow)) {
+				return this;
+			}
+			this.castPointStarted = true;
+			if (this.castPoint == null) {
+				this.castPoint = new CExactExpiry();
+			}
+			this.castPoint.start(simulation, this.unit.getUnitType().getCastPoint());
+		}
+		playWorkAnimation();
+		if (this.castPoint.isDue(simulation) && this.castPoint.check(simulation, this::startWorkInStep)) {
+			return startWork(simulation);
+		}
+		return this;
+	}
+
+	private void startWorkInStep(final CSimulation simulation) {
+		if (!this.waitsForWork || !this.castPointStarted || (this.unit.getCurrentBehavior() != this)
+				|| this.unit.isDead() || this.unit.isPaused() || !checkTargetStillValid(simulation)
+				|| !isWithinRange(simulation)) {
+			return;
+		}
+		final CBehavior next = startWork(simulation);
+		if (next != this) {
+			this.unit.beginBehavior(simulation, next);
+		}
+	}
+
+	private CBehavior startWork(final CSimulation simulation) {
+		final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
+		final boolean building = isBuildTarget(targetUnit);
+		if (!building && isUndamaged()) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		keepRates(targetUnit, building);
+		// A worker that comes to a building without a builder takes it over for free.
+		final boolean takesOver = building
+				&& ((targetUnit.getWorker() == null) || (targetUnit.getWorker() == this.unit));
+		if (!takesOver
+				&& !pay(simulation, this.goldPerUpdate > 0 ? 1 : 0, this.lumberPerUpdate > 0 ? 1 : 0)) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		this.waitsForWork = false;
+		if (isWorking()) {
+			joinWork();
+		}
+		// else the worker has just arrived, and joins when its walk hands over to this behavior
+		return this;
+	}
+
+	/** Measured on 1.29: work on a target at full life ends without a payment. */
+	private boolean isUndamaged() {
+		if (!(this.target instanceof CWidget)) {
+			return false;
+		}
+		final CWidget targetWidget = (CWidget) this.target;
+		return targetWidget.getLife() >= targetWidget.getMaxLife();
+	}
+
+	private void cancelCastPoint(final CSimulation simulation) {
+		this.castPointStarted = false;
+		if (this.castPoint != null) {
+			this.castPoint.cancel(simulation);
+		}
+	}
+
+	private void playWorkAnimation() {
+		this.unit.getUnitAnimationListener().playAnimation(false, AnimationTokens.PrimaryTag.STAND, SequenceUtils.WORK,
+				1.0f, true);
+	}
+
+	@Override
+	public boolean showsWork() {
+		return !this.waitsForWork || this.castPointStarted;
+	}
+
+	@Override
+	protected boolean usesCastTurn() {
+		return this.waitsForWork && (this.unit.getUnitType().getTurnRate() > 0) && !this.unit.isBuilding();
+	}
+
+	@Override
+	protected boolean isFacingLocked() {
+		return this.waitsForWork && this.castPointStarted;
+	}
+
+	/** The worker is at work on the target from now on. */
+	protected void joinWork() {
+	}
+
+	/** The worker that was at work on the target no longer is. */
+	protected void leaveWork() {
 	}
 
 	/** Whether the target is a building this worker helps to build rather than repairs. */
 	protected boolean isBuildTarget(final CUnit targetUnit) {
-		return false;
-	}
-
-	/** Whether the work ends without a charge when the target is found at full life. */
-	protected boolean stopsWhenUndamaged() {
 		return false;
 	}
 
@@ -175,9 +327,9 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		return 0;
 	}
 
-	/** One step of helping to build the target. */
-	protected CBehavior buildStep(final CSimulation simulation, final CUnit targetUnit) {
-		return this;
+	/** One step of helping to build the target; true when it is built. */
+	protected boolean buildStep(final CSimulation simulation, final CUnit targetUnit) {
+		return false;
 	}
 
 	@Override
@@ -192,14 +344,27 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 
 	@Override
 	protected void resetBeforeMoving(final CSimulation simulation) {
+		cancelCastPoint(simulation);
 	}
 
 	@Override
 	public void begin(final CSimulation game) {
+		if (!this.waitsForWork) {
+			joinWork();
+		}
+	}
+
+	@Override
+	public boolean endsOnRemoval() {
+		return true;
 	}
 
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
+		cancelCastPoint(game);
+		if (!this.waitsForWork) {
+			leaveWork();
+		}
 	}
 
 	@Override

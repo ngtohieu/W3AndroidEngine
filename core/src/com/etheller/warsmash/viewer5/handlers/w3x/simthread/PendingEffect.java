@@ -5,15 +5,18 @@ import java.util.List;
 
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectState;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 
 /**
  * What a script's effect handle is while the simulation runs on its own thread: the handle exists at once, the effect
  * itself is made by the render thread when the frame that holds the creating command is played, and is attached then.
- * Every use of the effect runs as a command after the one that made it, on the render thread.
+ * Every use of the effect runs as a command after the one that made it, on the render thread; where the script put it and
+ * the scale it gave are kept here too, so that reading them back neither waits for that thread nor depends on it.
  */
-public final class PendingEffect extends AllocatedHandle implements ScriptEffect {
+public final class PendingEffect extends AllocatedHandle implements ScriptEffectState {
 	/**
 	 * How the script asked for the effect, which a save made before the render thread has made it keeps in its place:
 	 * the model, and either the widget it is attached to (with the attachment points) or the spot it stands on.
@@ -41,6 +44,9 @@ public final class PendingEffect extends AllocatedHandle implements ScriptEffect
 	private volatile boolean attached;
 	private volatile boolean ended;
 	private volatile RenderSpellEffect effect;
+	/** What the script reads back, kept on the simulation thread whatever became of the drawn effect. */
+	private ScriptEffectPlace place;
+	private final float[] scale = { 1, 1, 1 };
 
 	public PendingEffect() {
 		this(null);
@@ -53,6 +59,33 @@ public final class PendingEffect extends AllocatedHandle implements ScriptEffect
 	/** How the script asked for the effect, null when the way is not known. */
 	public Creation creation() {
 		return this.creation;
+	}
+
+	@Override
+	public ScriptEffectPlace place(final CSimulation simulation) {
+		if ((this.place == null) && (this.creation != null) && (this.creation.widget == null)
+				&& (this.creation.modelName != null)) {
+			this.place = new ScriptEffectPlace(this.creation.x, this.creation.y,
+					simulation.getTerrainData().getMeshGroundZ(this.creation.x, this.creation.y));
+		}
+		return this.place;
+	}
+
+	@Override
+	public ScriptEffectPlace knownPlace() {
+		return this.place;
+	}
+
+	@Override
+	public void setScale(final float x, final float y, final float z) {
+		this.scale[0] = x;
+		this.scale[1] = y;
+		this.scale[2] = z;
+	}
+
+	@Override
+	public float getScale(final int axis) {
+		return this.creation == null ? 0 : this.scale[axis];
 	}
 
 	/** The script destroyed or removed the effect; a save made before the render thread made it keeps it ended. */
@@ -74,6 +107,10 @@ public final class PendingEffect extends AllocatedHandle implements ScriptEffect
 		if ((made != null) && (made.getHandleId() == 0)) {
 			// the effect stands for the script's handle, as when no thread makes it later: a save names it by this id
 			made.setHandleId(getHandleId());
+			made.setScriptHandle(this);
+		}
+		if (made != null) {
+			made.setScriptState(this);
 		}
 		this.effect = made;
 		this.attached = true;

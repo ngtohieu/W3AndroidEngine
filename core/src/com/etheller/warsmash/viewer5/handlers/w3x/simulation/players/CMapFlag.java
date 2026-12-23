@@ -28,7 +28,9 @@ public enum CMapFlag implements CHandle {
 	MAP_SHARED_ADVANCED_CONTROL(8192 * 8),
 	MAP_RANDOM_HERO(8192 * 16),
 	MAP_RANDOM_RACES(8192 * 32),
-	MAP_RELOADED(8192 * 64);
+	MAP_RELOADED(8192 * 64),
+	/** Has no name in common.j; a script reads it with ConvertMapFlag(1048576). */
+	MAP_CUSTOM_FORCES(8192 * 128);
 
 	private final int id;
 

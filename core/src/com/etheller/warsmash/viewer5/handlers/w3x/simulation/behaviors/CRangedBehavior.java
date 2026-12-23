@@ -11,6 +11,18 @@ public interface CRangedBehavior extends CBehavior {
 		return false;
 	}
 
+	/**
+	 * The walk is held up and brings the unit no nearer. True when it can act from where it stands; then
+	 * {@link #isWithinRange} is true as well.
+	 */
+	default boolean actsWhereHeldUp(final CSimulation simulation) {
+		return false;
+	}
+
+	/** The walk ends before the target was in range because no way leads there; {@link #endMove} follows. */
+	default void onWalkGivenUp(final CSimulation simulation) {
+	}
+
 	void endMove(CSimulation game, boolean interrupted);
 	
 	AbilityTarget getTarget();

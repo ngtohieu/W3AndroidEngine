@@ -1,5 +1,6 @@
 package com.etheller.warsmash.parsers.jass;
 
+import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
@@ -16,6 +17,7 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
+import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -36,11 +38,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CStartLocPr
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CGameSpeed;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CGameType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDensity;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.function.Supplier;
 
 import static com.etheller.warsmash.parsers.jass.CommonNatives.intArg;
 import static com.etheller.warsmash.parsers.jass.CommonNatives.nullable;
@@ -56,15 +58,48 @@ final class ConfigNatives {
 	private ConfigNatives() {
 	}
 
+	/** The start location a script defines: an index that is no player's writes the first one. */
+	private static War3MapConfigStartLoc findStartLocToDefine(final War3MapConfig mapConfig, final int whichStartLoc) {
+		if ((whichStartLoc < 0) || (whichStartLoc > 23)) {
+			Log.warn("The script defines start location " + whichStartLoc + " (0 to 23 exist), start location 0 is used");
+			return mapConfig.findStartLoc(0);
+		}
+		return mapConfig.findStartLoc(whichStartLoc);
+	}
+
+	/**
+	 * Measured: the default difficulty is its own setting, until a script sets it the game's one. It is the player's,
+	 * so a replay answers with the one the recording player had and sets none.
+	 *
+	 * @param viewer the running game's, or null in the lobby
+	 */
+	static void registerDefaultDifficulty(final JassProgram jassProgramVisitor, final War3MapConfig mapConfig,
+			final HandleJassType gamedifficultyType, final War3MapViewer viewer) {
+		jassProgramVisitor.getJassNativeManager().createNative("GetDefaultDifficulty",
+				(arguments, globalScope, triggerScope) -> {
+					final int own = CCampaignProgress.getDefaultDifficulty();
+					final int stored = viewer == null ? own : viewer.replayedLocalInt(own);
+					return new HandleJassValue(gamedifficultyType,
+							((stored >= 0) && (stored < CMapDifficulty.VALUES.length)) ? CMapDifficulty.VALUES[stored]
+									: mapConfig.getGameDifficulty());
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("SetDefaultDifficulty",
+				(arguments, globalScope, triggerScope) -> {
+					final CMapDifficulty difficulty = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if ((difficulty != null) && ((viewer == null) || !viewer.isReplayPlayback())) {
+						CCampaignProgress.setDefaultDifficulty(difficulty.ordinal());
+					}
+					return null;
+				});
+	}
+
 	static void register(final JassProgram jassProgramVisitor, final War3MapConfig mapConfig,
 			final HandleJassType startlocprioType, final HandleJassType gametypeType,
 			final HandleJassType placementType, final HandleJassType gamespeedType,
 			final HandleJassType gamedifficultyType, final HandleJassType mapdensityType,
 			final HandleJassType locationType, final HandleJassType playerType, final HandleJassType playercolorType,
 			final HandleJassType mapcontrolType, final HandleJassType playerslotstateType, final CPlayerAPI playerAPI,
-			final HandleIdAllocator handleIdAllocator, final GameUI mapStrings) {
-		// Colors the engine cannot draw: kept for GetPlayerColor only, the units keep their last color.
-		final Map<Integer, Integer> unknownPlayerColors = new HashMap<>();
+			final Supplier<HandleIdAllocator> handleIds, final GameUI mapStrings) {
 		jassProgramVisitor.getJassNativeManager().createNative("SetMapName", (arguments, globalScope, triggerScope) -> {
 			final String name = mapStrings
 					.getDisplayedTrigStr(nullable(arguments, 0, StringJassValueVisitor.getInstance()));
@@ -93,7 +128,7 @@ final class ConfigNatives {
 					final Integer whichStartLoc = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final Double x = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					final Double y = arguments.get(2).visit(RealJassValueVisitor.getInstance());
-					final War3MapConfigStartLoc startLoc = mapConfig.findStartLoc(whichStartLoc);
+					final War3MapConfigStartLoc startLoc = findStartLocToDefine(mapConfig, whichStartLoc);
 					if (startLoc != null) {
 						startLoc.setX(x.floatValue());
 						startLoc.setY(y.floatValue());
@@ -108,7 +143,7 @@ final class ConfigNatives {
 					if (whichLocation == null) {
 						return null;
 					}
-					final War3MapConfigStartLoc startLoc = mapConfig.findStartLoc(whichStartLoc);
+					final War3MapConfigStartLoc startLoc = findStartLocToDefine(mapConfig, whichStartLoc);
 					if (startLoc != null) {
 						startLoc.setX(whichLocation.x);
 						startLoc.setY(whichLocation.y);
@@ -162,9 +197,11 @@ final class ConfigNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetGameTypeSupported",
 				(arguments, globalScope, triggerScope) -> {
-					final CGameType gameType = arguments.get(0).visit(ObjectJassValueVisitor.<CGameType>getInstance());
+					final CHandle gameType = arguments.get(0).visit(ObjectJassValueVisitor.<CHandle>getInstance());
 					final Boolean value = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
-					mapConfig.setGameTypeSupported(gameType, value);
+					if (gameType != null) {
+						mapConfig.setGameTypeBitsSupported(gameType.getHandleId(), value);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetMapFlag", (arguments, globalScope, triggerScope) -> {
@@ -216,18 +253,10 @@ final class ConfigNatives {
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("IsGameTypeSupported",
 				(arguments, globalScope, triggerScope) -> {
-					final Object gameType = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					if (gameType instanceof UnknownEnumHandle) {
-						// Game types are bits; 1.29 answers true for a mixed value (99) holding a supported bit.
-						final int bits = ((UnknownEnumHandle) gameType).getHandleId();
-						for (final CGameType type : CGameType.VALUES) {
-							if (((bits & type.getId()) != 0) && mapConfig.isGameTypeSupported(type)) {
-								return BooleanJassValue.TRUE;
-							}
-						}
-						return BooleanJassValue.FALSE;
-					}
-					return BooleanJassValue.of(mapConfig.isGameTypeSupported((CGameType) gameType));
+					final CHandle gameType = arguments.get(0).visit(ObjectJassValueVisitor.<CHandle>getInstance());
+					// Game types are bits; 1.29 answers true for a mixed value (99) holding a supported bit.
+					return BooleanJassValue.of((gameType != null)
+							&& mapConfig.isAnyGameTypeBitSupported(gameType.getHandleId()));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetGameTypeSelected",
 				(arguments, globalScope, triggerScope) -> {
@@ -250,22 +279,7 @@ final class ConfigNatives {
 				(arguments, globalScope, triggerScope) -> {
 					return new HandleJassValue(gamedifficultyType, mapConfig.getGameDifficulty());
 				});
-		// Measured: the default difficulty is its own setting, until a script sets it the game's one.
-		jassProgramVisitor.getJassNativeManager().createNative("GetDefaultDifficulty",
-				(arguments, globalScope, triggerScope) -> {
-					final int stored = CCampaignProgress.getDefaultDifficulty();
-					return new HandleJassValue(gamedifficultyType,
-							((stored >= 0) && (stored < CMapDifficulty.VALUES.length)) ? CMapDifficulty.VALUES[stored]
-									: mapConfig.getGameDifficulty());
-				});
-		jassProgramVisitor.getJassNativeManager().createNative("SetDefaultDifficulty",
-				(arguments, globalScope, triggerScope) -> {
-					final CMapDifficulty difficulty = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					if (difficulty != null) {
-						CCampaignProgress.setDefaultDifficulty(difficulty.ordinal());
-					}
-					return null;
-				});
+		registerDefaultDifficulty(jassProgramVisitor, mapConfig, gamedifficultyType, null);
 		jassProgramVisitor.getJassNativeManager().createNative("GetResourceDensity",
 				(arguments, globalScope, triggerScope) -> {
 					return new HandleJassValue(mapdensityType, mapConfig.getResourceDensity());
@@ -294,7 +308,7 @@ final class ConfigNatives {
 						return new HandleJassValue(locationType, null);
 					}
 					return new HandleJassValue(locationType,
-							new LocationJass(startLoc.getX(), startLoc.getY(), handleIdAllocator.createHandleId()));
+							new LocationJass(startLoc.getX(), startLoc.getY(), handleIds.get().createHandleId()));
 				});
 		// PlayerAPI: with a null player the setters do nothing and the getters read what 1.29 reads.
 
@@ -335,12 +349,12 @@ final class ConfigNatives {
 					final Object playerColor = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					if (player != null) {
 						if (playerColor instanceof CPlayerColor) {
-							unknownPlayerColors.remove(player.getId());
+							player.setUnknownColor(null);
 							playerAPI.setColor(player, (CPlayerColor) playerColor);
 						}
 						else if (playerColor instanceof UnknownEnumHandle) {
 							final int colorId = ((UnknownEnumHandle) playerColor).getHandleId();
-							unknownPlayerColors.put(player.getId(), colorId);
+							player.setUnknownColor(colorId);
 							// Measured on 1.29: a colour past the table draws as its index modulo the table size, and
 							// a negative one leaves the player's colour as it was.
 							if (colorId >= 0) {
@@ -456,9 +470,12 @@ final class ConfigNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayerJass player = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
-					final CMapControl controlType = arguments.get(1)
-							.visit(ObjectJassValueVisitor.<CMapControl>getInstance());
-					if (player != null) {
+					final Object controlValue = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if ((player != null) && (controlValue instanceof UnknownEnumHandle)) {
+						player.setUnknownController(((UnknownEnumHandle) controlValue).getHandleId());
+					}
+					else if (player != null) {
+						final CMapControl controlType = (CMapControl) controlValue;
 						player.setController(controlType);
 						player.setMapComputer(controlType == CMapControl.COMPUTER);
 					}
@@ -509,8 +526,8 @@ final class ConfigNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayerJass player = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
-					if ((player != null) && unknownPlayerColors.containsKey(player.getId())) {
-						return playercolorType.getUnknownEnumValue(unknownPlayerColors.get(player.getId()));
+					if ((player != null) && (player.getUnknownColor() != null)) {
+						return playercolorType.getUnknownEnumValue(player.getUnknownColor());
 					}
 					// 1.29 reads color 0 (red) for a null player.
 					return new HandleJassValue(playercolorType,
@@ -532,6 +549,9 @@ final class ConfigNatives {
 					// Measured: the four neutral slots read as playing creep slots.
 					if (isNeutralSlot(player)) {
 						return new HandleJassValue(mapcontrolType, CMapControl.CREEP);
+					}
+					if (player.getUnknownController() != null) {
+						return mapcontrolType.getUnknownEnumValue(player.getUnknownController());
 					}
 					return new HandleJassValue(mapcontrolType, player.getController());
 				});
@@ -581,7 +601,7 @@ final class ConfigNatives {
 			final CBasePlayer player = playerAPI.getPlayer(mapConfig.toSlot(playerNumber));
 			// As in 1.29, a player's handle is made when the script first asks for it.
 			if (player.getHandleId() == 0) {
-				player.setHandleId(handleIdAllocator.createHandleId());
+				player.setHandleId(handleIds.get().createHandleId());
 			}
 			return new HandleJassValue(playerType, player);
 		});

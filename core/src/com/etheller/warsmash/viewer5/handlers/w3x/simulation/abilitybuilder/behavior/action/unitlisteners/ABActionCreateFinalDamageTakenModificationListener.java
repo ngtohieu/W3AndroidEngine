@@ -15,13 +15,15 @@ public class ABActionCreateFinalDamageTakenModificationListener implements ABAct
 
 	private List<ABAction> actions;
 	private ABBooleanCallback useCastId;
+	/** One of CDamageTakenPhase; 0 leaves the usual one. */
+	private int phase;
 
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore, final int castId) {
 		boolean ucid = true;
 		if (useCastId != null) {
 			ucid = useCastId.callback(game, caster, localStore, castId);
 		}
-		ABFinalDamageTakenModificationListener listener = new ABFinalDamageTakenModificationListener(localStore, actions, castId, ucid);
+		ABFinalDamageTakenModificationListener listener = new ABFinalDamageTakenModificationListener(localStore, actions, castId, ucid, phase);
 
 		localStore.put(ABLocalStoreKeys.LASTCREATEDFDTML, listener);
 	}

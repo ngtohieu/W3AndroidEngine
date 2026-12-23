@@ -32,19 +32,22 @@ public class ABAbilityEffectReactionListener implements CUnitAbilityEffectReacti
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
-		localStore.put(ABLocalStoreKeys.REACTIONALLOWHIT+triggerId, true);
-		localStore.put(ABLocalStoreKeys.REACTIONABILITYCASTER+triggerId, source);
-		localStore.put(ABLocalStoreKeys.REACTIONABILITYTARGET+triggerId, target);
-		localStore.put(ABLocalStoreKeys.REACTIONABILITY+triggerId, ability);
+		final int id = this.triggerId;
+		final Object allowHitBefore = localStore.put(ABLocalStoreKeys.REACTIONALLOWHIT + id, true);
+		final Object casterBefore = localStore.put(ABLocalStoreKeys.REACTIONABILITYCASTER + id, source);
+		final Object targetBefore = localStore.put(ABLocalStoreKeys.REACTIONABILITYTARGET + id, target);
+		final Object abilityBefore = localStore.put(ABLocalStoreKeys.REACTIONABILITY + id, ability);
 		if (actions != null) {
 			for (ABAction action : actions) {
-				action.runAction(simulation, target, localStore, triggerId);
+				action.runAction(simulation, target, localStore, id);
 			}
 		}
-		localStore.remove(ABLocalStoreKeys.REACTIONABILITYCASTER+triggerId);
-		localStore.remove(ABLocalStoreKeys.REACTIONABILITYTARGET+triggerId);
-		localStore.remove(ABLocalStoreKeys.REACTIONABILITY+triggerId);
-		return (boolean) localStore.remove(ABLocalStoreKeys.REACTIONALLOWHIT+triggerId);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.REACTIONABILITYCASTER + id, casterBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.REACTIONABILITYTARGET + id, targetBefore);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.REACTIONABILITY + id, abilityBefore);
+		final boolean allowHit = (boolean) localStore.get(ABLocalStoreKeys.REACTIONALLOWHIT + id);
+		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.REACTIONALLOWHIT + id, allowHitBefore);
+		return allowHit;
 	}
 
 }

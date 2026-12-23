@@ -2,6 +2,9 @@ package com.etheller.warsmash.parsers.lua;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.SoftReference;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.nio.charset.StandardCharsets;
@@ -30,14 +33,16 @@ public final class LuaMapScript {
 	 * its chunk; a script of the map's own gets none.
 	 */
 	private static final String DRIVER = String.join("\n",
-			"local arithmetic = {__ra, __rs, __rm, __rd, __req, __i2r, __href, __hkeep}",
+			"local arithmetic = {__ra, __rs, __rm, __rd, __req, __i2r, __href, __hkeep, __stop, __heq,"
+					+ " __wc_variable}",
 			"local function run(name, chunk, ...)",
 			"  local ok, err = xpcall(chunk, __wc_traceback, ...)",
 			"  if not ok then __report(name .. ': ' .. tostring(err)) end",
 			"  return ok",
 			"end",
 			"local function map()",
-			"  if __map_written then return run('war3map.lua', __map, table.unpack(arithmetic)) end",
+			// Its functions come first: what can fail is the value of a variable, and main runs all the same.
+			"  if __map_written then run('war3map.lua', __map, table.unpack(arithmetic)) return true end",
 			"  return run('war3map.lua', __map)",
 			"end",
 			"function __start()",
@@ -85,14 +90,67 @@ public final class LuaMapScript {
 	}
 
 	private static String read(final DataSource source, final String[] paths) throws IOException {
+		return new String(readBytes(source, paths), StandardCharsets.UTF_8);
+	}
+
+	private static byte[] readBytes(final DataSource source, final String[] paths) throws IOException {
 		for (final String path : paths) {
 			if (source.has(path)) {
 				try (InputStream stream = source.getResourceAsStream(path)) {
-					return new String(IOUtils.toByteArray(stream), StandardCharsets.UTF_8);
+					return IOUtils.toByteArray(stream);
 				}
 			}
 		}
 		throw new IOException("The game data has none of " + String.join(", ", paths));
+	}
+
+	/**
+	 * Blizzard.j as Lua, which the lobby writes for the map's settings and the game runs again. Only softly kept, as the
+	 * compiled JASS scripts are, so that memory the game needs is never held for this.
+	 */
+	private static final class WrittenBlizzard {
+		private final byte[] sources;
+		private final boolean mapInJass;
+		private final byte[] lua;
+
+		private WrittenBlizzard(final byte[] sources, final boolean mapInJass, final byte[] lua) {
+			this.sources = sources;
+			this.mapInJass = mapInJass;
+			this.lua = lua;
+		}
+	}
+
+	private static SoftReference<WrittenBlizzard> writtenBlizzard = new SoftReference<>(null);
+
+	/**
+	 * @param mapInJass whether the map's script is JASS written out as Lua
+	 * @param keep whether a later load will want it again (the lobby's), or it is the last (the game's)
+	 */
+	private static synchronized byte[] blizzardAsLua(final DataSource map, final boolean mapInJass, final boolean keep)
+			throws IOException {
+		final byte[] common = readBytes(map, COMMON);
+		final byte[] blizzard = readBytes(map, BLIZZARD);
+		final MessageDigest digest;
+		try {
+			digest = MessageDigest.getInstance("SHA-256");
+		}
+		catch (final NoSuchAlgorithmException e) {
+			throw new IOException(e);
+		}
+		digest.update((common.length + "\n").getBytes(StandardCharsets.UTF_8));
+		digest.update(common);
+		digest.update(blizzard);
+		final byte[] sources = digest.digest();
+		WrittenBlizzard written = writtenBlizzard.get();
+		if ((written == null) || (written.mapInJass != mapInJass) || !Arrays.equals(written.sources, sources)) {
+			final String commonText = new String(common, StandardCharsets.UTF_8);
+			final String blizzardText = new String(blizzard, StandardCharsets.UTF_8);
+			final String text = mapInJass ? JassToLuaTranspiler.transpileForJassMap(commonText, blizzardText)
+					: JassToLuaTranspiler.transpile(commonText, blizzardText);
+			written = new WrittenBlizzard(sources, mapInJass, text.getBytes(StandardCharsets.UTF_8));
+		}
+		writtenBlizzard = new SoftReference<>(keep ? written : null);
+		return written.lua;
 	}
 
 	/**
@@ -103,32 +161,34 @@ public final class LuaMapScript {
 	 */
 	public static LuaMapScript load(final DataSource map, final GlobalScope globalScope,
 			final LuaEnvironment.Host host) throws IOException {
-		return load(map, globalScope, host, null);
+		return load(map, globalScope, host, null, false);
 	}
 
 	/**
 	 * @param natives the natives the game made code for, which the natives of common.ai use where the game has code
 	 *            for them outside a computer player's script
+	 * @param keep whether the game will load the same scripts again after this load (the lobby's)
 	 */
 	public static LuaMapScript load(final DataSource map, final GlobalScope globalScope,
-			final LuaEnvironment.Host host, final com.etheller.interpreter.ast.function.JassNativeManager natives)
-			throws IOException {
-		final String blizzardLua = JassToLuaTranspiler.transpile(read(map, COMMON), read(map, BLIZZARD));
+			final LuaEnvironment.Host host, final com.etheller.interpreter.ast.function.JassNativeManager natives,
+			final boolean keep) throws IOException {
 		final byte[] mapScript;
 		try (InputStream stream = map.getResourceAsStream(has(map, new String[] { MAP_SCRIPTS[0] }) ? MAP_SCRIPTS[0]
 				: MAP_SCRIPTS[1])) {
 			mapScript = withoutByteOrderMark(IOUtils.toByteArray(stream));
 		}
+		final boolean mapInJass = JassToLuaTranspiler.isWritten(mapScript);
+		final byte[] blizzardLua = blizzardAsLua(map, mapInJass, keep);
 		final LuaEnvironment environment = new LuaEnvironment(globalScope, host);
 		try {
 			if (has(map, COMMON_AI)) {
 				environment.bindCommonAiNatives(read(map, COMMON_AI), natives);
 			}
-			environment.defineChunk("__blizzard", blizzardLua.getBytes(StandardCharsets.UTF_8), "blizzard.lua");
+			environment.defineChunk("__blizzard", blizzardLua, "blizzard.lua");
 			environment.defineChunk("__map", mapScript, "war3map.lua");
-			if (JassToLuaTranspiler.isWritten(mapScript)) {
+			if (mapInJass) {
 				environment.runEngineChunk("__map_written = true");
-				environment.handles().setReuseIds(true);
+				environment.setMapInJass();
 			}
 			environment.runEngineChunk(DRIVER);
 		}

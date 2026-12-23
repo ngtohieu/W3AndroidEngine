@@ -18,6 +18,10 @@ public class CCrippledPlayerFogModifier extends CFogModifier {
 		this.crippledPlayerIndex = crippledPlayerIndex;
 	}
 
+	public int getCrippledPlayerIndex() {
+		return this.crippledPlayerIndex;
+	}
+
 	@Override
 	public void update(final CSimulation game, final CPlayer player, final PathingGrid pathingGrid,
 			final CPlayerFogOfWar fogOfWar) {

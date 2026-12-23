@@ -3,6 +3,7 @@ package mpq;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
+import java.util.Arrays;
 
 import mpq.compression.Compression;
 import mpq.util.Cryption;
@@ -10,6 +11,9 @@ import mpq.util.Cryption;
 import com.etheller.warsmash.util.Log;
 
 public class ArchivedFileExtractor {
+	/** Protectors set sectors of up to 16 MB; a larger one needs the stored bytes that can unpack to it. */
+	private static final int TRUSTED_SECTOR = 16 << 20;
+	
 	private Compression decompress = new Compression();
 	
 	/**
@@ -24,7 +28,7 @@ public class ArchivedFileExtractor {
 			currentSize = blockSize;
 		
 		// *** read block
-		if( file.blockOffsets != null ){
+		if( file.compression > 0 ){
 			// use block offset table
 			if( !file.ready ){
 				file.loadOffsets(in);
@@ -42,6 +46,12 @@ public class ArchivedFileExtractor {
 			bufferold.limit(stored);
 			in.position(position);
 		}else{
+			if( currentSize > bufferold.capacity() ){
+				// The buffer stops at the end of the archive. A sector cut short is filled with zeros like a small one;
+				// one that is mostly missing has a damaged size, which must not reserve up to 2 GB.
+				if( in.size() - file.fileOffset - (long) blockSize * block < currentSize / 2 ) throw new MPQException("block sector located outside channel");
+				bufferold = ByteBuffer.allocate(currentSize);
+			}
 			// compute offset
 			bufferold.limit(currentSize);
 			in.position(file.fileOffset + (long) blockSize * block);
@@ -49,6 +59,9 @@ public class ArchivedFileExtractor {
 		while( bufferold.hasRemaining() )
 			if( in.read(bufferold) == -1 )
 				break;
+		// a file stored as it is has no sector table to check: a damaged size would go on as zeros up to 2 GB
+		if( file.compression == 0 && bufferold.position() == 0 && currentSize > 0 )
+			throw new MPQException("block sector located outside channel");
 		bufferold.rewind();
 		
 		// *** decrypt if required
@@ -72,6 +85,8 @@ public class ArchivedFileExtractor {
 			if( bufferold.limit() < currentSize ){				
 				// decompress block; a part of a sector takes a buffer of its own size, not a cached sector-sized one
 				// shifts that give sectors too big to keep around are allocated at the size they are used
+				if( bufferold.limit() == 0 || currentSize > TRUSTED_SECTOR && currentSize / Compression.HIGHEST_RATIO > bufferold.limit() )
+					throw new MPQException("block sector of " + bufferold.limit() + " bytes cannot hold " + currentSize);
 				final int size = currentSize == blockSize && file.blockShift >= 0 && file.blockShift <= 16 ? file.blockShift : -currentSize;
 				if( file.compression >= 3 ){
 					bufferold = decompress.blockDecompress3(bufferold, size);
@@ -80,8 +95,20 @@ public class ArchivedFileExtractor {
 				}else{
 					bufferold = decompress.blockDecompress1(bufferold, size);
 				}
+				fill(bufferold, currentSize);
 			}
 		}
 		return bufferold;
+	}
+	
+	/**
+	 * A file that names more bytes than its sectors unpack to is filled with zeros, as one stored as it is: a sector
+	 * that ends early would be read again from its start, and one without a byte for ever.
+	 */
+	private static void fill(ByteBuffer sector, int size) throws MPQException{
+		int length = sector.limit();
+		if( length == 0 ) throw new MPQException("block sector unpacks to nothing");
+		if( length < size ) Arrays.fill(sector.array(), length, size, (byte) 0);
+		sector.limit(size);
 	}
 }

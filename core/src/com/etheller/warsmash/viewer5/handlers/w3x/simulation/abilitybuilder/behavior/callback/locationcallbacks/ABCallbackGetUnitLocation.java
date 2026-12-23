@@ -8,6 +8,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback;
 
+/** The place of a unit, null without one: a map may name a type that is none, and then the cast has made no unit. */
 public class ABCallbackGetUnitLocation extends ABLocationCallback {
 
 	private ABUnitCallback unit;
@@ -17,7 +18,7 @@ public class ABCallbackGetUnitLocation extends ABLocationCallback {
 			final int castId) {
 		final CUnit theUnit = this.unit.callback(game, caster, localStore, castId);
 
-		return new AbilityPointTarget(theUnit.getX(), theUnit.getY());
+		return theUnit == null ? null : new AbilityPointTarget(theUnit.getX(), theUnit.getY());
 	}
 
 	@Override

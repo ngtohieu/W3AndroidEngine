@@ -3,26 +3,23 @@ package com.etheller.warsmash.parsers.jass.ai;
 import static com.etheller.warsmash.parsers.jass.ai.AIUnits.distance;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CCreepCamps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
 
 /**
  * What the computer player knows of the map beyond its own towns: creep camps, the opponents' bases and expansions,
  * and how strong the opponents' armies are.
  */
 final class AIMapKnowledge {
-	private static final float CAMP_LINK_DISTANCE = 600f;
 	/**
 	 * Measured: a Murloc this close to a neutral structure (a Murloc Hut) is in no camp and is never named; the same
 	 * kinds farther off, and a Forest Troll at the same distance, are in one.
@@ -34,28 +31,20 @@ final class AIMapKnowledge {
 	private AIMapKnowledge() {
 	}
 
-	/** A group of creeps whose camp spots lie within linking distance of each other, as of one tick. */
+	/** One of the camps of {@link CCreepCamps} with the creeps that are alive and shown, as of one tick. */
 	static final class Camp {
 		final List<CUnit> members = new ArrayList<>();
 		int level;
 		boolean flyers;
-		/** The creep the camp is named by: the first one still alive in the order the creeps were placed. */
+		/** The creep the camp is named by: the first one still alive in the order of the camp's places. */
 		CUnit first;
 		float x;
 		float y;
 	}
 
-	private static long cellKey(final int cx, final int cy) {
-		return (((long) cx) << 32) ^ (cy & 0xFFFFFFFFL);
-	}
-
-	private static int cellOf(final float v) {
-		return (int) Math.floor(v / CAMP_LINK_DISTANCE);
-	}
-
 	/**
 	 * Measured: a creep belongs to the camp it was placed in wherever it stands; ones drawn away from their camp by a
-	 * fight, or moved by a script, do not become camps of their own. Creeps are therefore linked by their camp spots.
+	 * fight, or moved by a script, do not become camps of their own. The way to a camp is that to its creeps' spots.
 	 */
 	private static float spotX(final CUnit creep) {
 		return creep.isGuarding() ? creep.getGuardX() : creep.getX();
@@ -81,85 +70,42 @@ final class AIMapKnowledge {
 		return false;
 	}
 
-	/** The camps do not change within a tick, so the grouping is made once per tick and reused. */
-	private static List<Camp> campsOf(final AIController ai) {
+	/** The camps do not change within a tick, so the list is made once per tick and reused. */
+	static List<Camp> campsOf(final AIController ai) {
 		final int tick = ai.simulation.getGameTurnTick();
 		if ((ai.campCache != null) && (ai.campCacheTick == tick)) {
 			return ai.campCache;
 		}
-		final List<CUnit> creeps = new ArrayList<>();
 		final List<CUnit> structures = new ArrayList<>();
 		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (unit.isDead() || unit.isHidden()) {
-				continue;
-			}
-			if (unit.isBuilding()) {
-				if (ai.simulation.isNeutralPassive(unit.getPlayerIndex())) {
-					structures.add(unit);
-				}
-			}
-			else if (ai.simulation.isNeutralAggressive(unit.getPlayerIndex())) {
-				creeps.add(unit);
+			if (!unit.isDead() && !unit.isHidden() && unit.isBuilding()
+					&& ai.simulation.isNeutralPassive(unit.getPlayerIndex())) {
+				structures.add(unit);
 			}
 		}
-		for (final Iterator<CUnit> iterator = creeps.iterator(); iterator.hasNext();) {
-			if (isStructureCreep(iterator.next(), structures)) {
-				iterator.remove();
-			}
-		}
-		final Map<CUnit, Integer> placed = new IdentityHashMap<>();
-		for (int i = 0; i < creeps.size(); i++) {
-			placed.put(creeps.get(i), i);
-		}
-		// Creeps are bucketed by cell so that linking only looks at the neighbouring cells; candidates are still
-		// visited in list order, so the groups come out exactly as an all-pairs scan would make them.
-		final Map<Long, List<Integer>> cells = new HashMap<>();
-		for (int i = 0; i < creeps.size(); i++) {
-			final CUnit creep = creeps.get(i);
-			cells.computeIfAbsent(cellKey(cellOf(spotX(creep)), cellOf(spotY(creep))), (key) -> new ArrayList<>())
-					.add(i);
-		}
-		final boolean[] visited = new boolean[creeps.size()];
+		final CCreepCamps creepCamps = ai.simulation.creepCamps();
 		final List<Camp> camps = new ArrayList<>();
-		final List<Integer> candidates = new ArrayList<>();
-		for (int seed = 0; seed < creeps.size(); seed++) {
-			if (visited[seed]) {
-				continue;
-			}
+		for (int i = 0; i < creepCamps.size(); i++) {
 			final Camp result = new Camp();
 			final List<CUnit> camp = result.members;
-			camp.add(creeps.get(seed));
-			visited[seed] = true;
-			for (int i = 0; i < camp.size(); i++) {
-				final CUnit member = camp.get(i);
-				final int cx = cellOf(spotX(member));
-				final int cy = cellOf(spotY(member));
-				candidates.clear();
-				for (int dx = -1; dx <= 1; dx++) {
-					for (int dy = -1; dy <= 1; dy++) {
-						final List<Integer> cell = cells.get(cellKey(cx + dx, cy + dy));
-						if (cell != null) {
-							candidates.addAll(cell);
-						}
-					}
+			for (final CUnit creep : creepCamps.living(ai.simulation, i)) {
+				if (creep.isHidden() || isStructureCreep(creep, structures)) {
+					continue;
 				}
-				Collections.sort(candidates);
-				for (final int index : candidates) {
-					final CUnit other = creeps.get(index);
-					if (!visited[index] && (distance(spotX(member), spotY(member), spotX(other),
-							spotY(other)) < CAMP_LINK_DISTANCE)) {
-						visited[index] = true;
-						camp.add(other);
-					}
+				camp.add(creep);
+				if ((result.first == null) && !creep.isInvulnerable()) {
+					result.first = creep;
 				}
 			}
-			camp.sort(Comparator.comparingInt(placed::get));
-			result.first = camp.get(0);
+			if (result.first == null) {
+				continue;
+			}
 			float x = 0;
 			float y = 0;
 			for (final CUnit member : camp) {
-				result.level += member.getUnitType().getLevel();
-				result.flyers |= member.getUnitType().getMovementType() == PathingGrid.MovementType.FLY;
+				final boolean flyer = member.getUnitType().getMovementType() == PathingGrid.MovementType.FLY;
+				result.level += flyer ? 2 * campLevel(member) : campLevel(member);
+				result.flyers |= flyer;
 				x += spotX(member);
 				y += spotY(member);
 			}
@@ -170,6 +116,23 @@ final class AIMapKnowledge {
 		ai.campCache = camps;
 		ai.campCacheTick = tick;
 		return camps;
+	}
+
+	/** What a creep adds to the level of its camp; one that flies adds it twice. */
+	private static int campLevel(final CUnit creep) {
+		final CAbilityHero hero = creep.getHeroData();
+		return hero != null ? hero.getHeroLevel() + 1 : Math.max(0, creep.getUnitType().getLevel());
+	}
+
+	/** Whether the player can see one of the camp's creeps at least, as far as their invisibility goes. */
+	private static boolean isKnown(final AIController ai, final Camp camp) {
+		for (final CUnit member : camp.members) {
+			if ((member.getInvisLevels() == 0) || member.isRevealedTo(ai.playerIndex)
+					|| member.isVisible(ai.simulation, ai.playerIndex)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -186,41 +149,25 @@ final class AIMapKnowledge {
 		return sum / camp.members.size();
 	}
 
-	/**
-	 * Camps at or above the minimum level are chosen by distance; camps below it are only a fallback for when none of
-	 * the others is left, so they never take the place of one that qualifies.
-	 */
-	static CUnit getCreepCamp(final AIController ai, final int minLevel, final int maxLevel, final boolean flyersOk) {
-		final CUnit primary = nearestCamp(ai, minLevel, maxLevel, flyersOk, false);
-		if (primary != null) {
-			return primary;
-		}
-		return (minLevel > 0) ? nearestCamp(ai, minLevel, maxLevel, flyersOk, true) : null;
-	}
+	/** A camp that may be chosen, one below the minimum level, and one above the maximum or with flyers not wanted. */
+	static final int QUALIFIED = 0;
+	static final int TOO_WEAK = 1;
+	static final int REFUSED = 2;
+	/** A camp this much farther than a refused one is out of the question. */
+	static final float REFUSED_CAMP_MARGIN = 200f;
 
-	private static CUnit nearestCamp(final AIController ai, final int minLevel, final int maxLevel,
-			final boolean flyersOk, final boolean belowMin) {
+	static CUnit getCreepCamp(final AIController ai, final int minLevel, final int maxLevel, final boolean flyersOk) {
 		final float homeX = ai.attackCaptain.getHomeX();
 		final float homeY = ai.attackCaptain.getHomeY();
 		List<CUnit> enemyBuildings = null;
-		CUnit best = null;
-		float bestDistance = Float.MAX_VALUE;
-		AIWalking walking = null;
+		final List<Camp> camps = new ArrayList<>();
+		boolean anyToChoose = false;
 		for (final Camp camp : campsOf(ai)) {
-			if ((camp.level < minLevel) != belowMin) {
-				continue;
-			}
-			if ((camp.level > maxLevel) || (camp.flyers && !flyersOk)) {
-				continue;
-			}
 			boolean reachable = true;
 			for (final CUnit member : camp.members) {
 				reachable &= !ai.unreachable.contains(member);
 			}
-			if (!reachable) {
-				continue;
-			}
-			if (walkingBeyond(camp, homeX, homeY, bestDistance)) {
+			if (!reachable || !isKnown(ai, camp)) {
 				continue;
 			}
 			if (enemyBuildings == null) {
@@ -229,38 +176,133 @@ final class AIMapKnowledge {
 			if (nearEnemyBase(enemyBuildings, camp.x, camp.y)) {
 				continue;
 			}
-			if (walking == null) {
-				walking = AIWalking.of(ai, homeX, homeY);
-			}
-			if (walking.distanceTo(spotX(camp.first), spotY(camp.first), 0) < 0) {
-				continue;
-			}
-			final float d = campDistance(camp, walking, homeX, homeY);
-			if (d < bestDistance) {
-				bestDistance = d;
-				best = camp.first;
-			}
+			camps.add(camp);
+			anyToChoose |= kindOf(camp, minLevel, maxLevel, flyersOk) != REFUSED;
 		}
-		return best;
+		if (!anyToChoose) {
+			return null;
+		}
+		final int[] kinds = new int[camps.size()];
+		final float[] bounds = new float[kinds.length];
+		for (int i = 0; i < kinds.length; i++) {
+			kinds[i] = kindOf(camps.get(i), minLevel, maxLevel, flyersOk);
+			bounds[i] = leastWalk(camps.get(i), homeX, homeY);
+		}
+		final AIWalking walking = AIWalking.of(ai, homeX, homeY);
+		final int chosen = choose(kinds, bounds, (index) -> {
+			final Camp camp = camps.get(index);
+			if (walking.distanceTo(spotX(camp.first), spotY(camp.first), 0) < 0) {
+				return -1;
+			}
+			return campDistance(camp, walking, homeX, homeY);
+		});
+		return chosen < 0 ? null : camps.get(chosen).first;
+	}
+
+	private static int kindOf(final Camp camp, final int minLevel, final int maxLevel, final boolean flyersOk) {
+		if ((camp.level > maxLevel) || (camp.flyers && !flyersOk)) {
+			return REFUSED;
+		}
+		return camp.level < minLevel ? TOO_WEAK : QUALIFIED;
 	}
 
 	/**
-	 * A walk is never shorter than the straight line between the cells it joins, and those lie less than this far from
-	 * the town and the creep (the town's open cell up to eight cells off, the creep's up to three).
+	 * The nearest camp that qualifies, or else the nearest of those too weak: these are only a fallback and never take
+	 * the place of one that qualifies. A camp more than {@link #REFUSED_CAMP_MARGIN} farther than the nearest refused
+	 * one is not chosen, which may leave a weak one or none at all.
+	 *
+	 * @param bounds for each camp a distance its walk is not shorter than
+	 * @return the index of the camp, or -1
 	 */
-	private static final float WALK_SLACK = 600f;
-
-	/** Whether even the straight distances put the camp farther than the best one found, whatever the walk is. */
-	private static boolean walkingBeyond(final Camp camp, final float homeX, final float homeY,
-			final float bestDistance) {
-		if (bestDistance == Float.MAX_VALUE) {
-			return false;
+	static int choose(final int[] kinds, final float[] bounds, final CampWalk walk) {
+		for (int kind = QUALIFIED; kind <= TOO_WEAK; kind++) {
+			final boolean[] left = new boolean[kinds.length];
+			for (int i = 0; i < kinds.length; i++) {
+				left[i] = kinds[i] != kind;
+			}
+			final int nearest = nearest(bounds, left, walk);
+			// The nearest of its kind stands for all of them: when it is too far, so is every other.
+			if ((nearest >= 0) && !isBehindRefused(kinds, bounds, walk, walk.to(nearest))) {
+				return nearest;
+			}
 		}
+		return -1;
+	}
+
+	/** Only a refused camp whose bound is near enough can be in the way, so the others are not walked to. */
+	private static boolean isBehindRefused(final int[] kinds, final float[] bounds, final CampWalk walk,
+			final float distance) {
+		for (int i = 0; i < kinds.length; i++) {
+			if ((kinds[i] == REFUSED) && ((bounds[i] + REFUSED_CAMP_MARGIN) < (distance + 1f))) {
+				final float refused = walk.to(i);
+				if ((refused >= 0) && ((refused + REFUSED_CAMP_MARGIN) < distance)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	interface CampWalk {
+		/** @return how far the camp at the index is to be walked to, or a negative number where no way leads there */
+		float to(int index);
+	}
+
+	/**
+	 * The walks are what costs time, so they are asked for by rising bound, until no camp left can be as near as the
+	 * best one found.
+	 *
+	 * @param bounds for each camp a distance its walk is not shorter than
+	 * @return the index of the camp with the shortest walk, the first of equal ones, or -1 when none can be reached
+	 */
+	static int nearest(final float[] bounds, final CampWalk walk) {
+		return nearest(bounds, new boolean[bounds.length], walk);
+	}
+
+	/** @param visited the camps left out from the start; the ones walked to are added */
+	private static int nearest(final float[] bounds, final boolean[] visited, final CampWalk walk) {
+		int best = -1;
+		float bestDistance = Float.MAX_VALUE;
+		while (true) {
+			int next = -1;
+			for (int i = 0; i < bounds.length; i++) {
+				if (!visited[i] && ((next < 0) || (bounds[i] < bounds[next]))) {
+					next = i;
+				}
+			}
+			if ((next < 0) || (bounds[next] > (bestDistance + 1f))) {
+				return best;
+			}
+			visited[next] = true;
+			final float d = walk.to(next);
+			if ((d >= 0) && ((d < bestDistance) || ((d == bestDistance) && (next < best)))) {
+				bestDistance = d;
+				best = next;
+			}
+		}
+	}
+
+	/**
+	 * A walk is never shorter than the straight line between the cells it joins. On each axis those lie this far from the
+	 * town and the creep at most: a search is used again for a town that has moved a little, its start is the open cell
+	 * near the town, its end the one near the creep, and either place is up to half a cell from the middle of its own.
+	 * Half as much again covers the diagonal.
+	 */
+	private static final float WALK_SLACK = 1.5f * (AIWalking.HOME_SLACK
+			+ ((AIWalking.HOME_OPEN_CELLS + AIWalking.NEAREST_OPEN_CELLS + 1) * AIWalking.CELL));
+
+	/** What the walk to the camp comes to at least, by the straight distances. */
+	private static float leastWalk(final Camp camp, final float homeX, final float homeY) {
 		float sum = 0;
 		for (final CUnit member : camp.members) {
 			sum += distance(homeX, homeY, spotX(member), spotY(member));
 		}
-		return ((sum / camp.members.size()) - WALK_SLACK) > (bestDistance + 1f);
+		return leastWalk(sum / camp.members.size());
+	}
+
+	/** What a walk, or the mean of several, comes to at least by its (mean) straight distance. */
+	static float leastWalk(final float straight) {
+		return straight - WALK_SLACK;
 	}
 
 	private static List<CUnit> enemyBuildings(final AIController ai) {
@@ -296,7 +338,7 @@ final class AIMapKnowledge {
 		if (ai.enemyBaseSearchTick == ai.simulation.getGameTurnTick()) {
 			return null;
 		}
-		if ((ai.enemyBase == null) || ai.isGone(ai.enemyBase)) {
+		if ((ai.enemyBase == null) || ai.isGone(ai.enemyBase) || !ai.isOpponent(ai.enemyBase.getPlayerIndex())) {
 			ai.enemyBase = findEnemyBase(ai, -1);
 		}
 		return ai.enemyBase;
@@ -309,10 +351,6 @@ final class AIMapKnowledge {
 	 * @param onlyPlayer -1 for the nearest opponent
 	 */
 	static CUnit findEnemyBase(final AIController ai, final int onlyPlayer) {
-		return findEnemyBase(ai, onlyPlayer, true);
-	}
-
-	private static CUnit findEnemyBase(final AIController ai, final int onlyPlayer, final boolean unitsAllowed) {
 		final AITown home = AITowns.getTown(ai, 0);
 		final float[] start = ai.player.getStartLocation();
 		final float hx = home == null ? start[0] : home.getX();
@@ -333,7 +371,7 @@ final class AIMapKnowledge {
 					best = unit;
 				}
 			}
-			else if (unitsAllowed && !unit.isHidden() && (d < bestUnitDistance)) {
+			else if (!unit.isHidden() && (d < bestUnitDistance)) {
 				bestUnitDistance = d;
 				bestUnit = unit;
 			}
@@ -341,45 +379,78 @@ final class AIMapKnowledge {
 		return best != null ? best : bestUnit;
 	}
 
+	/**
+	 * The town hall with the shortest walk from the attack captain's home, among those of opponents that have more than
+	 * one. An opponent with a single hall has no expansion, wherever it stands.
+	 */
 	static CUnit getEnemyExpansion(final AIController ai) {
-		final AITown home = AITowns.getTown(ai, 0);
-		if (home == null) {
+		final List<CUnit> halls = new ArrayList<>();
+		final int[] owned = new int[ai.simulation.getGameData().getMaxPlayers()];
+		for (final CUnit unit : ai.simulation.getUnits()) {
+			if (!unit.isDead() && unit.getClassifications().contains(CUnitClassification.TOWNHALL)
+					&& ai.isOpponent(unit.getPlayerIndex())) {
+				halls.add(unit);
+				owned[unit.getPlayerIndex()]++;
+			}
+		}
+		halls.removeIf((hall) -> owned[hall.getPlayerIndex()] < 2);
+		if (halls.isEmpty()) {
 			return null;
 		}
-		CUnit best = null;
-		float bestDistance = Float.MAX_VALUE;
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (unit.isDead() || !ai.isOpponent(unit.getPlayerIndex())
-					|| !(unit.getClassifications().contains(CUnitClassification.TOWNHALL)
-							|| (unit.getOverlayedGoldMineData() != null))) {
-				continue;
-			}
-			final float[] enemyStart = ai.simulation.getPlayer(unit.getPlayerIndex()).getStartLocation();
-			if (distance(unit.getX(), unit.getY(), enemyStart[0], enemyStart[1]) < 1500) {
-				continue;
-			}
-			final float d = distance(home.getX(), home.getY(), unit.getX(), unit.getY());
-			if (d < bestDistance) {
-				bestDistance = d;
-				best = unit;
-			}
+		final float homeX = ai.attackCaptain.getHomeX();
+		final float homeY = ai.attackCaptain.getHomeY();
+		return nearestBuilding(halls, AIWalking.of(ai, homeX, homeY), homeX, homeY);
+	}
+
+	/** Half the footprint of a gold mine or a town hall, and two cells more for the ground beside it. */
+	private static final int BUILDING_CELLS = 10;
+	private static final float MOST_WALK = 5000 * AIWalking.CELL;
+	private static final float BUILDING_WALK_SLACK = 1.5f * (AIWalking.HOME_SLACK
+			+ ((AIWalking.HOME_OPEN_CELLS + BUILDING_CELLS + 1) * AIWalking.CELL));
+
+	/**
+	 * @return the gold mine or town hall with the shortest walk to the ground beside it, the first of equal ones, or
+	 *         null when no way leads to any
+	 */
+	static CUnit nearestBuilding(final List<CUnit> buildings, final AIWalking walking, final float homeX,
+			final float homeY) {
+		final float[] bounds = new float[buildings.size()];
+		for (int i = 0; i < bounds.length; i++) {
+			bounds[i] = distance(homeX, homeY, buildings.get(i).getX(), buildings.get(i).getY()) - BUILDING_WALK_SLACK;
 		}
-		return best;
+		final int nearest = nearest(bounds, (index) -> {
+			final CUnit building = buildings.get(index);
+			final float walk = walking.distanceBeside(building.getX(), building.getY(), BUILDING_CELLS);
+			return walk > MOST_WALK ? -1 : walk;
+		});
+		return nearest < 0 ? null : buildings.get(nearest);
+	}
+
+	/** The only buildings whose strength counts, and only those of an enemy. */
+	private static final Map<War3ID, Integer> BUILDING_POWER = new HashMap<>();
+	static {
+		BUILDING_POWER.put(War3ID.fromString("hgtw"), 3);
+		BUILDING_POWER.put(War3ID.fromString("hctw"), 3);
+		BUILDING_POWER.put(War3ID.fromString("owtw"), 3);
+		BUILDING_POWER.put(War3ID.fromString("etrp"), 3);
+		BUILDING_POWER.put(War3ID.fromString("uzg1"), 3);
+		BUILDING_POWER.put(War3ID.fromString("otrb"), 1);
+		BUILDING_POWER.put(War3ID.fromString("unp1"), 4);
+		BUILDING_POWER.put(War3ID.fromString("unp2"), 4);
 	}
 
 	/**
 	 * Measured: the unit levels added up, a hero counting 4 + half its level, on either side.
 	 */
-	private static int armyPower(final AIController ai, final int ownerIndex) {
-		int power = 0;
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if ((unit.getPlayerIndex() == ownerIndex) && !unit.isDead() && !unit.isBuilding()
-					&& !AIUnits.isWorkerType(unit)) {
-				final CAbilityHero heroData = unit.getHeroData();
-				power += heroData != null ? 4 + (heroData.getHeroLevel() / 2) : unit.getUnitType().getLevel();
-			}
+	private static int power(final CUnit unit, final boolean opponent) {
+		if (unit.isBuilding()) {
+			return opponent ? BUILDING_POWER.getOrDefault(unit.getTypeId(), 0) : 0;
 		}
-		return power;
+		if (AIUnits.isWorkerType(unit)) {
+			return 0;
+		}
+		final CAbilityHero heroData = unit.getHeroData();
+		return heroData != null ? 4 + (heroData.getHeroLevel() / 2) : unit.getUnitType().getLevel();
 	}
 
 	/**
@@ -391,23 +462,75 @@ final class AIMapKnowledge {
 	}
 
 	/**
-	 * An opponent whose army is far weaker than ours is worth an all-out attack on its main base. Measured: only a
-	 * building is ever the target; an opponent left with peasants alone gives none.
+	 * An opponent far weaker than we are is worth an all-out attack on its main building, as long as we and our allies
+	 * outweigh all opponents together. Measured: only a building is ever the target; an opponent left with peasants
+	 * alone gives none.
 	 */
 	static CUnit getMegaTarget(final AIController ai) {
-		final int ours = armyPower(ai, ai.playerIndex);
+		final int players = ai.simulation.getGameData().getMaxPlayers() - 4;
+		final boolean[] opponents = new boolean[players];
+		for (int i = 0; i < players; i++) {
+			opponents[i] = ai.isOpponent(i);
+		}
+		final int[] powers = new int[players];
+		for (final CUnit unit : ai.simulation.getUnits()) {
+			final int owner = unit.getPlayerIndex();
+			if ((owner < players) && !unit.isDead()) {
+				powers[owner] += power(unit, opponents[owner]);
+			}
+		}
+		final int ours = powers[ai.playerIndex];
 		if (ours < 20) {
 			return null;
 		}
-		for (int i = 0; i < ai.simulation.getGameData().getMaxPlayers(); i++) {
-			if (ai.isOpponent(i) && ((armyPower(ai, i) * 2) < ours)) {
-				final CUnit base = findEnemyBase(ai, i, false);
-				if (base != null) {
-					return base;
+		int friends = 0;
+		int enemies = 0;
+		for (int i = 0; i < players; i++) {
+			if (opponents[i]) {
+				enemies += powers[i];
+			}
+			else if (!ai.isEnemyPlayer(i)) {
+				friends += powers[i];
+			}
+		}
+		if (enemies >= friends) {
+			return null;
+		}
+		for (int i = 0; i < players; i++) {
+			if (opponents[i] && ((powers[i] * 2) < ours)) {
+				final CUnit main = mainBuilding(ai, i);
+				if (main != null) {
+					return main;
 				}
 			}
 		}
 		return null;
+	}
+
+	/** The player's town hall nearest its start location, or without a hall its haunted gold mine nearest to there. */
+	private static CUnit mainBuilding(final AIController ai, final int owner) {
+		final float[] start = ai.simulation.getPlayer(owner).getStartLocation();
+		CUnit hall = null;
+		float hallDistance = Float.MAX_VALUE;
+		CUnit mine = null;
+		float mineDistance = Float.MAX_VALUE;
+		for (final CUnit unit : ai.simulation.getUnits()) {
+			if ((unit.getPlayerIndex() != owner) || unit.isDead() || !unit.isBuilding()) {
+				continue;
+			}
+			final float d = start == null ? 0 : distance(start[0], start[1], unit.getX(), unit.getY());
+			if (unit.getClassifications().contains(CUnitClassification.TOWNHALL)) {
+				if (d < hallDistance) {
+					hallDistance = d;
+					hall = unit;
+				}
+			}
+			else if ((d < mineDistance) && (unit.getOverlayedGoldMineData() instanceof CAbilityBlightedGoldMine)) {
+				mineDistance = d;
+				mine = unit;
+			}
+		}
+		return hall != null ? hall : mine;
 	}
 
 	static boolean isTowered(final AIController ai, final CUnit target) {

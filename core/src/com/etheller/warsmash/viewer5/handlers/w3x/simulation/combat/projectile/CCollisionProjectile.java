@@ -65,6 +65,11 @@ public class CCollisionProjectile extends CProjectile {
 	}
 
 	@Override
+	protected boolean turnsEveryStep() {
+		return true;
+	}
+
+	@Override
 	protected void onHitTarget(CSimulation game) {
 		// Not used
 	}
@@ -174,6 +179,9 @@ public class CCollisionProjectile extends CProjectile {
 			this.nextCollisionTick = game.getGameTurnTick() + this.collisionInterval;
 		}
 		this.done |= hits >= maxHits;
+		if (this.done) {
+			this.projectileListener.onEnd(game, this);
+		}
 
 		return this.done;
 	}

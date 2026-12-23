@@ -158,7 +158,7 @@ public class TestUI {
 		int mouseY = baseMouseY;
 		final int minX = this.uiViewport.getScreenX();
 		final int maxX = minX + this.uiViewport.getScreenWidth();
-		final int minY = this.uiViewport.getScreenY();
+		final int minY = this.uiViewport.getTopGutterHeight();
 		final int maxY = minY + this.uiViewport.getScreenHeight();
 
 		mouseX = Math.max(minX, Math.min(maxX, mouseX));

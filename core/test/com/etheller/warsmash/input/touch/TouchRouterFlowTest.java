@@ -28,6 +28,9 @@ class TouchRouterFlowTest {
 		boolean activeCommand;
 		boolean ringShown = true;
 		int centered;
+		boolean autocast;
+		/** Moves and the end of the finger's hover, only noted by the tests that ask for them. */
+		List<String> hovers = new ArrayList<>();
 		final List<String> points = new ArrayList<>();
 		final List<float[]> sticks = new ArrayList<>();
 		boolean heroAlive = true;
@@ -72,6 +75,7 @@ class TouchRouterFlowTest {
 		@Override
 		public boolean mouseMoved(final int screenX, final int screenY) {
 			this.lastMove = "moved " + screenX + "," + screenY;
+			this.hovers.add(screenX + "," + screenY + " after " + this.calls.size());
 			return false;
 		}
 
@@ -92,6 +96,7 @@ class TouchRouterFlowTest {
 
 		@Override
 		public boolean scrolled(final float amountX, final float amountY) {
+			this.calls.add("scroll" + amountY);
 			return false;
 		}
 
@@ -162,7 +167,7 @@ class TouchRouterFlowTest {
 
 		@Override
 		public boolean isOverAutocastButton(final int screenX, final int screenY) {
-			return false;
+			return this.autocast && (screenX >= 1500);
 		}
 
 		@Override
@@ -193,6 +198,7 @@ class TouchRouterFlowTest {
 
 		@Override
 		public void endTouchHover() {
+			this.hovers.add("end");
 		}
 
 		@Override
@@ -422,6 +428,114 @@ class TouchRouterFlowTest {
 		idle(1400);
 		pen(PointerEvent.Action.UP, 0, 1450);
 		assertEquals(List.of("downL", "downR", "upR"), this.screen.calls);
+	}
+
+	@Test
+	void aPenGoesBeforeTheHandThatCameDownFirst() {
+		startWithoutMouse();
+		finger(PointerEvent.Action.DOWN, 1000);
+		pen(PointerEvent.Action.DOWN, 0, 1100);
+		pen(PointerEvent.Action.UP, 0, 1150);
+		idle(2000);
+		assertEquals(List.of("downL", "downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void aHandBesideThePenGivesNoClick() {
+		startWithoutMouse();
+		pen(PointerEvent.Action.HOVER_MOVE, 0, 1000);
+		finger(PointerEvent.Action.DOWN, 1100);
+		idle(1900);
+		finger(PointerEvent.Action.UP, 1950);
+		assertEquals(List.of(), this.screen.calls);
+	}
+
+	private void startWithoutMouse() {
+		start(ControlScheme.MOUSE_KEYBOARD);
+		this.router.setMouseAttached(false);
+	}
+
+	private void fingerAt(final PointerEvent.Action action, final float x, final long time) {
+		send(PointerEvent.Tool.FINGER, action, x, 100, 0, time);
+	}
+
+	@Test
+	void fingersAreTakenFromTheMouseSchemeOnlyWithoutAMouse() {
+		start(ControlScheme.MOUSE_KEYBOARD);
+		assertFalse(this.router.takesFingers());
+		this.router.setMouseAttached(false);
+		assertTrue(this.router.takesFingers());
+		this.router.setMouseAttached(true);
+		assertFalse(this.router.takesFingers());
+		this.router.setScheme(ControlScheme.TOUCH);
+		assertTrue(this.router.takesFingers());
+	}
+
+	@Test
+	void aTapWithTheMouseSchemeAndNoMouseIsALeftClickUnderAPointer() {
+		startWithoutMouse();
+		finger(PointerEvent.Action.DOWN, 1000);
+		assertTrue(VirtualCursor.isFingerInput());
+		finger(PointerEvent.Action.UP, 1060);
+		idle(2000);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+		assertEquals(List.of("100,100 after 0", "end"), this.screen.hovers);
+	}
+
+	@Test
+	void aFingerHeldOnTheWorldWithTheMouseSchemeAndNoMouseGivesTheOrder() {
+		startWithoutMouse();
+		finger(PointerEvent.Action.DOWN, 1000);
+		idle(1600);
+		finger(PointerEvent.Action.UP, 1700);
+		assertEquals(List.of("downL", "downR", "upR"), this.screen.calls);
+	}
+
+	@Test
+	void aFingerHeldAfterItGaveACommandItsTargetGivesNoSecondOrder() {
+		startWithoutMouse();
+		this.screen.activeCommand = true;
+		this.screen.castClearsCommand = true;
+		finger(PointerEvent.Action.DOWN, 1000);
+		idle(1600);
+		finger(PointerEvent.Action.UP, 1700);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void aButtonPressedSlowlyWithTheMouseSchemeAndNoMouseIsStillPressed() {
+		startWithoutMouse();
+		fingerAt(PointerEvent.Action.DOWN, 1600, 1000);
+		idle(1600);
+		fingerAt(PointerEvent.Action.UP, 1600, 1700);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+		this.screen.calls.clear();
+		this.screen.autocast = true;
+		fingerAt(PointerEvent.Action.DOWN, 1600, 2000);
+		idle(2600);
+		fingerAt(PointerEvent.Action.UP, 1600, 2700);
+		assertEquals(List.of("downL", "downR", "upR"), this.screen.calls);
+	}
+
+	@Test
+	void aFingerDraggedWithTheMouseSchemeAndNoMouseIsALeftDrag() {
+		startWithoutMouse();
+		finger(PointerEvent.Action.DOWN, 1000);
+		fingerAt(PointerEvent.Action.MOVE, 300, 1100);
+		idle(1800);
+		fingerAt(PointerEvent.Action.UP, 300, 1900);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void aMouseThatIsPluggedInTakesTheCursorBackFromTheFinger() {
+		startWithoutMouse();
+		finger(PointerEvent.Action.DOWN, 1000);
+		finger(PointerEvent.Action.UP, 1060);
+		assertEquals(100, VirtualCursor.getX());
+		this.router.setMouseAttached(true);
+		assertFalse(VirtualCursor.isFingerInput());
+		assertEquals(0, VirtualCursor.getX());
 	}
 
 	@Test
@@ -956,5 +1070,86 @@ class TouchRouterFlowTest {
 		idle(2900);
 		touch(1, PointerEvent.Action.UP, 1800, 1500, 2950);
 		assertEquals(List.of(), this.screen.calls);
+	}
+
+	private SystemMouse touchPad;
+
+	private boolean pad(final PointerEvent.Action action, final int buttons, final float y, final long time) {
+		this.clock.set(time);
+		final boolean taken = this.touchPad.pressed(action, PointerEvent.Tool.FINGER, buttons, 300, y, time);
+		this.router.drain();
+		return taken;
+	}
+
+	/** A touch pad is a finger to Android, with the mouse as its source; the tip, the clicks and the wheel are a mouse's. */
+	@Test
+	void aTouchPadIsAMouse() {
+		assertTrue(SystemMouse.isMouse(true, PointerEvent.Tool.FINGER));
+		assertTrue(SystemMouse.isMouse(false, PointerEvent.Tool.MOUSE));
+		assertFalse(SystemMouse.isMouse(false, PointerEvent.Tool.FINGER));
+		assertFalse(SystemMouse.isMouse(true, PointerEvent.Tool.STYLUS), "a pen on a drawing tablet");
+		for (final ControlScheme scheme : ControlScheme.values()) {
+			start(scheme);
+			this.touchPad = new SystemMouse(this.router, 64);
+			assertFalse(pad(PointerEvent.Action.DOWN, 1, 500, 1000), "a click goes on to libGDX");
+			assertFalse(pad(PointerEvent.Action.UP, 0, 500, 1050));
+
+			this.screen.calls.clear();
+			assertTrue(pad(PointerEvent.Action.DOWN, 0, 500, 2000));
+			assertTrue(pad(PointerEvent.Action.MOVE, 0, 460, 2010));
+			assertEquals(List.of(), this.screen.calls);
+			assertTrue(pad(PointerEvent.Action.MOVE, 0, 430, 2020));
+			assertEquals(List.of("scroll1.0"), this.screen.calls, "two fingers up are the wheel down");
+			assertTrue(pad(PointerEvent.Action.MOVE, 0, 570, 2030));
+			assertTrue(pad(PointerEvent.Action.UP, 0, 570, 2040));
+			assertEquals(List.of("scroll1.0", "scroll-2.0"), this.screen.calls, scheme + "");
+		}
+	}
+
+	@Test
+	void theMouseAndAFingerDoNotShareAPress() {
+		start(ControlScheme.TOUCH);
+		this.touchPad = new SystemMouse(this.router, 64);
+		touch(0, PointerEvent.Action.DOWN, 300, 300, 1000);
+		assertTrue(pad(PointerEvent.Action.DOWN, 1, 500, 1100), "the finger has the press");
+		touch(0, PointerEvent.Action.UP, 300, 300, 1150);
+		assertTrue(pad(PointerEvent.Action.UP, 0, 500, 1200));
+		assertFalse(pad(PointerEvent.Action.DOWN, 1, 500, 2000));
+		idle(2000);
+		this.screen.calls.clear();
+		touch(0, PointerEvent.Action.DOWN, 300, 300, 2050);
+		touch(0, PointerEvent.Action.UP, 300, 300, 2100);
+		idle(3000);
+		assertEquals(List.of(), this.screen.calls, "the mouse has the press");
+		assertFalse(pad(PointerEvent.Action.UP, 0, 500, 3100));
+		touch(0, PointerEvent.Action.DOWN, 300, 300, 4000);
+		touch(0, PointerEvent.Action.UP, 300, 300, 4050);
+		idle(5000);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void aFingerWorksAfterAMouseThatNeverToldOfItsRelease() {
+		start(ControlScheme.TOUCH);
+		this.touchPad = new SystemMouse(this.router, 64);
+		assertFalse(pad(PointerEvent.Action.DOWN, 1, 500, 1000));
+		this.touchPad.released();
+		idle(1500);
+		this.screen.calls.clear();
+		touch(0, PointerEvent.Action.DOWN, 300, 300, 2000);
+		touch(0, PointerEvent.Action.UP, 300, 300, 2050);
+		idle(3000);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void oneCancelledFingerDoesNotFreeTheOther() {
+		start(ControlScheme.TOUCH);
+		touch(0, PointerEvent.Action.DOWN, 300, 300, 1000);
+		touch(1, PointerEvent.Action.DOWN, 600, 300, 1020);
+		touch(1, PointerEvent.Action.CANCEL, 600, 300, 1040);
+		assertTrue(this.router.isTouched());
+		touch(0, PointerEvent.Action.UP, 300, 300, 1060);
+		assertFalse(this.router.isTouched());
 	}
 }

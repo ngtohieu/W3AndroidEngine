@@ -1,6 +1,9 @@
 package com.etheller.warsmash.input.touch;
 
 import com.etheller.warsmash.util.InputLatencyProbe;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.LongSupplier;
@@ -12,8 +15,8 @@ import com.badlogic.gdx.InputProcessor;
  * Takes pointer events from a platform source on its own thread and replays them on the render thread, as the chosen
  * control scheme asks. Under the touch scheme touches go through the gesture recognizer to the RTS adapter, and pen
  * hover and wheel go straight to whichever screen currently owns libGDX input, and the pen follows the touch layout
- * like a finger. Under the mouse and keyboard scheme the platform leaves fingers to libGDX as mouse clicks, and only
- * the pen arrives here, as a mouse with hover. The pen's side button is a right click under both.
+ * like a finger. Under the mouse and keyboard scheme the platform leaves fingers to libGDX as mouse clicks while a mouse
+ * is attached, and only the pen arrives here, as a mouse with hover; without a mouse fingers arrive too and are one. The pen's side button is a right click under both.
  */
 public final class TouchInputRouter {
 	private static final String LOG_TAG = "WarsmashTouch";
@@ -31,6 +34,10 @@ public final class TouchInputRouter {
 	private final ThumbRing ring;
 	private final float[] ringBox = new float[3];
 
+	private final TouchSettings settings;
+	/** The pixels of a dp that the distances are in, and those the platform reports. */
+	private float distanceDensity;
+	private volatile float displayDensity;
 	private final Queue<PointerEvent> events = new ConcurrentLinkedQueue<>();
 	private final GestureRecognizer recognizer;
 	private final PalmFilter palmFilter;
@@ -39,8 +46,24 @@ public final class TouchInputRouter {
 	private final RtsTouchAdapter adapter;
 	private final DoubleTapMapper doubleTap;
 	private final PenMouse penMouse;
+	/** The fingers and pens that have a press on the screen, a bit for each; the controls beside them do not count. */
+	private volatile long touching;
+	/** Those that came down while the mouse had it. */
+	private long waiting;
+	private volatile boolean mouseHeld;
+	/** The screen, or the editor over it, that the fingers now down were put on. */
+	private Object touched;
+	/** When the finger did what is worked off now; a slow frame comes to it much later. */
+	private long gestureMillis;
+	private boolean dispatching;
+	/** The events of this frame, and which of its presses lie on the interface as it was last drawn. */
+	private final List<PointerEvent> frameEvents = new ArrayList<>();
+	private final BitSet drawnInterface = new BitSet();
+	private final BitSet drawnButton = new BitSet();
 	private volatile ControlScheme scheme;
 	private volatile boolean resetRequested;
+	/** Until the platform says there is none: a desktop has a mouse and never asks. */
+	private volatile boolean mouseAttached = true;
 	private volatile float magnetTapPx;
 	private volatile float hudScale;
 	private volatile TouchLayout touchLayout;
@@ -50,9 +73,10 @@ public final class TouchInputRouter {
 	 * @param clock the time base of the events, for example Android uptime
 	 */
 	public TouchInputRouter(final TouchSettings settings, final LongSupplier clock, final boolean debugLog) {
+		this.settings = settings;
 		this.adapter = new RtsTouchAdapter(settings, debugLog);
-		this.doubleTap = new DoubleTapMapper(this.adapter, settings, TouchInputRouter::currentTarget, clock,
-				debugLog);
+		this.doubleTap = new DoubleTapMapper(this.adapter, settings, TouchInputRouter::currentTarget,
+				() -> this.gestureMillis, debugLog);
 		this.recognizer = new GestureRecognizer(settings, this.doubleTap);
 		this.ring = new ThumbRing(settings.tapSlopPx);
 		this.penMouse = new PenMouse(settings);
@@ -78,6 +102,31 @@ public final class TouchInputRouter {
 	/** @param taker the screen that takes pointer events, or null to give them back to the game */
 	public static void intercept(final Interceptor taker) {
 		interceptor = taker;
+	}
+
+	/**
+	 * The pixels of a dp on the display the game is on. The first call names those the settings were made for; a later
+	 * one, after a move to another display or a change of the display size, takes the distances along.
+	 */
+	public void setDisplayDensity(final float density) {
+		if (this.displayDensity == 0) {
+			this.distanceDensity = density;
+		}
+		this.displayDensity = density;
+	}
+
+	private void followDisplayDensity() {
+		final float density = this.displayDensity;
+		if (density == this.distanceDensity) {
+			return;
+		}
+		final float factor = density / this.distanceDensity;
+		this.distanceDensity = density;
+		this.settings.scaleDistances(factor);
+		this.magnetTapPx *= factor;
+		this.adapter.distancesChanged();
+		this.ring.setTapSlopPx(this.settings.tapSlopPx);
+		this.palmFilter.setPalmTouchMajorPx(this.settings.palmTouchMajorPx);
 	}
 
 	public void setPenCapable(final boolean penCapable) {
@@ -134,6 +183,22 @@ public final class TouchInputRouter {
 		}
 	}
 
+	/** The platform found a mouse or touchpad, or that none is left. */
+	public void setMouseAttached(final boolean attached) {
+		if (this.mouseAttached != attached) {
+			this.mouseAttached = attached;
+			if (attached && (this.scheme == ControlScheme.MOUSE_KEYBOARD)) {
+				// Fingers go to libGDX from now on, whose own position the cursor must follow again.
+				mouseUsed();
+			}
+		}
+	}
+
+	/** Whether the platform hands finger events to this router, rather than to libGDX as mouse clicks. */
+	public boolean takesFingers() {
+		return (this.scheme == ControlScheme.TOUCH) || !this.mouseAttached;
+	}
+
 	/** @param layout how a finger or the pen works on the world under the touch scheme */
 	public TouchLayout touchLayout() {
 		return this.touchLayout;
@@ -142,9 +207,8 @@ public final class TouchInputRouter {
 	public void setTouchLayout(final TouchLayout layout) {
 		this.touchLayout = layout;
 		releaseArenaPointers();
-		if (!shiftShownFor(layout) && (this.shiftPointerId != -1)) {
-			this.shiftPointerId = -1;
-			VirtualModifiers.setShiftHeld(false);
+		if (!shiftShownFor(layout)) {
+			releaseShift();
 		}
 		this.recognizer.setTouchLayout(layout);
 		this.doubleTap.setTouchLayout(layout);
@@ -214,6 +278,32 @@ public final class TouchInputRouter {
 		}
 	}
 
+	/**
+	 * Another screen or an editor has the touches now. The fingers still down were put on the one before, which is gone
+	 * or covered, so what they do from here on means nothing until they lift.
+	 */
+	private void followScreen() {
+		final Interceptor taker = interceptor;
+		final Object now = taker != null ? taker : Gdx.input.getInputProcessor();
+		if (now == this.touched) {
+			return;
+		}
+		this.touched = now;
+		this.doubleTap.forget();
+		this.touching = 0;
+		releaseShift();
+		releaseArenaPointers();
+		this.recognizer.cancel();
+		this.penMouse.cancel(Gdx.input.getInputProcessor());
+	}
+
+	private void releaseShift() {
+		if (this.shiftPointerId != -1) {
+			this.shiftPointerId = -1;
+			VirtualModifiers.setShiftHeld(false);
+		}
+	}
+
 	/** @param pixels how far from a unit a finger tap still takes it, 0 for only the unit under the finger */
 	public void setMagnetTapPx(final float pixels) {
 		this.magnetTapPx = pixels;
@@ -274,6 +364,56 @@ public final class TouchInputRouter {
 		}
 	}
 
+	/** Whether a finger or a pen has a press on the screen; the mouse then waits for it. */
+	boolean isTouched() {
+		return this.touching != 0;
+	}
+
+	static boolean isScreenTouched() {
+		final TouchInputRouter router = installed;
+		return (router != null) && router.isTouched();
+	}
+
+	/** A button of the mouse whose pointer the system keeps is down. */
+	void setMouseHeld(final boolean held) {
+		this.mouseHeld = held;
+	}
+
+	/**
+	 * Mouse and fingers share the one press the screens know: who is down first has it, and the other one's press is
+	 * none, up to its end.
+	 */
+	private boolean waitsForMouse(final PointerEvent event) {
+		final long pointer = 1L << (event.pointerId & 63);
+		switch (event.action) {
+		case DOWN:
+			this.waiting &= ~pointer;
+			if (this.mouseHeld || CapturedMouse.isPressed()) {
+				this.waiting |= pointer;
+				return true;
+			}
+			this.touching |= pointer;
+			return false;
+		case UP:
+		case CANCEL:
+			if ((this.touching & pointer) != 0) {
+				this.touching &= ~pointer;
+				return false;
+			}
+			break;
+		default:
+			break;
+		}
+		return (this.waiting & pointer) != 0;
+	}
+
+	/** How long ago the finger did what the screen is told now; 0 for a click that does not come from a finger's event. */
+	public static long inputAgeMillis() {
+		final TouchInputRouter router = installed;
+		return (router == null) || !router.dispatching ? 0
+				: Math.max(0, router.clock.getAsLong() - router.gestureMillis);
+	}
+
 	private static TouchTarget currentTarget() {
 		return TouchTarget.of(Gdx.input.getInputProcessor());
 	}
@@ -294,23 +434,58 @@ public final class TouchInputRouter {
 	}
 
 	public void drain() {
+		followDisplayDensity();
 		if (this.resetRequested) {
 			this.resetRequested = false;
 			this.events.clear();
+			this.touching = 0;
+			releaseShift();
 			releaseArenaPointers();
-			this.recognizer.onEvent(new PointerEvent(0, PointerEvent.Tool.UNKNOWN, PointerEvent.Action.CANCEL, 0, 0, 0,
-					0, 0, 0, this.clock.getAsLong()));
+			this.recognizer.cancel();
+			this.penMouse.cancel(Gdx.input.getInputProcessor());
 		}
-		PointerEvent event;
-		while ((event = this.events.poll()) != null) {
-			dispatch(event);
-		}
+		// Read first: working off the events may take long, and a lift that arrives meanwhile must not come after its hold.
 		final long now = this.clock.getAsLong();
+		takeFrameEvents();
+		for (int i = 0; i < this.frameEvents.size(); i++) {
+			final PointerEvent event = this.frameEvents.get(i);
+			if (event.action == PointerEvent.Action.DOWN) {
+				this.doubleTap.setDrawn(this.drawnInterface.get(i), this.drawnButton.get(i));
+			}
+			this.gestureMillis = event.timeMillis;
+			this.dispatching = true;
+			followScreen();
+			dispatch(event);
+			this.dispatching = false;
+		}
+		this.frameEvents.clear();
+		this.gestureMillis = now;
+		followScreen();
 		updateRing(now);
 		this.recognizer.update(now);
 		this.doubleTap.update(now);
 		this.adapter.update(now);
 		this.penMouse.update(now);
+	}
+
+	/** What comes in while these are worked off waits for the next frame, whose picture the player then sees. */
+	private void takeFrameEvents() {
+		if (this.events.isEmpty()) {
+			return;
+		}
+		this.drawnInterface.clear();
+		this.drawnButton.clear();
+		final TouchTarget target = currentTarget();
+		PointerEvent event;
+		while ((event = this.events.poll()) != null) {
+			if ((event.action == PointerEvent.Action.DOWN) && (target != null)
+					&& target.isOverInterface(Math.round(event.x), Math.round(event.y))) {
+				this.drawnInterface.set(this.frameEvents.size());
+				this.drawnButton.set(this.frameEvents.size(),
+						target.isOverClickableUi(Math.round(event.x), Math.round(event.y)));
+			}
+			this.frameEvents.add(event);
+		}
 	}
 
 	/** A held ring pushes the camera on every frame, and lets go when the game gives up the control. */
@@ -409,7 +584,8 @@ public final class TouchInputRouter {
 		}
 		if (!this.ring.isHeld() && target.touchRing(this.ringBox)) {
 			this.ring.place(this.ringBox[0], this.ringBox[1], this.ringBox[2]);
-			if (this.ring.contains(event.x, event.y)) {
+			if (this.ring.contains(event.x, event.y) && (this.ring.isDrawnAt(event.x, event.y)
+					|| !target.isOverClickableUi(Math.round(event.x), Math.round(event.y)))) {
 				this.ring.down(event.pointerId, event.x, event.y, event.timeMillis);
 				if (this.debugLog) {
 					Gdx.app.log(LOG_TAG, "ring held");
@@ -491,7 +667,7 @@ public final class TouchInputRouter {
 
 	private void dispatchPenMouse(final PointerEvent event) {
 		final InputProcessor processor = Gdx.input.getInputProcessor();
-		VirtualCursor.setFingerInput(false);
+		VirtualCursor.setFingerInput(!isPen(event));
 		switch (event.action) {
 		case HOVER_MOVE:
 			if (processor != null) {
@@ -504,7 +680,9 @@ public final class TouchInputRouter {
 			}
 			break;
 		default:
-			this.penMouse.handle(event, processor);
+			if (!waitsForMouse(event)) {
+				this.penMouse.handle(event, processor);
+			}
 			break;
 		}
 	}
@@ -515,9 +693,24 @@ public final class TouchInputRouter {
 		}
 	}
 
+	private static void scroll(final PointerEvent event) {
+		final InputProcessor processor = Gdx.input.getInputProcessor();
+		if (processor != null) {
+			processor.scrolled(0, event.scroll);
+		}
+	}
+
 	private void route(final PointerEvent event) {
 		if (this.scheme == ControlScheme.MOUSE_KEYBOARD) {
-			if (!isPen(event)) {
+			if (event.action == PointerEvent.Action.SCROLL) {
+				scroll(event);
+				return;
+			}
+			final boolean pen = isPen(event);
+			if (!pen && (event.tool != PointerEvent.Tool.FINGER)) {
+				return;
+			}
+			if (!this.palmFilter.accept(event) && !pen) {
 				return;
 			}
 			dispatchPenMouse(event);
@@ -551,13 +744,11 @@ public final class TouchInputRouter {
 			}
 			break;
 		case SCROLL:
-			if (processor != null) {
-				processor.scrolled(0, event.scroll);
-			}
+			scroll(event);
 			break;
 		default:
 			if (handleArenaPointer(event, processor) || handleShiftPointer(event, processor)
-					|| handleItemPickupPointer(event, processor)) {
+					|| handleItemPickupPointer(event, processor) || waitsForMouse(event)) {
 				break;
 			}
 			if (this.debugLog && (event.action != PointerEvent.Action.MOVE)) {

@@ -29,6 +29,14 @@ public class CameraSetup {
 		this.height = height;
 	}
 
+	protected CameraSetup(final CameraSetup other) {
+		this(other.aoa, other.fov, other.rotation, other.roll, other.distance, other.farZ, other.nearZ, other.height);
+		this.localPitch = other.localPitch;
+		this.localYaw = other.localYaw;
+		this.localRoll = other.localRoll;
+		this.zAbsolute = other.zAbsolute;
+	}
+
 	public float getHeight() {
 		return this.height;
 	}

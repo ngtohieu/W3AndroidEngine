@@ -126,7 +126,7 @@ class AndroidStringKeepTest {
 			names.add(problem.message);
 		}
 		try (java.util.stream.Stream<Path> sources = java.util.stream.Stream.concat(
-				Files.walk(root.resolve("core/src/com/etheller/warsmash/launcher")),
+				Files.walk(root.resolve("core/src/com/etheller/warsmash")),
 				Files.walk(root.resolve("android/src/com/etheller/warsmash/android")))) {
 			for (final Path source : (Iterable<Path>) sources.filter(file -> file.toString().endsWith(".java"))::iterator) {
 				names.addAll(literals(read(source), "\\b(?:LauncherText\\.get|stringNamed|stringId)\\(\"([a-z][a-z0-9_]+)\"(?!\\s*\\+)"));

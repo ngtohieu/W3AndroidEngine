@@ -15,22 +15,26 @@ public class CRegion extends AllocatedHandle {
 	private final List<CRegionTriggerLeave> leaveTriggers = new ArrayList<>();
 
 	public void addRect(final Rectangle rect, final CRegionManager regionManager) {
+		final Rectangle cells = regionManager.snapToCells(rect);
+		if (cells == null) {
+			return;
+		}
 		if (this.currentBounds == null) {
-			this.currentBounds = regionManager.snapToCells(rect);
+			this.currentBounds = cells;
 			regionManager.addRectForRegion(this, this.currentBounds);
 		}
 		else {
 			if (!this.complexRegion) {
-				convertToComplexRegionAndAddRect(rect, regionManager);
+				convertToComplexRegionAndAddRect(cells, regionManager);
 			}
 			else {
-				complexRegionAddRect(rect, regionManager);
+				complexRegionAddRect(cells, regionManager);
 			}
 		}
 	}
 
 	public void clearRect(final Rectangle rect, final CRegionManager regionManager) {
-		if (this.currentBounds == null) {
+		if ((this.currentBounds == null) || (regionManager.snapToCells(rect) == null)) {
 			return;
 		}
 		if (this.complexRegion) {
@@ -54,9 +58,13 @@ public class CRegion extends AllocatedHandle {
 			regionManager.removeComplexRegionCells(this, this.currentBounds);
 		}
 		regionManager.removeRectForRegion(this, this.currentBounds);
+		this.currentBounds = null;
 	}
 
 	public void addCell(final float x, final float y, final CRegionManager regionManager) {
+		if (!regionManager.isPointInMap(x, y)) {
+			return;
+		}
 		if (this.currentBounds == null) {
 			this.complexRegion = true;
 			this.currentBounds = new Rectangle(x, y, 0, 0);
@@ -75,6 +83,9 @@ public class CRegion extends AllocatedHandle {
 	}
 
 	public void clearCell(final float x, final float y, final CRegionManager regionManager) {
+		if (!regionManager.isPointInMap(x, y)) {
+			return;
+		}
 		if (this.currentBounds == null) {
 			return;
 		}
@@ -89,19 +100,19 @@ public class CRegion extends AllocatedHandle {
 		}
 	}
 
-	private void complexRegionAddRect(final Rectangle rect, final CRegionManager regionManager) {
+	private void complexRegionAddRect(final Rectangle cells, final CRegionManager regionManager) {
 		regionManager.removeRectForRegion(this, this.currentBounds);
-		regionManager.addComplexRegionCells(this, rect);
-		this.currentBounds = this.currentBounds.merge(regionManager.snapToCells(rect));
+		regionManager.addComplexRegionCells(this, cells);
+		this.currentBounds = this.currentBounds.merge(cells);
 		regionManager.addRectForRegion(this, this.currentBounds);
 	}
 
-	private void convertToComplexRegionAndAddRect(final Rectangle rect, final CRegionManager regionManager) {
+	private void convertToComplexRegionAndAddRect(final Rectangle cells, final CRegionManager regionManager) {
 		regionManager.removeRectForRegion(this, this.currentBounds);
 		this.complexRegion = true;
 		regionManager.addComplexRegionCells(this, this.currentBounds);
-		regionManager.addComplexRegionCells(this, rect);
-		this.currentBounds = this.currentBounds.merge(regionManager.snapToCells(rect));
+		regionManager.addComplexRegionCells(this, cells);
+		this.currentBounds = this.currentBounds.merge(cells);
 		regionManager.addRectForRegion(this, this.currentBounds);
 	}
 

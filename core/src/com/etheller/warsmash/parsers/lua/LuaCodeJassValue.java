@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.lua;
 
 import java.util.Objects;
 
+import com.etheller.interpreter.ast.execution.CapturingThreadPool;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
@@ -55,6 +56,16 @@ public final class LuaCodeJassValue extends CodeJassValue {
 	}
 
 	@Override
+	public void hold() {
+		this.environment.holdFunction(this.id);
+	}
+
+	@Override
+	public void letGo() {
+		this.environment.releaseCode(this.id);
+	}
+
+	@Override
 	public void call(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
 		globalScope.queueThread(globalScope.createThread(this, triggerScope));
 	}
@@ -62,8 +73,12 @@ public final class LuaCodeJassValue extends CodeJassValue {
 	@Override
 	public JassValue callAndExecuteCapturingReturnValue(final GlobalScope globalScope,
 			final TriggerExecutionScope triggerScope, final String contextNameForError, final JassValue defaultValue) {
-		final JassThread thread = globalScope.createThreadCapturingReturnValue(this, triggerScope);
-		return globalScope.runThreadUntilCompletionAndReadReturnValue(thread, contextNameForError, defaultValue);
+		final CapturingThreadPool threads = globalScope.getCapturingThreads();
+		final JassThread thread = threads.take(globalScope, this, triggerScope);
+		final JassValue returnValue = globalScope.runThreadUntilCompletionAndReadReturnValue(thread,
+				contextNameForError, defaultValue);
+		threads.give(thread);
+		return returnValue;
 	}
 
 	@Override

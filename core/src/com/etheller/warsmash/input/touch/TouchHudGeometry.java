@@ -29,6 +29,12 @@ public final class TouchHudGeometry {
 	public static final float ABILITIES_RIGHT = 0.03f;
 	public static final float ABILITIES_BOTTOM = 0.02f;
 	public static final float SHIFT_HEIGHT = HERO_BUTTON_SIZE;
+	/** How many numbers {@link #visible} gives. */
+	public static final int VISIBLE_SIZE = 9;
+	/** What hangs from the sides of the screen comes no nearer to its top and bottom than this share of its height. */
+	public static final float SIDE_CLEAR = ABILITIES_BOTTOM / DESIGN_HEIGHT;
+	/** The share of the height that the frame along the top of the interface takes before anything to read or press. */
+	private static final float RIM = 0.02f;
 
 	private TouchHudGeometry() {
 	}
@@ -38,20 +44,75 @@ public final class TouchHudGeometry {
 	 * viewport shows it: the interface is laid out in 4:3 and never drawn wider than the screen.
 	 *
 	 * @param aspect the screen's width over its height
-	 * @param out left edge, right edge and top edge of the visible screen, then the bottom and the top of the free band
+	 * @param out left and right edge of the visible screen and the top the interface hangs from, then the bottom and the
+	 *            top of the free band, then the bottom and the top edge of the visible screen: one narrower than 4:3
+	 *            shows some more under and over the design; then the left and right between which the buttons stand,
+	 *            clear of the cut-outs and the corners
 	 */
-	public static void visible(final float aspect, final float requestedScale, final float[] out) {
-		final float designAspect = DESIGN_WIDTH / DESIGN_HEIGHT;
-		final float scale = Math.max(1, Math.min(requestedScale, aspect / designAspect));
+	public static void visible(final float aspect, final float requestedScale, final boolean packageInterface,
+			final float[] out) {
+		final float fits = fittingScale(aspect);
+		final float scale = fits < 1 ? fits : shownScale(aspect, requestedScale);
 		final float minWidth = DESIGN_WIDTH / scale;
 		final float minHeight = DESIGN_HEIGHT / scale;
 		final float height = aspect >= (minWidth / minHeight) ? minHeight : minWidth / aspect;
 		final float width = height * aspect;
 		out[0] = (DESIGN_WIDTH - width) / 2;
 		out[1] = (DESIGN_WIDTH + width) / 2;
-		out[2] = height;
-		out[3] = freeBottom(false);
-		out[4] = freeTop(height, false);
+		out[2] = Math.min(DESIGN_HEIGHT, height);
+		out[3] = freeBottom(packageInterface);
+		out[4] = freeTop(out[2], packageInterface);
+		out[5] = (out[2] - height) / 2;
+		out[6] = (out[2] + height) / 2;
+		final float side = ScreenEdges.current().side(aspect, SIDE_CLEAR) * height;
+		out[7] = out[0] + side;
+		out[8] = out[1] - side;
+	}
+
+	/** The interface size a screen of this shape shows when this one is chosen: never wider than the screen. */
+	static float shownScale(final float aspect, final float requestedScale) {
+		return Math.max(1, Math.min(requestedScale, fittingScale(aspect)));
+	}
+
+	/**
+	 * The interface size at which the 4:3 design is as wide as the screen, or as the cut-outs and the corners leave
+	 * room for: below 1 only where they do not even leave it its usual size. A camera that reaches no further in than
+	 * the frame along the top of the interface hides nothing and costs no size.
+	 */
+	public static float fittingScale(final float aspect) {
+		final float wideness = Math.max(1, aspect / (DESIGN_WIDTH / DESIGN_HEIGHT));
+		return wideness * ScreenEdges.current().clearSize(aspect, aspect, aspect * (DESIGN_HEIGHT / DESIGN_WIDTH),
+				RIM);
+	}
+
+	/**
+	 * The largest interface size worth offering on a screen of this shape, in percent: the first step at which the 4:3
+	 * design is as wide as the screen, since every further one looks the same.
+	 *
+	 * @param aspect the screen's width over its height
+	 */
+	public static int largestPercent(final float aspect) {
+		final float fits = fittingPercent(aspect);
+		final int steps = (int) Math.ceil(((fits - TouchSettings.MIN_HUD_PERCENT) / TouchSettings.HUD_STEP_PERCENT) - 0.01f);
+		return Math.max(TouchSettings.MIN_HUD_PERCENT, Math.min(Math.round(TouchSettings.MAX_HUD_SCALE * 100),
+				TouchSettings.MIN_HUD_PERCENT + (steps * TouchSettings.HUD_STEP_PERCENT)));
+	}
+
+	private static float fittingPercent(final float aspect) {
+		return fittingScale(aspect) * 100;
+	}
+
+	/** The size a screen of this shape really shows when this one is chosen, in percent. */
+	public static int shownPercent(final float aspect, final int percent) {
+		return Math.max(TouchSettings.MIN_HUD_PERCENT, Math.min(percent, Math.round(fittingPercent(aspect))));
+	}
+
+	/**
+	 * The size to keep when the slider is let go: a stored one that is larger than this screen can show stays when the
+	 * slider still stands at its end, as another screen may show it.
+	 */
+	public static int keptPercent(final float aspect, final int stored, final int picked) {
+		return (picked >= largestPercent(aspect)) && (stored > picked) ? stored : picked;
 	}
 
 	/** The top of the console, which the buttons stay above: the classic one is 0.21 of the interface's height. */
@@ -87,6 +148,16 @@ public final class TouchHudGeometry {
 		out[1] = bottom;
 		out[2] = size;
 		out[3] = span;
+	}
+
+	/**
+	 * How much smaller the hero buttons are drawn so that this many of them fit one under the other; 1 while they do.
+	 *
+	 * @param room the height from the top of the first button down to what the last one has to stay above
+	 */
+	public static float heroFit(final float room, final int buttons) {
+		final float needs = ((buttons - 1) * HERO_BUTTON_STEP) + HERO_BUTTON_SIZE;
+		return (buttons <= 0) || (room <= 0) ? 1 : Math.min(1, room / needs);
 	}
 
 	/** The size of a group button when all the rows of a column of this height are used, which is the smallest it takes. */

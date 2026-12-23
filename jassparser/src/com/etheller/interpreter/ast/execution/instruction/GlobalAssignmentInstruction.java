@@ -12,6 +12,10 @@ public class GlobalAssignmentInstruction implements JassInstruction {
 		this.globalId = globalId;
 	}
 
+	public int getGlobalId() {
+		return this.globalId;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
 		final GlobalScopeAssignable global = thread.globalScope.getAssignableGlobalById(this.globalId);

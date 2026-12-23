@@ -68,6 +68,11 @@ public final class ScriptMinimapIcon {
 		return this.orphanDestroy && ((frameUnits.flags[row] & UnitFrameState.DEAD) != 0);
 	}
 
+	/** Whether the frames have said where the icon is: one on a unit has no place before the first frame with the unit. */
+	public boolean isPlaced() {
+		return (this.unit == null) || this.seenInFrames;
+	}
+
 	public float getFollowedX() {
 		return this.followedX;
 	}

@@ -27,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 public final class CAbilitySellItems extends AbstractCAbility {
@@ -76,6 +77,11 @@ public final class CAbilitySellItems extends AbstractCAbility {
 		if (itemSellState != null) {
 			final CItemType itemType = game.getItemData().getItemType(itemTypeId);
 			if (itemType != null) {
+				// Items are not counted, so of the maximums a script sets only 0 takes an item off the shelf.
+				if (!game.getPlayer(playerIndex).isTechtreeAllowedByMax(itemTypeId)) {
+					receiver.techtreeMaximumReached();
+					return;
+				}
 				final CPlayer requirementsPlayer = game.getPlayer(unit.getPlayerIndex());
 				if (this.makeItems) {
 					final List<CUnitTypeRequirement> requirements = itemType.getRequirements();
@@ -192,6 +198,10 @@ public final class CAbilitySellItems extends AbstractCAbility {
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		for (final War3ID itemId : this.itemsSold) {
+			if (this.itemToSellState.containsKey(itemId)) {
+				// It was only switched off for a while, or a script has stocked it.
+				continue;
+			}
 			final CItemType itemType = game.getItemData().getItemType(itemId);
 			if (itemType != null) {
 				this.itemToSellState.put(itemId,
@@ -204,7 +214,11 @@ public final class CAbilitySellItems extends AbstractCAbility {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
-		this.itemToSellState.clear();
+		// An ability that is switched off comes here too, whenever the technology of its player changes: the stock of a
+		// finished shop outlasts that, the first stock of one under construction is counted from its completion.
+		if (unit.isConstructing()) {
+			this.itemToSellState.clear();
+		}
 	}
 
 	@Override
@@ -251,7 +265,7 @@ public final class CAbilitySellItems extends AbstractCAbility {
 		final CAbilityNeutralBuilding neutralBuildingData = caster.getNeutralBuildingData();
 		final SellStockState itemSellState = this.itemToSellState.get(itemTypeId);
 		final CItemType itemType = game.getItemData().getItemType(itemTypeId);
-		if ((itemSellState != null) && (itemSellState.getStock() > 0) && (itemType != null)) {
+		if ((itemSellState != null) && (itemType != null) && isStillUsable(game, caster, playerIndex, orderId)) {
 			if ((neutralBuildingData != null) && (neutralBuildingData.getSelectedPlayerUnit(playerIndex) != null)) {
 				final CUnit purchasingHero = neutralBuildingData.getSelectedPlayerUnit(playerIndex);
 				final CAbilityInventory purchasingInventoryData = purchasingHero.getInventoryData();
@@ -273,8 +287,11 @@ public final class CAbilitySellItems extends AbstractCAbility {
 						CShopEvents.fireSellItemEvents(game, caster, newItem, purchasingHero);
 						CUnit.alertCreepsToPurchase(game, caster, game.getGameplayConstants().getItemSaleAggroRange(),
 								purchasingHero, null);
-						if (newItem.getContainedInventory() == null) {
-							purchasingInventoryData.giveItem(game, purchasingHero, newItem, false);
+						// A trigger may have removed the buyer or its inventory: the item stays where it was made.
+						final CAbilityInventory inventoryData = purchasingHero.getInventoryData();
+						if ((newItem.getContainedInventory() == null) && (inventoryData != null)
+								&& !purchasingHero.isRemovalPending() && !purchasingHero.isRemovedFromGame()) {
+							inventoryData.giveItem(game, purchasingHero, newItem, false);
 						}
 					}
 				}
@@ -298,6 +315,14 @@ public final class CAbilitySellItems extends AbstractCAbility {
 		return null;
 	}
 
+	/** A script of the order's events may have taken away what the order needs. */
+	private boolean isStillUsable(final CSimulation game, final CUnit caster, final int playerIndex,
+			final int orderId) {
+		final BooleanAbilityActivationReceiver receiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+		checkCanUse(game, caster, playerIndex, orderId, false, receiver);
+		return !caster.isDead() && !caster.isRemovalPending() && receiver.isOk();
+	}
+
 	@Override
 	public <T> T visit(final CAbilityVisitor<T> visitor) {
 		return visitor.accept(this);
@@ -310,7 +335,7 @@ public final class CAbilitySellItems extends AbstractCAbility {
 	@Override
 	public void onSetUnitType(final CSimulation game, final CUnit cUnit) {
 		// NOTE: this method not actually used, because CAbilityQueue is not Aliased
-		onRemove(game, cUnit);
+		this.itemToSellState.clear();
 		final CUnitType unitType = cUnit.getUnitType();
 		this.itemsSold.clear();
 		this.scriptStockedItems.clear();

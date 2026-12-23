@@ -95,4 +95,12 @@ public class ABPermanentPassiveBuff extends ABGenericPermanentBuff {
 		}
 	}
 
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		super.onUnitRemovedFromGame(game, unit);
+		if (this.onRemoveActions != null) {
+			runEndBesideUnit(game, unit, this.castId, this.onRemoveActions);
+		}
+	}
+
 }

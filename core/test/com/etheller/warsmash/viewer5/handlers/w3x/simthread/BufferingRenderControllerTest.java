@@ -628,11 +628,14 @@ class BufferingRenderControllerTest {
 				dest);
 		c.spawnDamageSound(dest, "MetalHeavyBash", "Wood");
 
-		final SimulationRenderComponentLightning l1 = c.createLightning(null, ALIAS.asStringValue(), unit, other);
-		final SimulationRenderComponentLightning l2 = c.createLightning(null, ALIAS.asStringValue(), unit, other, 2.5f);
-		final SimulationRenderComponentLightning l3 = c.createLightning(null, ALIAS.asStringValue(), unit, other, (Float) null);
-		final SimulationRenderComponentLightning l4 = c.createAbilityLightning(null, ALIAS, other, unit, 1);
-		final SimulationRenderComponentLightning l5 = c.createAbilityLightning(null, ALIAS, other, unit, 0, 4f);
+		final CSimulation simulation = LightningHeightEventsTest.simulation();
+		LightningHeightEventsTest.setType(unit, 60f, 50f);
+		LightningHeightEventsTest.setType(other, 70f, 40f);
+		final SimulationRenderComponentLightning l1 = c.createLightning(simulation, ALIAS.asStringValue(), unit, other);
+		final SimulationRenderComponentLightning l2 = c.createLightning(simulation, ALIAS.asStringValue(), unit, other, 2.5f);
+		final SimulationRenderComponentLightning l3 = c.createLightning(simulation, ALIAS.asStringValue(), unit, other, (Float) null);
+		final SimulationRenderComponentLightning l4 = c.createAbilityLightning(simulation, ALIAS, other, unit, 1);
+		final SimulationRenderComponentLightning l5 = c.createAbilityLightning(simulation, ALIAS, other, unit, 0, 4f);
 		read.add("color before " + l1.getColor() + " removed " + l1.isRemoved());
 		l1.setColor(1f, 0.5f, 0.25f, 0.125f);
 		l4.setColor(0f, 0f, 0f, 1f);

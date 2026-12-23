@@ -11,6 +11,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.parsers.jass.triggers.TriggerCondition;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.interpreter.ast.function.JassFunction;
 
 class TriggerListsTest {
@@ -79,6 +81,25 @@ class TriggerListsTest {
 		assertTrue(trigger.evaluate(null, null));
 		trigger.clearConditions();
 		assertTrue(trigger.evaluate(null, null));
+	}
+
+	@Test
+	void aConditionIsRemovedOnceThoughOthersShareItsExpression() {
+		final Trigger trigger = new Trigger();
+		final Counting shared = new Counting(new ArrayList<>(), true);
+		final TriggerCondition removed = new TriggerCondition(shared, trigger, 0);
+		trigger.addCondition(removed);
+		trigger.addCondition(new TriggerCondition(shared, trigger, 1));
+		trigger.removeCondition(removed.getEntry());
+		trigger.removeCondition(removed.getEntry());
+		assertEquals(1, trigger.getConditionCount());
+		// The trigger of an older save holds the expression itself.
+		final Trigger old = new Trigger();
+		old.addCondition(shared);
+		final TriggerCondition ofOldSave = new TriggerCondition(shared, old, 0);
+		TestObjects.set(ofOldSave, "heldByTrigger", false);
+		old.removeCondition(ofOldSave.getEntry());
+		assertEquals(0, old.getConditionCount());
 	}
 
 	@Test

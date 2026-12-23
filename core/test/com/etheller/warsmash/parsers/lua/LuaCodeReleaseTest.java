@@ -33,7 +33,9 @@ class LuaCodeReleaseTest {
 			"native TriggerClearConditions takes trigger t returns nothing",
 			"");
 
-	private static LuaEnvironment.Host host() {
+	private double time;
+
+	private LuaEnvironment.Host host() {
 		return new LuaEnvironment.Host() {
 			@Override
 			public LuaRandomSource random() {
@@ -46,7 +48,7 @@ class LuaCodeReleaseTest {
 
 			@Override
 			public double gameSeconds() {
-				return 0;
+				return LuaCodeReleaseTest.this.time;
 			}
 
 			@Override
@@ -56,7 +58,7 @@ class LuaCodeReleaseTest {
 		};
 	}
 
-	private static LuaEnvironment environment(final JassProgram program) throws Exception {
+	private LuaEnvironment environment(final JassProgram program) throws Exception {
 		final GlobalScope globals = program.getGlobalScope();
 		final HandleJassType trigger = globals.registerHandleType("trigger");
 		final HandleJassType boolexpr = globals.registerHandleType("boolexpr");
@@ -78,7 +80,10 @@ class LuaCodeReleaseTest {
 		return new LuaEnvironment(globals, host());
 	}
 
-	private static int codes(final LuaEnvironment lua) {
+	/** What is kept a step later: the triggers that run in a step still find the code they started with. */
+	private int codes(final LuaEnvironment lua) {
+		this.time += 0.05;
+		lua.updateClock();
 		lua.runEngineChunk("_G.__n = 0 for _ in pairs(__wc.codes) do _G.__n = _G.__n + 1 end");
 		lua.lua().getGlobal("__n");
 		final int n = (int) lua.lua().toInteger(-1);
@@ -148,6 +153,24 @@ class LuaCodeReleaseTest {
 					"t = CreateTrigger()",
 					"TriggerAddAction(t, function() end)");
 			assertEquals(before + 1, codes(lua));
+		}
+	}
+
+	/** The functions of a script written out from JASS are always there: no call into Lua counts what holds them. */
+	@Test
+	void nothingIsCountedForAScriptInJass() throws Exception {
+		try (LuaEnvironment lua = environment(new JassProgram())) {
+			lua.setMapInJass();
+			lua.runEngineChunk("_G.__calls = 0 for _, name in ipairs({'__wc_retain', '__wc_release', '__wc_track'}) do "
+					+ "local f = _ENV[name] _ENV[name] = function(...) _G.__calls = _G.__calls + 1 "
+					+ "return f(...) end end "
+					+ "function _G.act() end local t = CreateTrigger() local a = TriggerAddAction(t, act) "
+					+ "local c = Condition(act) TriggerAddCondition(t, c) TriggerRemoveAction(t, a) DestroyBoolExpr(c) "
+					+ "TriggerAddAction(t, act) DestroyTrigger(t)");
+			assertEquals(1, codes(lua));
+			lua.lua().getGlobal("__calls");
+			assertEquals(0, lua.lua().toInteger(-1));
+			lua.lua().pop(1);
 		}
 	}
 }

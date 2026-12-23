@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -24,7 +25,8 @@ public class CUnitDefaultLifestealListener implements CUnitAttackPostDamageListe
 				&& !simulation.getPlayer(attacker.getPlayerIndex()).hasAlliance(tarU.getPlayerIndex(),
 						CAllianceType.PASSIVE)
 				&& (!simulation.getGameplayConstants().isMagicImmuneResistsLeech()
-						|| !tarU.isUnitType(CUnitTypeJass.MAGIC_IMMUNE))) {
+						|| !tarU.isUnitType(CUnitTypeJass.MAGIC_IMMUNE))
+				&& CIllusionRules.canRestoreLife(simulation, attacker)) {
 			attacker.heal(simulation, damage * this.amount);
 		}
 	}

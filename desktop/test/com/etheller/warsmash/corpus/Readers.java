@@ -187,33 +187,27 @@ final class Readers {
 		final ByteArrayInputStream raw = new ByteArrayInputStream(bytes);
 		switch (kind) {
 		case W3I: {
-			context.w3i = new War3MapW3i(new LittleEndianDataInputStream(raw));
-			return null;
+			context.w3i = new War3MapW3i(raw);
+			return context.w3i.getProblem();
 		}
 		case W3E: {
-			final War3MapW3e environment = new War3MapW3e(new LittleEndianDataInputStream(raw));
-			if (environment.getCorners() == null) {
-				return "magic is not W3E!, the reader leaves the file out";
-			}
+			final War3MapW3e environment = new War3MapW3e(raw);
 			context.mapWidth = environment.getMapSize()[0];
 			context.mapHeight = environment.getMapSize()[1];
 			return null;
 		}
 		case WPM: {
-			final War3MapWpm pathing = new War3MapWpm(new LittleEndianDataInputStream(raw));
-			return pathing.getPathing() == null ? "magic is not MP3W, the reader leaves the file out" : null;
+			new War3MapWpm(raw);
+			return null;
 		}
 		case DOO: {
-			new War3MapDoo(new LittleEndianDataInputStream(raw), mapInformation(context));
-			return hasMagic(bytes, "W3do") ? null : "magic is not W3do, the reader leaves the file out";
+			return new War3MapDoo(raw, mapInformation(context)).getProblem();
 		}
 		case UNITS_DOO: {
-			new War3MapUnitsDoo(new LittleEndianDataInputStream(raw), mapInformation(context));
-			return hasMagic(bytes, "W3do") ? null : "magic is not W3do, the reader leaves the file out";
+			return new War3MapUnitsDoo(raw, mapInformation(context)).getProblem();
 		}
 		case W3R: {
-			new War3MapW3r(new LittleEndianDataInputStream(raw));
-			return null;
+			return new War3MapW3r(raw).getProblem();
 		}
 		case WTS: {
 			final WTSFile strings = new WTSFile(raw);
@@ -231,9 +225,8 @@ final class Readers {
 				for (final var entry : changeset.getCustom().entrySet()) {
 					context.changedIds.add(letter + ":" + entry.getKey().asStringValue());
 				}
-				return null;
 			}
-			return "the reader leaves the file out (unknown version or a table that does not parse)";
+			return changeset.getProblems().isEmpty() ? null : String.join("; ", changeset.getProblems());
 		}
 		case SLK: {
 			new DataTable(StringBundle.EMPTY).readSLK(raw);
@@ -295,18 +288,6 @@ final class Readers {
 		default:
 			return null;
 		}
-	}
-
-	private static boolean hasMagic(final byte[] bytes, final String magic) {
-		if (bytes.length < 4) {
-			return false;
-		}
-		for (int i = 0; i < 4; i++) {
-			if (bytes[i] != magic.charAt(i)) {
-				return false;
-			}
-		}
-		return true;
 	}
 
 	/** The reader of doodads and units needs the map information; a file read alone gets an empty one. */

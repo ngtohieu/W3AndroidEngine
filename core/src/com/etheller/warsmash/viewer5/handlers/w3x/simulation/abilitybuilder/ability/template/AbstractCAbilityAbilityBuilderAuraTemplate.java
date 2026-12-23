@@ -25,7 +25,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
  * An aura of an Ability Builder template: the units around its owner that it may target get its effect. Units leave
  * every 3 s and join every 0.4 s; a disabled aura checks like 1.29 (see {@link AuraCheckClock}).
  */
-public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends AbilityGenericSingleIconPassiveAbility {
+public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends AbilityGenericSingleIconPassiveAbility
+		implements AbilityTemplate {
 	private static final int LEAVE_GROUP_TICKS = CTimer.wholeSteps(3);
 	private static final int ENTER_GROUP_TICKS = CTimer.wholeSteps(0.4);
 	private static final int RESET_GROUP_TICKS = LEAVE_GROUP_TICKS * 2;
@@ -52,6 +53,12 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		super(code, alias, handleId);
 		this.levelData = levelData;
 		this.localStore = localStore;
+	}
+
+	@Override
+	public void setLevelData(final List<CAbilityTypeAbilityBuilderLevelData> levelData) {
+		this.levelData = levelData;
+		this.localStore.put(ABLocalStoreKeys.LEVELDATA, levelData);
 	}
 
 	@Override
@@ -156,12 +163,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			this.lastSeenLevel = getLevel();
 		}
 		if ((this.loopTick % LEAVE_GROUP_TICKS) == 0) {
-			for (final CUnit iter : new ArrayList<>(this.auraGroup)) {
-				if (!(iter.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY, this.targetsAllowed)
-						&& unit.canReach(iter, this.range)) || keepsOut(unit, iter)) {
-					removeUnitFromAura(game, iter);
-				}
-			}
+			letGoOfThoseLeaving(game, unit);
 		}
 		if (this.entering && (Math.floorMod(this.loopTick - this.enterFromTick, ENTER_GROUP_TICKS) == 0)) {
 			recycleRect.set(unit.getX() - this.range, unit.getY() - this.range, this.range * 2, this.range * 2);
@@ -169,9 +171,9 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 				@Override
 				public boolean call(final CUnit enumUnit) {
 					if (unit.canReach(enumUnit, AbstractCAbilityAbilityBuilderAuraTemplate.this.range)
+							&& !AbstractCAbilityAbilityBuilderAuraTemplate.this.auraGroup.contains(enumUnit)
 							&& enumUnit.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY,
 									AbstractCAbilityAbilityBuilderAuraTemplate.this.targetsAllowed)
-							&& !AbstractCAbilityAbilityBuilderAuraTemplate.this.auraGroup.contains(enumUnit)
 							&& canJoin(enumUnit) && !keepsOut(unit, enumUnit)) {
 						addUnitToAura(game, enumUnit);
 					}
@@ -181,6 +183,25 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		}
 		this.loopTick++;
 		this.loopTick = this.loopTick % RESET_GROUP_TICKS;
+	}
+
+	private void letGoOfThoseLeaving(final CSimulation game, final CUnit unit) {
+		for (final CUnit iter : this.auraGroup) {
+			if (isLeaving(game, unit, iter)) {
+				// Mostly none leaves, and nothing has to be copied.
+				for (final CUnit member : new ArrayList<>(this.auraGroup)) {
+					if (isLeaving(game, unit, member)) {
+						removeUnitFromAura(game, member);
+					}
+				}
+				return;
+			}
+		}
+	}
+
+	private boolean isLeaving(final CSimulation game, final CUnit unit, final CUnit member) {
+		return !(member.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY, this.targetsAllowed)
+				&& unit.canReach(member, this.range)) || keepsOut(unit, member);
 	}
 
 	/** Whether the units of the aura follow its level when it changes. */
@@ -202,7 +223,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	}
 
 	public void emptyAura(final CSimulation game, final CUnit unit) {
-		if (this.auraGroup == null) {
+		if ((this.auraGroup == null) || this.auraGroup.isEmpty()) {
 			return;
 		}
 		for (final CUnit iter : new ArrayList<>(this.auraGroup)) {
@@ -216,6 +237,13 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	}
 
 	public abstract void removeUnitFromAura(CSimulation game, CUnit unit);
+
+	/** Lets go of a unit; one still in range joins again at the next look for units. */
+	public final void letGo(final CSimulation game, final CUnit unit) {
+		if ((this.auraGroup != null) && this.auraGroup.contains(unit)) {
+			removeUnitFromAura(game, unit);
+		}
+	}
 
 	/**
 	 * Measured: the carrier's own buff ends with its death, the units around it keep theirs until the aura's second

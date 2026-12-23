@@ -53,11 +53,127 @@ class CWorldCollisionEnumOrderTest {
 
 	private static int[] order(final CWorldCollision collision, final List<CUnit> units, final Rectangle rect) {
 		final List<Integer> found = new ArrayList<>();
+		collision.enumUnitsInRect(rect, (unit) -> {
+			found.add(units.indexOf(unit));
+			return false;
+		});
+		return found.stream().mapToInt(Integer::intValue).toArray();
+	}
+
+	private static int[] scriptOrder(final CWorldCollision collision, final List<CUnit> units, final Rectangle rect) {
+		final List<Integer> found = new ArrayList<>();
 		collision.enumUnitsOrCorpsesInRect(rect, (unit) -> {
 			found.add(units.indexOf(unit));
 			return false;
 		});
 		return found.stream().mapToInt(Integer::intValue).toArray();
+	}
+
+	/** The search of a script, spelled out: cell by cell, all units looked at for each. */
+	private static int[] byCells(final Rectangle map, final List<CUnit> units, final List<Integer> entered,
+			final Rectangle rect) {
+		final List<Integer> found = new ArrayList<>();
+		final float width = CUnitCells.CELL_WIDTH;
+		final float height = CUnitCells.CELL_HEIGHT;
+		for (float south = 0; south < map.height; south += height) {
+			for (float west = 0; west < map.width; west += width) {
+				if ((west > (rect.x + rect.width)) || ((west + width) <= rect.x) || (south > (rect.y + rect.height))
+						|| ((south + height) <= rect.y)) {
+					continue;
+				}
+				for (int i = entered.size() - 1; i >= 0; i--) {
+					final Rectangle bounds = units.get(entered.get(i)).getCollisionRectangle();
+					if (bounds.overlaps(rect) && ((bounds.x + bounds.width) >= west) && (bounds.x < (west + width))
+							&& ((bounds.y + bounds.height) >= south) && (bounds.y < (south + height))
+							&& !found.contains(entered.get(i))) {
+						found.add(entered.get(i));
+					}
+				}
+			}
+		}
+		return found.stream().mapToInt(Integer::intValue).toArray();
+	}
+
+	/** The sides of the cells are not measured: with others only this layout changes. */
+	@Test
+	void aScriptSearchGoesFromSouthToNorthAndFromWestToEast() {
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, SIZE, SIZE), 64f);
+		final float cell = CUnitCells.CELL_WIDTH;
+		final List<CUnit> units = new ArrayList<>();
+		for (final float[] at : new float[][] { { 3.5f, 3.5f }, { 1.4f, 1.5f }, { 1.6f, 1.5f }, { 3.5f, 1.5f },
+				{ 1.5f, 3.5f }, { 1.5f, 1.6f } }) {
+			units.add(unit(at[0] * cell, at[1] * CUnitCells.CELL_HEIGHT));
+			collision.addUnit(units.get(units.size() - 1));
+		}
+		assertArrayEquals(new int[] { 5, 2, 1, 3, 4, 0 }, scriptOrder(collision, units, new Rectangle(0, 0, SIZE, SIZE)));
+		// a step inside the cell changes nothing, one out and back makes the unit the last to come in
+		collision.translate(units.get(1), 2, 0);
+		assertArrayEquals(new int[] { 5, 2, 1, 3, 4, 0 }, scriptOrder(collision, units, new Rectangle(0, 0, SIZE, SIZE)));
+		collision.translate(units.get(1), cell, 0);
+		collision.translate(units.get(1), -cell, 0);
+		assertArrayEquals(new int[] { 1, 5, 2, 3, 4, 0 }, scriptOrder(collision, units, new Rectangle(0, 0, SIZE, SIZE)));
+	}
+
+	@Test
+	void scriptSearchesOfMovingUnitsKeepToTheCellsAlsoAfterALoad() {
+		searchesOfMovingUnits(new Rectangle(0, 0, SIZE, SIZE), 900);
+	}
+
+	/** More than 64 cells in a row, and searches over most of them. */
+	@Test
+	void scriptSearchesKeepToTheCellsOnAWideMapToo() {
+		searchesOfMovingUnits(new Rectangle(0, 0, 20000, 1000), 15000);
+	}
+
+	private static void searchesOfMovingUnits(final Rectangle map, final int widest) {
+		final CWorldCollision collision = new CWorldCollision(map, 64f);
+		final List<CUnit> units = new ArrayList<>();
+		final Random places = new Random(11);
+		for (int i = 0; i < 150; i++) {
+			final CUnit unit = unit(20 + (places.nextFloat() * (map.width - 40)),
+					20 + (places.nextFloat() * (map.height - 40)));
+			units.add(unit);
+			collision.addUnit(unit);
+		}
+		final List<Integer> entered = new ArrayList<>();
+		for (int i = 0; i < units.size(); i++) {
+			entered.add(i);
+		}
+		final Random random = new Random(5);
+		for (int step = 0; step < 300; step++) {
+			for (int i = 0; i < 10; i++) {
+				final int moved = random.nextInt(units.size());
+				final CUnit unit = units.get(moved);
+				if (random.nextInt(10) == 0) {
+					collision.removeUnit(unit);
+					collision.addUnit(unit);
+					entered.remove((Integer) moved);
+					entered.add(moved);
+					continue;
+				}
+				final long entry = unit.placement.cellEntry;
+				final float x = Math.max(20, Math.min(map.width - 20, (unit.getX() + random.nextInt(161)) - 80));
+				final float y = Math.max(20, Math.min(map.height - 20, (unit.getY() + random.nextInt(161)) - 80));
+				final float dx = x - unit.getX();
+				final float dy = y - unit.getY();
+				unit.setX(x);
+				unit.setY(y);
+				collision.translate(unit, dx, dy);
+				if (unit.placement.cellEntry != entry) {
+					entered.remove((Integer) moved);
+					entered.add(moved);
+				}
+			}
+			final Rectangle rect = new Rectangle(random.nextInt((int) (map.width * 0.75f)),
+					random.nextInt((int) (map.height * 0.75f)), 1 + random.nextInt(widest), 1 + random.nextInt(900));
+			final int[] expected = byCells(map, units, entered, rect);
+			assertArrayEquals(expected, scriptOrder(collision, units, rect));
+			if ((step % 20) == 0) {
+				// what a save leaves out
+				TestObjects.set(collision, "cells", null);
+				assertArrayEquals(expected, scriptOrder(collision, units, rect));
+			}
+		}
 	}
 
 	@Test
@@ -100,7 +216,7 @@ class CWorldCollisionEnumOrderTest {
 		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, SIZE, SIZE), 64f);
 		final List<CUnit> units = fill(collision, 40);
 		final Rectangle all = new Rectangle(0, 0, SIZE, SIZE);
-		final int[] normal = order(collision, units, all);
+		final int[] normal = scriptOrder(collision, units, all);
 		final CUnit first = units.get(normal[0]);
 		final CUnit hiddenOnly = units.get(normal[1]);
 		final CUnit removed = units.get(normal[2]);

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.execution.ScriptWatch;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.interpreter.ast.value.HandleJassType;
@@ -25,6 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.AskedScriptLog;
 
 public class CAbilityOrderButtonJass extends COrderButton implements CHandle {
 	private final int handleId;
@@ -107,9 +109,24 @@ public class CAbilityOrderButtonJass extends COrderButton implements CHandle {
 						.get(CAbilityOrderButtonJass.this.checkTargetItemIdxVtable);
 			}
 		});
-		globalScope
-				.runThreadUntilCompletion(globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
+		runCheck(game, globalScope, globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
 		this.targetReceiver = null;
+	}
+
+	/** The game asks, or the interface of one machine: what the script changes then is found out. */
+	private static void runCheck(final CSimulation game, final GlobalScope globalScope, final JassThread thread) {
+		final AskedScriptLog log = game.getAskedScriptLog();
+		if (log == null) {
+			globalScope.runThreadUntilCompletion(thread);
+			return;
+		}
+		final ScriptWatch before = log.asked(globalScope);
+		try {
+			globalScope.runThreadUntilCompletion(thread);
+		}
+		finally {
+			log.answered(globalScope, before);
+		}
 	}
 
 	public void checkTargetLoc(final CSimulation game, final CUnit unit,
@@ -126,8 +143,7 @@ public class CAbilityOrderButtonJass extends COrderButton implements CHandle {
 				jassAbilityBasicScope.getSpellAbility()));
 		arguments.add(new HandleJassValue((HandleJassType) globalScope.parseType("location"), target));
 		final Integer instructionPtr = structValue.getType().getMethodTable().get(this.checkTargetLocIdxVtable);
-		globalScope
-				.runThreadUntilCompletion(globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
+		runCheck(game, globalScope, globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
 		this.targetReceiver = null;
 	}
 
@@ -143,8 +159,7 @@ public class CAbilityOrderButtonJass extends COrderButton implements CHandle {
 		arguments.add(new HandleJassValue((HandleJassType) globalScope.parseType("ability"),
 				jassAbilityBasicScope.getSpellAbility()));
 		final Integer instructionPtr = structValue.getType().getMethodTable().get(this.checkTargetIdxVtable);
-		globalScope
-				.runThreadUntilCompletion(globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
+		runCheck(game, globalScope, globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
 		this.targetReceiver = null;
 	}
 
@@ -160,8 +175,7 @@ public class CAbilityOrderButtonJass extends COrderButton implements CHandle {
 		arguments.add(new HandleJassValue((HandleJassType) globalScope.parseType("ability"),
 				jassAbilityBasicScope.getSpellAbility()));
 		final Integer instructionPtr = structValue.getType().getMethodTable().get(this.checkUsableIdxVtable);
-		globalScope
-				.runThreadUntilCompletion(globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
+		runCheck(game, globalScope, globalScope.createThread(instructionPtr, arguments, jassAbilityBasicScope));
 		this.usableReceiver = null;
 	}
 

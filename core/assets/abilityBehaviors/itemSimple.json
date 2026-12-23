@@ -56,6 +56,10 @@
 					"type": "rawString",
 					"value": "detected"
 				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
 				"valueToStore": {
 					"type": "getLastCreatedStateModBuff"
 				}
@@ -107,6 +111,10 @@
 							"key": {
 								"type": "rawString",
 								"value": "detected"
+							},
+							"instanceValue": {
+								"type": "rawBoolean",
+								"value": "false"
 							}
 						}]
 					},{
@@ -269,6 +277,40 @@
 							}
 					}],
 					"onRemoveActions": [{
+						"type": "removeNonStackingDisplayBuff",
+						"target": {
+							"type": "getBuffedUnit"
+						},
+						"buff": {
+							"type": "thisBuff"
+						},
+						"key": {
+							"type": "getCodeAsString"
+						}
+					},{
+						"type": "removeDamageTakenListener",
+						"targetUnit": {
+							"type": "getBuffedUnit"
+						},
+						"listener": {
+							"type": "getStoredDamageTakenListenerByKey",
+							"key": {
+								"type": "getStoredStringByKey",
+								"key": {
+									"type": "catStrings",
+									"stringList": [{
+											"type": "rawString",
+											"value": "breakKeyOf"
+										},{
+											"type": "getUnitHandleAsString",
+											"unit": {
+												"type": "getBuffedUnit"
+											}
+										}]
+								}
+							}
+						}
+					},{
 						"type": "runSubroutine",
 						"name": {
 							"type": "rawString",
@@ -296,6 +338,41 @@
 						"type": "getCodeAsString"
 					}
 				},{
+					"type": "if",
+					"condition": {
+						"type": "not",
+						"condition": {
+							"type": "isBuffOnUnit",
+							"unit": {
+								"type": "argumentUnit",
+								"name": {
+									"type": "rawString",
+									"value": "effectUnit"
+								}
+							},
+							"buff": {
+								"type": "getLastCreatedBuff"
+							}
+						}
+					},
+					"thenActions": [{
+						"type": "removeNonStackingDisplayBuff",
+						"target": {
+							"type": "argumentUnit",
+							"name": {
+								"type": "rawString",
+								"value": "effectUnit"
+							}
+						},
+						"buff": {
+							"type": "getLastCreatedBuff"
+						},
+						"key": {
+							"type": "getCodeAsString"
+						}
+					}],
+					"elseActions": []
+				},{
 					"type": "storeValueLocally",
 					"key": {
 						"type": "argumentString",
@@ -310,11 +387,26 @@
 				},{
 					"type": "if",
 					"condition": {
-						"type": "bool",
-						"bool": {
-							"type": "getAbilityDataAsBoolean",
-							"dataField": "E"
-						}
+						"type": "and",
+						"conditions": [{
+							"type": "bool",
+							"bool": {
+								"type": "getAbilityDataAsBoolean",
+								"dataField": "E"
+							}
+						},{
+							"type": "isBuffOnUnit",
+							"unit": {
+								"type": "argumentUnit",
+								"name": {
+									"type": "rawString",
+									"value": "effectUnit"
+								}
+							},
+							"buff": {
+								"type": "getLastCreatedBuff"
+							}
+						}]
 					},
 					"thenActions": [{
 								"type": "storeValueLocally",
@@ -621,8 +713,7 @@
 								"value": "breakHeal"
 							}
 						}
-				}],
-					"elseActions": []
+				}]
 			}],
 			"elseActions": [{
 				"type": "if",

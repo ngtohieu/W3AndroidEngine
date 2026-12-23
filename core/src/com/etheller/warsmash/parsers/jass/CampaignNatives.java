@@ -2,11 +2,10 @@ package com.etheller.warsmash.parsers.jass;
 
 import com.badlogic.gdx.files.FileHandle;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.List;
 import java.util.function.Consumer;
-import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.BiConsumer;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.GdxRuntimeException;
@@ -29,6 +28,7 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerEventHandle;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
@@ -55,6 +55,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -75,7 +77,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CStoredUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -88,6 +89,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.MeleeUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.toggle.MeleeToggleUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractCAbilityPassiveNoOrders;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconPassiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderPassiveAbility;
 
 /**
  * Natives campaign maps call: game cache, campaign progress, sounds, camera noise, minimap pings, indicators,
@@ -100,11 +104,9 @@ final class CampaignNatives {
 	private final WarsmashUI ui;
 	private final CSimulation simulation;
 	/** The shake ends when the script sets its magnitude to zero; reads go to the render thread until then. */
-	private final CameraNoiseState noise = new CameraNoiseState();
 	/** How the natives that reach the local interface do it; see {@link LocalUiLink}. */
 	private final LocalUiLink link;
 	private final SoundVoices voices;
-	private final Map<Integer, CLeaderboard> playerLeaderboards = new HashMap<>();
 
 	private CampaignNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
@@ -146,23 +148,17 @@ final class CampaignNatives {
 				() -> function.call(arguments, globalScope, triggerScope)));
 	}
 
-	/** As {@link #addRender}, but the commands the script sent before it (an effect it made) are run first. */
-	private void addAfterCommands(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> this.link.commands().call(name,
-				() -> function.call(arguments, globalScope, triggerScope)));
-	}
-
 	private HandleJassType type(final String name) {
 		return this.globals.getHandleType(name);
 	}
 
 	// What the cooldown of a spell runs under: the key it starts it under, and the codes it is known by.
-	private static War3ID[] castingCooldownKeys(final CUnit unit, final CAbility ability) {
+	private static War3ID[] castingCooldownKeys(final CAbility ability) {
 		final java.util.LinkedHashSet<War3ID> keys = new java.util.LinkedHashSet<>();
 		if (ability instanceof CAbilitySpellBase) {
 			keys.add(((CAbilitySpellBase) ability).getCooldownKey());
 		}
-		keys.add(AbilityNatives.cooldownKey(unit, ability.getCode()));
+		keys.add(AbilityNatives.cooldownKey(ability));
 		keys.add(ability.getAlias());
 		keys.remove(null);
 		return keys.toArray(new War3ID[0]);
@@ -252,7 +248,7 @@ final class CampaignNatives {
 		add("ReloadGameCachesFromDisk", (arguments, globalScope, triggerScope) -> {
 			// Saved game caches belong to single player: maps made for multiplayer (TWRPG) end the game when a reload
 			// succeeds, to keep out single-player cheating.
-			if ((this.viewer != null) && this.viewer.isNetworkGame()) {
+			if ((this.viewer != null) && this.viewer.playsNetworkGame()) {
 				return BooleanJassValue.FALSE;
 			}
 			if (this.viewer != null) {
@@ -368,20 +364,37 @@ final class CampaignNatives {
 		};
 	}
 
+	/** A native that changes the player's profile: the profile of who watches a replay stays as it is. */
+	private void addProfileChange(final String name, final JassFunction function) {
+		add(name, (arguments, globalScope, triggerScope) -> this.viewer.isReplayPlayback() ? null
+				: function.call(arguments, globalScope, triggerScope));
+	}
+
+	/**
+	 * A native that asks for the player's saved games or changes them, and tells the script how it went: a replay
+	 * leaves the saves alone and answers as the recorded game did.
+	 */
+	private void addSaveFiles(final String name, final Predicate<List<JassValue>> function) {
+		add(name, (arguments, globalScope, triggerScope) -> BooleanJassValue.of(this.viewer
+				.replayedLocalFlag(!this.viewer.isReplayPlayback() && function.test(arguments))));
+	}
+
 	private void registerCampaign() {
-		add("SetMissionAvailable", (arguments, globalScope, triggerScope) -> {
+		ConfigNatives.registerDefaultDifficulty(this.program, this.viewer.getMapConfig(), type("gamedifficulty"),
+				this.viewer);
+		addProfileChange("SetMissionAvailable", (arguments, globalScope, triggerScope) -> {
 			CCampaignProgress.setMissionAvailable(integer(arguments, 0), integer(arguments, 1), bool(arguments, 2));
 			return null;
 		});
-		add("SetCampaignAvailable", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetCampaignAvailable", (arguments, globalScope, triggerScope) -> {
 			CCampaignProgress.setCampaignAvailable(integer(arguments, 0), bool(arguments, 1));
 			return null;
 		});
-		add("SetOpCinematicAvailable", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetOpCinematicAvailable", (arguments, globalScope, triggerScope) -> {
 			CCampaignProgress.setOpeningCinematicAvailable(integer(arguments, 0), bool(arguments, 1));
 			return null;
 		});
-		add("SetEdCinematicAvailable", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetEdCinematicAvailable", (arguments, globalScope, triggerScope) -> {
 			CCampaignProgress.setEndingCinematicAvailable(integer(arguments, 0), bool(arguments, 1));
 			return null;
 		});
@@ -411,25 +424,32 @@ final class CampaignNatives {
 			return null;
 		});
 		// Measured: in a custom or melee map the buttons never change from hidden; only a campaign mission sets them.
-		add("SetCustomCampaignButtonVisible", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetCustomCampaignButtonVisible", (arguments, globalScope, triggerScope) -> {
 			if (isCampaignMission()) {
 				CCampaignProgress.setCustomCampaignButtonVisible(integer(arguments, 0), bool(arguments, 1));
 			}
 			return null;
 		});
 		add("GetCustomCampaignButtonVisible", (arguments, globalScope, triggerScope) -> BooleanJassValue
-				.of(isCampaignMission() && CCampaignProgress.isCustomCampaignButtonVisible(integer(arguments, 0))));
+				.of(isCampaignMission() && this.viewer.replayedLocalFlag(
+						CCampaignProgress.isCustomCampaignButtonVisible(integer(arguments, 0)))));
 		addRender("ReloadGame", (arguments, globalScope, triggerScope) -> {
 			if (InterfaceNatives.leavesForOtherPlayer(this.viewer, triggerScope)) {
 				return null;
 			}
 			this.viewer.runAfterPendingSave(() -> {
-				this.viewer.setRestartAsNextLevel();
+				if (!this.viewer.isReplayPlayback()) {
+					this.viewer.setRestartAsNextLevel();
+				}
 				this.ui.endGame(false);
 			});
 			return null;
 		});
 		add("DisplayLoadDialog", (arguments, globalScope, triggerScope) -> {
+			// It was the recorded player's to load a game; who watches keeps the menu closed.
+			if (this.viewer.isReplayPlayback()) {
+				return null;
+			}
 			this.link.send(RenderEvent.DIALOG, () -> {
 				final MeleeUI meleeUI = meleeUI();
 				if (meleeUI != null) {
@@ -438,15 +458,15 @@ final class CampaignNatives {
 			});
 			return null;
 		});
-		add("SetTutorialCleared", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetTutorialCleared", (arguments, globalScope, triggerScope) -> {
 			CCampaignProgress.setTutorialCleared(bool(arguments, 0));
 			return null;
 		});
-		add("SetCampaignMenuRaceEx", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetCampaignMenuRaceEx", (arguments, globalScope, triggerScope) -> {
 			CCampaignProgress.setMenuCampaignIndex(integer(arguments, 0));
 			return null;
 		});
-		add("SetCampaignMenuRace", (arguments, globalScope, triggerScope) -> {
+		addProfileChange("SetCampaignMenuRace", (arguments, globalScope, triggerScope) -> {
 			final CRace race = object(arguments, 0);
 			final int campaign = race == null ? -1 : classicCampaignOfRace(race.getId());
 			if (campaign != -1) {
@@ -455,7 +475,9 @@ final class CampaignNatives {
 			return null;
 		});
 		addRender("ForceCampaignSelectScreen", (arguments, globalScope, triggerScope) -> {
-			this.viewer.getGameExit().forceCampaignSelectScreen();
+			if (!this.viewer.isReplayPlayback()) {
+				this.viewer.getGameExit().forceCampaignSelectScreen();
+			}
 			return null;
 		});
 		addRender("ChangeLevel", (arguments, globalScope, triggerScope) -> {
@@ -465,63 +487,62 @@ final class CampaignNatives {
 			final String level = campaignEditionLevel(string(arguments, 0));
 			final boolean showScoreScreen = bool(arguments, 1);
 			this.viewer.runAfterPendingSave(() -> {
-				this.viewer.getGameExit().setNextLevel(level, null);
-				this.viewer.getGameExit().setNextLevelScoreScreen(showScoreScreen);
+				// A replay ends where its game went on to another map.
+				if (!this.viewer.isReplayPlayback()) {
+					this.viewer.getGameExit().setNextLevel(level, null);
+					this.viewer.getGameExit().setNextLevelScoreScreen(showScoreScreen);
+				}
 				this.ui.endGame(showScoreScreen);
 			});
 			return null;
 		});
-		add("SaveGameExists", (arguments, globalScope, triggerScope) -> BooleanJassValue
-				.of(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))).exists()));
-		add("CopySaveGame", (arguments, globalScope, triggerScope) -> {
+		addSaveFiles("SaveGameExists",
+				arguments -> CSaveStorage.savedGame(noneIfNull(string(arguments, 0))).exists());
+		addSaveFiles("CopySaveGame", arguments -> {
 			final FileHandle source = CSaveStorage.savedGame(noneIfNull(string(arguments, 0)));
 			if (!source.exists()) {
-				return BooleanJassValue.FALSE;
+				return false;
 			}
-			try {
-				source.copyTo(CSaveStorage.savedGame(noneIfNull(string(arguments, 1))));
-			}
-			catch (final GdxRuntimeException e) {
-				// A folder that refuses the copy is a failed copy to the script, as it is in the original.
-				Log.error("CopySaveGame failed: " + e.getMessage());
-				return BooleanJassValue.FALSE;
-			}
-			return BooleanJassValue.TRUE;
+			// A folder that refuses the copy is a failed copy to the script, as it is in the original.
+			return CSaveStorage.copySavedGame(source, CSaveStorage.savedGame(noneIfNull(string(arguments, 1))));
 		});
-		add("RemoveSaveDirectory", (arguments, globalScope, triggerScope) -> {
+		addSaveFiles("RemoveSaveDirectory", arguments -> {
 			final FileHandle folder = CSaveStorage.saveFolder(noneIfNull(string(arguments, 0)));
-			if ((folder == null) || !folder.isDirectory()) {
-				return BooleanJassValue.FALSE;
-			}
-			return BooleanJassValue.of(folder.deleteDirectory());
+			return (folder != null) && folder.isDirectory() && folder.deleteDirectory();
 		});
-		add("RenameSaveDirectory", (arguments, globalScope, triggerScope) -> {
+		addSaveFiles("RenameSaveDirectory", arguments -> {
 			final FileHandle source = CSaveStorage.saveFolder(noneIfNull(string(arguments, 0)));
 			final FileHandle target = CSaveStorage.saveFolder(noneIfNull(string(arguments, 1)));
 			if ((source == null) || (target == null) || !source.isDirectory() || target.exists()) {
-				return BooleanJassValue.FALSE;
+				return false;
 			}
 			try {
 				source.moveTo(target);
 			}
 			catch (final GdxRuntimeException e) {
 				Log.error("RenameSaveDirectory failed: " + e.getMessage());
-				return BooleanJassValue.FALSE;
+				return false;
 			}
-			return BooleanJassValue.of(target.isDirectory());
+			return target.isDirectory();
 		});
 		addRender("SaveGame", (arguments, globalScope, triggerScope) -> {
 			this.viewer.requestSaveGame(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))));
 			return null;
 		});
 		addRender("LoadGame", (arguments, globalScope, triggerScope) -> {
-			this.viewer.requestLoadGame(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))), true);
+			// The recorded game ended with it, and so does its replay.
+			if (!this.viewer.isReplayPlayback()) {
+				this.viewer.requestLoadGame(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))), true,
+						bool(arguments, 1));
+			}
 			return null;
 		});
 		addRender("SaveGameCheckpoint", (arguments, globalScope, triggerScope) -> {
 			final FileHandle checkpoint = CSaveStorage.savedGame(noneIfNull(string(arguments, 0)));
+			if (!this.viewer.isReplayPlayback()) {
+				this.viewer.scriptUiState.getCheckpointSaves().record(checkpoint);
+			}
 			this.viewer.requestSaveGame(checkpoint);
-			CheckpointSaves.delete(this.viewer.scriptUiState.getCheckpointSaves().record(checkpoint));
 			return null;
 		});
 		addRender("DisableRestartMission", (arguments, globalScope, triggerScope) -> {
@@ -793,15 +814,17 @@ final class CampaignNatives {
 	}
 
 	private void setSourceNoise(final float magnitude, final float velocity, final boolean verticalOnly) {
-		this.noise.setSource(magnitude);
+		final CameraNoiseState noise = this.viewer.scriptUiState.getSwitches().cameraNoise;
+		noise.setSource(magnitude);
 		this.link.sendCameraShake(() -> camera().setSourceNoise(magnitude, velocity, verticalOnly),
-				this.noise.isShaking());
+				noise.isShaking());
 	}
 
 	private void setTargetNoise(final float magnitude, final float velocity, final boolean verticalOnly) {
-		this.noise.setTarget(magnitude);
+		final CameraNoiseState noise = this.viewer.scriptUiState.getSwitches().cameraNoise;
+		noise.setTarget(magnitude);
 		this.link.sendCameraShake(() -> camera().setTargetNoise(magnitude, velocity, verticalOnly),
-				this.noise.isShaking());
+				noise.isShaking());
 	}
 
 	private void registerCamera() {
@@ -866,7 +889,7 @@ final class CampaignNatives {
 					if (this.viewer.dataSource.has(mdx) || this.viewer.dataSource.has(War3MapViewer.mdl(mdx))) {
 						final com.etheller.warsmash.viewer5.handlers.mdx.MdxModel model = this.viewer.loadModelMdx(file);
 						if ((model != null) && (model.getPrimaryCamera() != null)) {
-							camera().setCinematicCamera(model.getPrimaryCamera(), model);
+							camera().setCinematicCamera(model.getPrimaryCamera(), model, file);
 						}
 					}
 				}, 60f);
@@ -892,7 +915,7 @@ final class CampaignNatives {
 		add("BlzCameraSetupApplyForceDurationSmooth", (arguments, globalScope, triggerScope) -> {
 			final com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup setup = object(arguments, 0);
 			if (setup != null) {
-				final CustomCameraSetup applied = appliedSetup(setup);
+				final CustomCameraSetup applied = CameraNatives.copyOf(setup);
 				final boolean doPan = bool(arguments, 1);
 				final float duration = real(arguments, 2);
 				this.link.sendCamera(() -> camera().applyCameraSetupForceDuration(applied, doPan, duration), duration);
@@ -912,28 +935,6 @@ final class CampaignNatives {
 		return this.ui.getCameraManager();
 	}
 
-	/** A camera on another thread gets a copy of the script's setup, as for the camera natives of {@link CameraNatives}. */
-	private CustomCameraSetup appliedSetup(final CustomCameraSetup setup) {
-		if (!this.link.isQueued()) {
-			return setup;
-		}
-		final CustomCameraSetup copy = new CustomCameraSetup(setup.getAoa(), setup.getFov(), setup.getRotation(),
-				setup.getRoll(), setup.getDistance(), setup.getFarZ(), setup.getNearZ(), setup.getHeight());
-		copy.setField(com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CCameraField.LOCAL_PITCH,
-				setup.getLocalPitch());
-		copy.setField(com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CCameraField.LOCAL_YAW,
-				setup.getLocalYaw());
-		copy.setField(com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CCameraField.LOCAL_ROLL,
-				setup.getLocalRoll());
-		copy.setField(com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CCameraField.ZABSOLUTE,
-				setup.getZAbsolute());
-		copy.setDestPositionX(setup.getDestPositionX());
-		copy.setDestPositionY(setup.getDestPositionY());
-		copy.setLabel(setup.getLabel());
-		copy.setCameraType(setup.getCameraType());
-		return copy;
-	}
-
 	private float local(final float value) {
 		return this.viewer.replayedLocalValue(value);
 	}
@@ -950,11 +951,12 @@ final class CampaignNatives {
 		});
 		add("MathRound", (arguments, globalScope, triggerScope) -> IntegerJassValue.of(Math.round(real(arguments, 0))));
 		add("SkinManagerGetLocalPath", (arguments, globalScope, triggerScope) -> {
-			// A key of the local player's race skin (war3skins.txt), e.g. AttackMarker in Human01.
+			// A key of the local player's race skin (war3skins.txt), e.g. AttackMarker in Human01; which files it names
+			// depends on the graphics and the language this machine plays with.
 			final String key = noneIfNull(string(arguments, 0));
 			final GameUI gameUI = this.viewer.getGameUI();
-			return new StringJassValue(
-					(gameUI != null) && gameUI.hasSkinField(key) ? gameUI.getSkinField(key) : key);
+			return new StringJassValue(this.viewer.replayedLocalText(
+					(gameUI != null) && gameUI.hasSkinField(key) ? gameUI.getSkinField(key) : key));
 		});
 		add("EnableSelect", (arguments, globalScope, triggerScope) -> {
 			final boolean enable = bool(arguments, 0), flag = bool(arguments, 1);
@@ -1008,15 +1010,18 @@ final class CampaignNatives {
 		});
 		addRender("GetCreepCampFilterState", (arguments, globalScope, triggerScope) -> {
 			final MeleeUI meleeUI = meleeUI();
-			return BooleanJassValue.of((meleeUI != null) && meleeUI.getCreepCampFilterState());
+			// The player switches it too, as the ally color mode below.
+			return BooleanJassValue.of(this.viewer
+					.replayedLocalFlag((meleeUI != null) && meleeUI.getCreepCampFilterState()));
 		});
 		add("SetDoodadAnimation", (arguments, globalScope, triggerScope) -> {
 			final String doodad = new War3ID(integer(arguments, 3)).toString();
 			final float x = real(arguments, 0), y = real(arguments, 1), radius = real(arguments, 2);
 			final boolean nearestOnly = bool(arguments, 4);
 			final String animation = noneIfNull(string(arguments, 5));
+			final boolean random = bool(arguments, 6);
 			this.link.send(RenderEvent.FRAME_COMMAND,
-					() -> this.viewer.setDoodadAnimation(doodad, null, x, y, radius, nearestOnly, animation));
+					() -> this.viewer.setDoodadAnimation(doodad, null, x, y, radius, nearestOnly, animation, random));
 			return null;
 		});
 		add("SetDoodadAnimationRect", (arguments, globalScope, triggerScope) -> {
@@ -1024,9 +1029,10 @@ final class CampaignNatives {
 			if (area != null) {
 				final String doodad = new War3ID(integer(arguments, 1)).toString();
 				final String animation = noneIfNull(string(arguments, 2));
+				final boolean random = bool(arguments, 3);
 				final Rectangle copy = new Rectangle(area);
 				this.link.send(RenderEvent.FRAME_COMMAND,
-						() -> this.viewer.setDoodadAnimation(doodad, copy, 0, 0, 0, false, animation));
+						() -> this.viewer.setDoodadAnimation(doodad, copy, 0, 0, 0, false, animation, random));
 			}
 			return null;
 		});
@@ -1041,6 +1047,10 @@ final class CampaignNatives {
 			return null;
 		});
 		add("ForceUIKey", (arguments, globalScope, triggerScope) -> {
+			// What the key ordered is one of the replay's commands.
+			if (this.viewer.isReplayPlayback()) {
+				return null;
+			}
 			final String key = string(arguments, 0);
 			this.link.send(RenderEvent.FRAME_COMMAND, () -> {
 				final MeleeUI meleeUI = meleeUI();
@@ -1134,28 +1144,27 @@ final class CampaignNatives {
 
 	private void registerTerrainDeformations() {
 		final HandleJassType deformationType = type("terraindeformation");
-		final CTerrainDeformations deformations = this.simulation.getTerrainDeformations();
 		add("TerrainDeformCrater", (arguments, globalScope, triggerScope) -> deformationHandle(deformationType,
-				deformations.crater(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
+				this.simulation.getTerrainDeformations().crater(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
 						real(arguments, 3), integer(arguments, 4), bool(arguments, 5))));
 		add("TerrainDeformRipple", (arguments, globalScope, triggerScope) -> deformationHandle(deformationType,
-				deformations.ripple(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
+				this.simulation.getTerrainDeformations().ripple(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
 						real(arguments, 3), integer(arguments, 4), integer(arguments, 5), real(arguments, 6),
 						real(arguments, 7), real(arguments, 8), bool(arguments, 9))));
 		add("TerrainDeformWave", (arguments, globalScope, triggerScope) -> deformationHandle(deformationType,
-				deformations.wave(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
+				this.simulation.getTerrainDeformations().wave(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
 						real(arguments, 3), real(arguments, 4), real(arguments, 5), real(arguments, 6),
 						real(arguments, 7), integer(arguments, 8), integer(arguments, 9))));
 		add("TerrainDeformRandom", (arguments, globalScope, triggerScope) -> deformationHandle(deformationType,
-				deformations.random(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
+				this.simulation.getTerrainDeformations().random(this.simulation, real(arguments, 0), real(arguments, 1), real(arguments, 2),
 						real(arguments, 3), real(arguments, 4), integer(arguments, 5), integer(arguments, 6))));
 		add("TerrainDeformStop", (arguments, globalScope, triggerScope) -> {
 			final CTerrainDeformations.Deformation deformation = object(arguments, 0);
-			deformations.stop(this.simulation, deformation, integer(arguments, 1));
+			this.simulation.getTerrainDeformations().stop(this.simulation, deformation, integer(arguments, 1));
 			return null;
 		});
 		add("TerrainDeformStopAll", (arguments, globalScope, triggerScope) -> {
-			deformations.stopAll(this.simulation);
+			this.simulation.getTerrainDeformations().stopAll(this.simulation);
 			return null;
 		});
 	}
@@ -1177,6 +1186,10 @@ final class CampaignNatives {
 	/** Reads what the change needs from the simulation at the call; the change itself is left to the render side. */
 	private interface EffectChangePreparer {
 		EffectChange prepare(List<JassValue> arguments);
+	}
+
+	private interface EffectMove {
+		void move(ScriptEffect effect, List<JassValue> arguments);
 	}
 
 	/**
@@ -1205,11 +1218,50 @@ final class CampaignNatives {
 		addEffectChange(name, arguments -> effect -> setter.set(effect, arguments));
 	}
 
-	private void addEffectGetter(final String name, final java.util.function.ToDoubleFunction<RenderSpellEffect> getter) {
-		addAfterCommands(name, (arguments, globalScope, triggerScope) -> {
+	/** Answered here; only an effect the simulation made on its own is its own handle. */
+	private void addEffectGetter(final String name, final java.util.function.ToDoubleFunction<ScriptEffectPlace> kept,
+			final java.util.function.ToDoubleFunction<RenderSpellEffect> getter) {
+		add(name, (arguments, globalScope, triggerScope) -> {
 			final ScriptEffect handle = object(arguments, 0);
-			final RenderSpellEffect effect = handle == null ? null : handle.getLiveEffect();
-			return RealJassValue.of(effect == null ? 0 : getter.applyAsDouble(effect));
+			if (handle instanceof ScriptEffectState) {
+				final ScriptEffectPlace place = ((ScriptEffectState) handle).place(this.simulation);
+				return RealJassValue.of(place == null ? 0 : kept.applyAsDouble(place));
+			}
+			if (handle instanceof RenderSpellEffect) {
+				return RealJassValue.of(getter.applyAsDouble((RenderSpellEffect) handle));
+			}
+			return this.link.commands().call(name, () -> {
+				final RenderSpellEffect effect = handle == null ? null : handle.getLiveEffect();
+				return RealJassValue.of(effect == null ? 0 : getter.applyAsDouble(effect));
+			});
+		});
+	}
+
+	/** Moves the effect the script reads back at once and the drawn one when the frame is played. */
+	private void moveEffect(final ScriptEffect handle, final Float x, final Float y, final Float z,
+			final boolean overGround) {
+		if (handle == null) {
+			return;
+		}
+		if (handle instanceof ScriptEffectState) {
+			final ScriptEffectPlace place = ((ScriptEffectState) handle).place(this.simulation);
+			if (place != null) {
+				place.move(x, y, z);
+			}
+		}
+		this.link.commands().send(() -> {
+			final RenderSpellEffect effect = handle instanceof RenderSpellEffect ? (RenderSpellEffect) handle
+					: handle.getLiveEffect();
+			if (effect != null) {
+				effect.setScriptPosition(x, y, z, overGround);
+			}
+		});
+	}
+
+	private void addEffectMove(final String name, final EffectMove move) {
+		add(name, (arguments, globalScope, triggerScope) -> {
+			move.move(object(arguments, 0), arguments);
+			return null;
 		});
 	}
 
@@ -1219,34 +1271,37 @@ final class CampaignNatives {
 			return null;
 		});
 		addRender("GetAllyColorFilterState", (arguments, globalScope, triggerScope) -> IntegerJassValue
-				.of(this.viewer.getAllyColorFilter().getState()));
+				.of(this.viewer.replayedLocalInt(this.viewer.getAllyColorFilter().getState())));
 	}
 
 	private void registerEffects() {
-		addEffectGetter("BlzGetLocalSpecialEffectX", RenderSpellEffect::getScriptX);
-		addEffectGetter("BlzGetLocalSpecialEffectY", RenderSpellEffect::getScriptY);
-		addEffectGetter("BlzGetLocalSpecialEffectZ", RenderSpellEffect::getScriptZ);
-		addEffectSetter("BlzSetSpecialEffectX",
-				(effect, arguments) -> effect.setScriptPosition(real(arguments, 1), null, null, false));
-		addEffectSetter("BlzSetSpecialEffectY",
-				(effect, arguments) -> effect.setScriptPosition(null, real(arguments, 1), null, false));
-		addEffectSetter("BlzSetSpecialEffectZ",
-				(effect, arguments) -> effect.setScriptPosition(null, null, real(arguments, 1), false));
-		addEffectSetter("BlzSetSpecialEffectHeight",
-				(effect, arguments) -> effect.setScriptPosition(null, null, real(arguments, 1), true));
-		addEffectSetter("BlzSetSpecialEffectPosition", (effect, arguments) -> effect
-				.setScriptPosition(real(arguments, 1), real(arguments, 2), real(arguments, 3), false));
-		addEffectChange("BlzSetSpecialEffectPositionLoc", arguments -> {
+		addEffectGetter("BlzGetLocalSpecialEffectX", ScriptEffectPlace::getX, RenderSpellEffect::getScriptX);
+		addEffectGetter("BlzGetLocalSpecialEffectY", ScriptEffectPlace::getY, RenderSpellEffect::getScriptY);
+		addEffectGetter("BlzGetLocalSpecialEffectZ", ScriptEffectPlace::getZ, RenderSpellEffect::getScriptZ);
+		addEffectMove("BlzSetSpecialEffectX",
+				(effect, arguments) -> moveEffect(effect, real(arguments, 1), null, null, false));
+		addEffectMove("BlzSetSpecialEffectY",
+				(effect, arguments) -> moveEffect(effect, null, real(arguments, 1), null, false));
+		addEffectMove("BlzSetSpecialEffectZ",
+				(effect, arguments) -> moveEffect(effect, null, null, real(arguments, 1), false));
+		addEffectMove("BlzSetSpecialEffectHeight",
+				(effect, arguments) -> moveEffect(effect, null, null, real(arguments, 1), true));
+		addEffectMove("BlzSetSpecialEffectPosition", (effect, arguments) -> moveEffect(effect, real(arguments, 1),
+				real(arguments, 2), real(arguments, 3), false));
+		addEffectMove("BlzSetSpecialEffectPositionLoc", (effect, arguments) -> {
 			final AbilityPointTarget location = object(arguments, 1);
-			if (location == null) {
-				return null;
+			if (location != null) {
+				moveEffect(effect, location.x, location.y, null, false);
 			}
-			final float x = location.x;
-			final float y = location.y;
-			return effect -> effect.setScriptPosition(x, y, null, false);
 		});
-		addEffectSetter("BlzSetSpecialEffectScale",
-				(effect, arguments) -> effect.getModelInstance().setUniformScale(real(arguments, 1)));
+		addEffectChange("BlzSetSpecialEffectScale", arguments -> {
+			final ScriptEffect handle = object(arguments, 0);
+			final float scale = real(arguments, 1);
+			if (handle instanceof ScriptEffectState) {
+				((ScriptEffectState) handle).setScale(scale, scale, scale);
+			}
+			return effect -> effect.setScriptScale(scale);
+		});
 		addEffectSetter("BlzSetSpecialEffectColor", (effect, arguments) -> {
 			final float[] color = effect.getModelInstance().vertexColor;
 			effect.getModelInstance().setVertexColor(colorByte(arguments, 1), colorByte(arguments, 2),
@@ -1408,7 +1463,7 @@ final class CampaignNatives {
 			final CUnitInRangeEvent event = new CUnitInRangeEvent(globalScope, this.simulation, unit, real(arguments, 2),
 					trigger, filter);
 			this.simulation.addUnitInRangeEvent(event);
-			return new HandleJassValue(eventType, event);
+			return TriggerEventHandle.valueOf(eventType, event);
 		});
 		add("GetUnitDefaultMoveSpeed", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
@@ -1453,7 +1508,7 @@ final class CampaignNatives {
 			// Measured on 1.29: structures are not counted (GetPlayerStructureCount has them); a reincarnating unit is.
 			for (final CUnit unit : this.simulation.viewUnitsIncludingNew()) {
 				if ((unit.getPlayerIndex() == player.getId()) && (!unit.isDead() || unit.isFalseDeath())
-						&& !unit.isAnimatedCorpse()) {
+						&& !unit.isAnimatedCorpse() && unit.isInUnitCount()) {
 					if (!unit.isBuilding() && (includeIncomplete || !unit.isConstructing())) {
 						count++;
 					}
@@ -1482,7 +1537,7 @@ final class CampaignNatives {
 			return BooleanJassValue.of(hero.stripLevels(this.simulation, unit, levels));
 		});
 		add("ReviveHeroLoc", (arguments, globalScope, triggerScope) -> {
-			final CUnit unit = object(arguments, 0);
+			final CUnit unit = CommonNatives.<CUnit>inGame(object(arguments, 0));
 			final AbilityPointTarget location = object(arguments, 1);
 			if ((unit == null) || (location == null) || (HeroNatives.scriptHeroData(unit) == null) || !unit.isDead()) {
 				return BooleanJassValue.FALSE;
@@ -1529,7 +1584,7 @@ final class CampaignNatives {
 				// Measured on 1.29: an order issued in the same tick still sees the cooldown, and the spell whose
 				// effect event asks for the reset keeps the cooldown it started.
 				final CAbility casting = unit.getSpellEffectAbility();
-				final War3ID[] kept = (casting == null) ? null : castingCooldownKeys(unit, casting);
+				final War3ID[] kept = (casting == null) ? null : castingCooldownKeys(casting);
 				final CTimer reset = new CTimer() {
 					@Override
 					public void onFire(final CSimulation game) {
@@ -1597,7 +1652,7 @@ final class CampaignNatives {
 			final CPlayerChatEvent event = new CPlayerChatEvent(globalScope, whichPlayer, whichTrigger,
 					mapString(arguments, 2), bool(arguments, 3));
 			whichPlayer.addEvent(event);
-			return new HandleJassValue(eventType, event);
+			return TriggerEventHandle.valueOf(eventType, event);
 		});
 		add("GetEventPlayerChatString", (arguments, globalScope, triggerScope) -> new StringJassValue(
 				noneIfNull(CommonTriggerExecutionScope.of(triggerScope).getChatString())));
@@ -1615,9 +1670,17 @@ final class CampaignNatives {
 			return null;
 		});
 		add("BlzUnitDisableAbility", (arguments, globalScope, triggerScope) -> {
-			final CAbility ability = abilityOf(object(arguments, 0), integer(arguments, 1));
+			final CUnit unit = object(arguments, 0);
+			final CAbility ability = abilityOf(unit, integer(arguments, 1));
 			if (ability != null) {
-				ability.setDisabled(bool(arguments, 2), CAbilityDisableType.TRIGGER);
+				final boolean disable = bool(arguments, 2);
+				ability.setDisabled(disable, CAbilityDisableType.TRIGGER);
+				if (isPassive(ability)) {
+					unit.checkDisabledAbilities(this.simulation, disable);
+				}
+				else {
+					unit.restoreEnabledAbilities(this.simulation);
+				}
 				ability.setIconShowing(!bool(arguments, 3));
 			}
 			return null;
@@ -1632,20 +1695,16 @@ final class CampaignNatives {
 		add("UnitSetConstructionProgress", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
 			if ((unit != null) && unit.isConstructing()) {
-				final float fraction = integer(arguments, 1) / 100f;
-				unit.setConstructionProgress(unit.getUnitType().getBuildTime() * fraction);
-				// Measured: the life is set to the starting life plus the same fraction of the maximum, so a
-				// building set to 99 % finishes at full life.
-				unit.setLife(this.simulation, Math.min(unit.getMaximumLife(),
-						unit.getMaximumLife() * (WarsmashConstants.BUILDING_CONSTRUCT_START_LIFE + fraction)));
+				unit.setConstructionPercent(this.simulation, integer(arguments, 1));
 			}
 			return null;
 		});
 		add("UnitSetUpgradeProgress", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
 			if ((unit != null) && unit.isUpgrading()) {
-				final int buildTime = this.simulation.getUnitData().getUnitType(unit.getUpgradeIdType()).getBuildTime();
-				unit.setConstructionProgress((buildTime * integer(arguments, 1)) / 100f);
+				final int percent = integer(arguments, 1);
+				// a negative progress is a finished one
+				unit.setConstructionPercent(this.simulation, percent < 0 ? 100 : percent);
 			}
 			return null;
 		});
@@ -1788,6 +1847,13 @@ final class CampaignNatives {
 		return false;
 	}
 
+	/** One that works by what it puts on its unit, and not by orders. */
+	private static boolean isPassive(final CAbility ability) {
+		return (ability instanceof GenericSingleIconPassiveAbility)
+				|| (ability instanceof AbstractCAbilityPassiveNoOrders)
+				|| (ability instanceof AbilityBuilderPassiveAbility);
+	}
+
 	private static CAbility abilityOf(final CUnit unit, final int rawcode) {
 		if (unit != null) {
 			final War3ID alias = new War3ID(rawcode);
@@ -1800,20 +1866,27 @@ final class CampaignNatives {
 		return null;
 	}
 
+	/** No destructable is made of a type the game data does not have. */
+	private JassValue dead(final HandleJassType destructableType, final CDestructable destructable) {
+		if (destructable == null) {
+			return destructableType.getNullValue();
+		}
+		destructable.setLife(this.simulation, 0);
+		return new HandleJassValue(destructableType, destructable);
+	}
+
 	private void registerDestructables() {
 		final HandleJassType destructableType = type("destructable");
 		add("CreateDeadDestructable", (arguments, globalScope, triggerScope) -> {
 			final CDestructable destructable = this.simulation.createDestructable(new War3ID(integer(arguments, 0)),
 					real(arguments, 1), real(arguments, 2), real(arguments, 3), real(arguments, 4), integer(arguments, 5));
-			destructable.setLife(this.simulation, 0);
-			return new HandleJassValue(destructableType, destructable);
+			return dead(destructableType, destructable);
 		});
 		add("CreateDeadDestructableZ", (arguments, globalScope, triggerScope) -> {
 			final CDestructable destructable = this.simulation.createDestructableZ(new War3ID(integer(arguments, 0)),
 					real(arguments, 1), real(arguments, 2), real(arguments, 3), real(arguments, 4), real(arguments, 5),
 					integer(arguments, 6));
-			destructable.setLife(this.simulation, 0);
-			return new HandleJassValue(destructableType, destructable);
+			return dead(destructableType, destructable);
 		});
 		// The 3.0 variants, in the argument order of common.j: object id, x, y, [z], face, [roll, pitch], scale,
 		// variation, [skin id], [color]. As for live destructables, the skin id picks the type that is shown.
@@ -1828,6 +1901,7 @@ final class CampaignNatives {
 			final boolean hasZ = name.startsWith("BlzCreateDeadDestructableZ");
 			final boolean hasPitchRoll = name.contains("PitchRoll");
 			final boolean hasSkin = name.contains("WithSkin");
+			final boolean hasColor = name.contains("Color");
 			add(name, (arguments, globalScope, triggerScope) -> {
 				int index = 0;
 				int rawcode = integer(arguments, index++);
@@ -1841,28 +1915,32 @@ final class CampaignNatives {
 				final float scale = real(arguments, index++);
 				final int variation = integer(arguments, index++);
 				if (hasSkin) {
-					rawcode = integer(arguments, index);
+					rawcode = integer(arguments, index++);
 				}
 				final CDestructable destructable = hasZ
 						? this.simulation.createDestructableZ(new War3ID(rawcode), x, y, z, face, scale, variation)
 						: this.simulation.createDestructable(new War3ID(rawcode), x, y, face, scale, variation);
-				destructable.setLife(this.simulation, 0);
-				return new HandleJassValue(destructableType, destructable);
+				final JassValue made = dead(destructableType, destructable);
+				if (hasColor) {
+					DestructableNatives.applyColor(this.viewer, destructable, object(arguments, index));
+				}
+				return made;
 			});
 		}
 		add("SetDestructableVertexColor", (arguments, globalScope, triggerScope) -> {
 			final CDestructable destructable = CommonNatives.<CDestructable>inGame(object(arguments, 0));
-			final float red = integer(arguments, 1) / 255f, green = integer(arguments, 2) / 255f,
-					blue = integer(arguments, 3) / 255f, alpha = integer(arguments, 4) / 255f;
-			// the peer is the render side's: it is looked up there
-			this.link.send(RenderEvent.FRAME_COMMAND, () -> {
-				final RenderDestructable peer = destructable == null ? null : this.viewer.getRenderPeer(destructable);
-				if ((peer != null)
-						&& (peer.instance instanceof com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance)) {
-					((com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance) peer.instance).setVertexColor(red,
-							green, blue, alpha);
-				}
-			});
+			if (destructable != null) {
+				final float[] color = { integer(arguments, 1) / 255f, integer(arguments, 2) / 255f,
+						integer(arguments, 3) / 255f, integer(arguments, 4) / 255f };
+				destructable.setScriptVertexColor(color);
+				// the peer is the render side's: it is looked up there
+				this.link.send(RenderEvent.FRAME_COMMAND, () -> {
+					final RenderDestructable peer = this.viewer.getRenderPeer(destructable);
+					if (peer != null) {
+						peer.setScriptColor(color[0], color[1], color[2], color[3]);
+					}
+				});
+			}
 			return null;
 		});
 		add("SetDestructableMaxLife", (arguments, globalScope, triggerScope) -> {
@@ -1887,6 +1965,7 @@ final class CampaignNatives {
 			final CDestructable destructable = CommonNatives.<CDestructable>inGame(object(arguments, 0));
 			if (destructable != null) {
 				final boolean shown = bool(arguments, 1);
+				destructable.setScriptHidden(!shown);
 				this.link.send(RenderEvent.FRAME_COMMAND, () -> {
 					final RenderDestructable peer = this.viewer.getRenderPeer(destructable);
 					if (peer != null) {
@@ -1900,10 +1979,11 @@ final class CampaignNatives {
 			final CDestructable destructable = CommonNatives.<CDestructable>inGame(object(arguments, 0));
 			if (destructable != null) {
 				final String animation = noneIfNull(string(arguments, 1));
+				final float shownLife = destructable.getLife();
 				this.link.send(RenderEvent.FRAME_COMMAND, () -> {
 					final RenderDestructable peer = this.viewer.getRenderPeer(destructable);
 					if (peer != null) {
-						peer.queueAnimation(animation);
+						peer.queueAnimation(animation, shownLife);
 					}
 				});
 			}
@@ -1913,6 +1993,7 @@ final class CampaignNatives {
 			final CDestructable destructable = CommonNatives.<CDestructable>inGame(object(arguments, 0));
 			if (destructable != null) {
 				final float speed = real(arguments, 1);
+				destructable.setScriptAnimationSpeed(speed);
 				this.link.send(RenderEvent.FRAME_COMMAND, () -> {
 					final RenderDestructable peer = this.viewer.getRenderPeer(destructable);
 					if (peer != null) {
@@ -1929,27 +2010,35 @@ final class CampaignNatives {
 		add("CreateLeaderboard", (arguments, globalScope, triggerScope) -> new HandleJassValue(leaderboardType,
 				this.simulation.getHandleIdAllocator().assign(new CLeaderboard())));
 		add("DestroyLeaderboard", (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			if (board != null) {
 				board.setDisplayed(false);
 				board.clear();
-				this.playerLeaderboards.values().removeIf(board::equals);
-				this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setLeaderboard(null));
+				for (int i = 0; i < this.simulation.getGameData().getMaxPlayers(); i++) {
+					if (this.simulation.getPlayer(i).getLeaderboard() == board) {
+						this.simulation.getPlayer(i).setLeaderboard(null);
+					}
+				}
+				this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.hideLeaderboard(board));
 				this.simulation.getHandleIdAllocator().release(board);
 			}
 			return null;
 		});
 		add("LeaderboardDisplay", boardSetter((board, arguments) -> {
 			board.setDisplayed(bool(arguments, 1));
-			final CLeaderboard shown = board.isDisplayed() ? board : null;
-			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setLeaderboard(shown));
+			if (board.isDisplayed()) {
+				this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setLeaderboard(board));
+			}
+			else {
+				this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.hideLeaderboard(board));
+			}
 		}));
 		add("IsLeaderboardDisplayed", (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			return BooleanJassValue.of((board != null) && board.isDisplayed());
 		});
 		add("LeaderboardGetItemCount", (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			return IntegerJassValue.of(board == null ? 0 : board.getItemCount());
 		});
 		add("LeaderboardSetSizeByItemCount",
@@ -1970,37 +2059,32 @@ final class CampaignNatives {
 		add("LeaderboardSortItemsByPlayer", boardSetter((board, arguments) -> board.sortByPlayer(bool(arguments, 1))));
 		add("LeaderboardSortItemsByLabel", boardSetter((board, arguments) -> board.sortByLabel(bool(arguments, 1))));
 		add("LeaderboardHasPlayerItem", (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			final CPlayer player = object(arguments, 1);
 			return BooleanJassValue.of((board != null) && (player != null) && board.hasPlayerItem(player.getId()));
 		});
 		add("LeaderboardGetPlayerIndex", (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			final CPlayer player = object(arguments, 1);
 			return IntegerJassValue.of((board == null) || (player == null) ? -1 : board.getPlayerIndex(player.getId()));
 		});
 		add("LeaderboardSetLabel", boardSetter((board, arguments) -> board.setLabel(mapString(arguments, 1))));
 		add("LeaderboardGetLabelText", (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			return new StringJassValue(board == null ? "" : board.getLabel());
 		});
 		add("PlayerSetLeaderboard", (arguments, globalScope, triggerScope) -> {
 			final CPlayer player = object(arguments, 0);
-			final CLeaderboard board = object(arguments, 1);
+			final CLeaderboard board = CommonNatives.live(arguments, 1);
 			if (player != null) {
-				if (board == null) {
-					this.playerLeaderboards.remove(player.getId());
-				}
-				else {
-					this.playerLeaderboards.put(player.getId(), board);
-				}
+				player.setLeaderboard(board);
 			}
 			return null;
 		});
 		add("PlayerGetLeaderboard", (arguments, globalScope, triggerScope) -> {
 			final CPlayer player = object(arguments, 0);
 			return new HandleJassValue(leaderboardType,
-					player == null ? null : this.playerLeaderboards.get(player.getId()));
+					player == null ? null : player.getLeaderboard());
 		});
 		add("LeaderboardSetLabelColor", boardSetter((board, arguments) -> board.setLabelColor(color(arguments, 1))));
 		add("LeaderboardSetValueColor", boardSetter((board, arguments) -> board.setValueColor(color(arguments, 1))));
@@ -2020,7 +2104,7 @@ final class CampaignNatives {
 
 	private static JassFunction boardSetter(final BiConsumer<CLeaderboard, List<JassValue>> setter) {
 		return (arguments, globalScope, triggerScope) -> {
-			final CLeaderboard board = object(arguments, 0);
+			final CLeaderboard board = CommonNatives.live(arguments, 0);
 			if (board != null) {
 				setter.accept(board, arguments);
 			}
@@ -2028,30 +2112,33 @@ final class CampaignNatives {
 		};
 	}
 
+	/** A script can look the frames of a timer window up and read them, so a change of them goes as a frame native's does. */
+	private void onTimerDialogFrames(final Runnable change) {
+		this.link.commands().sendFrame(change);
+	}
+
 	private void registerTimerDialogs() {
 		add("DestroyTimerDialog", (arguments, globalScope, triggerScope) -> {
-			final com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog dialog = object(arguments, 0);
+			final com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog dialog = CommonNatives.live(arguments, 0);
 			if (dialog != null) {
-				this.link.onRender("DestroyTimerDialog", () -> {
-					dialog.setVisible(false);
-					this.ui.removeTimerDialog(dialog);
-					return null;
-				});
+				dialog.markDestroyed();
+				dialog.setVisible(false, this::onTimerDialogFrames);
+				onTimerDialogFrames(() -> this.ui.removeTimerDialog(dialog));
 				this.simulation.getHandleIdAllocator().release(dialog);
 			}
 			return null;
 		});
-		addRender("TimerDialogSetTitleColor", (arguments, globalScope, triggerScope) -> {
-			final com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog dialog = object(arguments, 0);
+		add("TimerDialogSetTitleColor", (arguments, globalScope, triggerScope) -> {
+			final com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog dialog = CommonNatives.live(arguments, 0);
 			if (dialog != null) {
-				dialog.setTitleColor(color(arguments, 1));
+				dialog.setTitleColor(color(arguments, 1), this::onTimerDialogFrames);
 			}
 			return null;
 		});
-		addRender("TimerDialogSetTimeColor", (arguments, globalScope, triggerScope) -> {
-			final com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog dialog = object(arguments, 0);
+		add("TimerDialogSetTimeColor", (arguments, globalScope, triggerScope) -> {
+			final com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog dialog = CommonNatives.live(arguments, 0);
 			if (dialog != null) {
-				dialog.setTimeColor(color(arguments, 1));
+				dialog.setTimeColor(color(arguments, 1), this::onTimerDialogFrames);
 			}
 			return null;
 		});

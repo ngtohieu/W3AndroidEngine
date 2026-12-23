@@ -12,12 +12,18 @@ public final class ChangeMap implements Iterable<Map.Entry<War3ID, List<Change>>
 	private final Map<War3ID, List<Change>> idToChanges = new LinkedHashMap<>();
 
 	public void add(final War3ID war3Id, final Change change) {
+		getOrMake(war3Id).add(change);
+	}
+
+	/** The changes of the field, an empty list put there for a field without any. */
+	List<Change> getOrMake(final War3ID war3Id) {
 		List<Change> list = this.idToChanges.get(war3Id);
 		if (list == null) {
-			list = new ArrayList<>();
+			// most fields have one change
+			list = new ArrayList<>(1);
 			this.idToChanges.put(war3Id, list);
 		}
-		list.add(change);
+		return list;
 	}
 
 	public void add(final War3ID war3Id, final List<Change> changes) {

@@ -9,6 +9,9 @@ public abstract class MdxEmitter<MODEL_INSTANCE extends ModelInstance, EMITTER_O
 		extends Emitter<MODEL_INSTANCE, EMITTED_OBJECT> {
 
 	protected final EMITTER_OBJECT emitterObject;
+	/** How many quads it draws in this frame, and which of those the scene uploaded is its first one. */
+	int drawn;
+	int firstDrawn;
 
 	public MdxEmitter(final MODEL_INSTANCE instance, final EMITTER_OBJECT emitterObject) {
 		super(instance);

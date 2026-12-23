@@ -31,6 +31,8 @@ public class CAbilityPrioritize extends CAbilityNoTargetSpellBase {
 	private boolean added;
 	private CBuffPrioritize buff;
 	private int nextCheckTick;
+	/** Its numbers were read since the last check. */
+	private boolean refilled;
 
 	public CAbilityPrioritize(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -45,6 +47,7 @@ public class CAbilityPrioritize extends CAbilityNoTargetSpellBase {
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.initiallyEnabled = worldEditorAbility.getFieldAsBoolean(AbilityFields.DATA_A + level, 0);
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level, 0);
+		this.refilled = true;
 	}
 
 	@Override
@@ -111,6 +114,14 @@ public class CAbilityPrioritize extends CAbilityNoTargetSpellBase {
 			return;
 		}
 		this.nextCheckTick = game.getGameTurnTick() + CHECK_TICKS;
+		if (this.refilled) {
+			this.refilled = false;
+			if (!getPriorityTargets().equals(unit.getPriorityAttackTargets())
+					|| ((this.buff != null) && !this.buff.getAlias().equals(this.buffId))) {
+				setActive(game, unit, false);
+				setActive(game, unit, true);
+			}
+		}
 		final CBehavior behavior = unit.getCurrentBehavior();
 		if ((behavior == null) || (behavior != unit.getAttackBehavior())) {
 			return;

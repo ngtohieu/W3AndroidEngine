@@ -1,16 +1,15 @@
 package com.etheller.warsmash.parsers.w3x.doo;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
+import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -24,77 +23,129 @@ public class War3MapDoo {
 	private final List<Doodad> doodads = new ArrayList<>();
 	private final short[] u2 = new short[4];
 	private final List<TerrainDoodad> terrainDoodads = new ArrayList<>();
+	private String problem;
 
-	public War3MapDoo(final LittleEndianDataInputStream stream, final War3MapW3i mapInformation) throws IOException {
+	public War3MapDoo(final InputStream stream, final War3MapW3i mapInformation) throws IOException {
 		if (stream != null) {
-			load(stream, mapInformation);
+			try {
+				load(new MapFileInput("war3map.doo", stream), mapInformation);
+			}
+			catch (final MapFileInput.DamagedException e) {
+				this.problem = e.getMessage();
+			}
 		}
 	}
 
-	private boolean load(final LittleEndianDataInputStream stream, final War3MapW3i mapInformation) throws IOException {
-		final War3ID firstId = ParseUtils.readWar3ID(stream);
+	private void load(final MapFileInput stream, final War3MapW3i mapInformation) throws IOException {
+		final War3ID firstId = stream.readId();
 		if (!MAGIC_NUMBER.equals(firstId)) {
-			return false;
+			Log.warn("war3map.doo does not start as such a file does, no doodad is placed");
+			return;
 		}
 
-		this.version = stream.readInt();
-		ParseUtils.readUInt8Array(stream, this.u1);
-		final long doodadCount = ParseUtils.readUInt32(stream);
-		final byte[] body = readRest(stream);
+		this.version = stream.readVersion();
+		stream.readUInt8s(this.u1);
+		final long doodadCount = stream.readUInt32();
+		final int body = stream.position();
 
 		// The editor version of the map tells whether the doodads have a skin id, but a file saved by another editor
 		// may not agree; the one that takes exactly the whole file is the right one.
 		final boolean expected = ((mapInformation.getGameVersionMajor() * 100)
 				+ mapInformation.getGameVersionMinor()) >= 132;
+		final int[] sound = new int[2];
+		boolean fits = false;
+		boolean fitting = false;
 		for (final boolean skin : new boolean[] { expected, !expected }) {
 			try {
-				final ByteArrayInputStream input = new ByteArrayInputStream(body);
-				readBody(new LittleEndianDataInputStream(input), doodadCount, skin);
-				if (input.available() == 0) {
-					this.hasSkinId = skin;
-					return true;
+				readBody(stream, body, doodadCount, skin);
+				if (stream.remaining() == 0) {
+					if (soundDoodads() == this.doodads.size()) {
+						this.hasSkinId = skin;
+						return;
+					}
+					if (!fits) {
+						fits = true;
+						fitting = skin;
+					}
 				}
 			}
-			catch (final IOException e) {
+			catch (final MapFileInput.DamagedException e) {
 				// Not this layout.
 			}
-			this.doodads.clear();
-			this.terrainDoodads.clear();
+			sound[skin == expected ? 0 : 1] = soundDoodads();
 		}
-		// No layout fits: read as the editor version says, which keeps what is there or fails as it always did.
+		if (fits && (sound[fitting == expected ? 0 : 1] >= sound[fitting == expected ? 1 : 0])) {
+			// A layout takes exactly the whole file, though not all it reads looks like doodads; the other shows no more.
+			this.hasSkinId = fitting;
+			readBody(stream, body, doodadCount, fitting);
+			return;
+		}
+		// No layout fits: the one the editor version tells keeps what is there, unless the file is damaged and the
+		// other one reads further into it.
 		this.hasSkinId = expected;
-		readBody(new LittleEndianDataInputStream(new ByteArrayInputStream(body)), doodadCount, expected);
-		return true;
+		try {
+			readBody(stream, body, doodadCount, expected);
+		}
+		catch (final MapFileInput.DamagedException e) {
+			this.problem = e.getMessage();
+			// the layouts part behind the id of the first doodad: only a second one tells
+			if (sound[1] > Math.max(1, sound[0])) {
+				this.hasSkinId = !expected;
+				try {
+					readBody(stream, body, doodadCount, !expected);
+				}
+				catch (final MapFileInput.DamagedException other) {
+					this.problem = other.getMessage();
+				}
+			}
+			final int kept = this.hasSkinId == expected ? sound[0] : sound[1];
+			if (kept < this.doodads.size()) {
+				this.problem += "; the entries from doodad " + kept + " on are left out, it is no doodad";
+				this.doodads.subList(kept, this.doodads.size()).clear();
+				this.terrainDoodads.clear();
+			}
+		}
 	}
 
-	private void readBody(final LittleEndianDataInputStream stream, final long doodadCount, final boolean skin)
+	/** The doodads from the first on that look like some; the numbers after a damaged place come out as anything. */
+	private int soundDoodads() {
+		int count = 0;
+		while ((count < this.doodads.size()) && this.doodads.get(count).isPlausible()) {
+			count++;
+		}
+		return count;
+	}
+
+	private void readBody(final MapFileInput stream, final int start, final long doodadCount, final boolean skin)
 			throws IOException {
-		for (long i = 0; i < doodadCount; i++) {
+		this.doodads.clear();
+		this.terrainDoodads.clear();
+		stream.backTo(start);
+		for (int i = 0; i < doodadCount; i++) {
 			final Doodad doodad = new Doodad();
 
+			stream.at("doodad", i);
 			doodad.load(stream, this.version, skin);
 
 			this.doodads.add(doodad);
 		}
 
-		ParseUtils.readUInt8Array(stream, this.u2);
+		stream.at("the terrain doodads", -1);
+		stream.readUInt8s(this.u2);
 
 		for (int i = 0, l = stream.readInt(); i < l; i++) {
 			final TerrainDoodad terrainDoodad = new TerrainDoodad();
 
+			stream.at("terrain doodad", i);
 			terrainDoodad.load(stream, this.version);
 
 			this.terrainDoodads.add(terrainDoodad);
 		}
 	}
 
-	private static byte[] readRest(final InputStream stream) throws IOException {
-		final ByteArrayOutputStream out = new ByteArrayOutputStream();
-		final byte[] buffer = new byte[8192];
-		for (int read; (read = stream.read(buffer)) != -1;) {
-			out.write(buffer, 0, read);
-		}
-		return out.toByteArray();
+	/** What is wrong with the file, or null: a part of it that does not read is left out from there on. */
+	public String getProblem() {
+		return this.problem;
 	}
 
 	public void save(final LittleEndianDataOutputStream stream, final War3MapW3i mapInformation) throws IOException {

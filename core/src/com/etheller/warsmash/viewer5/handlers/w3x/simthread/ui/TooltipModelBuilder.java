@@ -253,7 +253,7 @@ public final class TooltipModelBuilder {
 				.append('%');
 		if (!unit.isBuilding()) {
 			final Element limits = this.miscData == null ? null : this.miscData.get("InfoPanel");
-			final int speed = unit.getSpeed();
+			final float speed = unit.getSpeed();
 			final String speedKey;
 			if (speed < limit(limits, "SpeedVerySlow", 175)) {
 				speedKey = "MOVESPEEDVERYSLOW";

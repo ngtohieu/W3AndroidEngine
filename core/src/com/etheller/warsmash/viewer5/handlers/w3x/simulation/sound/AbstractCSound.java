@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound;
 
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.AudioBufferSource;
+import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 
 /**
@@ -32,14 +34,25 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 
 	@Override
 	public final void start(final int gameTurnTick) {
+		if (begin(gameTurnTick)) {
+			play();
+		}
+	}
+
+	@Override
+	public final void startUnheard(final int gameTurnTick) {
+		begin(gameTurnTick);
+	}
+
+	private boolean begin(final int gameTurnTick) {
 		if (isKilled(gameTurnTick)) {
-			return;
+			return false;
 		}
 		this.startTick = gameTurnTick;
 		this.started = true;
 		this.stopped = false;
 		starting(gameTurnTick);
-		play();
+		return true;
 	}
 
 	/** Called as a start begins, before the sound is made heard. */
@@ -60,6 +73,11 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 	@Override
 	public float getDuration() {
 		return this.duration >= 0 ? this.duration : this.fileDuration;
+	}
+
+	/** The length of the file itself, 0 when it is not known; {@link #getDuration} is what scripts wait for. */
+	public final float getFileDuration() {
+		return this.fileDuration;
 	}
 
 	@Override
@@ -89,8 +107,41 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 
 	@Override
 	public final void resumeAfterLoad(final int gameTurnTick) {
-		if (isLooping() && isPlaying(gameTurnTick)) {
+		if (isPlaying(gameTurnTick)) {
+			resume(gameTurnTick);
+		}
+	}
+
+	/** Makes a sound that plays in a loaded game heard again; one that plays once needs a {@link ResumedSource}. */
+	protected void resume(final int gameTurnTick) {
+		if (isLooping()) {
 			play();
+		}
+	}
+
+	/** Starts a sound that plays once where it is at this step, and not at all where the backend cannot do that. */
+	final class ResumedSource extends AudioBufferSource {
+		private final int gameTurnTick;
+
+		ResumedSource(final int gameTurnTick) {
+			this.gameTurnTick = gameTurnTick;
+		}
+
+		@Override
+		public long start(final int value, final float volume, final float pitch, final boolean looping) {
+			final float length = this.buffer == null ? 0 : Extensions.audio.duration(this.buffer);
+			final float played = (this.gameTurnTick - AbstractCSound.this.startTick)
+					* WarsmashConstants.SIMULATION_STEP_TIME;
+			final float offset = (played * (pitch > 0 ? pitch : 1)) + getPlayPosition();
+			// A backend that cannot seek tells no length; a file shorter than the script length is over by now.
+			if (offset >= length) {
+				return -1;
+			}
+			final long id = super.start(value, volume, pitch, looping);
+			if (id != -1) {
+				Extensions.audio.seek(this.buffer, id, offset);
+			}
+			return id;
 		}
 	}
 

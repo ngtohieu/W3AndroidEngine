@@ -25,6 +25,7 @@ import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.parsers.jass.triggers.CItemPool;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
@@ -101,7 +102,8 @@ final class ItemNatives extends CommonNatives {
 				final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 				final CItem item = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 				final CAbilityInventory inventory = usableInventory(unit);
-				return BooleanJassValue.of((inventory != null) && inventory.equipItem(this.simulation, unit, item));
+				return BooleanJassValue
+						.of(!isGone(unit) && (inventory != null) && inventory.equipItem(this.simulation, unit, item));
 			});
 			nm.createNative(prefix + "UnitUnequipItem", (arguments, globalScope, triggerScope) -> {
 				final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -242,8 +244,12 @@ final class ItemNatives extends CommonNatives {
 					final int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final double x = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					final double y = arguments.get(2).visit(RealJassValueVisitor.getInstance());
-					return new HandleJassValue(itemType, this.simulation
-							.createItem(new War3ID(rawcode), (float) x, (float) y));
+					final int skinId = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
+					final CItem item = this.simulation.createItem(new War3ID(rawcode), (float) x, (float) y);
+					if ((item != null) && (skinId != rawcode)) {
+						setSkin(this.simulation, war3MapViewer, item, new War3ID(skinId));
+					}
+					return new HandleJassValue(itemType, item);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveItem",
 				(arguments, globalScope, triggerScope) -> {
@@ -378,7 +384,7 @@ final class ItemNatives extends CommonNatives {
 					if (whichItem == null) {
 						return BooleanJassValue.FALSE;
 					}
-					return BooleanJassValue.of(whichItem.getItemType().isPawnable());
+					return BooleanJassValue.of(whichItem.isPawnable());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsItemIdPowerup",
 				(arguments, globalScope, triggerScope) -> {
@@ -418,7 +424,10 @@ final class ItemNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("EnumItemsInRect",
 				(arguments, globalScope, triggerScope) -> {
-					final Rectangle rect = arguments.get(0).visit(ObjectJassValueVisitor.<Rectangle>getInstance());
+					final Rectangle rect = nullable(arguments, 0, ObjectJassValueVisitor.<Rectangle>getInstance());
+					if (rect == null) {
+						return null;
+					}
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
@@ -426,8 +435,11 @@ final class ItemNatives extends CommonNatives {
 						if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
 								|| filter.evaluate(globalScope,
 										CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
-							globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
-									CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
+							// Without an action only the filter runs, which is what many maps use the call for.
+							if (actionFunc != null) {
+								globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
+										CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
+							}
 						}
 						return false;
 					});
@@ -463,7 +475,7 @@ final class ItemNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetItemDropID",
 				(arguments, globalScope, triggerScope) -> {
 					final CItem whichItem = inGame(arguments.get(0).visit(ObjectJassValueVisitor.getInstance()));
-					if (whichItem == null) {
+					if ((whichItem == null) || (whichItem.getDropId() == null)) {
 						return IntegerJassValue.of(0);
 					}
 					return IntegerJassValue.of(whichItem.getDropId().getValue());
@@ -493,7 +505,7 @@ final class ItemNatives extends CommonNatives {
 					final CItem whichItem = inGame(arguments.get(0).visit(ObjectJassValueVisitor.getInstance()));
 					final int charges = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					if (whichItem != null) {
-						whichItem.setCharges(Math.max(0, charges));
+						whichItem.setChargesByScript(charges);
 					}
 					return null;
 				});
@@ -539,9 +551,23 @@ final class ItemNatives extends CommonNatives {
 					final CItemTypeJass whichType = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final int level = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final War3ID randomItemId = this.simulation.getItemData().chooseRandomItem(
-							whichType, level, this.simulation.getSeededRandom());
+							itemClassOf(globalScope, whichType), level, this.simulation.getSeededRandom());
 					return IntegerJassValue.of(randomItemId == null ? 0 : randomItemId.getValue());
 				});
+	}
+
+	/** What the script's constant means by its name; see {@link #itemTypeConstant} for the slots that differ. */
+	private static CItemTypeJass itemClassOf(final GlobalScope globalScope, final CItemTypeJass constant) {
+		for (final CItemTypeJass itemClass : new CItemTypeJass[] { CItemTypeJass.UNKNOWN, CItemTypeJass.ANY }) {
+			final String name = "ITEM_TYPE_" + itemClass.name();
+			if ((constant != null) && (globalScope.getGlobalId(name) >= 0)) {
+				final JassValue named = globalScope.getGlobal(name);
+				if ((named instanceof HandleJassValue) && (((HandleJassValue) named).getJavaValue() == constant)) {
+					return itemClass;
+				}
+			}
+		}
+		return constant;
 	}
 
 	/**
@@ -570,6 +596,11 @@ final class ItemNatives extends CommonNatives {
 		return new HandleJassValue(itemtypeType, shown);
 	}
 
+	/** A unit that is removed takes no item any more, and none is made for it. */
+	private static boolean isGone(final CUnit unit) {
+		return (unit == null) || unit.isRemovalPending() || unit.isRemovedFromGame();
+	}
+
 	// A unit inventory gated by a research (the 2-slot unit one needs Backpack) is there but does not work until then.
 	private CAbilityInventory usableInventory(final CUnit unit) {
 		final CAbilityInventory inventory = (unit == null) ? null : unit.getInventoryData();
@@ -585,7 +616,7 @@ final class ItemNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("UnitAddItemById",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					if (unit == null) {
+					if (isGone(unit)) {
 						return itemType.getNullValue();
 					}
 					final int rawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
@@ -608,7 +639,7 @@ final class ItemNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("UnitAddItemToSlotById",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
-					if (unit == null) {
+					if (isGone(unit)) {
 						return BooleanJassValue.FALSE;
 					}
 					final int rawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
@@ -677,7 +708,7 @@ final class ItemNatives extends CommonNatives {
 					final CItem whichItem = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
 					final CAbilityInventory inventoryData = usableInventory(whichUnit);
 					// Measured on 1.29: an item that was used up or removed cannot be given to a unit.
-					if ((inventoryData == null) || (whichItem == null) || whichItem.isRemoved()) {
+					if (isGone(whichUnit) || (inventoryData == null) || (whichItem == null) || whichItem.isRemoved()) {
 						return BooleanJassValue.FALSE;
 					}
 					// Measured on 1.29: an item another unit holds moves over (campaigns park a hero's items on a
@@ -800,10 +831,21 @@ final class ItemNatives extends CommonNatives {
 					return IntegerJassValue.of(count);
 				});
 		for (final String name : new String[] { "BlzResetUnitTalents",
-				"BlzSetHUDScale", "BlzLockHUDScale", "BlzUnlockHUDScale",
+				"BlzLockHUDScale", "BlzUnlockHUDScale",
 				"BlzSetThematicMusicAbsoluteVolume" }) {
 			jassProgramVisitor.getJassNativeManager().createNative(name,
 					(arguments, globalScope, triggerScope) -> null);
+		}
+	}
+
+	/** The item keeps its type; the render side shows the skin's model with the skin's own color and size. */
+	static void setSkin(final CSimulation simulation, final War3MapViewer viewer, final CItem item,
+			final War3ID skin) {
+		final CItemType skinType = simulation.getItemData().getItemType(skin);
+		if (skinType != null) {
+			item.setSkinId(skin);
+			item.setSkinLook(skinType);
+			RenderSide.of(viewer).post(RenderSide.WORLD, () -> viewer.setItemSkin(item, skin));
 		}
 	}
 

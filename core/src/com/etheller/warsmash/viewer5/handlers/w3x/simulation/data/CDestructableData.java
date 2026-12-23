@@ -27,6 +27,7 @@ public class CDestructableData {
 	private static final String LUMBER_REPAIR = "lumberRep"; // replaced from 'brel'
 
 	private static final String OCCLUSION_HEIGHT = "occH";
+	private static final String FAT_LINE_OF_SIGHT = "fatLOS";
 	private static final String PATHING_TEXTURE = "pathTex"; // replaced from 'bptx'
 	private static final String PATHING_TEXTURE_DEATH = "pathTexDeath"; // replaced from 'bptd'
 
@@ -54,6 +55,11 @@ public class CDestructableData {
 		return destructable;
 	}
 
+	/** Whether the game data has a destructable of this type. */
+	public boolean hasType(final War3ID typeId) {
+		return this.unitData.get(typeId) != null;
+	}
+
 	private CDestructableType getUnitTypeInstance(final War3ID typeId, final GameObject unitType) {
 		CDestructableType unitTypeInstance = this.unitIdToUnitType.get(typeId);
 		if (unitTypeInstance == null) {
@@ -75,6 +81,7 @@ public class CDestructableData {
 			unitTypeInstance = new CDestructableType(typeId, name, life, targetedAs, armorType, buildTime, goldRepairCost,
 					lumberRepairCost, repairTime, occlusionHeight, buildingPathingPixelMap,
 					buildingPathingDeathPixelMap);
+			unitTypeInstance.setFatLineOfSight(unitType.getFieldAsBoolean(FAT_LINE_OF_SIGHT, 0));
 			this.unitIdToUnitType.put(typeId, unitTypeInstance);
 		}
 		return unitTypeInstance;

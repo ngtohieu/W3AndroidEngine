@@ -2,23 +2,48 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityBuildInProgress;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbilityDisableWhileUnderConstructionVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbilityDisableWhileUpgradingVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpell;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemAttackBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemDefenseBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemLifeBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemStatBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWander;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityPermanentImmolation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityDemolish;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityEngineeringUpgrade;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CAbilityBouncingMissileFilter;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CAbilityShadowmeld;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CAbilitySpikedBarricades;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CAbilityDiseaseCloud;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CBuffDisease;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CAbilityAuraBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template.AbstractCAbilityAbilityBuilderAuraTemplate;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template.CAbilityAbilityBuilderStatPassiveTemplate;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionTransformedUnitAbilityRemove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.handler.TransformationHandler;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitAppliedUpgrade;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
@@ -71,15 +96,29 @@ final class CUnitTypes {
 			final boolean updateArt) {
 		game.getWorldCollision().removeUnit(self);
 		final CPlayer player = game.getPlayer(self.playerIndex);
-		player.removeTechtreeUnlocked(game, self.typeId);
+		// One still under construction is counted as being built, not as there.
+		final boolean site = self.isConstructing();
+		final boolean counted = CUnitProduction.isCounted(self);
+		if (counted && site) {
+			player.removeTechtreeInProgress(game, self.typeId);
+		}
+		else if (counted) {
+			player.removeTechtreeUnlocked(game, self.typeId);
+		}
 		game.getUnitData().unapplyPlayerUpgradesToUnit(game, self.playerIndex, self.unitType, self);
 		self.typeId = typeId;
-		player.addTechtreeUnlocked(game, self.typeId);
+		if (counted && site) {
+			player.addTechtreeInProgress(game, self.typeId);
+		}
+		else if (counted) {
+			player.addTechtreeUnlocked(game, self.typeId);
+		}
 		final float lifeBefore = self.life;
 		final float lifeRatio = self.stats.maximumLife == 0 ? 1 : self.life / self.stats.maximumLife;
 		final float manaRatio = self.stats.maximumMana == 0 ? Float.NaN : self.stats.mana / self.stats.maximumMana;
 		final CUnitType previousUnitType = self.getUnitType();
 		self.unitType = game.getUnitData().getUnitType(typeId);
+		UnitGroup.unitTypeChanged();
 		self.stats.baseMaximumMana += self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
 		self.stats.baseMaximumLife += self.unitType.getMaxLife() - previousUnitType.getMaxLife();
 		self.stats.maximumMana += self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
@@ -95,21 +134,23 @@ final class CUnitTypes {
 		self.placement.propWindow = self.unitType.getPropWindow();
 		self.stats.maxSpeed = self.unitType.getMaxSpeed();
 		if (self.stats.maxSpeed == 0) {
-			self.stats.maxSpeed = (int) (self.unitType.isBuilding() ? game.getGameplayConstants().getMaxBldgSpeed()
-					: game.getGameplayConstants().getMaxUnitSpeed());
+			self.stats.maxSpeed = self.unitType.isBuilding() ? game.getGameplayConstants().getMaxBldgSpeed()
+					: game.getGameplayConstants().getMaxUnitSpeed();
 		}
 		self.stats.minSpeed = self.unitType.getMinSpeed();
 		if (self.stats.minSpeed == 0) {
-			self.stats.minSpeed = (int) (self.unitType.isBuilding() ? game.getGameplayConstants().getMinBldgSpeed()
-					: game.getGameplayConstants().getMinUnitSpeed());
+			self.stats.minSpeed = self.unitType.isBuilding() ? game.getGameplayConstants().getMinBldgSpeed()
+					: game.getGameplayConstants().getMinUnitSpeed();
 		}
 		self.stats.baseSpeed = self.unitType.getSpeed();
+		self.stats.speedOverForm = 0;
 		self.classifications.removeAll(previousUnitType.getClassifications());
 		self.classifications.addAll(self.unitType.getClassifications());
 		self.targetedAs.removeAll(previousUnitType.getTargetedAs());
 		self.targetedAs.addAll(self.unitType.getTargetedAs());
 		self.defenseState.defenseType = self.unitType.getDefenseType();
 		self.acquisitionRange = self.unitType.getDefaultAcquisitionRange();
+		CUnitVisibility.initSightCap(self, game);
 		self.structure = self.unitType.isBuilding();
 		self.death.raisable = self.unitType.isRaise();
 		self.death.decays = self.unitType.isDecay();
@@ -123,17 +164,36 @@ final class CUnitTypes {
 		final List<CAbility> startingAbilities = new ArrayList<>(self.abilities);
 		final CAbilityInventory inventory = self.getInventoryData();
 		for (final CAbility ability : startingAbilities) {
+			if (!self.abilities.contains(ability)) {
+				// It went with one before it, as the abilities of the carried items do with the inventory.
+				continue;
+			}
 			// An item's abilities stay through a change of form: the inventory still holds them, and the bonuses of the
 			// carried items go on counting.
 			// A Reign of Chaos hero always has an inventory, so a form that does not list one (the demon Illidan) must not
 			// drop the carried items.
 			final boolean heroInventory = (ability == inventory) && self.unitType.isHero() && game.isMapReignOfChaos();
-			if (!heroInventory && !ability.isPermanent()
+			// What tells its owner of an attack comes with a building, not with its type.
+			final boolean alarm = self.unitType.isBuilding() && CUnitData.ALARM_ABILITY_ID.equals(ability.getAlias());
+			if (!heroInventory && !alarm && !ability.isPermanent() && !(ability instanceof CAbilityBuildInProgress)
 					&& ((inventory == null) || !inventory.isHeldItemAbility(ability))
-					&& !sharedAbilities.contains(ability.getAlias())
+					&& (!sharedAbilities.contains(ability.getAlias())
+							|| ((ability instanceof CAbilitySellUnits)
+									&& sellsUnitsOfItsOwn(previousUnitType, self.unitType)))
 					&& (!ability.isHero() || !self.unitType.isHero())
 					&& !(ability.getAbilityCategory() == CAbilityCategory.BUFF)) {
-				ability.onRemove(game, self);
+				if (ability.isHero()) {
+					self.remove(game, ability);
+					continue;
+				}
+				if (!self.forgetDisabledAbility(ability)) {
+					ability.onRemove(game, self);
+				}
+				if (!belongsToForm(ability) || isLostWithForm(ability, typeId)) {
+					// What stays while it is switched off: passengers, a mine's workers, the spells of a book, the fire of an
+					// Immolation.
+					ability.onRemoveDisabled(game, self);
+				}
 				game.onAbilityRemovedFromUnit(self, ability);
 				removedAbilities.add(ability);
 			} else {
@@ -142,6 +202,13 @@ final class CUnitTypes {
 		}
 		for (final CAbility removed : removedAbilities) {
 			self.abilities.remove(removed); // TODO remove inefficient O(N) search
+		}
+		// A buff that went with its ability does not come back.
+		persistedAbilities.removeIf(persisted -> !hasAbility(self, persisted));
+		if (self.unitType != previousUnitType) {
+			// A script's scale belongs to the old type's picture; the new one comes with its own.
+			self.setScalingOverride(null);
+			self.clearTypeOverrides();
 		}
 		game.unitUpdatedType(self, typeId, true);
 		game.getUnitData().addMissingDefaultAbilitiesToUnit(game, game.getHandleIdAllocator(), self.unitType, false, -1,
@@ -165,7 +232,19 @@ final class CUnitTypes {
 			ability.onSetUnitType(game, self);
 			game.onAbilityAddedToUnit(self, ability);
 		}
+		if (self.production.constructing) {
+			// What the new type can do waits for the end of the construction or upgrade, as it does in one that starts.
+			final CAbilityVisitor<Void> whileBuilding = site ? AbilityDisableWhileUnderConstructionVisitor.INSTANCE
+					: AbilityDisableWhileUpgradingVisitor.INSTANCE;
+			for (final CAbility ability : self.abilities) {
+				ability.visit(whileBuilding);
+			}
+			if (!site) {
+				self.checkDisabledAbilities(game, true);
+			}
+		}
 		game.getUnitData().applyPlayerUpgradesToUnit(game, self.playerIndex, self.unitType, self);
+		self.notifyUpgradesChanged();
 		CUnitStats.computeAllDerivedFields(self);
 		CUnitStats.computeAllUnitStates(self, game);
 		if (keepRatios) {
@@ -188,13 +267,83 @@ final class CUnitTypes {
 				self.stats.mana += self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
 			}
 		}
+		revivedTypeChanged(self, game, previousUnitType);
+		for (final CAbility removed : removedAbilities) {
+			if (!belongsToForm(removed)) {
+				self.endChannelOf(game, removed);
+			}
+		}
+	}
+
+	/** The food a building holds for the hero it is bringing back is that of the hero's type. */
+	private static void revivedTypeChanged(final CUnit hero, final CSimulation game, final CUnitType previousType) {
+		final CAbilityHero heroData = hero.getHeroData();
+		final int change = hero.unitType.getFoodUsed() - previousType.getFoodUsed();
+		if ((heroData == null) || !heroData.isReviving() || (change == 0)) {
+			return;
+		}
+		for (final CUnit unit : game.viewUnitsIncludingNew()) {
+			final CUnitProductionState production = unit.production;
+			if ((production.buildQueueTypes[0] == CUnit.QueueItemType.HERO_REVIVE) && production.queuedUnitFoodPaid
+					&& !production.queueFrontFinished
+					&& (production.buildQueue[0].getValue() == hero.getHandleId())) {
+				final CPlayer player = game.getPlayer(unit.playerIndex);
+				player.setFoodUsed(player.getFoodUsed() + change);
+				return;
+			}
+		}
+	}
+
+	/** Buffs compare equal across sources, so only the same object counts. */
+	private static boolean hasAbility(final CUnit self, final CAbility ability) {
+		for (final CAbility present : self.abilities) {
+			if (present == ability) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the ability gives the unit its form or the orders it walks and fights with: the order it is on goes on in
+	 * the new form, and a form that is just ending or beginning is not ended once more.
+	 */
+	private static boolean belongsToForm(final CAbility ability) {
+		return (ability instanceof CAbilityMove) || (ability instanceof CAbilityAttack)
+				|| ((ability instanceof AbilityBuilderAbility) && endsForm((AbilityBuilderAbility) ability));
+	}
+
+	/** The unit has been given a type that is not the form of the ability, so whatever the form gave goes with it. */
+	private static boolean isLostWithForm(final CAbility ability, final War3ID newTypeId) {
+		if (!(ability instanceof AbilityBuilderAbility) || !endsForm((AbilityBuilderAbility) ability)) {
+			return false;
+		}
+		final AbilityBuilderAbility form = (AbilityBuilderAbility) ability;
+		return !newTypeId.equals(form.getLevelData().get(form.getLevel() - 1).getUnitId());
+	}
+
+	private static boolean endsForm(final AbilityBuilderAbility ability) {
+		final List<ABAction> actions = ability.getConfig().getOnRemoveDisabledAbility();
+		if (actions != null) {
+			for (final ABAction action : actions) {
+				if (action instanceof ABActionTransformedUnitAbilityRemove) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Then the new type has a stock of its own, or none; only a stock that scripts alone filled goes on. */
+	private static boolean sellsUnitsOfItsOwn(final CUnitType previousUnitType, final CUnitType unitType) {
+		return !previousUnitType.getUnitsSold().isEmpty() || !unitType.getUnitsSold().isEmpty();
 	}
 
 	/**
 	 * Turns this freshly created unit into an illusion: it keeps moving, attacking, its hero attributes and its
-	 * items (whose stat bonuses still apply) but loses every other ability, the hero skill menu, food use and its
-	 * place in the player's hero list, and on death it vanishes with the buff's special effect instead of a corpse.
-	 * A hero's illusion still reads its learned skills to scripts, a plain unit's its abilities that are not spells.
+	 * items (whose stat bonuses still apply). It keeps its other abilities at their levels too, but all of them except
+	 * the ones of {@link #worksOnIllusion} are switched off. It loses the hero skill menu, food use and its place in the
+	 * player's hero list, and on death it vanishes with the buff's special effect instead of a corpse.
 	 */
 	static void makeIllusion(final CUnit self, final CSimulation simulation, final float damageDealtFactor,
 			final float damageTakenFactor, final War3ID buffId) {
@@ -204,36 +353,95 @@ final class CUnitTypes {
 		self.setExplodesOnDeath(true);
 		self.setExplodesOnDeathBuffId(buffId);
 		final CPlayer player = simulation.getPlayer(self.playerIndex);
-		player.setUnitFoodUsed(self, 0);
-		player.setUnitFoodMade(self, 0);
 		simulation.getPlayerHeroes(self.playerIndex).remove(self);
-		for (final CAbility ability : new ArrayList<>(self.getAbilities())) {
+		// Switching off a form gives the unit the abilities of its other type, which come after the ones there now.
+		for (int i = 0; i < self.abilities.size(); i++) {
+			final CAbility ability = self.abilities.get(i);
 			if (ability instanceof CAbilityHero) {
 				ability.setIconShowing(false);
 			}
-			else if (!(ability instanceof CAbilityMove) && !(ability instanceof CAbilityAttack)
-					&& !(ability instanceof CAbilityInventory) && (ability.getItem() == null)
-					&& !isPassiveKeptByIllusion(ability)) {
-				if (((self.getHeroData() != null) || !isSpellLostByIllusion(ability)) && (ability.getAlias() != null)) {
-					self.illusionState.illusionAbilityLevels.put(ability.getAlias().getValue(),
-							ability instanceof CLevelingAbility ? Math.max(1, ((CLevelingAbility) ability).getLevel())
-									: 1);
+			else if (!ability.isSwitchedOff() && !worksOnIllusion(ability)) {
+				if (!(ability instanceof AbilityGenericSingleIconPassiveAbility)) {
+					ability.setIconShowing(false);
 				}
-				self.remove(simulation, ability);
+				self.switchOff(simulation, ability);
+				if (ability instanceof AbilityBuilderAbility) {
+					// An illusion has no time of its own for the form it was made in: it keeps it.
+					TransformationHandler.dropTimedForm(simulation, self, (AbilityBuilderAbility) ability);
+				}
+				i = -1;
 			}
 		}
-	}
-
-	static boolean isSpellLostByIllusion(final CAbility ability) {
-		return (ability instanceof CAbilitySpell) || ((ability instanceof GenericSingleIconActiveAbility)
-				&& (((GenericSingleIconActiveAbility) ability).getUIManaCost() > 0));
+		// Last: a form that ended just now has charged the food of the other type.
+		player.setUnitFoodUsed(self, 0);
+		simulation.getPlayer(self.playerIndex).setUnitFoodMade(self, 0);
+		// Every ability with an autocast is among the ones switched off; one left set would go on looking for targets.
+		self.setAutocastAbility(simulation, null);
 	}
 
 	/**
-	 * The original game keeps passives on an illusion (Bash still stuns); auras keep their icon but give nothing.
+	 * The abilities the original game leaves on for an illusion (Bash still stuns). Auras stay on as well: they keep their
+	 * art, and whether they give anything is up to IllusionsBestowAuras.
 	 */
-	static boolean isPassiveKeptByIllusion(final CAbility ability) {
-		return ability instanceof AbilityGenericSingleIconPassiveAbility;
+	static boolean worksOnIllusion(final CAbility ability) {
+		if ((ability instanceof CBuff) || (ability instanceof CAbilityMove) || (ability instanceof CAbilityAttack)
+				|| (ability instanceof CAbilityInventory) || (ability instanceof CAbilityHero)
+				|| (ability.getItem() != null) || (ability instanceof CAbilityItemAttackBonus)
+				|| (ability instanceof CAbilityItemDefenseBonus) || (ability instanceof CAbilityItemLifeBonus)
+				|| (ability instanceof CAbilityItemManaBonus) || (ability instanceof CAbilityItemStatBonus)
+				|| (ability instanceof CAbilityAbilityBuilderStatPassiveTemplate) || (ability instanceof CAbilityAuraBase)
+				|| (ability instanceof AbstractCAbilityAbilityBuilderAuraTemplate)
+				|| (ability instanceof CAbilityDemolish) || (ability instanceof CAbilityImmolation)
+				|| (ability instanceof CAbilityPermanentImmolation) || (ability instanceof CAbilityDiseaseCloud)
+				|| (ability instanceof CAbilityShadowmeld) || (ability instanceof CAbilityWander)
+				|| (ability instanceof CAbilityBouncingMissileFilter) || (ability instanceof CAbilitySpikedBarricades)
+				// Switching it off would give the hero its unimproved skills back.
+				|| (ability instanceof CAbilityEngineeringUpgrade)) {
+			return true;
+		}
+		if (ability.getCode() == null) {
+			return false;
+		}
+		switch (ability.getCode().asStringValue()) {
+		case "AHbh": // Bash
+		case "AOcr": // Critical Strike
+		case "ANdb": // Drunken Brawler
+		case "AEev": // Evasion
+		case "ANic": // Incinerate
+		case "Acor": // Corrosive Breath
+		case "Afrz": // Freezing Breath
+		case "Aliq": // Liquid Fire
+		case "Afbk": // Feedback
+		case "Aven": // Envenomed Spears
+		case "Apoi": // Poison Sting
+		case "Aspo": // Slow Poison
+		case "Apo2":
+		case "Aflk": // Flak Cannons
+		case "Afsh": // Fragmentation Shards
+		case "Aroc": // Barrage
+		case "Abof": // Burning Oil
+		case "Alit": // Lightning Attack
+		case "Apts": // Disease Cloud of an attack
+		case "Afra": // Frost Attack
+		case "Afrb":
+		case "Aspa": // Spider Attack
+		case "Awar": // Pulverize
+		case "ANca": // Cleaving Attack
+		case "AUts": // Spiked Carapace
+		case "Amim": // Magic Immunity
+		case "Apiv": // Permanent Invisibility
+		case "Agho": // Ghost
+		case "Aeth":
+		case "Aamk": // Attribute Bonus
+		case "Amgl": // Moon Glaive
+		case "Amgi":
+		case "Adef": // Defend
+		case "Amdf": // Magic Defense
+		case "Ahid": // Hide
+			return true;
+		default:
+			return false;
+		}
 	}
 
 	static boolean isUnitType(final CUnit self, final CUnitTypeJass whichUnitType) {
@@ -293,15 +501,7 @@ final class CUnitTypes {
 		case PLAGUED:
 			return self.getFirstAbilityOfType(CBuffDisease.class) != null;
 		case SNARED:
-			boolean isSnared = false;
-			for (final StateModBuff buff : self.stateModBuffs) {
-				if (buff.getBuffType() == StateModBuffType.SNARED) {
-					if (buff.getValue() != 0) {
-						isSnared = true;
-					}
-				}
-			}
-			return isSnared;
+			return hasState(self, StateModBuffType.SNARED);
 		case UNDEAD:
 			return self.classifications.contains(CUnitClassification.UNDEAD);
 		case MECHANICAL:
@@ -320,39 +520,25 @@ final class CUnitTypes {
 		case POISONED:
 			return isPoisoned(self);
 		case POLYMORPHED:
-			boolean isPolymorphed = false;
-			for (final StateModBuff buff : self.stateModBuffs) {
-				if (buff.getBuffType() == StateModBuffType.POLYMORPHED) {
-					if (buff.getValue() != 0) {
-						isPolymorphed = true;
-					}
-				}
-			}
-			return isPolymorphed;
+			return hasState(self, StateModBuffType.POLYMORPHED);
 		case SLEEPING:
-			boolean isSleeping = false;
-			for (final StateModBuff buff : self.stateModBuffs) {
-				if (buff.getBuffType() == StateModBuffType.SLEEPING) {
-					if (buff.getValue() != 0) {
-						isSleeping = true;
-					}
-				}
-			}
-			return isSleeping;
+			return hasState(self, StateModBuffType.SLEEPING);
 		case RESISTANT:
 			return self.invulnerability.resistant;
 		case ETHEREAL:
-			boolean isEthereal = false;
-			for (final StateModBuff buff : self.stateModBuffs) {
-				if (buff.getBuffType() == StateModBuffType.ETHEREAL) {
-					if (buff.getValue() != 0) {
-						isEthereal = true;
-					}
-				}
-			}
-			return isEthereal;
+			return hasState(self, StateModBuffType.ETHEREAL);
 		case MAGIC_IMMUNE:
 			return self.isMagicImmune() || self.isLimitedMagicImmune();
+		}
+		return false;
+	}
+
+	private static boolean hasState(final CUnit self, final StateModBuffType type) {
+		for (int i = 0; i < self.stateModBuffs.size(); i++) {
+			final StateModBuff buff = self.stateModBuffs.get(i);
+			if ((buff.getBuffType() == type) && (buff.getValue() != 0)) {
+				return true;
+			}
 		}
 		return false;
 	}
@@ -580,5 +766,6 @@ final class CUnitTypes {
 			}
 		}
 		self.appliedUpgrades.remove(upgrade);
-	}
+	}
+
 }

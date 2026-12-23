@@ -102,7 +102,7 @@ public final class FrameVerifier {
 			same(name + "facing", state.facing[row], unit.getFacing());
 			same(name + "speed", state.speed[row],
 					(unit.getCurrentBehavior() instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove)
-							? (float) unit.getSpeed()
+							? unit.getSpeed()
 							: 0f);
 			same(name + "scale", state.scale[row], 1f);
 			same(name + "movementType", state.movementType[row], (byte) unit.getUnitType().getMovementType().ordinal());

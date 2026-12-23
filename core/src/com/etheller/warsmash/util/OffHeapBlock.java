@@ -17,8 +17,9 @@ import com.badlogic.gdx.utils.BufferUtils;
  * Bytes that wait for a later step without counting against the Java heap. On Android a direct buffer is an array in
  * the Java heap, so there the bytes are allocated outside the runtime; on the desktop a direct buffer is native memory
  * but is given back only when the collector runs, which lets the textures of a loading map pile up. Both are freed by
- * {@link #free()}; a block that is let go without it is freed once the collector finds it unreachable. Without a
- * running application (tests) a plain direct buffer is used.
+ * {@link #free()}; a block that is let go without it is freed once the collector finds it unreachable, also when no
+ * other block is asked for: the keys and heights of a finished game would stay for as long as the launcher is shown.
+ * Without a running application (tests) a plain direct buffer is used.
  */
 public final class OffHeapBlock {
 	private static final ReferenceQueue<OffHeapBlock> UNREACHABLE = new ReferenceQueue<>();
@@ -38,6 +39,18 @@ public final class OffHeapBlock {
 				this.unsafe = null;
 			}
 			LIVE.remove(this);
+		}
+	}
+
+	/** Its thread is started with the first block and waits for blocks the collector finds unreachable. */
+	private static final class Releaser {
+		static {
+			final Thread thread = new Thread(OffHeapBlock::freeWhenUnreachable, "Off-heap release");
+			thread.setDaemon(true);
+			thread.start();
+		}
+
+		private static void start() {
 		}
 	}
 
@@ -65,6 +78,7 @@ public final class OffHeapBlock {
 		final OffHeapBlock block = new OffHeapBlock(unsafe);
 		block.release = new Release(block, unsafe);
 		LIVE.add(block.release);
+		Releaser.start();
 		return block;
 	}
 
@@ -120,6 +134,17 @@ public final class OffHeapBlock {
 	public void free() {
 		if (this.release != null) {
 			this.release.free();
+		}
+	}
+
+	private static void freeWhenUnreachable() {
+		try {
+			while (true) {
+				((Release) UNREACHABLE.remove()).free();
+			}
+		}
+		catch (final InterruptedException e) {
+			// Nothing interrupts it; allocate still frees what is found.
 		}
 	}
 

@@ -16,12 +16,17 @@
 						"type": "wasAutoCast"
 					},
 					"pass": {
-						"type": "rawFloat",
-						"value": 635
+						"type": "getUnitAutoCastSearchRange",
+						"unit": {
+							"type": "getCastingUnit"
+						}
 					},
 					"fail": {
 						"type": "getAbilityArea"
 					}
+				},
+				"fromFootprint": {
+					"type": "wasAutoCast"
 				},
 				"conditions": [{
 					"type": "isUnitValidTarget",
@@ -56,12 +61,17 @@
 							"type": "wasAutoCast"
 						},
 						"pass": {
-							"type": "rawFloat",
-							"value": 635
+							"type": "getUnitAutoCastSearchRange",
+							"unit": {
+								"type": "getCastingUnit"
+							}
 						},
 						"fail": {
 							"type": "getAbilityArea"
 						}
+					},
+					"fromFootprint": {
+						"type": "wasAutoCast"
 					},
 					"conditions": [{
 						"type": "isUnitValidTarget",
@@ -200,8 +210,14 @@
 						"type": "wasAutoCast"
 					},
 					"pass": {
-						"type": "rawFloat",
-						"value": 635
+						"type": "getUnitAutoCastSearchRange",
+						"unit": {
+							"type": "getCastingUnit"
+						},
+						"range": {
+							"type": "rawFloat",
+							"value": 635
+						}
 					},
 					"fail": {
 						"type": "getAbilityArea"
@@ -253,8 +269,14 @@
 							"type": "wasAutoCast"
 						},
 						"pass": {
-							"type": "rawFloat",
-							"value": 635
+							"type": "getUnitAutoCastSearchRange",
+							"unit": {
+								"type": "getCastingUnit"
+							},
+							"range": {
+								"type": "rawFloat",
+								"value": 635
+							}
 						},
 						"fail": {
 							"type": "getAbilityArea"
@@ -309,6 +331,19 @@
 					"type": "getLastCreatedDeathReplacement"
 				}
 		}],
+		"onRemoveAbility": [{
+				"type": "removeDeathReplacementEffect",
+				"target": {
+					"type": "getCastingUnit"
+				},
+				"priority": {
+					"type": "rawPriority",
+					"priority": "GENERALONDEATHACTIONS"
+				},
+				"listener": {
+					"type": "getLastCreatedDeathReplacement"
+				}
+			}],
 		"onEndCasting": [{
 				"type": "for",
 				"times": {
@@ -586,10 +621,14 @@
 			},{
 				"type": "if",
 				"condition": {
-					"type": "i!=0",
-					"value": {
+					"type": "i>",
+					"value1": {
 						"type": "getAbilityDataAsInteger",
 						"dataField": "E"
+					},
+					"value2": {
+						"type": "rawInteger",
+						"value": 0
 					}
 				},
 				"thenActions": [{
@@ -635,10 +674,25 @@
 					"type": "getCastingUnit"
 				},
 				"range": {
-					"type": "getUnitAcquisitionRange",
-					"unit": {
-						"type": "getCastingUnit"
+					"type": "inlineConditionFloat",
+					"condition": {
+						"type": "wasAutoCast"
+					},
+					"pass": {
+						"type": "getUnitAutoCastSearchRange",
+						"unit": {
+							"type": "getCastingUnit"
+						}
+					},
+					"fail": {
+						"type": "getUnitAcquisitionRange",
+						"unit": {
+							"type": "getCastingUnit"
+						}
 					}
+				},
+				"fromFootprint": {
+					"type": "wasAutoCast"
 				},
 				"conditions": [{
 					"type": "isUnitValidTarget",
@@ -668,10 +722,25 @@
 						"type": "getCastingUnit"
 					},
 					"range": {
-						"type": "getUnitAcquisitionRange",
-						"unit": {
-							"type": "getCastingUnit"
+						"type": "inlineConditionFloat",
+						"condition": {
+							"type": "wasAutoCast"
+						},
+						"pass": {
+							"type": "getUnitAutoCastSearchRange",
+							"unit": {
+								"type": "getCastingUnit"
+							}
+						},
+						"fail": {
+							"type": "getUnitAcquisitionRange",
+							"unit": {
+								"type": "getCastingUnit"
+							}
 						}
+					},
+					"fromFootprint": {
+						"type": "wasAutoCast"
 					},
 					"conditions": [{
 						"type": "isUnitValidTarget",
@@ -739,6 +808,19 @@
 					"type": "getLastCreatedDeathReplacement"
 				}
 		}],
+		"onRemoveAbility": [{
+				"type": "removeDeathReplacementEffect",
+				"target": {
+					"type": "getCastingUnit"
+				},
+				"priority": {
+					"type": "rawPriority",
+					"priority": "GENERALONDEATHACTIONS"
+				},
+				"listener": {
+					"type": "getLastCreatedDeathReplacement"
+				}
+			}],
 		"onEndCasting": [{
 				"type": "for",
 				"times": {
@@ -961,6 +1043,11 @@
 									}
 							}],
 							"onRemoveActions": [{
+									"type": "killUnit",
+									"unit": {
+										"type": "getBuffedUnit"
+									}
+								},{
 								"type": "removeUnitFromQueue",
 								"queue": {
 									"type": "getUnitQueueByName",
@@ -1003,11 +1090,6 @@
 									}
 							}],
 							"onRemoveActions": [{
-									"type": "killUnit",
-									"unit": {
-										"type": "getBuffedUnit"
-									}
-								},{
 									"type": "removeUnitFromQueue",
 									"queue": {
 										"type": "getUnitQueueByName",
@@ -1072,10 +1154,14 @@
 			},{
 				"type": "if",
 				"condition": {
-					"type": "i!=0",
-					"value": {
+					"type": "i>",
+					"value1": {
 						"type": "getAbilityDataAsInteger",
 						"dataField": "E"
+					},
+					"value2": {
+						"type": "rawInteger",
+						"value": 0
 					}
 				},
 				"thenActions": [{

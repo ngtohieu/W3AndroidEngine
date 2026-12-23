@@ -11,6 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
+import java.util.Arrays;
 
 /**
  * Create Corpse (Graveyard): once built, the graveyard raises its gravestones in a ring around itself and lays a
@@ -35,7 +36,8 @@ public class CAbilityCreateCorpse extends CAbilityPassiveSpellBase {
 
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
-		this.maximumCorpses = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		this.maximumCorpses = Math.min(AbilityFields.MOST_AT_ONCE,
+				worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0));
 		this.gravestoneRadius = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.corpseRadius = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0);
 		this.interval = worldEditorAbility.getFieldAsFloat(AbilityFields.COOLDOWN + level, 0);
@@ -69,18 +71,23 @@ public class CAbilityCreateCorpse extends CAbilityPassiveSpellBase {
 			return;
 		}
 		if (this.gravestones == null) {
-			this.gravestones = new SimulationRenderComponent[this.maximumCorpses];
 			this.corpses = new CUnit[this.maximumCorpses];
-			for (int i = 0; i < this.maximumCorpses; i++) {
-				this.gravestones[i] = game.spawnSpellEffectOnPoint(
-						unit.getX() + ringX(i, this.maximumCorpses, this.gravestoneRadius),
-						unit.getY() + ringY(i, this.maximumCorpses, this.gravestoneRadius), 0, getAlias(),
-						CEffectType.SPECIAL, 0);
-			}
+			addGravestones(game, unit);
 			// Measured on 1.29: a Graveyard that is just there has its first corpse at once, one an Acolyte has built
 			// only after the first interval.
 			this.ticksTowardsCorpse = this.built ? 0
 					: (int) StrictMath.ceil(this.interval / WarsmashConstants.SIMULATION_STEP_TIME) - 1;
+		}
+		if (this.corpses.length != this.maximumCorpses) {
+			// The level changed: the corpses that still have a place keep it.
+			for (int i = this.maximumCorpses; i < this.corpses.length; i++) {
+				if (this.corpses[i] != null) {
+					this.corpses[i].endLastingCorpse(game);
+				}
+			}
+			this.corpses = Arrays.copyOf(this.corpses, this.maximumCorpses);
+			removeGravestones();
+			addGravestones(game, unit);
 		}
 		int emptySlot = -1;
 		for (int i = 0; i < this.maximumCorpses; i++) {
@@ -99,6 +106,11 @@ public class CAbilityCreateCorpse extends CAbilityPassiveSpellBase {
 			this.ticksTowardsCorpse = 0;
 			return;
 		}
+		if (unit.isPausedByScript()) {
+			// The first step after the pause is the start of a full interval.
+			this.ticksTowardsCorpse = -1;
+			return;
+		}
 		this.ticksTowardsCorpse++;
 		if ((this.ticksTowardsCorpse * WarsmashConstants.SIMULATION_STEP_TIME) >= this.interval) {
 			this.ticksTowardsCorpse = 0;
@@ -114,6 +126,16 @@ public class CAbilityCreateCorpse extends CAbilityPassiveSpellBase {
 	/** Measured on 1.29: the place is free as soon as a Ghoul starts to cannibalize its corpse. */
 	private static boolean isBeingEaten(final CUnit corpse) {
 		return corpse.getFirstAbilityOfType(ABTargetingBuff.class) != null;
+	}
+
+	private void addGravestones(final CSimulation game, final CUnit unit) {
+		this.gravestones = new SimulationRenderComponent[this.maximumCorpses];
+		for (int i = 0; i < this.maximumCorpses; i++) {
+			this.gravestones[i] = game.spawnSpellEffectOnPoint(
+					unit.getX() + ringX(i, this.maximumCorpses, this.gravestoneRadius),
+					unit.getY() + ringY(i, this.maximumCorpses, this.gravestoneRadius), 0, getAlias(),
+					CEffectType.SPECIAL, 0);
+		}
 	}
 
 	private void removeGravestones() {

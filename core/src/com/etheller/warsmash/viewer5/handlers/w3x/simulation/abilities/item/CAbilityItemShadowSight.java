@@ -41,7 +41,7 @@ public class CAbilityItemShadowSight extends CAbilityTargetSpellBase {
 		}
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		for (final CAbility ability : targetUnit.getAbilities()) {
-			if ((ability instanceof CBuffShadowSight) && ability.getAlias().equals(this.buffId)) {
+			if ((ability instanceof CBuffShadowSight) && this.buffId.equals(ability.getAlias())) {
 				targetUnit.remove(simulation, (CBuffShadowSight) ability);
 				break;
 			}

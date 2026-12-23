@@ -29,6 +29,10 @@ public class Geoset {
 	public final int tangentOffset;
 	public int skinOffset;
 	public int faceOffset;
+	/** The geoset whose vertex attributes this one is drawn with; itself unless its vertices follow on from another's. */
+	private Geoset layout = this;
+	/** The number its first vertex has, counted from the first one of that geoset. */
+	int firstVertex;
 	public int vertices;
 	public int elements;
 	public GeosetAnimation geosetAnimation;
@@ -330,50 +334,68 @@ public class Geoset {
 		return -1;
 	}
 
+	/**
+	 * Draws this geoset with the vertex attributes of another of the model from now on: its faces, as they are in the
+	 * buffer, count the vertices from the first of that one.
+	 */
+	void shareLayout(final Geoset layout, final int firstVertex) {
+		this.layout = layout;
+		this.firstVertex = firstVertex;
+	}
+
+	/** What the vertex attributes for these texture coordinates are set for: they need not be set for its others. */
+	Geoset layout(final int coordId) {
+		return coordId == 0 ? this.layout : this;
+	}
+
+	private int uvs(final int coordId) {
+		return (this.uvOffset + (coordId * this.vertices * 8)) - (this.firstVertex * 8);
+	}
+
 	public void bind(final ShaderProgram shader, final int coordId) {
 		// TODO use indices instead of strings for attributes
-		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		shader.setVertexAttribute("a_normal", 3, GL20.GL_FLOAT, false, 0, this.normalOffset);
-		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, this.uvOffset + (coordId * this.vertices * 8));
-		shader.setVertexAttribute("a_bones", 4, this.openGLSkinType, false, this.skinStride, this.skinOffset);
+		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		shader.setVertexAttribute("a_normal", 3, GL20.GL_FLOAT, false, 0, this.layout.normalOffset);
+		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, uvs(coordId));
+		shader.setVertexAttribute("a_bones", 4, this.openGLSkinType, false, this.skinStride, this.layout.skinOffset);
 		shader.setVertexAttribute("a_boneNumber", 1, this.openGLSkinType, false, this.skinStride,
-				this.skinOffset + this.boneCountOffsetBytes);
+				this.layout.skinOffset + this.boneCountOffsetBytes);
 	}
 
 	void bind(final ShaderProgram shader, final MdxLocations at, final int coordId) {
-		attribute(shader, at.position, 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		attribute(shader, at.normal, 3, GL20.GL_FLOAT, false, 0, this.normalOffset);
-		attribute(shader, at.uv, 2, GL20.GL_FLOAT, false, 0, this.uvOffset + (coordId * this.vertices * 8));
-		attribute(shader, at.bones, 4, this.openGLSkinType, false, this.skinStride, this.skinOffset);
+		attribute(shader, at.position, 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		attribute(shader, at.normal, 3, GL20.GL_FLOAT, false, 0, this.layout.normalOffset);
+		attribute(shader, at.uv, 2, GL20.GL_FLOAT, false, 0, uvs(coordId));
+		attribute(shader, at.bones, 4, this.openGLSkinType, false, this.skinStride, this.layout.skinOffset);
 		attribute(shader, at.boneNumber, 1, this.openGLSkinType, false, this.skinStride,
-				this.skinOffset + this.boneCountOffsetBytes);
+				this.layout.skinOffset + this.boneCountOffsetBytes);
 	}
 
 	void bindExtended(final ShaderProgram shader, final MdxLocations at, final int coordId) {
-		attribute(shader, at.position, 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		attribute(shader, at.normal, 3, GL20.GL_FLOAT, false, 0, this.normalOffset);
-		attribute(shader, at.uv, 2, GL20.GL_FLOAT, false, 0, this.uvOffset + (coordId * this.vertices * 8));
-		attribute(shader, at.bones, 4, this.openGLSkinType, false, this.skinStride, this.skinOffset);
+		attribute(shader, at.position, 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		attribute(shader, at.normal, 3, GL20.GL_FLOAT, false, 0, this.layout.normalOffset);
+		attribute(shader, at.uv, 2, GL20.GL_FLOAT, false, 0, uvs(coordId));
+		attribute(shader, at.bones, 4, this.openGLSkinType, false, this.skinStride, this.layout.skinOffset);
 		attribute(shader, at.extendedBones, 4, this.openGLSkinType, false, this.skinStride,
-				this.skinOffset + (this.boneCountOffsetBytes / 2));
+				this.layout.skinOffset + (this.boneCountOffsetBytes / 2));
 		attribute(shader, at.boneNumber, 1, this.openGLSkinType, false, this.skinStride,
-				this.skinOffset + this.boneCountOffsetBytes);
+				this.layout.skinOffset + this.boneCountOffsetBytes);
 	}
 
 	void bindHd(final ShaderProgram shader, final MdxLocations at, final SkinningType skinningType, final int coordId) {
-		attribute(shader, at.position, 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		attribute(shader, at.normal, 3, GL20.GL_FLOAT, false, 0, this.normalOffset);
-		attribute(shader, at.uv, 2, GL20.GL_FLOAT, false, 0, this.uvOffset + (coordId * this.vertices * 8));
-		attribute(shader, at.tangent, 4, GL20.GL_FLOAT, false, 0, this.tangentOffset);
+		attribute(shader, at.position, 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		attribute(shader, at.normal, 3, GL20.GL_FLOAT, false, 0, this.layout.normalOffset);
+		attribute(shader, at.uv, 2, GL20.GL_FLOAT, false, 0, uvs(coordId));
+		attribute(shader, at.tangent, 4, GL20.GL_FLOAT, false, 0, this.layout.tangentOffset);
 		if (this.wideSkin) {
 			attribute(shader, at.bones, 4, GL20.GL_UNSIGNED_SHORT, false, SetupGeosets.WIDE_SKIN_STRIDE,
-					this.skinOffset);
+					this.layout.skinOffset);
 			attribute(shader, at.weights, 4, GL20.GL_UNSIGNED_BYTE, true, SetupGeosets.WIDE_SKIN_STRIDE,
-					this.skinOffset + 8);
+					this.layout.skinOffset + 8);
 		}
 		else {
-			attribute(shader, at.bones, 4, GL20.GL_UNSIGNED_BYTE, false, 8, this.skinOffset);
-			attribute(shader, at.weights, 4, GL20.GL_UNSIGNED_BYTE, true, 8, this.skinOffset + 4);
+			attribute(shader, at.bones, 4, GL20.GL_UNSIGNED_BYTE, false, 8, this.layout.skinOffset);
+			attribute(shader, at.weights, 4, GL20.GL_UNSIGNED_BYTE, true, 8, this.layout.skinOffset + 4);
 		}
 	}
 
@@ -386,14 +408,14 @@ public class Geoset {
 
 	public void bindExtended(final ShaderProgram shader, final int coordId) {
 		// TODO use indices instead of strings for attributes
-		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		shader.setVertexAttribute("a_normal", 3, GL20.GL_FLOAT, false, 0, this.normalOffset);
-		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, this.uvOffset + (coordId * this.vertices * 8));
-		shader.setVertexAttribute("a_bones", 4, this.openGLSkinType, false, this.skinStride, this.skinOffset);
+		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		shader.setVertexAttribute("a_normal", 3, GL20.GL_FLOAT, false, 0, this.layout.normalOffset);
+		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, uvs(coordId));
+		shader.setVertexAttribute("a_bones", 4, this.openGLSkinType, false, this.skinStride, this.layout.skinOffset);
 		shader.setVertexAttribute("a_extendedBones", 4, this.openGLSkinType, false, this.skinStride,
-				this.skinOffset + (this.boneCountOffsetBytes / 2));
+				this.layout.skinOffset + (this.boneCountOffsetBytes / 2));
 		shader.setVertexAttribute("a_boneNumber", 1, this.openGLSkinType, false, this.skinStride,
-				this.skinOffset + this.boneCountOffsetBytes);
+				this.layout.skinOffset + this.boneCountOffsetBytes);
 	}
 
 	public void render() {
@@ -404,8 +426,8 @@ public class Geoset {
 	}
 
 	public void bindSimple(final ShaderProgram shader) {
-		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, this.uvOffset);
+		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, uvs(0));
 	}
 
 	public void renderSimple(final int instances) {
@@ -416,22 +438,22 @@ public class Geoset {
 	}
 
 	public void bindHd(final ShaderProgram shader, final SkinningType skinningType, final int coordId) {
-		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.positionOffset);
-		shader.setVertexAttribute("a_normal", 3, GL20.GL_FLOAT, false, 0, this.normalOffset);
-		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, this.uvOffset + (coordId * this.vertices * 8));
+		shader.setVertexAttribute("a_position", 3, GL20.GL_FLOAT, false, 0, this.layout.positionOffset);
+		shader.setVertexAttribute("a_normal", 3, GL20.GL_FLOAT, false, 0, this.layout.normalOffset);
+		shader.setVertexAttribute("a_uv", 2, GL20.GL_FLOAT, false, 0, uvs(coordId));
 
-		shader.setVertexAttribute("a_tangent", 4, GL20.GL_FLOAT, false, 0, this.tangentOffset);
+		shader.setVertexAttribute("a_tangent", 4, GL20.GL_FLOAT, false, 0, this.layout.tangentOffset);
 
 		// TODO ghostwolf splits here and allows HD with non-skin, or SD with skin
 		if (this.wideSkin) {
 			shader.setVertexAttribute("a_bones", 4, GL20.GL_UNSIGNED_SHORT, false, SetupGeosets.WIDE_SKIN_STRIDE,
-					this.skinOffset);
+					this.layout.skinOffset);
 			shader.setVertexAttribute("a_weights", 4, GL20.GL_UNSIGNED_BYTE, true, SetupGeosets.WIDE_SKIN_STRIDE,
-					this.skinOffset + 8);
+					this.layout.skinOffset + 8);
 		}
 		else {
-			shader.setVertexAttribute("a_bones", 4, GL20.GL_UNSIGNED_BYTE, false, 8, this.skinOffset);
-			shader.setVertexAttribute("a_weights", 4, GL20.GL_UNSIGNED_BYTE, true, 8, this.skinOffset + 4);
+			shader.setVertexAttribute("a_bones", 4, GL20.GL_UNSIGNED_BYTE, false, 8, this.layout.skinOffset);
+			shader.setVertexAttribute("a_weights", 4, GL20.GL_UNSIGNED_BYTE, true, 8, this.layout.skinOffset + 4);
 		}
 	}
 

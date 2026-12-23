@@ -3,6 +3,7 @@ package com.etheller.warsmash.parsers.fdf.frames;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.BitmapFont.BitmapFontData;
 import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
+import com.etheller.warsmash.parsers.fdf.UnroundedAdvanceFontGenerator;
 
 /**
  * Follows the pen along a line of text drawn in pieces, such as the runs of one color, so that each piece lands where
@@ -36,7 +37,7 @@ public final class TextPen {
 			return 0;
 		}
 		final BitmapFontData data = this.font.getData();
-		final float slotX = this.lastSlotX + (this.last.xadvance * data.scaleX);
+		final float slotX = this.lastSlotX + (UnroundedAdvanceFontGenerator.advance(this.last) * data.scaleX);
 		if (glyph == null) {
 			return slotX;
 		}
@@ -63,7 +64,7 @@ public final class TextPen {
 				this.lastSlotX = glyph.fixedWidth ? 0 : (-glyph.xoffset * data.scaleX) - data.padLeft;
 			}
 			else {
-				this.lastSlotX += (this.last.xadvance + this.last.getKerning(c)) * data.scaleX;
+				this.lastSlotX += (UnroundedAdvanceFontGenerator.advance(this.last) + this.last.getKerning(c)) * data.scaleX;
 			}
 			this.last = glyph;
 		}

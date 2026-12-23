@@ -102,7 +102,7 @@ public final class SimThread implements SimThreadRunner {
 	public SimThread(final Stepper stepper) {
 		this.stepper = stepper;
 		this.renderThread = Thread.currentThread();
-		this.thread = new Thread(this::loop, "warsmash-sim");
+		this.thread = new Thread(null, this::loop, "warsmash-sim", STACK_BYTES);
 		this.thread.setDaemon(true);
 		// above the loaders and workers, so that on a phone the scheduler keeps it on a fast core
 		this.thread.setPriority(Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 2));

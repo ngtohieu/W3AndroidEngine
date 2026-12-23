@@ -21,6 +21,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.COrderButton.JassOrderButtonType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.COrderButton;
@@ -140,6 +141,11 @@ final class ScriptNatives extends CommonNatives {
 					final Object whichHandle = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					if (whichHandle == null) {
 						return IntegerJassValue.ZERO;
+					}
+					if ((whichHandle instanceof CAbility) && !globalScope.isNumberReadAsHandle()) {
+						// The number of an ability is never given again, so a script that adds and removes abilities
+						// all the time would keep every one it asked; no script can ask for them by it.
+						return IntegerJassValue.of(((CAbility) whichHandle).getHandleId());
 					}
 					return IntegerJassValue.of(this.simulation.getHandleIdAllocator().handleIdOf(whichHandle));
 				});

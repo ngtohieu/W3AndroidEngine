@@ -1,5 +1,6 @@
 package com.etheller.interpreter.ast.execution.instruction;
 
+import com.etheller.interpreter.ast.execution.JassStackFrame;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.execution.ThreadStopLog;
 import com.etheller.interpreter.ast.expression.ArithmeticSign;
@@ -22,20 +23,12 @@ public class ArithmeticInstruction implements JassInstruction {
 
 	@Override
 	public void run(final JassThread thread) {
-		final JassValue rightValue = thread.stackFrame.pop();
-		final JassValue leftValue = thread.stackFrame.pop();
+		final JassStackFrame frame = thread.stackFrame;
+		final JassValue rightValue = frame.pop();
+		final JassValue leftValue = frame.peek();
 		JassValue result;
 		try {
-			if (leftValue == null) {
-				if (rightValue == null) {
-					result = this.arithmeticSign.apply((String) null, (String) null);
-				}
-				else {
-					result = rightValue
-							.visit(ArithmeticLeftHandNullJassValueVisitor.INSTANCE.reset(this.arithmeticSign));
-				}
-			}
-			else if ((leftValue instanceof IntegerJassValue) && (rightValue instanceof IntegerJassValue)) {
+			if ((leftValue instanceof IntegerJassValue) && (rightValue instanceof IntegerJassValue)) {
 				// The visitors' own dispatch for the common number pairs, without going through them.
 				result = this.arithmeticSign.apply((IntegerJassValue) leftValue, (IntegerJassValue) rightValue);
 			}
@@ -49,7 +42,20 @@ public class ArithmeticInstruction implements JassInstruction {
 				result = this.arithmeticSign.apply((RealJassValue) leftValue, (IntegerJassValue) rightValue);
 			}
 			else {
-				result = leftValue.visit(ArithmeticJassValueVisitor.INSTANCE.reset(rightValue, this.arithmeticSign));
+				frame.pop();
+				if (leftValue != null) {
+					result = leftValue
+							.visit(ArithmeticJassValueVisitor.INSTANCE.reset(rightValue, this.arithmeticSign));
+				}
+				else if (rightValue != null) {
+					result = rightValue
+							.visit(ArithmeticLeftHandNullJassValueVisitor.INSTANCE.reset(this.arithmeticSign));
+				}
+				else {
+					result = this.arithmeticSign.apply((String) null, (String) null);
+				}
+				frame.push(result);
+				return;
 			}
 		}
 		catch (final ArithmeticException exception) {
@@ -63,7 +69,7 @@ public class ArithmeticInstruction implements JassInstruction {
 			thread.halt();
 			return;
 		}
-		thread.stackFrame.push(result);
+		frame.replaceTop(result);
 	}
 
 	@Override

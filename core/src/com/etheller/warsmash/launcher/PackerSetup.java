@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.util.ProgramLock;
 import com.nikoltu.w3prep.FolderAccess;
 import com.nikoltu.w3prep.PackException;
 import com.nikoltu.w3prep.Progress;
@@ -73,8 +74,13 @@ public final class PackerSetup implements GameSetup.Backend {
 		this.described = null;
 		// A removal of the old package's files that the last run was cut off in is finished before another package goes in.
 		DataManifest.resumePackageRemoval(target, this.log);
-		try (W3Packer.Source source = open(folder)) {
-			return writePointer(source, target, folder);
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			if (lock == null) {
+				throw new GameSetup.Failed(false, target + " is being written by an import", null);
+			}
+			try (W3Packer.Source source = open(folder)) {
+				return writePointer(source, target, folder);
+			}
 		}
 		catch (final PackException e) {
 			throw new GameSetup.Failed(e.getKind() == PackException.Kind.NOT_AN_INSTALL, e.getKind() + ": "
@@ -145,7 +151,7 @@ public final class PackerSetup implements GameSetup.Backend {
 		this.checking = progress;
 		final Verification verification;
 		try {
-			verification = W3Packer.verify(source, Verification.Level.SAMPLE, progress);
+			verification = W3Packer.verify(source, info, Verification.Level.SAMPLE, progress);
 		}
 		finally {
 			this.checking = null;

@@ -58,9 +58,15 @@ public abstract class CBuffTimed extends AbstractCBuff {
 			this.expiry.postpone(game, WarsmashConstants.SIMULATION_STEP_TIME);
 			return;
 		}
-		if (this.expiry.check(game, simulation -> caster.remove(simulation, this))) {
+		if (this.expiry.isDue(game) && this.expiry.check(game, simulation -> caster.remove(simulation, this))) {
 			caster.remove(game, this);
 		}
+	}
+
+	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		// The time left is kept.
+		this.expiry.postpone(game, WarsmashConstants.SIMULATION_STEP_TIME);
 	}
 
 	@Override

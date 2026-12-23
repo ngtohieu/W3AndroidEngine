@@ -3,6 +3,7 @@ package com.etheller.warsmash.util;
 import java.io.IOException;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.launcher.MapNames;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
@@ -26,11 +27,14 @@ public class ListItemMapProperty extends AbstractListItemProperty {
 			final War3Map map = War3MapViewer.beginLoadingMap(data, rawValue);
 			try {
 				final War3MapW3i mapInfo = map.readMapInformation();
+				if (!MapNames.isMap(map, mapInfo)) {
+					throw new IOException("The map information names no player and there is no script");
+				}
 				final WTS wtsFile = Warcraft3MapObjectData.loadWTS(map);
 				gameUI.setMapStrings(wtsFile);
 
 				final String mapNameString = gameUI.getTrigStr(mapInfo.getName());
-				this.mapName = mapNameString == null ? mapInfo.getName() : mapNameString;
+				this.mapName = MapNames.shown(mapNameString == null ? mapInfo.getName() : mapNameString, rawValue);
 				this.playerCount = mapInfo.getPlayers().size();
 				this.mapType = (mapInfo.hasFlag(War3MapW3iFlags.MELEE_MAP)) ? MapType.MELEE_MAP : MapType.CUSTOM_MAP;
 			}

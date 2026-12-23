@@ -32,6 +32,10 @@ public interface CAbility extends CAbilityView, CExtensibleHandle {
 
 	void onDeath(CSimulation game, CUnit cUnit);
 
+	/** Instead of the tick, in every step a script holds the unit paused: here a clock that a pause holds stands still. */
+	default void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+	}
+
 	/** Once per step while the unit is dead (abilities do not tick then): what an ability still ends after death. */
 	default void onTickWhileDead(final CSimulation game, final CUnit unit) {
 	}
@@ -73,6 +77,14 @@ public interface CAbility extends CAbilityView, CExtensibleHandle {
 	void setClickDisabled(boolean disabled, CAbilityDisableType type);
 
 	void setIconShowing(boolean iconShowing);
+
+	/** Takes the icon away while the unit is built or upgraded; the end of it shows again only one that is to show. */
+	void hideIconWhileBuilding(boolean hide);
+
+	/** Disables the ability for as long as the unit lives; see CUnitTypes.makeIllusion. */
+	void switchOff();
+
+	boolean isSwitchedOff();
 
 	void setPermanent(boolean permanent);
 

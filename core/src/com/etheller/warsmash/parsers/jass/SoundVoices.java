@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.etheller.warsmash.viewer5.AudioContext;
+import com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
@@ -189,12 +190,40 @@ final class SoundVoices {
 	}
 
 	void start(final CSound sound, final int tick) {
+		if ((sound instanceof SimSound) && this.viewer.isStepUnseen()) {
+			apply(sound, target -> {
+				target.startUnheard(tick);
+				if (target != sound) {
+					this.viewer.getSkippedMoments().hold(target, new SkippedSound(target), tick);
+				}
+			});
+			return;
+		}
 		apply(sound, target -> {
 			target.start(tick);
 			if ((this.ui != null) && (target instanceof CSoundFilename)) {
 				this.ui.dialogueSoundStarted(((CSoundFilename) target).getFileName());
 			}
 		});
+	}
+
+	/** A sound started in a skip, heard from where it is once the picture is shown again. */
+	private static final class SkippedSound implements SkippedMoments.Moment {
+		private final CSound voice;
+
+		SkippedSound(final CSound voice) {
+			this.voice = voice;
+		}
+
+		@Override
+		public boolean isOver(final int tick) {
+			return !this.voice.isPlaying(tick);
+		}
+
+		@Override
+		public void show(final int tick) {
+			this.voice.resumeAfterLoad(tick);
+		}
 	}
 
 	void attach(final CSound sound, final CUnit unit) {
@@ -204,7 +233,10 @@ final class SoundVoices {
 		render(sound, target -> target.attachToUnit(this.viewer.getRenderPeer(unit)));
 	}
 
-	/** Render thread, after a saved game was read: the sounds it holds get the voices that continue them. */
+	/**
+	 * Render thread, after a saved game was read: the sounds it holds get the voices that continue them, and those
+	 * that played are heard again.
+	 */
 	void restoreVoices(final List<SimSound> sounds) {
 		for (final SimSound sound : sounds) {
 			final CSound restored = build(sound);
@@ -212,6 +244,10 @@ final class SoundVoices {
 			if (sound.getAttachedUnit() != null) {
 				restored.attachToUnit(this.viewer.getRenderPeer(sound.getAttachedUnit()));
 			}
+			if (restored instanceof CSoundFromLabel) {
+				((CSoundFromLabel) restored).setPresentedTick(this.viewer::getPresentedTick);
+			}
+			restored.resumeAfterLoad(this.viewer.simulation.getGameTurnTick());
 		}
 	}
 }

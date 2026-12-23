@@ -31,6 +31,7 @@ import com.etheller.interpreter.ast.expression.TypeCastJassExpression;
 import com.etheller.interpreter.ast.expression.visitor.JassTypeExpressionVisitor;
 import com.etheller.interpreter.ast.function.JassParameter;
 import com.etheller.interpreter.ast.qualifier.JassQualifier;
+import com.etheller.interpreter.ast.function.UserJassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
 import com.etheller.interpreter.ast.scope.Scope;
@@ -60,6 +61,7 @@ import com.etheller.interpreter.ast.value.ArrayJassType;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassType;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.JassValueVisitor;
@@ -82,6 +84,8 @@ public class InstructionAppendingJassStatementVisitor
 	private final Scope scope;
 	private Map<String, Integer> nameToLocalId = new HashMap<>();
 	private Map<String, JassType> nameToLocalType = new HashMap<>();
+	/** The two maps are in a {@link Locals} too: they are copied before a local is added. */
+	private boolean localsSaved;
 	private int nextLocalId;
 	private final ArrayDeque<LoopImpl> loopStartInstructionPtrs = new ArrayDeque<>();
 	private int localsOpCost;
@@ -248,8 +252,7 @@ public class InstructionAppendingJassStatementVisitor
 	@Override
 	public Void visit(final JassLocalDefinitionStatement statement) {
 		final String identifier = statement.getIdentifier();
-		this.nameToLocalId.put(identifier, this.nextLocalId++);
-		this.nameToLocalType.put(identifier, statement.getType().resolve(this.scope));
+		addLocal(identifier, statement.getType().resolve(this.scope));
 		// Declaring and setting a local: two operations of the original game on top of the value.
 		this.localsOpCost += 2;
 		insertExpressionInstructions(statement.getExpression());
@@ -263,8 +266,7 @@ public class InstructionAppendingJassStatementVisitor
 	public Void visit(final JassLocalStatement statement) {
 		final String identifier = statement.getIdentifier();
 		final JassType type = statement.getType().resolve(this.scope);
-		this.nameToLocalId.put(identifier, this.nextLocalId++);
-		this.nameToLocalType.put(identifier, type);
+		addLocal(identifier, type);
 		final ArrayJassType arrayType = type.visit(ArrayTypeVisitor.getInstance());
 		if (arrayType != null) {
 			this.instructions.add(this.pool.declareLocalArray(arrayType));
@@ -320,6 +322,41 @@ public class InstructionAppendingJassStatementVisitor
 		this.returnType = returnType;
 	}
 
+	/** Whether the value can be an integer, as far as the types of the script tell. */
+	private boolean mayBeNumber(final JassExpression expression) {
+		if (expression instanceof LiteralJassExpression) {
+			return ((LiteralJassExpression) expression).getValue() instanceof IntegerJassValue;
+		}
+		if (expression instanceof ReferenceJassExpression) {
+			return !(typeOf((ReferenceJassExpression) expression) instanceof HandleJassType);
+		}
+		if (expression instanceof ArrayRefJassExpression) {
+			final JassExpression array = ((ArrayRefJassExpression) expression).getIdentifierExpression();
+			final JassType type = array instanceof ReferenceJassExpression ? typeOf((ReferenceJassExpression) array) : null;
+			return !(type instanceof ArrayJassType)
+					|| !(((ArrayJassType) type).getPrimitiveType() instanceof HandleJassType);
+		}
+		if (expression instanceof FunctionCallJassExpression) {
+			final String name = ((FunctionCallJassExpression) expression).getFunctionName();
+			final UserJassFunction function = this.scope.getFunctionDefinitionByName(name);
+			if (function != null) {
+				return !(function.getReturnType() instanceof HandleJassType);
+			}
+			return (this.scope.getNativeId(name) == null)
+					|| !(this.scope.getNative(name).getReturnType() instanceof HandleJassType);
+		}
+		return true;
+	}
+
+	private JassType typeOf(final ReferenceJassExpression reference) {
+		final JassType localType = this.nameToLocalType.get(reference.getIdentifier());
+		if (localType != null) {
+			return localType;
+		}
+		final GlobalScopeAssignable global = this.scope.getAssignableGlobal(reference.getIdentifier());
+		return global == null ? null : global.getType();
+	}
+
 	@Override
 	public Void visit(final JassReturnStatement statement) {
 		insertExpressionInstructions(statement.getExpression());
@@ -327,6 +364,9 @@ public class InstructionAppendingJassStatementVisitor
 			this.instructions.add(HandleIdAsIntegerInstruction.INSTANCE);
 		}
 		else if (this.returnType instanceof HandleJassType) {
+			if (mayBeNumber(statement.getExpression())) {
+				this.scope.noteNumberReadAsHandle();
+			}
 			this.instructions.add(this.pool.integerAsHandle((HandleJassType) this.returnType));
 		}
 		else if (this.returnType == JassType.REAL) {
@@ -871,7 +911,18 @@ public class InstructionAppendingJassStatementVisitor
 		return null;
 	}
 
+	private void addLocal(final String name, final JassType type) {
+		if (this.localsSaved) {
+			this.nameToLocalId = new HashMap<>(this.nameToLocalId);
+			this.nameToLocalType = new HashMap<>(this.nameToLocalType);
+			this.localsSaved = false;
+		}
+		this.nameToLocalId.put(name, this.nextLocalId++);
+		this.nameToLocalType.put(name, type);
+	}
+
 	private Locals saveLocals() {
+		this.localsSaved = true;
 		return new Locals(this.nameToLocalId, this.nameToLocalType, this.nextLocalId);
 	}
 
@@ -879,6 +930,8 @@ public class InstructionAppendingJassStatementVisitor
 		this.nameToLocalId = locals.nameToLocalId;
 		this.nameToLocalType = locals.nameToLocalType;
 		this.nextLocalId = locals.nextLocalId;
+		// they may be in the locals of an outer block as well
+		this.localsSaved = true;
 	}
 
 	private void insertTypeCastInstructions(final JassType castToType, final JassExpression valueExpression) {
@@ -903,8 +956,8 @@ public class InstructionAppendingJassStatementVisitor
 
 		public Locals(final Map<String, Integer> nameToLocalId, final Map<String, JassType> nameToLocalType,
 				final int nextLocalId) {
-			this.nameToLocalId = new HashMap<String, Integer>(nameToLocalId);
-			this.nameToLocalType = new HashMap<String, JassType>(nameToLocalType);
+			this.nameToLocalId = nameToLocalId;
+			this.nameToLocalType = nameToLocalType;
 			this.nextLocalId = nextLocalId;
 		}
 	}

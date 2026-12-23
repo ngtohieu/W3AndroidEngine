@@ -23,14 +23,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
 
 /**
  * A unit going aboard a transport that moves (ship, zeppelin). Measured on 1.29 with a transport ship and a
- * footman: while the transport is on its way, the footman walks only up to 512 from the point it can reach nearest
- * to where the transport is heading and waits there; once the transport stands still, the footman walks up to it
- * and goes aboard within the cargo hold range (edge to edge). A footman already that near does not move until the
+ * footman: while the transport is on its way, the footman walks only until the point it can reach nearest to
+ * where the transport is heading is within 500 of its edge and waits there; once the transport stands still, the
+ * footman walks up to it and goes aboard within the cargo hold range (edge to edge). A footman already that near does not move until the
  * transport stops. Ordering either of them elsewhere ends the other's order too. A unit that waits while the
  * transport sails to it looks whether it is within range only every half second.
  */
 public class CBehaviorBoard implements CRangedBehavior {
-	private static final float WAIT_DISTANCE = 512f;
+	/** From the unit's edge to the point it walks to. */
+	static final float WAIT_DISTANCE = 500f;
 	// The unit heads off again when the transport it waits for has moved this far.
 	private static final float FOLLOW_AGAIN_DISTANCE = 128f;
 
@@ -50,11 +51,17 @@ public class CBehaviorBoard implements CRangedBehavior {
 
 	public CBehavior reset(final CSimulation game, final int highlightOrderId, final CUnit transport,
 			final CAbilityLoad loadAbility) {
+		final CUnit previousTransport = this.transport;
+		final boolean wasBoarding = isBoarding(this.unit, previousTransport);
 		this.highlightOrderId = highlightOrderId;
 		this.transport = transport;
 		this.loadAbility = loadAbility;
 		this.walkPoint = null;
 		this.startTick = game.getGameTurnTick();
+		if (wasBoarding && (previousTransport != transport)) {
+			// This one behavior runs for both orders, so the end of the old order would only see the new transport.
+			dismiss(game, previousTransport, this.unit);
+		}
 		pair(game, this.unit, transport, loadAbility);
 		if (isWithinCargoRange()) {
 			return this;
@@ -117,11 +124,9 @@ public class CBehaviorBoard implements CRangedBehavior {
 		if (this.walkPoint == null) {
 			return true;
 		}
-		final double distance = StrictMath.hypot(this.unit.getX() - this.walkPoint.x, this.unit.getY() - this.walkPoint.y);
-		if (this.plannedWhileTransportMoving) {
-			return distance <= WAIT_DISTANCE;
-		}
-		return this.unit.distance(this.walkPoint.x, this.walkPoint.y) <= 0;
+		return this.unit.distance(this.walkPoint.x, this.walkPoint.y) <= (this.plannedWhileTransportMoving
+				? WAIT_DISTANCE
+				: 0f);
 	}
 
 	private boolean isWaiting() {
@@ -153,7 +158,7 @@ public class CBehaviorBoard implements CRangedBehavior {
 
 	private boolean checkTargetStillValid(final CSimulation simulation) {
 		return !this.transport.isHidden() && this.transport.visit(AbilityTargetStillAliveVisitor.INSTANCE)
-				&& (this.transport.getCargoData() != null);
+				&& CAbilityCargoHold.canCarry(this.transport);
 	}
 
 	@Override
@@ -219,10 +224,15 @@ public class CBehaviorBoard implements CRangedBehavior {
 				&& ((order.getOrderId() == OrderIds.board) || (order.getOrderId() == OrderIds.smart))) {
 			return;
 		}
-		final COrder transportOrder = this.transport.getCurrentOrder();
+		dismiss(game, this.transport, this.unit);
+	}
+
+	/** The unit no longer comes aboard: the transport stops waiting for it or heading for it. */
+	private static void dismiss(final CSimulation game, final CUnit transport, final CUnit passenger) {
+		final COrder transportOrder = transport.getCurrentOrder();
 		if ((transportOrder != null) && (transportOrder.getOrderId() == OrderIds.load)
-				&& (transportOrder.getTarget(game) == this.unit)) {
-			this.transport.order(game, OrderIds.stop, null);
+				&& (transportOrder.getTarget(game) == passenger)) {
+			transport.order(game, OrderIds.stop, null);
 		}
 	}
 

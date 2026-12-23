@@ -54,6 +54,8 @@ final class SharpenPass {
 
 	private ShaderProgram shader;
 	private int quadBuffer;
+	/** The GL the buffer was made with, which leaves deletes alone once its context is lost. */
+	private GL30 gl;
 
 	/**
 	 * The weight of the neighbours at a strength from 0 (off) to 1; negative, as the neighbours are taken away. The
@@ -105,11 +107,13 @@ final class SharpenPass {
 		}
 	}
 
-	private void prepare(final WebGL webGL) {
+	/** Compiles the program; before the first picture the loading screen does it. */
+	void prepare(final WebGL webGL) {
 		if (this.shader != null) {
 			return;
 		}
 		final GL30 gl = Gdx.gl30;
+		this.gl = gl;
 		this.shader = webGL.createShaderProgram(VERTEX, FRAGMENT);
 		this.quadBuffer = gl.glGenBuffer();
 		final FloatBuffer quad = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -120,7 +124,7 @@ final class SharpenPass {
 
 	void dispose() {
 		if (this.quadBuffer != 0) {
-			Gdx.gl30.glDeleteBuffer(this.quadBuffer);
+			this.gl.glDeleteBuffer(this.quadBuffer);
 			this.quadBuffer = 0;
 		}
 	}

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayDeque;
+import java.util.List;
 
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -9,6 +10,7 @@ import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
@@ -26,6 +28,7 @@ final class MeleeMessageLog {
 	private final TextAreaFrame area;
 	private final GlueTextButtonFrame okButton;
 	private final ArrayDeque<String> lines = new ArrayDeque<>();
+	private boolean changed;
 
 	MeleeMessageLog(final GameUI rootFrame, final Viewport uiViewport) {
 		this.rootFrame = rootFrame;
@@ -51,15 +54,39 @@ final class MeleeMessageLog {
 		if ((message == null) || message.isEmpty()) {
 			return;
 		}
-		for (final String line : message.split("\\|n|\\|N|\n")) {
-			this.lines.addLast(line);
+		final List<String> paragraphs = TextAreaFrame.paragraphs(message);
+		int count = paragraphs.size();
+		while ((count > 0) && paragraphs.get(count - 1).isEmpty()) {
+			count--;
+		}
+		// Each line carries its color, which goes on over the line breaks of its message and ends with it.
+		String color = "";
+		for (final String paragraph : paragraphs.subList(0, count)) {
+			final String line = color + paragraph;
+			color = TextAreaFrame.activeColorCode(paragraph, color);
+			this.lines.addLast(color.isEmpty() ? line : line + "|r");
 			while (this.lines.size() > MAX_LINES) {
 				this.lines.removeFirst();
 			}
 		}
-		if (isVisible()) {
+		this.changed = true;
+	}
+
+	/** Called every frame: a script can show many messages in one step, and all lines are wrapped again for them. */
+	void update() {
+		if (this.changed && isVisible()) {
 			refresh();
 		}
+		else if (this.changed) {
+			this.changed = false;
+			this.area.prepareText(text(), this.rootFrame);
+		}
+	}
+
+	/** Lays the log out before it is opened, so that messages are broken into lines as they come. */
+	void prepare() {
+		this.holder.positionBounds(this.rootFrame, this.uiViewport);
+		refresh();
 	}
 
 	boolean isVisible() {
@@ -86,7 +113,7 @@ final class MeleeMessageLog {
 		return MenuHotkey.press(keycode, this.okButton);
 	}
 
-	private void refresh() {
+	private String text() {
 		final StringBuilder text = new StringBuilder();
 		for (final String line : this.lines) {
 			if (text.length() > 0) {
@@ -94,9 +121,20 @@ final class MeleeMessageLog {
 			}
 			text.append(line);
 		}
-		this.area.setText(text.toString(), this.rootFrame, this.uiViewport);
-		if (this.area.getScrollBarFrame() != null) {
-			this.area.getScrollBarFrame().setValue(this.rootFrame, this.uiViewport, 0);
+		return text.toString();
+	}
+
+	private void refresh() {
+		this.changed = false;
+		showLastLines();
+		this.area.setText(text(), this.rootFrame, this.uiViewport);
+	}
+
+	/** The bar's lowest value. Put there before the text is set, the lines are laid out once and not twice. */
+	private void showLastLines() {
+		final ScrollBarFrame scrollBar = this.area.getScrollBarFrame();
+		if ((scrollBar != null) && (scrollBar.getValue() != 0)) {
+			scrollBar.setValue(this.rootFrame, this.uiViewport, 0);
 		}
 	}
 }

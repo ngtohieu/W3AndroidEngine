@@ -37,7 +37,9 @@ public class CAbilityItemPermanentLifeGain extends AbstractCAbilityItemInstantUs
 		// Measured on 1.29: the current life rises by the gain itself, it is not scaled with the maximum.
 		final float life = caster.getLife();
 		caster.setMaximumLife(caster.getBaseMaximumLife() + this.lifeToGain);
-		caster.setLife(game, Math.min(life + this.lifeToGain, caster.getMaximumLife()));
+		if (!caster.isDead()) {
+			caster.setLife(game, Math.min(life + this.lifeToGain, caster.getMaximumLife()));
+		}
 		game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 	}
 

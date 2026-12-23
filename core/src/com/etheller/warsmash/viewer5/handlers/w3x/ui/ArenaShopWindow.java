@@ -17,6 +17,8 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Disposable;
+import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.parsers.fdf.datamodel.BackdropCornerFlags;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.Vector4Definition;
@@ -260,8 +262,8 @@ final class ArenaShopWindow implements Disposable {
 	}
 
 	/**
-	 * Whether drawing the window reads the simulation this frame: while it is open (its wares and stock), and on the
-	 * frame the selection or the command card changed (what the window offers is looked up again).
+	 * Whether drawing the window reads the simulation this frame: only when the selection or the command card (its wares
+	 * and stock) changed, or the hero's items did.
 	 */
 	boolean needsSimulation() {
 		if (this.layout == null) {
@@ -314,7 +316,7 @@ final class ArenaShopWindow implements Disposable {
 		if (layout.tablet) {
 			// Between the stick and the round buttons, over the inventory, as the design has it.
 			this.window[1] = Math.max(layout.buffBottom + layout.buffSize + (8 * dp), layout.height - (708 * dp));
-			this.window[0] = Math.min(222 * dp, layout.width * 0.15f);
+			this.window[0] = Math.max(layout.side + (8 * dp), Math.min(222 * dp, layout.width * 0.15f));
 			final float stickRight = this.ui.arenaStickRightPixels(this.window[0], this.window[1]);
 			if (!Float.isNaN(stickRight)) {
 				this.window[0] = Math.max(this.window[0], stickRight + (4 * dp));
@@ -326,10 +328,10 @@ final class ArenaShopWindow implements Disposable {
 			this.window[3] = top - this.window[1];
 		}
 		else {
-			this.window[0] = 8 * dp;
+			this.window[0] = layout.side + (8 * dp);
 			this.window[1] = 8 * dp;
 			// Room on the right for the close button, which sits on the corner.
-			this.window[2] = layout.width - (8 * dp) - (26 * dp);
+			this.window[2] = layout.width - (2 * layout.side) - (8 * dp) - (26 * dp);
 			this.window[3] = layout.height - (8 * dp) - (44 * dp);
 		}
 		final float closeRadius = (layout.tablet ? 22 : 20) * dp;
@@ -1011,6 +1013,11 @@ final class ArenaShopWindow implements Disposable {
 		node.owned = false;
 	}
 
+	/** What a hero starts with of an attribute and what a level adds: "22 + 2.7". */
+	static String gain(final int start, final double perLevel) {
+		return start + " + " + LauncherNumbers.decimals(perLevel, 1, GameLanguage.inGame());
+	}
+
 	private void selectHero(final Entry entry) {
 		if (entry == null) {
 			return;
@@ -1029,16 +1036,15 @@ final class ArenaShopWindow implements Disposable {
 			this.tavernLines.add(names.get(0));
 			this.hasProperName = true;
 		}
-		this.tavernLines.add(String.format(Locale.ROOT, "%d + %.1f", type.getStartingStrength(), type.getStrengthPerLevel()));
-		this.tavernLines.add(String.format(Locale.ROOT, "%d + %.1f", type.getStartingAgility(), type.getAgilityPerLevel()));
-		this.tavernLines.add(String.format(Locale.ROOT, "%d + %.1f", type.getStartingIntelligence(),
-				type.getIntelligencePerLevel()));
+		this.tavernLines.add(gain(type.getStartingStrength(), type.getStrengthPerLevel()));
+		this.tavernLines.add(gain(type.getStartingAgility(), type.getAgilityPerLevel()));
+		this.tavernLines.add(gain(type.getStartingIntelligence(), type.getIntelligencePerLevel()));
 		final List<CUnitAttack> attacks = type.getAttacks();
 		if ((attacks != null) && !attacks.isEmpty()) {
 			final CUnitAttack attack = attacks.get(0);
 			this.tavernLines.add(this.ui.rootFrame.smashString("SMASH_HERO_ARENA_RANGE", "Range %d / %.2f s")
 					.replace("%d", Integer.toString(attack.getRange()))
-					.replace("%.2f", String.format(Locale.ROOT, "%.2f", attack.getCooldownTime())));
+					.replace("%.2f", LauncherNumbers.decimals(attack.getCooldownTime(), 2, GameLanguage.inGame())));
 		}
 		if (this.tavernCount > 1) {
 			this.tavernLines.add(this.ui.rootFrame.smashString("SMASH_HERO_ARENA_TAVERN", "Tavern: %s").replace("%s",

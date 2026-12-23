@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -26,6 +27,7 @@ import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -90,6 +92,7 @@ public class MeleeScoreScreen {
 	private final CSimulation simulation;
 	private final com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData objectData;
 	private final Runnable onOk;
+	private GlueTextButtonFrame okButton;
 	private BooleanSupplier replaySaver;
 	private final int localPlayerIndex;
 	private java.util.function.IntPredicate keyboardAndMouse = slot -> false;
@@ -138,7 +141,7 @@ public class MeleeScoreScreen {
 			pixmap.drawRectangle(35, 6, 12, 21);
 			pixmap.drawRectangle(36, 7, 10, 19);
 			pixmap.fillRectangle(40, 7, 2, 8);
-			this.keyboardAndMouseMark = new com.badlogic.gdx.graphics.Texture(pixmap);
+			this.keyboardAndMouseMark = SessionResources.track(new com.badlogic.gdx.graphics.Texture(pixmap));
 			pixmap.dispose();
 		}
 		return this.keyboardAndMouseMark;
@@ -171,7 +174,7 @@ public class MeleeScoreScreen {
 					pixmap.drawPixel(x, y);
 				}
 			}
-			texture = new com.badlogic.gdx.graphics.Texture(pixmap);
+			texture = SessionResources.track(new com.badlogic.gdx.graphics.Texture(pixmap));
 			texture.setFilter(com.badlogic.gdx.graphics.Texture.TextureFilter.Linear,
 					com.badlogic.gdx.graphics.Texture.TextureFilter.Linear);
 			pixmap.dispose();
@@ -197,8 +200,26 @@ public class MeleeScoreScreen {
 		this.simulationHold = simulationHold;
 	}
 
+	/** The key that goes back does what a click on the button does. */
+	void pressOk() {
+		if (this.okButton.isEnabled()) {
+			this.okButton.onClick(Input.Buttons.LEFT);
+		}
+	}
+
 	public void show() {
 		this.simulationHold.accept(this::showHeld);
+	}
+
+	/** The step that ends the game goes on to its end, and what its scripts still show stays behind the screen. */
+	void stayAlone(final UIFrame cursor) {
+		final List<UIFrame> children = this.rootFrame.getChildFrames();
+		for (int i = 0; i < children.size(); i++) {
+			final UIFrame child = children.get(i);
+			if ((child != this.frame) && (child != cursor) && child.isVisible()) {
+				child.setVisible(false);
+			}
+		}
 	}
 
 	private void showHeld() {
@@ -241,16 +262,16 @@ public class MeleeScoreScreen {
 
 		for (int i = 0; i < COLUMN_KEYS.length; i++) {
 			final int tabIndex = i;
-			root.setText((StringFrame) root.getFrameByName("ScoreScreenTabText" + i, 0),
-					root.getTemplates().getDecoratedString("SCORESCREEN_TAB" + i));
+			FrameTextFit.line(root, (StringFrame) root.getFrameByName("ScoreScreenTabText" + i, 0), tabTitle(i),
+					tabWidth(i));
 			((GlueButtonFrame) root.getFrameByName("ScoreScreenTabButton" + i, 0))
 					.setOnClick(() -> selectTab(tabIndex));
 		}
 		root.setText((StringFrame) root.getFrameByName("ScoreScreenElapsedTimeValue", 0),
 				this.elapsed);
-		final GlueTextButtonFrame okButton = (GlueTextButtonFrame) root.getFrameByName("ScoreScreenOkButton", 0);
-		okButton.setOnClick(this.onOk);
-		okButton.setKeyboardFocus(true);
+		this.okButton = (GlueTextButtonFrame) root.getFrameByName("ScoreScreenOkButton", 0);
+		this.okButton.setOnClick(this.onOk);
+		this.okButton.setKeyboardFocus(true);
 		setupTeamColorButton();
 		for (int i = 0; i < 5; i++) {
 			final int column = i;
@@ -301,7 +322,8 @@ public class MeleeScoreScreen {
 				Color.WHITE, TextJustify.CENTER, TextJustify.MIDDLE, 0.009f);
 		teams.addSetPoint(new SetPoint(FramePoint.CENTER, root.getFrameByName("ScoreScreenTeamsButton", 0),
 				FramePoint.CENTER, 0, 0));
-		root.setText(teams, root.getTemplates().getDecoratedString("TEAMS"));
+		FrameTextFit.line(root, teams, root.getTemplates().getDecoratedString("TEAMS"),
+				root.getFrameByName("ScoreScreenTeamsButton", 0).getAssignedWidth());
 		own(teams);
 		selectTab(0);
 		this.frame.positionBounds(root, this.uiViewport);
@@ -309,14 +331,7 @@ public class MeleeScoreScreen {
 
 	/** Copies the rows, hero lists, race art and elapsed time; the screen reads only the copy afterwards. */
 	private String takeSnapshot(final List<ScoreEntry> entries) {
-		final List<CPlayer> shown = new ArrayList<>();
-		for (int i = 0; i < (this.simulation.getGameData().getMaxPlayers() - 4); i++) {
-			final CPlayer player = this.simulation.getPlayer(i);
-			if ((player.getSlotState() == CPlayerSlotState.PLAYING) || (player.getSlotState() == CPlayerSlotState.LEFT)) {
-				shown.add(player);
-			}
-		}
-		shown.sort(Comparator.comparingInt(CPlayer::getTeam).thenComparingInt(CPlayer::getId));
+		final List<CPlayer> shown = shownPlayers();
 		final Map<CPlayer, List<HeroEntry>> heroes = collectHeroes(shown);
 		for (final CPlayer player : shown) {
 			entries.add(new ScoreEntry(player, heroes.get(player)));
@@ -324,6 +339,20 @@ public class MeleeScoreScreen {
 		this.elapsed = elapsedTime(this.simulation.getGameTurnTick() * WarsmashConstants.SIMULATION_STEP_TIME);
 		return raceArt(this.simulation.getPlayer(this.localPlayerIndex),
 				this.simulation.getGameData().getGameVersion());
+	}
+
+	/** Who played, by team, without those a script took off the score screen. */
+	List<CPlayer> shownPlayers() {
+		final List<CPlayer> shown = new ArrayList<>();
+		for (int i = 0; i < (this.simulation.getGameData().getMaxPlayers() - 4); i++) {
+			final CPlayer player = this.simulation.getPlayer(i);
+			if (player.isOnScoreScreen() && ((player.getSlotState() == CPlayerSlotState.PLAYING)
+					|| (player.getSlotState() == CPlayerSlotState.LEFT))) {
+				shown.add(player);
+			}
+		}
+		shown.sort(Comparator.comparingInt(CPlayer::getTeam).thenComparingInt(CPlayer::getId));
+		return shown;
 	}
 
 	// The frame has no art of its own: the local player's victory scene for its race, or the defeat scene.
@@ -356,11 +385,18 @@ public class MeleeScoreScreen {
 		return "UI\\Glues\\ScoreScreen\\" + name + "\\" + name + ".mdl";
 	}
 
+	private String tabTitle(final int tab) {
+		return this.rootFrame.getTemplates().getDecoratedString("SCORESCREEN_TAB" + tab);
+	}
+
+	private float tabWidth(final int tab) {
+		return this.rootFrame.getFrameByName("ScoreScreenTabButton" + tab, 0).getAssignedWidth();
+	}
+
 	private void selectTab(final int tab) {
 		this.tab = tab;
 		// The selected tab's title is drawn with the selected text template in place of its own.
 		final StringFrame selected = (StringFrame) this.rootFrame.getFrameByName("ScoreScreenTabTextSelected", 0);
-		final StringFrame tabText = (StringFrame) this.rootFrame.getFrameByName("ScoreScreenTabText" + tab, 0);
 		for (int i = 0; i < COLUMN_KEYS.length; i++) {
 			this.rootFrame.getFrameByName("ScoreScreenTabText" + i, 0).setVisible(i != tab);
 		}
@@ -368,7 +404,7 @@ public class MeleeScoreScreen {
 		selected.clearFramePointAssignments();
 		selected.addSetPoint(new SetPoint(FramePoint.CENTER,
 				this.rootFrame.getFrameByName("ScoreScreenTabButton" + tab, 0), FramePoint.CENTER, 0, 0));
-		this.rootFrame.setText(selected, tabText.getText());
+		FrameTextFit.line(this.rootFrame, selected, tabTitle(tab), tabWidth(tab));
 		// The tabs model has one sequence per selected tab; without one it draws every tab's art at once.
 		((SpriteFrame) this.rootFrame.getFrameByName("ScoreScreenPageTab", 0)).setSequence(tab);
 		final String[] keys = COLUMN_KEYS[tab];
@@ -379,7 +415,9 @@ public class MeleeScoreScreen {
 		this.rootFrame.getFrameByName("ScoreScreen4ColumnFrame", 0).setVisible(keys.length == 4);
 		this.rootFrame.getFrameByName("ScoreScreen5ColumnFrame", 0).setVisible(keys.length == 5);
 		for (int i = 0; i < keys.length; i++) {
-			this.rootFrame.setText(header(columnFrame, i), this.rootFrame.getTemplates().getDecoratedString(keys[i]));
+			FrameTextFit.line(this.rootFrame, header(columnFrame, i),
+					this.rootFrame.getTemplates().getDecoratedString(keys[i]),
+					this.rootFrame.getFrameByName(columnFrame + "Button" + i, 0).getAssignedWidth());
 		}
 		// The headers made here belong to the screen, not to the column frame hidden above.
 		for (final Map.Entry<String, StringFrame> entry : this.headers.entrySet()) {
@@ -746,8 +784,7 @@ public class MeleeScoreScreen {
 			// The name stays on its banner: past it the text would run over the first value column.
 			final float nameRoom = GameUI.convertX(MeleeScoreScreen.this.uiViewport, BANNER_WIDTH - NAME_LEFT
 					- NAME_TAIL - (keyboardAndMouse ? ICON_SIZE * 1.25f : 0));
-			root.setText(this.name, com.etheller.warsmash.util.TextFit.cut(this.name.getFrameFont(), player.name,
-					nameRoom));
+			FrameTextFit.line(root, this.name, player.name, nameRoom);
 			this.name.setColor(winner ? GOLD : Color.WHITE);
 		}
 

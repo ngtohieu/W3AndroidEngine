@@ -23,6 +23,17 @@ public abstract class CodeJassValue implements JassValue {
 	/** Makes the thread run this function; the thread starts at its beginning and has an empty stack frame. */
 	public abstract void startOn(JassThread thread);
 
+	/**
+	 * Keeps the function for a list that will run it later, while whatever else kept it may be destroyed; a position in
+	 * the JASS instructions is always there.
+	 */
+	public void hold() {
+	}
+
+	/** Undoes one {@link #hold()}. */
+	public void letGo() {
+	}
+
 	/** A code value of no function (the null of the type). */
 	public abstract boolean isNull();
 

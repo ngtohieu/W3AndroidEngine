@@ -10,6 +10,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
 
+import com.etheller.warsmash.util.Log;
+
 public interface DataSource {
 	/**
 	 * Efficiently return a stream instance that will read the data source file's
@@ -88,6 +90,24 @@ public interface DataSource {
 	 */
 	default IndependentStream.Opener opener(final String filepath) {
 		return null;
+	}
+
+	/**
+	 * The sources that have the file, the one {@link #getResourceAsStream} reads it from first. A file that proves
+	 * damaged once it is read is looked for in the next one.
+	 */
+	default List<DataSource> sourcesOf(final String filepath) {
+		return has(filepath) ? Collections.singletonList(this) : Collections.emptyList();
+	}
+
+	/**
+	 * Tells that a file of this source does not read and that its reader goes on without it.
+	 *
+	 * @param without what the reader does without it, for the log
+	 * @throws IOException when the game may not go on without the file
+	 */
+	default void leaveOut(final String filepath, final String without, final IOException failure) throws IOException {
+		Log.warn(filepath + " does not read, " + without + ": " + failure.getMessage());
 	}
 
 	/**

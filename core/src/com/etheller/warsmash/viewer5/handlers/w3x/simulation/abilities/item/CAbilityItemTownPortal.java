@@ -8,6 +8,7 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTeleportPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -58,6 +59,7 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 
 	@Override
 	public void setItemAbility(final CItem item, final int slot) {
+		super.setItemAbility(item, slot);
 		this.item = item;
 	}
 
@@ -157,13 +159,10 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 			return true;
 		}
 		final CUnit hall = this.destination;
-		if ((hall == null) || hall.isDead()) {
+		if ((hall == null) || hall.isDead() || hall.isRemovedFromGame()) {
 			return false;
 		}
-		final CAbilityInventory inventory = caster.getInventoryData();
-		if ((getItem() != null) && (inventory != null)) {
-			inventory.spendItemCharge(simulation, caster, getItem());
-		}
+		CAbilityInventory.spendItemCharge(simulation, caster, getItem());
 		final List<CUnit> units = new ArrayList<>();
 		final float casterX = caster.getX();
 		final float casterY = caster.getY();
@@ -185,6 +184,9 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 		final float destY = this.destinationY;
 		caster.setPointAndCheckUnstuck(destX, destY, simulation);
 		for (final CUnit unit : units) {
+			if (!CTeleportPlacement.canStillGo(unit)) {
+				continue;
+			}
 			// Measured on 1.29: the units brought along stand where they land instead of going back to what they did.
 			unit.order(simulation, OrderIds.stop, null);
 			if (this.useClustering) {

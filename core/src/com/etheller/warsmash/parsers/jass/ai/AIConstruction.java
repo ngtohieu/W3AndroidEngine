@@ -4,9 +4,12 @@ import static com.etheller.warsmash.parsers.jass.ai.AIUnits.distance;
 import static com.etheller.warsmash.parsers.jass.ai.AIUnits.distanceToSegment;
 
 import java.util.Iterator;
+import java.util.List;
 
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CBuildingPlaceSearch;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -24,6 +27,10 @@ final class AIConstruction {
 	private static final float BUILDING_GAP = 96f;
 	private static final int BUILD_JOB_TIMEOUT_TICKS = CTimer.wholeSteps(90);
 	private static final int BUILD_JOB_GRACE_TICKS = CTimer.wholeSteps(2);
+
+	/** Fewer open cells than this are no room for even the smallest structure and the search for its place. */
+	private static final int ROOM_CELLS = 64;
+	private static final int ROOM_REACH = 12;
 
 	private AIConstruction() {
 	}
@@ -56,12 +63,59 @@ final class AIConstruction {
 			if ((preferredTown != -1) && (AITowns.townOf(ai, unit.getX(), unit.getY()) != preferredTown)) {
 				score += 3000;
 			}
-			if (score < bestScore) {
+			if ((score < bestScore) && !isWalledIn(ai, unit)) {
 				bestScore = score;
 				best = unit;
 			}
 		}
 		return best;
+	}
+
+	/**
+	 * A worker that structures laid down around it have shut in never gets to a site: chosen again after each failed
+	 * way, it would keep the player from building anything.
+	 */
+	private static boolean isWalledIn(final AIController ai, final CUnit worker) {
+		final PathingGrid grid = ai.simulation.getPathingGrid();
+		final MovementType movement = worker.getMovementType();
+		final int left = grid.getCellX(worker.getX()) - ROOM_REACH;
+		final int top = grid.getCellY(worker.getY()) - ROOM_REACH;
+		if (!isOpen(grid, movement, left + ROOM_REACH, top + ROOM_REACH)) {
+			// a Wisp in its tree or an Acolyte at its mine stands on blocked ground and leaves it when ordered
+			return false;
+		}
+		final int size = (2 * ROOM_REACH) + 1;
+		final boolean[] seen = new boolean[size * size];
+		final int[] cells = new int[ROOM_CELLS];
+		cells[0] = (ROOM_REACH * size) + ROOM_REACH;
+		seen[cells[0]] = true;
+		int found = 1;
+		for (int i = 0; i < found; i++) {
+			final int x = cells[i] % size;
+			final int y = cells[i] / size;
+			if ((x == 0) || (y == 0) || (x == (size - 1)) || (y == (size - 1))) {
+				return false;
+			}
+			for (int side = 0; side < 4; side++) {
+				final int nx = x + (side == 0 ? 1 : side == 1 ? -1 : 0);
+				final int ny = y + (side == 2 ? 1 : side == 3 ? -1 : 0);
+				final int cell = (ny * size) + nx;
+				if (seen[cell] || !isOpen(grid, movement, left + nx, top + ny)) {
+					continue;
+				}
+				if (found == ROOM_CELLS) {
+					return false;
+				}
+				seen[cell] = true;
+				cells[found++] = cell;
+			}
+		}
+		return true;
+	}
+
+	private static boolean isOpen(final PathingGrid grid, final MovementType movement, final int x, final int y) {
+		return (x >= 0) && (y >= 0) && (x < grid.getWidth()) && (y < grid.getHeight())
+				&& movement.isPathable(grid.getCellPathing(x, y));
 	}
 
 	static boolean buildStructures(final AIController ai, final int qty, final CUnitType type, final int townId) {
@@ -132,6 +186,15 @@ final class AIConstruction {
 		return !ai.buildJobs.isEmpty();
 	}
 
+	static boolean isBuilderOnTheWayTo(final AIController ai, final AITown town) {
+		for (final AIBuildJob job : ai.buildJobs) {
+			if (job.getTown() == town.getId()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	static boolean canBeBuiltByUs(final AIController ai, final CUnitType type) {
 		for (final CUnit unit : ai.simulation.getUnits()) {
 			if (ai.isOurs(unit)) {
@@ -149,7 +212,7 @@ final class AIConstruction {
 		for (final Iterator<AIBuildJob> iterator = ai.buildJobs.iterator(); iterator.hasNext();) {
 			final AIBuildJob job = iterator.next();
 			final CUnit worker = job.getWorker();
-			boolean finished = worker.isDead() || isLaidDown(ai, job)
+			boolean finished = !ai.isOurs(worker) || isLaidDown(ai, job)
 					|| ((tick - job.getIssuedTick()) > BUILD_JOB_TIMEOUT_TICKS);
 			if (!finished && ((tick - job.getIssuedTick()) > BUILD_JOB_GRACE_TICKS)) {
 				final COrder order = worker.getCurrentOrder();
@@ -176,6 +239,13 @@ final class AIConstruction {
 			final float x, final float y) {
 		return AbstractCAbilityBuild.isBuildLocationObstructed(ai.simulation, type, type.getBuildingPathingPixelMap(),
 				type.isCanBeBuiltOnThem(), x, y, builder, BuildOnBuildingIntersector.INSTANCE.reset(x, y));
+	}
+
+	/** The same without the distance to gold mines. */
+	private static boolean isGroundObstructed(final AIController ai, final CUnitType type, final CUnit builder,
+			final float x, final float y) {
+		return AbstractCAbilityBuild.isBuildGroundObstructed(ai.simulation, type, type.getBuildingPathingPixelMap(),
+				type.isCanBeBuiltOnThem(), x, y, builder, BuildOnBuildingIntersector.INSTANCE.reset(x, y), false);
 	}
 
 	private static boolean overlapsBuildJob(final AIController ai, final CUnitType type, final float x,
@@ -241,12 +311,14 @@ final class AIConstruction {
 	/**
 	 * Rings outward from the center, starting each ring at the preferred angle, for the first spot that is free
 	 * with a cell of room around it, keeps clear of the gold mine and of the path between mine and hall, and is
-	 * not taken by another worker's pending building.
+	 * not taken by another worker's pending building. A hall keeps the distance to gold mines that an order asks for,
+	 * from its own place, not from the room around it.
 	 */
 	private static AbilityPointTarget searchLocation(final AIController ai, final CUnitType type,
 			final CUnit builder, final float cx, final float cy, final float minRadius, final float maxRadius,
 			final float preferredAngle, final CUnit avoidMine) {
 		final AbilityPointTarget point = new AbilityPointTarget(0, 0);
+		final List<CUnit> minesToAvoid = CBuildingPlaceSearch.minesToAvoid(ai.simulation, type);
 		final float size = Math.max(halfWidth(type), halfHeight(type));
 		for (float radius = minRadius; radius <= maxRadius; radius += 64f) {
 			final int steps = Math.max(8, (int) ((2 * Math.PI * radius) / 96f));
@@ -268,13 +340,15 @@ final class AIConstruction {
 						ai.attackCaptain.getHomeY()) < (size + 400f))) {
 					continue;
 				}
-				if (overlapsBuildJob(ai, type, point.x, point.y) || isObstructed(ai, type, builder, point.x, point.y)) {
+				if ((!type.isCanBeBuiltOnThem() && CBuildingPlaceSearch.isMineNear(minesToAvoid, point.x, point.y))
+						|| overlapsBuildJob(ai, type, point.x, point.y)
+						|| isGroundObstructed(ai, type, builder, point.x, point.y)) {
 					continue;
 				}
-				if (!type.isCanBeBuiltOnThem() && (isObstructed(ai, type, builder, point.x + BUILDING_GAP, point.y)
-						|| isObstructed(ai, type, builder, point.x - BUILDING_GAP, point.y)
-						|| isObstructed(ai, type, builder, point.x, point.y + BUILDING_GAP)
-						|| isObstructed(ai, type, builder, point.x, point.y - BUILDING_GAP))) {
+				if (!type.isCanBeBuiltOnThem() && (isGroundObstructed(ai, type, builder, point.x + BUILDING_GAP, point.y)
+						|| isGroundObstructed(ai, type, builder, point.x - BUILDING_GAP, point.y)
+						|| isGroundObstructed(ai, type, builder, point.x, point.y + BUILDING_GAP)
+						|| isGroundObstructed(ai, type, builder, point.x, point.y - BUILDING_GAP))) {
 					continue;
 				}
 				return new AbilityPointTarget(point.x, point.y);

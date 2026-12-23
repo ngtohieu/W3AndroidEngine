@@ -33,6 +33,7 @@ public class CAbilityTypeCargoHoldCorpses extends CAbilityType<CAbilityTypeCargo
 
 		heroAbility.setDuration(levelData.getDuration());
 		heroAbility.setCargoCapacity(levelData.getCargoCapcity());
+		heroAbility.setCastRange(levelData.getCastRange());
 		heroAbility.setTargetsAllowed(levelData.getTargetsAllowed());
 
 		heroAbility.setLevel(game, unit, level);

@@ -60,6 +60,14 @@ public interface CPlayerJass {
 
 	CMapControl getController();
 
+	void setUnknownController(int controller);
+
+	Integer getUnknownController();
+
+	void setUnknownColor(Integer color);
+
+	Integer getUnknownColor();
+
 	CPlayerSlotState getSlotState();
 
 	AIDifficulty getAIDifficulty();

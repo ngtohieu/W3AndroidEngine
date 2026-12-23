@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.parsers.fdf.frames.KeptTextLayout;
 import com.etheller.warsmash.util.FrameSampler;
 
 /**
@@ -30,6 +31,9 @@ public final class PerfIndicator {
 	private final FrameSampler sampler = new FrameSampler();
 	private final StringBuilder builder = new StringBuilder(96);
 	private String text = "";
+	private final KeptTextLayout layout = new KeptTextLayout();
+	/** The widest the text has been in this mode, so that it does not jump as its figures change. */
+	private float widest;
 	private int shownMode = -1;
 
 	public static void installProbe(final Probe platformProbe) {
@@ -39,12 +43,15 @@ public final class PerfIndicator {
 	/**
 	 * Draws the indicator for this frame.
 	 *
-	 * @param nowNanos a monotonic clock
-	 * @param left     where the text starts
-	 * @param top      where the first line's top is
+	 * @param nowNanos   a monotonic clock
+	 * @param left       where the text starts
+	 * @param viewTop    the top of what the interface shows
+	 * @param barsLeft   where the bars at the top start; a text that reaches them goes under them
+	 * @param barsBottom their lower edge, NaN without them
+	 * @param margin     between the text and what is round it
 	 */
 	public void draw(final Batch batch, final BitmapFont font, final long nowNanos, final float left,
-			final float top) {
+			final float viewTop, final float barsLeft, final double barsBottom, final float margin) {
 		final int mode = GameOptions.get().getPerfIndicator();
 		if (mode == LauncherOptions.PERF_OFF) {
 			this.sampler.reset();
@@ -53,15 +60,35 @@ public final class PerfIndicator {
 		}
 		if (this.sampler.frame(nowNanos) || (mode != this.shownMode)) {
 			if (this.sampler.fps() > 0) {
+				if (mode != this.shownMode) {
+					this.widest = 0;
+				}
 				this.text = format(mode, this.sampler, probe, this.builder);
 				this.shownMode = mode;
+				font.setColor(Color.YELLOW);
+				this.widest = Math.max(this.widest, this.layout.of(font, this.text).width);
 			}
 		}
 		if (this.text.isEmpty()) {
 			return;
 		}
 		font.setColor(Color.YELLOW);
-		font.draw(batch, this.text, left, top);
+		font.draw(batch, this.layout.of(font, this.text), left,
+				top(viewTop, reaches(left + this.widest + margin, barsLeft) ? barsBottom : Double.NaN, margin));
+	}
+
+	static boolean reaches(final float textRight, final float barsLeft) {
+		return textRight > barsLeft;
+	}
+
+	/**
+	 * Where the first line's top is.
+	 *
+	 * @param viewTop    the top of what the interface shows
+	 * @param barsBottom the lower edge of the bars at the top, NaN without them
+	 */
+	static float top(final float viewTop, final double barsBottom, final float margin) {
+		return (Double.isNaN(barsBottom) ? viewTop : (float) Math.min(viewTop, barsBottom)) - margin;
 	}
 
 	/** The text for a mode, made in the builder given. */

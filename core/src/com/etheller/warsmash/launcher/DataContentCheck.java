@@ -66,6 +66,21 @@ public final class DataContentCheck {
 	private DataContentCheck() {
 	}
 
+	/** The launcher strings that tell the problems; data without maps of either kind is one of them, not two. */
+	public static List<String> messages(final List<Problem> problems) {
+		final boolean noMaps = problems.contains(Problem.NO_CAMPAIGN_MAPS) && problems.contains(Problem.NO_MELEE_MAPS);
+		final List<String> messages = new ArrayList<>();
+		for (final Problem problem : problems) {
+			if (noMaps && (problem == Problem.NO_CAMPAIGN_MAPS)) {
+				messages.add("game_no_maps");
+			}
+			else if (!noMaps || (problem != Problem.NO_MELEE_MAPS)) {
+				messages.add(problem.message);
+			}
+		}
+		return messages;
+	}
+
 	/**
 	 * Checks the data in the folder before any engine configuration exists. An installed game (CASC) is whole by
 	 * its nature and is not opened here, only its version is read; data that cannot be read has its own message.

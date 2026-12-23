@@ -3,6 +3,7 @@ package com.etheller.warsmash.launcher;
 import java.io.File;
 import java.io.IOException;
 
+import com.etheller.warsmash.util.ProgramLock;
 import com.nikoltu.w3prep.FolderAccess;
 
 /**
@@ -88,7 +89,7 @@ public final class GameImportRunner {
 		this.flow.planning(source);
 		this.thread = new Thread(() -> {
 			DataManifest.awaitRemoval();
-			try {
+			try (ProgramLock lock = lock()) {
 				this.backend.startOver(this.target);
 				GameImport.forget(this.target, true);
 			}
@@ -105,10 +106,14 @@ public final class GameImportRunner {
 	private void planNow(final File source) {
 		// The flow is already planning, so a removal that starts from here on leaves the folder alone.
 		DataManifest.awaitRemoval();
-		try {
+		try (ProgramLock lock = lock()) {
 			final FolderAccess picked;
 			synchronized (this) {
 				picked = this.access;
+			}
+			if ((picked == null) && GameImport.sourceChanged(this.target, source)) {
+				this.flow.log("the game changed since the stopped build");
+				GameImport.forget(this.target, true);
 			}
 			final GameImport.Plan plan = picked != null ? this.backend.plan(picked, this.target)
 					: this.backend.plan(source, this.target);
@@ -164,8 +169,40 @@ public final class GameImportRunner {
 		this.thread.start();
 	}
 
+	/** The target is written by one import at a time, also when the launcher runs twice. */
+	private ProgramLock lock() throws GameImport.Failed {
+		final ProgramLock lock = ProgramLock.tryTake(this.target);
+		if (lock == null) {
+			throw new GameImport.Failed(GameImport.Failure.IO, "", this.target + " is being written by another import",
+					null);
+		}
+		return lock;
+	}
+
 	private void buildNow() {
+		try (ProgramLock lock = lock()) {
+			buildLocked();
+		}
+		catch (final GameImport.Failed e) {
+			this.backend.close();
+			failed(e);
+		}
+	}
+
+	private void buildLocked() {
 		final File source = this.flow.source();
+		final boolean folder = this.access == null;
+		if (folder && !GameImport.continuesFrom(this.target, source)) {
+			GameImport.forget(this.target, true);
+		}
+		// The space may have gone since the plan was made, which can be long ago.
+		final long free = DataPackage.freeBytesFor(this.target);
+		if (free < this.flow.plan().neededBytes) {
+			this.backend.close();
+			this.flow.failForSpace(free);
+			return;
+		}
+		final String state = folder ? GameImport.sourceState(source) : "";
 		try {
 			if (this.access == null) {
 				GameImport.rememberSource(this.target, source);
@@ -190,6 +227,11 @@ public final class GameImportRunner {
 					}
 				}
 			}
+			if (folder && !state.equals(GameImport.sourceState(source))) {
+				// Some files are of the game before the change and some of the one after it.
+				GameImport.forget(this.target, true);
+				throw new GameImport.Failed(GameImport.Failure.SOURCE_CHANGED, "");
+			}
 			this.flow.progressed(this.backend.progress());
 			this.flow.written();
 			this.backend.commit(this.target);
@@ -201,6 +243,12 @@ public final class GameImportRunner {
 		}
 		catch (final GameImport.Failed e) {
 			this.backend.close();
+			final long left = DataPackage.freeBytesFor(this.target);
+			if ((e.failure == GameImport.Failure.WRITE_FAILED) && (left < DataPackage.SPARE_BYTES)) {
+				this.flow.log(String.valueOf(e.getMessage()));
+				this.flow.failForSpace(left);
+				return;
+			}
 			failed(e);
 		}
 		catch (final RuntimeException e) {

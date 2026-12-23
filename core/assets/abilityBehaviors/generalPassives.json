@@ -302,6 +302,14 @@
 								"dataField": "A"
 							},
 							"actions": [{
+									"type": "if",
+									"condition": {
+										"type": "isUnitReincarnating",
+										"unit": {
+											"type": "getListenerUnit"
+										}
+									},
+									"thenActions": [{
 									"type": "setHp",
 									"target": {
 										"type": "getListenerUnit"
@@ -321,6 +329,13 @@
 									}
 								}, {
 									"type": "finishReincarnating"
+							}],
+									"elseActions": [{
+									"type": "removeEffect",
+									"effect": {
+										"type": "getLastCreatedFX"
+									}
+								}]
 							}]
 						}],
 					"elseActions": []
@@ -403,6 +418,14 @@
 								"dataField": "A"
 							},
 							"actions": [{
+									"type": "if",
+									"condition": {
+										"type": "isUnitReincarnating",
+										"unit": {
+											"type": "getListenerUnit"
+										}
+									},
+									"thenActions": [{
 									"type": "setHp",
 									"target": {
 										"type": "getListenerUnit"
@@ -449,6 +472,13 @@
 									}
 								}, {
 									"type": "finishReincarnating"
+							}],
+									"elseActions": [{
+									"type": "removeEffect",
+									"effect": {
+										"type": "getLastCreatedFX"
+									}
+								}]
 							}]
 						}],
 					"elseActions": []
@@ -589,6 +619,7 @@
 				}
 			},{
 				"type": "createDamageTakenModificationListener",
+				"phase": 6,
 				"actions": [{
 					"type": "if",
 					"condition": {
@@ -903,10 +934,15 @@
 			},{
 				"type": "if",
 				"condition": {
-					"type": "isTimerActive",
-					"timer": {
-						"type": "getLastCreatedTimer"
-					}
+					"type": "or",
+					"conditions": [{
+							"type": "isTimerActive",
+							"timer": {
+								"type": "getLastCreatedTimer"
+							}
+						},{
+							"type": "isSwitchedOff"
+					}]
 				},
 				"thenActions": [],
 				"elseActions": [{
@@ -1141,113 +1177,120 @@
 				"elseActions": []
 		}],
 		"onLevelChange": [{
-				"type": "removeStateModBuff",
-				"targetUnit": {
-					"type": "getCastingUnit"
-				},
-				"buff": {
-					"type": "getStoredStateModBuffByKey",
-					"key": {
-						"type": "rawString",
-						"value": "datkBuff"
-					}
-				}
-			},{
-				"type": "removeStateModBuff",
-				"targetUnit": {
-					"type": "getCastingUnit"
-				},
-				"buff": {
-					"type": "getStoredStateModBuffByKey",
-					"key": {
-						"type": "rawString",
-						"value": "bcolBuff"
-					}
-				}
-			},{
-				"type": "removeStateModBuff",
-				"targetUnit": {
-					"type": "getCastingUnit"
-				},
-				"buff": {
-					"type": "getStoredStateModBuffByKey",
-					"key": {
-						"type": "rawString",
-						"value": "morphBuff"
-					}
-				}
-			},{
 				"type": "if",
 				"condition": {
-					"type": "not",
-					"condition": {
-						"type": "bool",
-						"bool": {
-							"type": "getAbilityDataAsBoolean",
-							"dataField": "A"
-						}
-					}
+					"type": "isSwitchedOff"
 				},
-				"thenActions": [{
-					"type": "addStateModBuff",
-					"targetUnit": {
-						"type": "getCastingUnit"
-					},
-					"buff": {
-						"type": "getStoredStateModBuffByKey",
-						"key": {
-							"type": "rawString",
-							"value": "datkBuff"
+				"thenActions": [],
+				"elseActions": [{
+						"type": "removeStateModBuff",
+						"targetUnit": {
+							"type": "getCastingUnit"
+						},
+						"buff": {
+							"type": "getStoredStateModBuffByKey",
+							"key": {
+								"type": "rawString",
+								"value": "datkBuff"
+							}
 						}
-					}
-				}],
-				"elseActions": []
-			},{
-				"type": "if",
-				"condition": {
-					"type": "bool",
-					"bool": {
-						"type": "getAbilityDataAsBoolean",
-						"dataField": "B"
-					}
-				},
-				"thenActions": [{
-					"type": "addStateModBuff",
-					"targetUnit": {
-						"type": "getCastingUnit"
-					},
-					"buff": {
-						"type": "getStoredStateModBuffByKey",
-						"key": {
-							"type": "rawString",
-							"value": "morphBuff"
+					},{
+						"type": "removeStateModBuff",
+						"targetUnit": {
+							"type": "getCastingUnit"
+						},
+						"buff": {
+							"type": "getStoredStateModBuffByKey",
+							"key": {
+								"type": "rawString",
+								"value": "bcolBuff"
+							}
 						}
-					}
-				}],
-				"elseActions": []
-			},{
-				"type": "if",
-				"condition": {
-					"type": "bool",
-					"bool": {
-						"type": "getAbilityDataAsBoolean",
-						"dataField": "C"
-					}
-				},
-				"thenActions": [{
-					"type": "addStateModBuff",
-					"targetUnit": {
-						"type": "getCastingUnit"
-					},
-					"buff": {
-						"type": "getStoredStateModBuffByKey",
-						"key": {
-							"type": "rawString",
-							"value": "bcolBuff"
+					},{
+						"type": "removeStateModBuff",
+						"targetUnit": {
+							"type": "getCastingUnit"
+						},
+						"buff": {
+							"type": "getStoredStateModBuffByKey",
+							"key": {
+								"type": "rawString",
+								"value": "morphBuff"
+							}
 						}
-					}
-				}],
-				"elseActions": []
+					},{
+						"type": "if",
+						"condition": {
+							"type": "not",
+							"condition": {
+								"type": "bool",
+								"bool": {
+									"type": "getAbilityDataAsBoolean",
+									"dataField": "A"
+								}
+							}
+						},
+						"thenActions": [{
+							"type": "addStateModBuff",
+							"targetUnit": {
+								"type": "getCastingUnit"
+							},
+							"buff": {
+								"type": "getStoredStateModBuffByKey",
+								"key": {
+									"type": "rawString",
+									"value": "datkBuff"
+								}
+							}
+						}],
+						"elseActions": []
+					},{
+						"type": "if",
+						"condition": {
+							"type": "bool",
+							"bool": {
+								"type": "getAbilityDataAsBoolean",
+								"dataField": "B"
+							}
+						},
+						"thenActions": [{
+							"type": "addStateModBuff",
+							"targetUnit": {
+								"type": "getCastingUnit"
+							},
+							"buff": {
+								"type": "getStoredStateModBuffByKey",
+								"key": {
+									"type": "rawString",
+									"value": "morphBuff"
+								}
+							}
+						}],
+						"elseActions": []
+					},{
+						"type": "if",
+						"condition": {
+							"type": "bool",
+							"bool": {
+								"type": "getAbilityDataAsBoolean",
+								"dataField": "C"
+							}
+						},
+						"thenActions": [{
+							"type": "addStateModBuff",
+							"targetUnit": {
+								"type": "getCastingUnit"
+							},
+							"buff": {
+								"type": "getStoredStateModBuffByKey",
+								"key": {
+									"type": "rawString",
+									"value": "bcolBuff"
+								}
+							}
+						}],
+						"elseActions": []
+				}]
 		}],
 		"onRemoveAbility": [{
 				"type": "removeStateModBuff",
@@ -1367,7 +1410,7 @@
 					"type": "bool",
 					"bool": {
 						"type": "getAbilityDataAsBoolean",
-						"dataField": "C"
+						"dataField": "B"
 					}
 				},
 				"thenActions": [{
@@ -1398,7 +1441,7 @@
 					"type": "bool",
 					"bool": {
 						"type": "getAbilityDataAsBoolean",
-						"dataField": "B"
+						"dataField": "A"
 					}
 				},
 				"thenActions": [{
@@ -1413,75 +1456,82 @@
 				"elseActions": []
 		}],
 		"onLevelChange": [{
-				"type": "removeStateModBuff",
-				"targetUnit": {
-					"type": "getCastingUnit"
-				},
-				"buff": {
-					"type": "getStoredStateModBuffByKey",
-					"key": {
-						"type": "rawString",
-						"value": "bcolBuff"
-					}
-				}
-			},{
-				"type": "removeStateModBuff",
-				"targetUnit": {
-					"type": "getCastingUnit"
-				},
-				"buff": {
-					"type": "getStoredStateModBuffByKey",
-					"key": {
-						"type": "rawString",
-						"value": "morphBuff"
-					}
-				}
-			},{
 				"type": "if",
 				"condition": {
-					"type": "bool",
-					"bool": {
-						"type": "getAbilityDataAsBoolean",
-						"dataField": "B"
-					}
+					"type": "isSwitchedOff"
 				},
-				"thenActions": [{
-					"type": "addStateModBuff",
-					"targetUnit": {
-						"type": "getCastingUnit"
-					},
-					"buff": {
-						"type": "getStoredStateModBuffByKey",
-						"key": {
-							"type": "rawString",
-							"value": "morphBuff"
+				"thenActions": [],
+				"elseActions": [{
+						"type": "removeStateModBuff",
+						"targetUnit": {
+							"type": "getCastingUnit"
+						},
+						"buff": {
+							"type": "getStoredStateModBuffByKey",
+							"key": {
+								"type": "rawString",
+								"value": "bcolBuff"
+							}
 						}
-					}
-				}],
-				"elseActions": []
-			},{
-				"type": "if",
-				"condition": {
-					"type": "bool",
-					"bool": {
-						"type": "getAbilityDataAsBoolean",
-						"dataField": "C"
-					}
-				},
-				"thenActions": [{
-					"type": "addStateModBuff",
-					"targetUnit": {
-						"type": "getCastingUnit"
-					},
-					"buff": {
-						"type": "getStoredStateModBuffByKey",
-						"key": {
-							"type": "rawString",
-							"value": "bcolBuff"
+					},{
+						"type": "removeStateModBuff",
+						"targetUnit": {
+							"type": "getCastingUnit"
+						},
+						"buff": {
+							"type": "getStoredStateModBuffByKey",
+							"key": {
+								"type": "rawString",
+								"value": "morphBuff"
+							}
 						}
-					}
-				}],
-				"elseActions": []
+					},{
+						"type": "if",
+						"condition": {
+							"type": "bool",
+							"bool": {
+								"type": "getAbilityDataAsBoolean",
+								"dataField": "A"
+							}
+						},
+						"thenActions": [{
+							"type": "addStateModBuff",
+							"targetUnit": {
+								"type": "getCastingUnit"
+							},
+							"buff": {
+								"type": "getStoredStateModBuffByKey",
+								"key": {
+									"type": "rawString",
+									"value": "morphBuff"
+								}
+							}
+						}],
+						"elseActions": []
+					},{
+						"type": "if",
+						"condition": {
+							"type": "bool",
+							"bool": {
+								"type": "getAbilityDataAsBoolean",
+								"dataField": "B"
+							}
+						},
+						"thenActions": [{
+							"type": "addStateModBuff",
+							"targetUnit": {
+								"type": "getCastingUnit"
+							},
+							"buff": {
+								"type": "getStoredStateModBuffByKey",
+								"key": {
+									"type": "rawString",
+									"value": "bcolBuff"
+								}
+							}
+						}],
+						"elseActions": []
+				}]
 		}],
 		"onRemoveAbility": [{
 				"type": "removeStateModBuff",
@@ -1580,6 +1630,28 @@
 				"type": "rawString",
 				"value": "setup"
 			}
+		}],
+		"onLevelChange": [{
+				"type": "updateStateModBuff",
+				"buff": {
+					"type": "getLastCreatedStateModBuff"
+				},
+				"value": {
+					"type": "createDetectorData",
+					"detectionLevel": {
+						"type": "detectionDropdownConversion",
+						"value": {
+							"type": "getAbilityDataAsInteger",
+							"dataField": "A"
+						}
+					},
+					"range": {
+						"type": "getAbilityCastRange"
+					}
+				},
+				"targetUnit": {
+					"type": "getCastingUnit"
+				}
 		}],
 		"onAddAbility": [{
 			"type": "if",
@@ -1818,7 +1890,7 @@
 				},
 				"repeats": {
 					"type": "rawBoolean",
-					"value": "true"
+					"value": "false"
 				},
 				"startTimer": {
 					"type": "rawBoolean",
@@ -1917,31 +1989,55 @@
 							"elseActions": []
 						}]
 					},{
-						"type": "if",
-						"condition": {
-							"type": "i=",
-							"value1": {
-								"type": "iterator"
-							},
-							"value2": {
-								"type": "getAbilityTargetAttachmentPoints"
-							}
+						"type": "for",
+						"times": {
+							"type": "getAbilityTargetAttachmentPoints"
 						},
-						"thenActions": [{
-							"type": "killTimer",
-							"timer": {
-								"type": "getStoredTimerByKey",
-								"key": {
-									"type": "rawString",
-									"value": "orbTimer"
-								},
-								"instanceValue": {
-									"type": "rawBoolean",
-									"value": "false"
+						"actions": [{
+							"type": "if",
+							"condition": {
+								"type": "not",
+								"condition": {
+									"type": "bool",
+									"bool": {
+										"type": "getStoredBooleanByKey",
+										"key": {
+											"type": "catStrings",
+											"stringList": [{
+													"type": "rawString",
+													"value": "sph"
+												},{
+													"type": "i2s",
+													"value": {
+														"type": "iterator"
+													}
+											}]
+										},
+										"instanceValue": {
+											"type": "rawBoolean",
+											"value": "false"
+										}
+									}
 								}
-							}
-						}],
-						"elseActions": []
+							},
+							"thenActions": [{
+									"type": "startTimer",
+									"timer": {
+										"type": "getStoredTimerByKey",
+										"key": {
+											"type": "rawString",
+											"value": "orbTimer"
+										},
+										"instanceValue": {
+											"type": "rawBoolean",
+											"value": "false"
+										}
+									}
+								},{
+									"type": "break"
+							}],
+							"elseActions": []
+						}]
 				}]
 			},{
 				"type": "storeValueLocally",
@@ -2077,6 +2173,12 @@
 										"elseActions": []
 									}],
 									"elseActions": []
+								},{
+									"type": "deleteStoredValue",
+									"key": {
+										"type": "rawString",
+										"value": "target"
+									}
 								}]
 						}],
 						"elseActions": []

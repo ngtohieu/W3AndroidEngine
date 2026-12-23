@@ -1,8 +1,11 @@
 package com.etheller.warsmash.parsers.jass.ai;
 
+import java.util.Arrays;
+
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
 /**
@@ -23,14 +26,19 @@ final class AILand {
 	private final float[] worldX;
 	private final float[] worldY;
 	/** 0 not yet looked at, -1 not land, otherwise the land mass number plus one. */
-	private final int[] masses;
-	private final int[] queue;
+	@SavedTransient
+	private int[] masses;
+	@SavedTransient
+	private int[] queue;
 	private int scan;
 	private int head;
 	private int tail;
 	private int mass;
+	/** What a save keeps of the arrays, only there while one is written or read: runs of equal cells, length and mass. */
+	private int[] savedRuns;
+	private int[] savedQueue;
 
-	private AILand(final PathingGrid grid) {
+	AILand(final PathingGrid grid) {
 		this.grid = grid;
 		this.width = grid.getWidth();
 		this.height = grid.getHeight();
@@ -44,6 +52,47 @@ final class AILand {
 		for (int y = 0; y < this.height; y++) {
 			this.worldY[y] = grid.getWorldY(y);
 		}
+	}
+
+	void beginSave() {
+		int[] runs = new int[256];
+		int size = 0;
+		for (int cell = 0; cell < this.masses.length;) {
+			final int start = cell;
+			final int value = this.masses[start];
+			while ((cell < this.masses.length) && (this.masses[cell] == value)) {
+				cell++;
+			}
+			if (size == runs.length) {
+				runs = Arrays.copyOf(runs, size * 2);
+			}
+			runs[size++] = cell - start;
+			runs[size++] = value;
+		}
+		this.savedRuns = Arrays.copyOf(runs, size);
+		this.savedQueue = Arrays.copyOfRange(this.queue, this.head, this.tail);
+	}
+
+	void endSave() {
+		this.savedRuns = null;
+		this.savedQueue = null;
+	}
+
+	/** Whether the save held this map; those of 0.6.29 have none of what {@link #finishLoad} reads. */
+	boolean isPacked() {
+		return this.savedRuns != null;
+	}
+
+	void finishLoad() {
+		this.masses = new int[this.width * this.height];
+		this.queue = new int[this.masses.length];
+		int cell = 0;
+		for (int i = 0; i < this.savedRuns.length; i += 2) {
+			Arrays.fill(this.masses, cell, cell + this.savedRuns[i], this.savedRuns[i + 1]);
+			cell += this.savedRuns[i];
+		}
+		System.arraycopy(this.savedQueue, 0, this.queue, this.head, this.savedQueue.length);
+		endSave();
 	}
 
 	private boolean done() {

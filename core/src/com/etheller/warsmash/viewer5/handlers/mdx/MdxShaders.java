@@ -55,7 +55,6 @@ public class MdxShaders {
 			"    varying vec3 v_worldTangent;\r\n" + //
 			"    varying vec3 v_worldBinormal;\r\n" + //
 			"    varying vec3 v_worldEye;\r\n" + //
-			"    varying vec3 v_fogPos;\r\n" + //
 			"    \r\n" + //
 			"    \r\n" + //
 			"    void main() {\r\n" + //
@@ -267,7 +266,6 @@ public class MdxShaders {
 			"      v_worldTangent = tangent;\r\n" + //
 			"      v_worldBinormal = binormal;\r\n" + //
 			"      v_worldEye = u_eyePos - position;\r\n" + //
-			"      v_fogPos = position;\r\n" + //
 			"      // v_lightDirWorld = normalize(lightDir);\r\n" + //
 			"      \r\n" + //
 			// TODO ONLY_TANGENTS
@@ -298,7 +296,7 @@ public class MdxShaders {
 				"uniform sampler2D u_environmentMap;\r\n" + //
 				"uniform float u_filterMode;\r\n" + //
 				"uniform vec4 u_fogColor;\r\n" + //
-				"uniform vec4 u_fogParams;\r\n    uniform vec4 u_fogHeight;\r\n    uniform vec3 u_fogOrigin;\r\n    varying vec3 v_fogPos;\r\n" + //
+				"uniform vec4 u_fogParams;\r\n    uniform vec4 u_fogHeight;\r\n    uniform vec3 u_fogOrigin;\r\n" + //
 				"uniform vec4 u_vertexColor;\r\n" + //
 				"uniform vec3 u_iblParams;\r\n" + //
 				"uniform vec3 u_emissiveParams;\r\n" + //
@@ -335,17 +333,21 @@ public class MdxShaders {
 				"uniform mat4 u_receiveVP;\r\n" + //
 				"uniform float u_receiveNormalBias;\r\n" + //
 				"#endif\r\n" + //
-				// The world position comes back from the eye vector rather than from a varying of its own: the
-				// shader is already close to the varying limit of the older GLES drivers.
+				// The world position comes back from the eye vector rather than from a varying of its own: OpenGL ES
+				// 3.0 promises 15 rows of them, and these with gl_FragCoord, which counts as one, are 15.
+				"#define v_fogPos (u_eyePos - v_worldEye)\r\n" + //
 				"vec2 groundUv() {\r\n" + //
-				"  return (u_eyePos.xy - v_worldEye.xy - u_groundMapping.xy) * u_groundMapping.zw;\r\n" + //
+				"  return (v_fogPos.xy - u_groundMapping.xy) * u_groundMapping.zw;\r\n" + //
 				"}\r\n" + //
 				"#ifdef GROUND_SHADED\r\n" + //
 				"uniform sampler2D u_groundShadowMap;\r\n" + //
+				Shaders.GROUND_SHADE + //
 				"vec3 groundShaded(vec3 color) {\r\n" + //
 				"  vec2 uv = groundUv();\r\n" + //
-				"  float shadow = texture2D(u_groundShadowMap, uv).r + groundFog(uv);\r\n" + //
-				"  return color * (1.0 - clamp(shadow, 0.0, 1.0));\r\n" + //
+				"  vec2 ground = texture2D(u_groundShadowMap, uv).rg;\r\n" + //
+				"  float fog = groundFog(uv);\r\n" + //
+				"  color *= 1.0 - groundShade(ground, fog);\r\n" + //
+				"  return u_filterMode < 3.0 ? color + groundTint(ground, fog) : color;\r\n" + //
 				"}\r\n" + //
 				"#else\r\n" + //
 				"uniform float u_groundFog;\r\n" + //
@@ -901,6 +903,7 @@ public class MdxShaders {
 			"    uniform vec2 u_fogTexel;\r\n" + //
 			"    varying vec2 v_groundUv;\r\n" + //
 			GROUND_FOG + //
+			Shaders.GROUND_SHADE + //
 			"    #endif\r\n" + //
 			"    void main() {\r\n" + //
 			"      vec2 uv = v_uv;\r\n" + //
@@ -921,12 +924,18 @@ public class MdxShaders {
 			"        discard;\r\n" + //
 			"      }\r\n" + //
 			"      #ifdef GROUND_SHADED\r\n" + //
-			"      float shadow = texture2D(u_groundShadowMap, v_groundUv).r + groundFog(v_groundUv);\r\n" + //
-			"      color.rgb *= 1.0 - clamp(shadow, 0.0, 1.0);\r\n" + //
+			"      vec2 ground = texture2D(u_groundShadowMap, v_groundUv).rg;\r\n" + //
+			"      float groundFogShade = groundFog(v_groundUv);\r\n" + //
+			"      color.rgb *= 1.0 - groundShade(ground, groundFogShade);\r\n" + //
 			"      #endif\r\n" + //
 			"      #ifdef RECEIVE_SHADOW\r\n" + //
 			"      if (!u_unshaded && u_filterMode < 3.0) {\r\n" + //
 			"        color.rgb *= receivedShadow(v_shadowCoord);\r\n" + //
+			"      }\r\n" + //
+			"      #endif\r\n" + //
+			"      #ifdef GROUND_SHADED\r\n" + //
+			"      if (u_filterMode < 3.0) {\r\n" + //
+			"        color.rgb += groundTint(ground, groundFogShade);\r\n" + //
 			"      }\r\n" + //
 			"      #endif\r\n" + //
 			Shaders.fogSystem(true, "u_filterMode < 3.0 || u_filterMode > 4.0") + //

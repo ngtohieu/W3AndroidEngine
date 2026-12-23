@@ -18,6 +18,11 @@ public final class LauncherImages {
 	private LauncherImages() {
 	}
 
+	/** Whether the data has the image {@link #decode} would read. */
+	public static boolean has(final DataSource data, final String path) {
+		return data.has(path + ".dds") || data.has(path + ".blp");
+	}
+
 	/** The image at a path given without extension: DDS in data from 1.30 on, BLP before; null when absent. */
 	public static ArgbImage decode(final DataSource data, final String path) throws IOException {
 		for (final String extension : new String[] { ".dds", ".blp" }) {

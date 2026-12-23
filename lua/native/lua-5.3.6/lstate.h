@@ -139,6 +139,7 @@ typedef struct global_State {
   void *ud;         /* auxiliary data to 'frealloc' */
   l_mem totalbytes;  /* number of bytes currently allocated - GCdebt */
   l_mem GCdebt;  /* bytes allocated not yet compensated by the collector */
+  unsigned int wcsaved;  /* WC-PERSIST: objects with a higher number got it by being saved, not by the script */
   unsigned int wcobjects;  /* WC-DET: objects made so far */
   lu_mem GCmemtrav;  /* memory traversed by the GC */
   lu_mem GCestimate;  /* an estimate of the non-garbage memory in use */

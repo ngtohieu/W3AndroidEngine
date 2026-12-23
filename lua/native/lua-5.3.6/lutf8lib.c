@@ -254,3 +254,16 @@ LUAMOD_API int luaopen_utf8 (lua_State *L) {
   return 1;
 }
 
+/* WC-PERSIST: the C functions that persisted coroutines refer to, for the permanents table */
+void wc_permutf8lib (lua_State *L, int forUnpersist) {
+  luaL_checkstack(L, 2, NULL);
+  if (forUnpersist) {
+    lua_pushstring(L, "__wc.utf8.iter_aux");
+    lua_pushcfunction(L, iter_aux);
+  }
+  else {
+    lua_pushcfunction(L, iter_aux);
+    lua_pushstring(L, "__wc.utf8.iter_aux");
+  }
+  lua_rawset(L, -3);
+}

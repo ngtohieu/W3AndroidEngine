@@ -55,6 +55,8 @@ tasks.register("buildNativeDesktop") {
         def outDir = nativeOutDir.get().asFile
         outDir.mkdirs()
         if (compiler == null) {
+            // An older library would not fit the classes.
+            new File(outDir, libraryFileName).delete()
             logger.warn("No C compiler found (set -Pwarsmash.cc=<path> or CC): the desktop Lua library is not built")
             return
         }

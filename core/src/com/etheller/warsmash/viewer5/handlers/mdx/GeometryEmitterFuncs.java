@@ -19,7 +19,6 @@ import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.TextureMapper;
 import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
 import com.etheller.warsmash.viewer5.gl.ClientBuffer;
-import com.etheller.warsmash.viewer5.gl.StreamBuffer;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
 import com.etheller.warsmash.viewer5.handlers.EmitterObject;
@@ -87,7 +86,6 @@ public class GeometryEmitterFuncs {
 	private static final Vector3 startHeap = new Vector3();
 	private static final Vector3 endHeap = new Vector3();
 	private static final float[] vectorTemp = new float[3];
-	private static int[] drawCounts = new int[8];
 	private static final Vector3[] vector3Heap = { new Vector3(), new Vector3(), new Vector3(), new Vector3(),
 			new Vector3(), new Vector3() };
 
@@ -367,7 +365,9 @@ public class GeometryEmitterFuncs {
 		final float[] staging = buffer.staging;
 		int offset = 0;
 
-		for (final EventObjectSpl object : objects) {
+		// The dead stay in the list behind the living, to be used again.
+		for (int i = 0, n = emitter.alive; i < n; i++) {
+			final EventObjectSpl object = objects.get(i);
 			final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 
 			// Once one object does not fit, none of the later ones do either.
@@ -451,7 +451,8 @@ public class GeometryEmitterFuncs {
 		final float[] staging = buffer.staging;
 		int offset = 0;
 
-		for (final EventObjectUbr object : objects) {
+		for (int i = 0, n = emitter.alive; i < n; i++) {
+			final EventObjectUbr object = objects.get(i);
 			final int floatOffset = (base + offset) * FLOATS_PER_OBJECT;
 
 			System.arraycopy(object.vertices, 0, staging, floatOffset + FLOAT_OFFSET_P0, 12);
@@ -496,7 +497,7 @@ public class GeometryEmitterFuncs {
 	}
 
 	/** How many instances the emitter draws this frame; 0 when it draws nothing. */
-	private static int drawCount(final MdxEmitter<?, ?, ?> emitter) {
+	static int drawCount(final MdxEmitter<?, ?, ?> emitter) {
 		int alive = emitter.alive;
 		final EmitterObject emitterObject = emitter.emitterObject;
 		final int emitterType = emitterObject.getGeometryEmitterType();
@@ -520,89 +521,46 @@ public class GeometryEmitterFuncs {
 		return Math.max(alive, 0);
 	}
 
-	/** Whether any of the emitters has something to draw, which {@link #renderEmitters} would find out too. */
-	public static boolean anyToDraw(final SkeletalNode[] nodes, final int[] emitterNodes) {
+	/** Whether the scene uploaded something of any of the emitters. */
+	static boolean anyToDraw(final SkeletalNode[] nodes, final int[] emitterNodes) {
 		for (int i = 0, n = emitterNodes.length; i < n; i++) {
-			final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
-			// no emitter draws more than it has particles alive
-			if ((emitter.alive > 0) && (drawCount(emitter) > 0)) {
+			if (((MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object).drawn > 0) {
 				return true;
 			}
 		}
 		return false;
 	}
 
-	/**
-	 * Draws the emitters of one model instance. Their instance data goes into the shared buffer one emitter after the
-	 * other and is uploaded once, into a buffer the GPU is no longer reading.
-	 */
-	public static int renderEmitters(final SkeletalNode[] nodes, final int[] emitterNodes, final ShaderProgram shader,
-			final EmitterLocations loc) {
-		final int count = emitterNodes.length;
-		if (drawCounts.length < count) {
-			drawCounts = new int[count];
+	/** Puts what the emitter draws into the buffer, at its place among the others. */
+	static void stage(final MdxEmitter<?, ?, ?> emitter, final ClientBuffer buffer) {
+		final int base = emitter.firstDrawn;
+		switch (emitter.emitterObject.getGeometryEmitterType()) {
+		case EMITTER_PARTICLE2:
+			bindParticleEmitter2Buffer((ParticleEmitter2) emitter, buffer, base);
+			break;
+		case EMITTER_RIBBON:
+			bindRibbonEmitterBuffer((RibbonEmitter) emitter, buffer, base);
+			break;
+		case EMITTER_SPLAT:
+			bindEventObjectSplEmitterBuffer((EventObjectSplEmitter) emitter, buffer, base);
+			break;
+		default:
+			bindEventObjectUbrEmitterBuffer((EventObjectUbrEmitter) emitter, buffer, base);
+			break;
 		}
-		final int[] counts = drawCounts;
-		int total = 0;
-		ModelViewer viewer = null;
+	}
 
-		for (int i = 0; i < count; i++) {
-			final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
-			final int alive = drawCount(emitter);
-			counts[i] = alive;
-			if (alive > 0) {
-				total += alive;
-				viewer = emitter.instance.model.viewer;
-			}
-		}
-		if (total == 0) {
-			return 0;
-		}
-
+	/** Draws the emitters of one model instance, which {@link EmitterStaging} uploaded with those of all the others. */
+	static void renderEmitters(final SkeletalNode[] nodes, final int[] emitterNodes, final ModelViewer viewer,
+			final ShaderProgram shader, final EmitterLocations loc) {
 		final ANGLEInstancedArrays instancedArrays = viewer.webGL.instancedArrays;
-		final ClientBuffer buffer = viewer.buffer;
-
-		final long stagingStart = PerfStats.microStart();
-		buffer.reserve(total * BYTES_PER_OBJECT);
-
-		int base = 0;
-		for (int i = 0; i < count; i++) {
-			if (counts[i] > 0) {
-				final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
-				switch (emitter.emitterObject.getGeometryEmitterType()) {
-				case EMITTER_PARTICLE2:
-					bindParticleEmitter2Buffer((ParticleEmitter2) emitter, buffer, base);
-					break;
-				case EMITTER_RIBBON:
-					bindRibbonEmitterBuffer((RibbonEmitter) emitter, buffer, base);
-					break;
-				case EMITTER_SPLAT:
-					bindEventObjectSplEmitterBuffer((EventObjectSplEmitter) emitter, buffer, base);
-					break;
-				default:
-					bindEventObjectUbrEmitterBuffer((EventObjectUbrEmitter) emitter, buffer, base);
-					break;
-				}
-				base += counts[i];
-			}
-		}
-
-		final long uploadStart = PerfStats.microStart();
-		PerfStats.micro(PerfStats.Micro.EMITTER_STAGING, stagingStart);
-		final StreamBuffer stream = viewer.emitterStream;
-		stream.write(buffer.byteView, total * BYTES_PER_OBJECT, viewer.frame);
 		final long drawStart = PerfStats.microStart();
-		PerfStats.micro(PerfStats.Micro.EMITTER_UPLOAD, uploadStart);
-		PerfStats.count(PerfStats.Count.EMITTER_PARTICLES, total);
-
-		base = 0;
-		for (int i = 0; i < count; i++) {
-			final int alive = counts[i];
-			if (alive > 0) {
+		for (int i = 0, n = emitterNodes.length; i < n; i++) {
+			final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
+			if (emitter.drawn > 0) {
 				PerfStats.count(PerfStats.Count.EMITTERS_DRAWN, 1);
-				final MdxEmitter<?, ?, ?> emitter = (MdxEmitter<?, ?, ?>) nodes[emitterNodes[i]].object;
 				final int emitterType = emitter.emitterObject.getGeometryEmitterType();
-				final int byteBase = base * BYTES_PER_OBJECT;
+				final int byteBase = emitter.firstDrawn * BYTES_PER_OBJECT;
 
 				switch (emitterType) {
 				case EMITTER_PARTICLE2:
@@ -620,7 +578,7 @@ public class GeometryEmitterFuncs {
 				}
 
 				// Binding the textures and layers above may have changed the bound array buffer.
-				stream.bind();
+				viewer.emitterStream.bind();
 
 				shader.setUniformf(loc.emitter, emitterType);
 
@@ -638,12 +596,10 @@ public class GeometryEmitterFuncs {
 						byteBase + BYTE_OFFSET_LEFT_RIGHT_TOP);
 
 				PerfStats.draw();
-				instancedArrays.glDrawArraysInstancedANGLE(GL20.GL_TRIANGLES, 0, 6, alive);
-				base += alive;
+				instancedArrays.glDrawArraysInstancedANGLE(GL20.GL_TRIANGLES, 0, 6, emitter.drawn);
 			}
 		}
 		PerfStats.micro(PerfStats.Micro.EMITTER_DRAW, drawStart);
-		return total;
 	}
 
 	private static final float[] asFloatArray(final Vector3 vec) {

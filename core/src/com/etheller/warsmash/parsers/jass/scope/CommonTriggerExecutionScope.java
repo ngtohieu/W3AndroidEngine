@@ -5,6 +5,7 @@ import java.util.Map;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -125,8 +126,25 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 	private CGameState eventGameState;
 	private CPlayerState eventPlayerState;
 
+	/** Whether something still to run holds this scope, see {@link #nextFilterScope}. */
+	@SavedTransient
+	private boolean kept;
+	/** See {@link #isChanged}. */
+	@SavedTransient
+	private boolean changed;
+
 	public CommonTriggerExecutionScope(final Trigger triggeringTrigger) {
 		super(triggeringTrigger);
+	}
+
+	@Override
+	public void keep() {
+		this.kept = true;
+	}
+
+	/** Whether a script changed what this scope tells, so that it is not for the next event any more. */
+	public boolean isChanged() {
+		return this.changed;
 	}
 
 	/**
@@ -159,7 +177,11 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 	private static CommonTriggerExecutionScope derive(final TriggerExecutionScope parentScope) {
 		if (parentScope instanceof CommonTriggerExecutionScope) {
 			try {
-				return (CommonTriggerExecutionScope) ((CommonTriggerExecutionScope) parentScope).clone();
+				final CommonTriggerExecutionScope scope = (CommonTriggerExecutionScope) ((CommonTriggerExecutionScope) parentScope)
+						.clone();
+				scope.kept = false;
+				scope.changed = false;
+				return scope;
 			}
 			catch (final CloneNotSupportedException e) {
 				throw new IllegalStateException(e);
@@ -495,6 +517,12 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		return this.issuedOrderId;
 	}
 
+	/** Measured on 1.29: only these two events have an order point; in any other one its location is null. */
+	public boolean isPointOrderEvent() {
+		return (this.triggerEventId == JassGameEventsWar3.EVENT_UNIT_ISSUED_POINT_ORDER)
+				|| (this.triggerEventId == JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER);
+	}
+
 	public float getOrderPointX() {
 		return this.orderPointX;
 	}
@@ -603,7 +631,18 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		return this.damageTaken;
 	}
 
+	/** Whether the event being handled is that of a hit, the only events with a damage for a script to read. */
+	public boolean isDamageEvent() {
+		return (this.triggerEventId == JassGameEventsWar3.EVENT_UNIT_DAMAGED)
+				|| (this.triggerEventId == JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGED)
+				|| (this.triggerEventId == JassGameEventsWar3.EVENT_UNIT_DAMAGING)
+				|| (this.triggerEventId == JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGING);
+	}
+
 	public void setDamageTaken(final float damageTaken) {
+		// What this script set is not for the next one that would use the scope again.
+		this.kept = true;
+		this.changed = true;
 		this.damageTaken = damageTaken;
 		if (this.damageEvent != null) {
 			this.damageEvent.setDamage(damageTaken);
@@ -729,6 +768,21 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		return scope;
 	}
 
+	/**
+	 * The same for the next unit of an enumeration: the scope of the unit before, unless a thread or a command that is
+	 * still to run holds it.
+	 *
+	 * @param previous null for the first unit
+	 */
+	public static CommonTriggerExecutionScope nextFilterScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CUnit filterUnit) {
+		if ((previous == null) || previous.kept) {
+			return filterScope(parentScope, filterUnit);
+		}
+		previous.filterUnit = filterUnit;
+		return previous;
+	}
+
 	public static CommonTriggerExecutionScope enumScope(final TriggerExecutionScope parentScope, final CUnit enumUnit) {
 		final CommonTriggerExecutionScope scope = derive(parentScope);
 		scope.enumUnit = enumUnit;
@@ -786,6 +840,12 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 			scope.triggerEventId = JassGameEventsWar3.EVENT_GAME_TIMER_EXPIRED;
 		}
 		return scope;
+	}
+
+	/** The scope of the timer's last callback again, unless something still holds it or a script changed it. */
+	public static CommonTriggerExecutionScope nextExpiringTimer(final CommonTriggerExecutionScope previous,
+			final CTimer timer) {
+		return (previous == null) || previous.kept ? expiringTimer(null, timer) : previous;
 	}
 
 	public static CommonTriggerExecutionScope timerEventScope(final Trigger trigger) {
@@ -979,6 +1039,13 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		final CommonTriggerExecutionScope scope = unitTriggerScope(JassGameEventsWar3.EVENT_UNIT_STATE_LIMIT, trigger,
 				triggerUnit);
 		scope.eventUnitState = state;
+		return scope;
+	}
+
+	/** An event that comes with nothing but itself. */
+	public static CommonTriggerExecutionScope gameEventScope(final JassGameEventsWar3 event, final Trigger trigger) {
+		final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger, TriggerExecutionScope.EMPTY);
+		scope.triggerEventId = event;
 		return scope;
 	}
 

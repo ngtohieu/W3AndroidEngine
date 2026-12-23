@@ -1,17 +1,16 @@
 package com.etheller.warsmash.units.custom;
 
-import java.io.ByteArrayOutputStream;
-import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -20,7 +19,6 @@ import java.util.Set;
 
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 /**
@@ -148,6 +146,8 @@ public final class War3ObjectDataChangeset {
 	private ObjectMap custom = new ObjectMap();
 	private char expected;
 	private War3ID lastused;
+	private final List<String> problems = new ArrayList<>();
+	private IOException damage;
 
 	public char kind;
 	public boolean detected;
@@ -229,12 +229,9 @@ public final class War3ObjectDataChangeset {
 		return this.nameField;
 	}
 
+	/** Whether a change has a level and a data pointer: the file's own kind tells, its first field may be unknown. */
 	public boolean extended() {
-		char cmp = this.kind;
-		if (!this.detected) {
-			cmp = this.expected;
-		}
-		switch (cmp) {
+		switch (this.expected) {
 		case 'u':
 		case 'h':
 		case 'b':
@@ -359,197 +356,181 @@ public final class War3ObjectDataChangeset {
 		mergetable(this.original, this.custom, obj.custom, collisionHandling);
 	}
 
-	public void loadtable(final LittleEndianDataInputStream stream, final ObjectMap map, final boolean isOriginal,
-			final WTS wts, final boolean inlineWTS) throws IOException {
-		final War3ID noid = new War3ID(0);
-		final ByteArrayOutputStream stringBytes = new ByteArrayOutputStream();
-		final int count = stream.readInt();
+	/**
+	 * A table up to the first place that does not read: nothing there tells where the next object starts.
+	 */
+	private void loadtable(final ObjectDataInput input, final ObjectMap map, final boolean isOriginal, final WTS wts,
+			final boolean inlineWTS, final Map<War3ID, War3ID> ids) throws IOException {
+		final Set<War3ID> repeated = new HashSet<>();
+		final int count = input.readCount("objects");
 		for (int i = 0; i < count; i++) {
-			final long nanoTime = System.nanoTime();
-			War3ID origid;
-			War3ID newid = null;
-			origid = readWar3ID(stream);
-			ObjectDataChangeEntry existingObject;
+			input.at(null);
+			final War3ID origid = known(ids, input.readId("object"));
+			final War3ID newid;
 			if (isOriginal) {
-				if (noid.equals(origid)) {
-					throw new IOException("the input stream might be screwed");
-				}
-				existingObject = map.get(origid);
-				if (existingObject == null) {
-					existingObject = new ObjectDataChangeEntry(origid, noid);
-				}
-				existingObject.setNewId(readWar3ID(stream));
+				input.at(origid);
+				newid = known(ids, new War3ID(input.readIdValue()));
 			}
 			else {
-				newid = readWar3ID(stream);
-				if (noid.equals(origid) || noid.equals(newid)) {
-					throw new IOException("the input stream might be screwed");
+				newid = known(ids, input.readId("object made from " + origid));
+				input.at(newid);
+			}
+			final War3ID key = isOriginal ? origid : newid;
+			ObjectDataChangeEntry object = map.get(key);
+			if (object == null) {
+				object = new ObjectDataChangeEntry(origid, newid);
+				map.put(key, object);
+			}
+			else {
+				if (repeated.add(key)) {
+					this.problems.add("object " + key + " is there more than once, its changes are joined");
 				}
-				existingObject = map.get(newid);
-				if (existingObject == null) {
-					existingObject = new ObjectDataChangeEntry(origid, newid);
-				}
-				else {
-					// A table read later redefines the custom object on its own base object.
-					existingObject.setOldId(origid);
-				}
+				// A table read later redefines the custom object on its own base object.
+				object.setOldId(origid);
+				object.setNewId(newid);
 			}
 			if (this.version >= 3) {
-				final int reforged133JunkCount = stream.readInt();
-				for (int reforged133JunkIndex = 0; reforged133JunkIndex < reforged133JunkCount; reforged133JunkIndex++) {
-					final int reforgedJunk = stream.readInt();
+				final int sets = input.readCount("sets");
+				for (int set = 0; set < sets; set++) {
+					input.readInt();
+				}
+				if (sets > 1) {
+					this.problems.add("object " + key + " has " + sets + " sets, read as one table of changes");
 				}
 			}
 			// The World Editor keeps an entry with no changes for a standard object whose changes were undone.
-			final int ccount = stream.readInt();
-			if (isOriginal) {
-				debugprint("StandardUnit \"" + origid + "\" " + ccount + " {");
-			}
-			else {
-				debugprint("CustomUnit \"" + origid + ":" + newid + "\" " + ccount + " {");
-			}
+			final int ccount = input.readCount("changes");
 			for (int j = 0; j < ccount; j++) {
-				final War3ID chid = readWar3ID(stream);
-				if (noid.equals(chid)) {
-					throw new IOException("the input stream might be screwed");
-				}
-				if (!this.detected) {
-					this.detected = detectKind(chid);
-				}
-
-				final Change newlyReadChange = new Change();
-				newlyReadChange.setId(chid);
-				newlyReadChange.setVartype(stream.readInt());
-				debugprint("\t\"" + chid + "\" {");
-				debugprint("\t\tType " + newlyReadChange.getVartype() + ",");
-				if (extended()) {
-					newlyReadChange.setLevel(stream.readInt());
-					newlyReadChange.setDataptr(stream.readInt());
-					debugprint("\t\tLevel " + newlyReadChange.getLevel() + ",");
-					debugprint("\t\tData " + newlyReadChange.getDataptr() + ",");
-				}
-
-				switch (newlyReadChange.getVartype()) {
-				case 0:
-					newlyReadChange.setLongval(stream.readInt());
-					debugprint("\t\tValue " + newlyReadChange.getLongval() + ",");
-					break;
-				case 3:
-					newlyReadChange.setStrval(readString(stream, stringBytes, chid));
-					if (inlineWTS && (newlyReadChange.getStrval().length() > 8)
-							&& "TRIGSTR_".equals(newlyReadChange.getStrval().substring(0, 8))) {
-						newlyReadChange.setStrval(WTS.resolve(wts, newlyReadChange.getStrval()));
-						if (newlyReadChange.getStrval().length() > MAX_STR_LEN) {
-							newlyReadChange.setStrval(newlyReadChange.getStrval().substring(0, MAX_STR_LEN - 1));
-						}
-					}
-					debugprint("\t\tValue \"" + newlyReadChange.getStrval() + "\",");
-					break;
-				case 4:
-					newlyReadChange.setBoolval(stream.readInt() == 1);
-					debugprint("\t\tValue " + newlyReadChange.isBoolval() + ",");
-					break;
-				default:
-					newlyReadChange.setRealval(stream.readFloat());
-					debugprint("\t\tValue " + newlyReadChange.getRealval() + ",");
-					break;
-				}
-				final War3ID crap = readWar3ID(stream);
-				debugprint("\t\tExtra \"" + crap + "\",");
-				newlyReadChange.setJunkDNA(crap);
-				List<Change> existingChanges = existingObject.getChanges().get(chid);
-				if (existingChanges == null) {
-					existingChanges = new ArrayList<>();
-				}
-				Change bestTargetChange = null;
-				for (final Change targetChange : existingChanges) {
-					if (targetChange.getLevel() == newlyReadChange.getLevel()) {
-						bestTargetChange = targetChange;
-						break;
-					}
-				}
-				if (bestTargetChange != null) {
-					bestTargetChange.copyFrom(newlyReadChange);
-				}
-				else {
-					existingChanges.add(newlyReadChange.clone());
-					if (existingChanges.size() == 1) {
-						existingObject.getChanges().add(chid, existingChanges);
-					}
-				}
-				debugprint("\t}");
+				readChange(input, object, wts, inlineWTS, ids);
 			}
-			debugprint("}");
-			if ((newid == null) && !isOriginal) {
-				throw new IllegalStateException("custom unit has no ID!");
-			}
-			map.put(isOriginal ? origid : newid, existingObject);
-			final long endNanoTime = System.nanoTime();
-			final long deltaNanoTime = endNanoTime - nanoTime;
 		}
 	}
 
-	/** A string value: UTF-8 up to its terminating zero byte. */
-	private static String readString(final LittleEndianDataInputStream stream, final ByteArrayOutputStream bytes,
-			final War3ID field) throws IOException {
-		bytes.reset();
-		int read;
-		while ((read = stream.read()) != 0) {
-			if (read == -1) {
-				throw new EOFException("the file ends inside the string value of field " + field + " after "
-						+ bytes.size() + " bytes");
-			}
-			bytes.write(read);
+	private void readChange(final ObjectDataInput input, final ObjectDataChangeEntry object, final WTS wts,
+			final boolean inlineWTS, final Map<War3ID, War3ID> ids) throws IOException {
+		final War3ID chid = known(ids, input.readId("field"));
+		if (!this.detected) {
+			this.detected = detectKind(chid);
 		}
-		return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+		final Change change = new Change();
+		change.setId(chid);
+		change.setVartype(input.readInt());
+		if (extended()) {
+			change.setLevel(input.readInt());
+			change.setDataptr(input.readInt());
+		}
+		final List<Change> changes = object.getChanges().getOrMake(chid);
+		switch (change.getVartype()) {
+		case VAR_TYPE_INT:
+		case VAR_TYPE_BOOLEAN:
+			change.setLongval(input.readInt());
+			break;
+		case VAR_TYPE_STRING:
+			String value = input.readString(chid);
+			if (inlineWTS && (value.length() > 8) && value.startsWith("TRIGSTR_")) {
+				value = WTS.resolve(wts, value);
+				if (value.length() > MAX_STR_LEN) {
+					value = value.substring(0, MAX_STR_LEN - 1);
+				}
+			}
+			// most levels of an ability repeat the targets and buffs of the one before
+			final String before = changes.isEmpty() ? null : changes.get(changes.size() - 1).getStrval();
+			change.setStrval(value.equals(before) ? before : value);
+			break;
+		case VAR_TYPE_REAL:
+		case VAR_TYPE_UNREAL:
+			change.setRealval(Float.intBitsToFloat(input.readInt()));
+			break;
+		default:
+			throw input.damaged("field " + chid + " has the unknown type " + change.getVartype());
+		}
+		// the id that closes a change says nothing
+		input.readInt();
+		addChange(changes, change);
 	}
 
-	private War3ID readWar3ID(final LittleEndianDataInputStream stream) throws IOException {
-		return new War3ID(Integer.reverseBytes(stream.readInt()));
+	/** One instance of each id, as the same few hundred fields come again in every object. */
+	private static War3ID known(final Map<War3ID, War3ID> ids, final War3ID id) {
+		final War3ID known = ids.putIfAbsent(id, id);
+		return known == null ? id : known;
 	}
 
-	public boolean load(final LittleEndianDataInputStream stream, final WTS wts, final boolean inlineWTS)
-			throws IOException {
+	/** Adds the change to those of its field; it takes the place of an earlier one of the same level and data pointer. */
+	private static void addChange(final List<Change> changes, final Change change) {
+		for (int i = 0, n = changes.size(); i < n; i++) {
+			final Change known = changes.get(i);
+			if ((known.getLevel() == change.getLevel()) && (known.getDataptr() == change.getDataptr())) {
+				known.copyFrom(change);
+				return;
+			}
+		}
+		changes.add(change);
+	}
+
+	/**
+	 * Adds the changes of a file to those read before it. A file that is cut or damaged gives what stands before the
+	 * place that does not read; {@link #getProblems()} then names that place and its object.
+	 *
+	 * @return false for a version that is not known, of which nothing is read
+	 */
+	public boolean load(final InputStream stream, final WTS wts, final boolean inlineWTS) throws IOException {
 		this.detected = false;
-		this.version = stream.readInt();
-		if ((this.version != 1) && (this.version != 2) && (this.version != 3)) {
-			return false;
-		}
-		final ObjectMap originalBefore = copyOf(this.original);
-		final ObjectMap customBefore = copyOf(this.custom);
+		this.problems.clear();
+		this.damage = null;
+		final ObjectDataInput input = new ObjectDataInput(stream);
+		final ObjectMap readOriginal = new ObjectMap();
+		final ObjectMap readCustom = new ObjectMap();
+		final Map<War3ID, War3ID> ids = new HashMap<>();
 		try {
-			loadtable(stream, this.original, true, wts, inlineWTS);
-			loadtable(stream, this.custom, false, wts, inlineWTS);
+			this.version = input.readInt();
+			if ((this.version != 1) && (this.version != 2) && (this.version != 3)) {
+				this.problems.add("unknown version " + this.version);
+				return false;
+			}
+			loadtable(input, readOriginal, true, wts, inlineWTS, ids);
+			loadtable(input, readCustom, false, wts, inlineWTS, ids);
 		}
-		catch (final IOException | RuntimeException e) {
-			// a file that does not read leaves the changes of the files before it as they were
-			this.original = originalBefore;
-			this.custom = customBefore;
-			throw e;
+		catch (final ObjectDataInput.DamagedException e) {
+			this.damage = e;
+			this.problems.add(e.getMessage());
 		}
+		addRead(this.original, readOriginal);
+		addRead(this.custom, readCustom);
 		return true;
 	}
 
-	/** A copy whose changes are copies too: reading a file changes the changes of objects it names again. */
-	private static ObjectMap copyOf(final ObjectMap map) {
-		final ObjectMap copy = new ObjectMap();
-		for (final Map.Entry<War3ID, ObjectDataChangeEntry> entry : map) {
+	/** Why the file read last does not read to its end; null for one that does. */
+	public IOException getDamage() {
+		return this.damage;
+	}
+
+	/** What was wrong with the file read last, a line for each object it concerns; empty for a sound file. */
+	public List<String> getProblems() {
+		return this.problems;
+	}
+
+	/** Adds the tables of a file to those of the files before it, as if they were one file. */
+	private static void addRead(final ObjectMap map, final ObjectMap read) {
+		for (final Map.Entry<War3ID, ObjectDataChangeEntry> entry : read) {
 			final ObjectDataChangeEntry object = entry.getValue();
-			final ObjectDataChangeEntry objectCopy = new ObjectDataChangeEntry(object.getOldId(), object.getNewId());
-			for (final Map.Entry<War3ID, List<Change>> changes : object.getChanges()) {
-				final List<Change> changesCopy = new ArrayList<>(changes.getValue().size());
-				for (final Change change : changes.getValue()) {
-					changesCopy.add(change.clone());
-				}
-				objectCopy.getChanges().add(changes.getKey(), changesCopy);
+			final ObjectDataChangeEntry known = map.get(entry.getKey());
+			if (known == null) {
+				map.put(entry.getKey(), object);
+				continue;
 			}
-			copy.put(entry.getKey(), objectCopy);
+			known.setOldId(object.getOldId());
+			known.setNewId(object.getNewId());
+			for (final Map.Entry<War3ID, List<Change>> changes : object.getChanges()) {
+				final List<Change> knownChanges = known.getChanges().getOrMake(changes.getKey());
+				for (final Change change : changes.getValue()) {
+					addChange(knownChanges, change);
+				}
+			}
 		}
-		return copy;
 	}
 
 	public boolean load(final File file, final WTS wts, final boolean inlineWTS) throws IOException {
-		try (LittleEndianDataInputStream inputStream = new LittleEndianDataInputStream(new FileInputStream(file))) {
+		try (InputStream inputStream = new FileInputStream(file)) {
 			final boolean result = load(inputStream, wts, inlineWTS);
 			return result;
 		}
@@ -676,9 +657,5 @@ public final class War3ObjectDataChangeset {
 
 	public ObjectMap getCustom() {
 		return this.custom;
-	}
-
-	private static void debugprint(final String s) {
-
 	}
 }

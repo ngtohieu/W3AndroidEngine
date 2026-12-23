@@ -106,7 +106,7 @@ final class MeleeUITeamResources {
 	}
 
 	private static int nameColor(final int playerColor) {
-		return (Integer.parseInt(MeleeChat.playerTextHex(playerColor), 16) << 8) | 0xFF;
+		return MeleeChat.playerTextColorRgba(playerColor);
 	}
 
 	private static int foodColor(final int upkeepLevel) {

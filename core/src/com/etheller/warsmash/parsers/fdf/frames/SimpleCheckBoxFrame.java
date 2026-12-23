@@ -21,6 +21,7 @@ public class SimpleCheckBoxFrame extends AbstractRenderableFrame implements Clic
 	private boolean pushed;
 	private boolean enabled = true;
 	private Runnable onClick;
+	private Runnable scriptOnClick;
 	private UIFrame label;
 	private float minimumTouchHeight;
 	private final Rectangle touchBounds = new Rectangle();
@@ -45,10 +46,20 @@ public class SimpleCheckBoxFrame extends AbstractRenderableFrame implements Clic
 
 	public void setEnabled(final boolean enabled) {
 		this.enabled = enabled;
+		notifyValues();
+	}
+
+	public boolean isEnabled() {
+		return this.enabled;
 	}
 
 	public void setOnClick(final Runnable onClick) {
 		this.onClick = onClick;
+	}
+
+	/** What a trigger of a map script hears, after the frame's own listener, which it does not replace. */
+	public void setScriptOnClick(final Runnable scriptOnClick) {
+		this.scriptOnClick = scriptOnClick;
 	}
 
 	/**
@@ -150,6 +161,9 @@ public class SimpleCheckBoxFrame extends AbstractRenderableFrame implements Clic
 		this.checked = !this.checked;
 		if (this.onClick != null) {
 			this.onClick.run();
+		}
+		if (this.scriptOnClick != null) {
+			this.scriptOnClick.run();
 		}
 	}
 

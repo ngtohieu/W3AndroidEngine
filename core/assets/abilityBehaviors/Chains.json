@@ -13,6 +13,14 @@
 				"type": "rawFloat",
 				"value": 0.25
 			},
+			"lightningDuration": {
+				"type": "rawFloat",
+				"value": 1
+			},
+			"jumpOrder": {
+				"type": "rawInteger",
+				"value": 0
+			},
 			"jumpCondition": {
 				"type": "and",
 				"conditions": [{
@@ -149,6 +157,20 @@
 						"value": "firstHitDelay"
 					}
 				},
+				"lightningDuration": {
+					"type": "reuseFloat",
+					"name": {
+						"type": "rawString",
+						"value": "lightningDuration"
+					}
+				},
+				"sort": {
+					"type": "reuseInteger",
+					"name": {
+						"type": "rawString",
+						"value": "jumpOrder"
+					}
+				},
 				"allowMultipleBouncesPerUnit": {
 					"type": "rawBoolean",
 					"value": "false"
@@ -165,6 +187,13 @@
 					"name": {
 						"type": "rawString",
 						"value": "onHit"
+					}
+				}],
+				"onEnd": [{
+					"type": "deleteStoredValue",
+					"key": {
+						"type": "rawString",
+						"value": "amount"
 					}
 				}]
 		}]
@@ -185,9 +214,58 @@
 			}
 		}],
 		"reuseCallbacks": {
-			"firstHitDelay": {
+			"lightningDuration": {
 				"type": "rawFloat",
-				"value": 0
+				"value": 2
+			},
+			"jumpOrder": {
+				"type": "f2i",
+				"value": {
+					"type": "f*",
+					"value1": {
+						"type": "f-",
+						"value1": {
+							"type": "f-",
+							"value1": {
+								"type": "i2f",
+								"value": {
+									"type": "getUnitMaximumHp",
+									"unit": {
+										"type": "getCompUnit2"
+									}
+								}
+							},
+							"value2": {
+								"type": "getUnitCurrentHp",
+								"unit": {
+									"type": "getCompUnit2"
+								}
+							}
+						},
+						"value2": {
+							"type": "f-",
+							"value1": {
+								"type": "i2f",
+								"value": {
+									"type": "getUnitMaximumHp",
+									"unit": {
+										"type": "getCompUnit1"
+									}
+								}
+							},
+							"value2": {
+								"type": "getUnitCurrentHp",
+								"unit": {
+									"type": "getCompUnit1"
+								}
+							}
+						}
+					},
+					"value2": {
+						"type": "rawFloat",
+						"value": 100
+					}
+				}
 			},
 			"targetCondition": {
 				"type": "and",
@@ -259,17 +337,29 @@
 					},
 					"effectType": "TARGET"
 				},{
-					"type": "heal",
-					"target": {
-						"type": "getChainUnit"
-					},
-					"amount": {
-						"type": "getStoredFloatByKey",
-						"key": {
-							"type": "rawString",
-							"value": "amount"
+					"type": "if",
+					"condition": {
+						"type": "not",
+						"condition": {
+							"type": "isUnitDead",
+							"unit": {
+								"type": "getChainUnit"
+							}
 						}
-					}
+					},
+					"thenActions": [{
+							"type": "heal",
+							"target": {
+								"type": "getChainUnit"
+							},
+							"amount": {
+								"type": "getStoredFloatByKey",
+								"key": {
+									"type": "rawString",
+									"value": "amount"
+								}
+							}
+					}]
 				},{
 					"type": "storeValueLocally",
 					"key": {

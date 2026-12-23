@@ -213,4 +213,35 @@ class ArenaTargetLockTest {
 		assertTrue(MeleeUI.reachesTopHud(under, 503, clock, null, null), "the Hero Arena bar's bottom, across the width");
 		assertFalse(MeleeUI.reachesTopHud(under, 505, clock, null, null));
 	}
+
+	@Test
+	void nothingChangesWhileTheFrameDoesNotTellOfTheTargetYet() {
+		final boolean[] known = new boolean[1];
+		final ArenaTargetLock.Targets frame = new ArenaTargetLock.Targets() {
+			@Override
+			public boolean known(final int targetHandleId, final int targetSerial) {
+				return known[0];
+			}
+
+			@Override
+			public boolean attackable(final int targetHandleId, final int targetSerial) {
+				return false;
+			}
+
+			@Override
+			public float distance(final int targetHandleId, final int targetSerial) {
+				return 0;
+			}
+
+			@Override
+			public float acquisitionRange() {
+				return 600;
+			}
+		};
+		this.lock.attacked(7, 1);
+		assertTrue(this.lock.check(frame));
+		assertEquals(7, this.lock.target());
+		known[0] = true;
+		assertFalse(this.lock.check(frame));
+	}
 }

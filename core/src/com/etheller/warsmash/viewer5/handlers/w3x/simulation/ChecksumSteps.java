@@ -19,6 +19,11 @@ public interface ChecksumSteps {
 	/** The finished checksum. */
 	int value();
 
+	/** The sums of the parts the finished checksum is made of (see {@link SimulationChecksum#partNames}); or none. */
+	default int[] parts() {
+		return new int[0];
+	}
+
 	/** Whether {@link #finalValue} can make the checksum of the game at the step it is at. */
 	default boolean canFinish() {
 		return false;

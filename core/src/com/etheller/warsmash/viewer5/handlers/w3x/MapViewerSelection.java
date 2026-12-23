@@ -475,16 +475,10 @@ final class MapViewerSelection {
 	 */
 	static RenderWidget rayPickUnit(final War3MapViewer viewer, final float x, final float y, final CWidgetFilterFunction filter) {
 		if (!PickCache.isCacheable(filter)) {
-			return rayPickUnitUncached(viewer, x, y, filter);
+			return rayPickUnit(viewer, x, y, filter, viewer.widgets);
 		}
 		final float[] key = viewer.pickKey;
-		final float[] ray = War3MapViewer.rayHeap;
-		War3MapViewer.mousePosHeap.set(x, y);
-		viewer.worldScene.camera.screenToWorldRay(ray, War3MapViewer.mousePosHeap);
-		key[0] = x;
-		key[1] = y;
-		System.arraycopy(ray, 0, key, 2, 6);
-		System.arraycopy(viewer.worldScene.camera.viewProjectionMatrix.val, 0, key, 8, 16);
+		fillPickKey(viewer, x, y, key);
 		final int frame = viewer.pickFrame;
 		final int listVersion = viewer.widgets.version();
 		final int listSize = viewer.widgets.size();
@@ -492,26 +486,51 @@ final class MapViewerSelection {
 		if (slot >= 0) {
 			return viewer.pickCache.result(slot);
 		}
-		final RenderWidget found = rayPickUnitUncached(viewer, x, y, filter);
+		final PickCandidates<RenderWidget> candidates = viewer.rayCandidates;
+		if (!candidates.isFor(key, frame, listVersion, listSize, 0)) {
+			setPickRay(viewer, x, y);
+			for (final RenderWidget widget : viewer.widgets) {
+				final MdxComplexInstance instance = widget.getInstance();
+				if (instance.shown() && !rayMissesPickReach(War3MapViewer.gdxRayHeap, widget, instance)) {
+					candidates.found.add(widget);
+				}
+			}
+		}
+		final RenderWidget found = rayPickUnit(viewer, x, y, filter, candidates.found);
 		viewer.pickCache.put(filter, key, frame, listVersion, listSize, found);
 		return found;
 	}
 
-	private static RenderWidget rayPickUnitUncached(final War3MapViewer viewer, final float x, final float y,
-			final CWidgetFilterFunction filter) {
+	private static void fillPickKey(final War3MapViewer viewer, final float x, final float y, final float[] key) {
+		War3MapViewer.mousePosHeap.set(x, y);
+		viewer.worldScene.camera.screenToWorldRay(War3MapViewer.rayHeap, War3MapViewer.mousePosHeap);
+		key[0] = x;
+		key[1] = y;
+		System.arraycopy(War3MapViewer.rayHeap, 0, key, 2, 6);
+		System.arraycopy(viewer.worldScene.camera.viewProjectionMatrix.val, 0, key, 8, 16);
+	}
+
+	private static void setPickRay(final War3MapViewer viewer, final float x, final float y) {
 		final float[] ray = War3MapViewer.rayHeap;
 		War3MapViewer.mousePosHeap.set(x, y);
 		viewer.worldScene.camera.screenToWorldRay(ray, War3MapViewer.mousePosHeap);
 		War3MapViewer.gdxRayHeap.set(ray[0], ray[1], ray[2], ray[3] - ray[0], ray[4] - ray[1], ray[5] - ray[2]);
 		War3MapViewer.gdxRayHeap.direction.nor();// needed for libgdx
+	}
+
+	/** @param widgets all of them, or those the ray can reach, in the same order */
+	private static RenderWidget rayPickUnit(final War3MapViewer viewer, final float x, final float y,
+			final CWidgetFilterFunction filter, final List<RenderWidget> widgets) {
+		setPickRay(viewer, x, y);
 
 		RenderWidget entity = null;
 		RenderWidget tree = null;
 		float treeDepth = Float.MAX_VALUE;
-		War3MapViewer.intersectionHeap2.set(ray[3], ray[4], ray[5]);
+		War3MapViewer.intersectionHeap2.set(War3MapViewer.rayHeap[3], War3MapViewer.rayHeap[4],
+				War3MapViewer.rayHeap[5]);
 		final PresentationClock clock = viewer.getPresentation();
 		final SimFrame frame = clock == null ? null : clock.frameBefore();
-		for (final RenderWidget unit : viewer.widgets) {
+		for (final RenderWidget unit : widgets) {
 			final MdxComplexInstance instance = unit.getInstance();
 			if (!instance.shown() || rayMissesPickReach(War3MapViewer.gdxRayHeap, unit, instance)) {
 				continue;
@@ -825,23 +844,53 @@ final class MapViewerSelection {
 	 */
 	static RenderWidget pickNearestTree(final War3MapViewer viewer, final float x, final float y, final float tolerancePx,
 			final CWidgetFilterFunction filter) {
-		if (!getClickLocation(viewer, viewer.constructionPickHeap, (int) x, (int) y, false, false)) {
-			// A point off the map has no ground to measure from; the point a pick used last would be taken instead.
-			return null;
-		}
-		final float pickX = viewer.constructionPickHeap.x;
-		final float pickY = viewer.constructionPickHeap.y;
-		getClickLocation(viewer, viewer.constructionPickHeap, (int) (x + tolerancePx), (int) y, false, false);
-		final float tolerance = (float) Math.hypot(viewer.constructionPickHeap.x - pickX,
-				viewer.constructionPickHeap.y - pickY);
 		final PresentationClock clock = viewer.getPresentation();
 		final SimFrame frame = clock == null ? null : clock.frameBefore();
 		if ((clock != null) && (frame == null)) {
 			return null;
 		}
+		final PickCandidates<RenderDestructable> candidates = viewer.treeCandidates;
+		final float[] key = viewer.treePickKey;
+		fillPickKey(viewer, x, y, key);
+		key[PickCache.KEY_LENGTH] = tolerancePx;
+		if (!candidates.isFor(key, viewer.pickFrame, viewer.widgets.version(), viewer.widgets.size(),
+				frame == null ? -1 : frame.sequence)) {
+			findTreesInReach(viewer, x, y, tolerancePx, frame, candidates.found);
+		}
+		if (!viewer.treePickOnMap) {
+			return null;
+		}
+		return nearestTree(viewer, frame, filter, candidates.found, null);
+	}
+
+	/** The trees and other destructables the tap may take, before anything that may differ from filter to filter. */
+	private static void findTreesInReach(final War3MapViewer viewer, final float x, final float y,
+			final float tolerancePx, final SimFrame frame, final List<RenderDestructable> found) {
+		viewer.treePickOnMap = getClickLocation(viewer, viewer.constructionPickHeap, (int) x, (int) y, false, false);
+		if (!viewer.treePickOnMap) {
+			// A point off the map has no ground to measure from; the point a pick used last would be taken instead.
+			return;
+		}
+		viewer.treePickX = viewer.constructionPickHeap.x;
+		viewer.treePickY = viewer.constructionPickHeap.y;
+		getClickLocation(viewer, viewer.constructionPickHeap, (int) (x + tolerancePx), (int) y, false, false);
+		viewer.treePickTolerance = (float) Math.hypot(viewer.constructionPickHeap.x - viewer.treePickX,
+				viewer.constructionPickHeap.y - viewer.treePickY);
+		nearestTree(viewer, frame, null, viewer.widgets.destructables, found);
+	}
+
+	/**
+	 * @param reached when given, takes every destructable within reach and none is picked
+	 */
+	private static RenderWidget nearestTree(final War3MapViewer viewer, final SimFrame frame,
+			final CWidgetFilterFunction filter, final List<RenderDestructable> widgets,
+			final List<RenderDestructable> reached) {
+		final float pickX = viewer.treePickX;
+		final float pickY = viewer.treePickY;
+		final float tolerance = viewer.treePickTolerance;
 		RenderWidget best = null;
 		float bestDistance = Float.MAX_VALUE;
-		for (final RenderDestructable widget : viewer.widgets.destructables) {
+		for (final RenderDestructable widget : widgets) {
 			final CDestructable tree = widget.getSimulationDestructable();
 			final float treeX;
 			final float treeY;
@@ -861,6 +910,10 @@ final class MapViewerSelection {
 			final float dx = treeX - pickX;
 			final float dy = treeY - pickY;
 			if (farBeyondReach(dx, dy, radius)) {
+				continue;
+			}
+			if (reached != null) {
+				reached.add(widget);
 				continue;
 			}
 			if (frame != null) {

@@ -12,6 +12,7 @@ import java.nio.ByteOrder;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.parsers.w3x.w3i.RandomUnitTable;
 import com.google.common.io.LittleEndianDataInputStream;
 
@@ -48,11 +49,11 @@ class ParseUtilsCountTest {
 		final ByteBuffer buffer = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
 		buffer.putInt(0).put((byte) 'T').put((byte) 0).putInt(0x7FFFFFFF).putInt(1).putInt(2);
 		final RandomUnitTable table = new RandomUnitTable();
-		assertThrows(EOFException.class, () -> table
-				.load(new LittleEndianDataInputStream(new ByteArrayInputStream(buffer.array(), 0, buffer.position()))));
+		assertThrows(IOException.class, () -> table
+				.load(new MapFileInput("test", new ByteArrayInputStream(buffer.array(), 0, buffer.position()))));
 		final ByteBuffer negative = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
 		negative.putInt(0).put((byte) 'T').put((byte) 0).putInt(-1);
 		assertThrows(IOException.class, () -> new RandomUnitTable().load(
-				new LittleEndianDataInputStream(new ByteArrayInputStream(negative.array(), 0, negative.position()))));
+				new MapFileInput("test", new ByteArrayInputStream(negative.array(), 0, negative.position()))));
 	}
 }

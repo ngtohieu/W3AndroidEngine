@@ -3,7 +3,6 @@ package mpq.util;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 
 public class Cryption {
 	private static final int[] CRYPT_TABLE = new int[0x500];
@@ -92,7 +91,18 @@ public class Cryption {
 	}
 
 	public static byte[] stringToHashable(final String in) {
-		return in.toUpperCase(Locale.US).getBytes(StandardCharsets.UTF_8); // UTF_8 defined for platform independence
+		return toHashable(in.getBytes(StandardCharsets.UTF_8)); // UTF_8 defined for platform independence
+	}
+
+	/** The hashes know the letters of ASCII in upper case only; the bytes of any other letter are taken as they are. */
+	public static byte[] toHashable(final byte[] name) {
+		final byte[] hashable = name.clone();
+		for (int i = 0; i < hashable.length; i++) {
+			if ((hashable[i] >= 'a') && (hashable[i] <= 'z')) {
+				hashable[i] -= 'a' - 'A';
+			}
+		}
+		return hashable;
 	}
 
 	public static int HashString(final String in, final int HashType) {

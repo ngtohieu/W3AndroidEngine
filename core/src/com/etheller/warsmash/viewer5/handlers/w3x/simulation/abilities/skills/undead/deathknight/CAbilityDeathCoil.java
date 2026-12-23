@@ -90,7 +90,7 @@ public class CAbilityDeathCoil extends CAbilityTargetSpellBase {
 					@Override
 					public void onHit(final CSimulation game, CProjectile projectile, final AbilityTarget abilTarget) {
 						final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
-						if ((targetUnit != null) && !targetUnit.isRemovedFromGame()) {
+						if ((targetUnit != null) && !targetUnit.isDead() && !targetUnit.isRemovedFromGame()) {
 							if (!targetUnit.isUnitType(CUnitTypeJass.UNDEAD)) {
 								targetUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.DEATH, null,
 										healAmount * .5f);

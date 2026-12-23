@@ -56,19 +56,16 @@ public final class LuaContinuation implements ThreadContinuation {
 		this.thread = jassThread;
 		this.environment.updateClock();
 		final LuaState lua = this.environment.lua();
-		final int base = lua.getTop();
 		if (this.coroutine == null) {
-			this.environment.pushCode(this.codeId);
-			this.coroutine = lua.newCoroutine();
+			this.coroutine = this.environment.newCoroutine(this.codeId);
 			this.environment.started(this);
 		}
 		final int results;
 		this.environment.enter(this);
 		try {
-			results = lua.resume(this.coroutine, 0);
+			results = lua.resumeForFirstResult(this.coroutine);
 		}
 		catch (final RuntimeException e) {
-			lua.setTop(base);
 			finish(lua);
 			throw e;
 		}
@@ -77,14 +74,17 @@ public final class LuaContinuation implements ThreadContinuation {
 		}
 		if (this.coroutine.isFinished()) {
 			if ((jassThread.stackFrame != null) && (jassThread.stackFrame.stackBase != null)) {
-				jassThread.stackFrame.push(results > 0 ? this.environment.toJassValue(base + 1)
-						: com.etheller.interpreter.ast.value.BooleanJassValue.FALSE);
+				jassThread.stackFrame.push(this.environment.firstResult());
 			}
-			lua.setTop(base);
+			if (results > 0) {
+				lua.pop(results);
+			}
 			finish(lua);
 			return false;
 		}
-		lua.setTop(base);
+		if (results > 0) {
+			lua.pop(results);
+		}
 		if (!jassThread.isSleeping()) {
 			finish(lua);
 			throw new IllegalStateException("A Lua function yielded without a wait");

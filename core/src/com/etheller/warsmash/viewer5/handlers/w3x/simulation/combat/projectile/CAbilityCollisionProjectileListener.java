@@ -20,6 +20,10 @@ public interface CAbilityCollisionProjectileListener {
 	
 	void setCurrentLocation(AbilityPointTarget loc);
 
+	/** The projectile is done and leaves the game. */
+	default void onEnd(final CSimulation game, final CProjectile projectile) {
+	}
+
 	CAbilityCollisionProjectileListener DO_NOTHING = new CAbilityCollisionProjectileListener() {
 		@Override
 		public void onLaunch(CSimulation game, CProjectile projectile, AbilityTarget target) {

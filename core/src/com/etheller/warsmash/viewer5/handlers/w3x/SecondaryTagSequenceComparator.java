@@ -29,13 +29,13 @@ public class SecondaryTagSequenceComparator implements Comparator<IndexedSequenc
     }
 
     public static int getTagsOrdinal(EnumSet<AnimationTokens.SecondaryTag> secondaryTagsA, EnumSet<AnimationTokens.SecondaryTag> ignoredTags) {
-        int secondaryTagsBOrdinal = Integer.MAX_VALUE;
-        for (AnimationTokens.SecondaryTag secondaryTag : secondaryTagsA) {
-            if (secondaryTag.ordinal() < secondaryTagsBOrdinal && !ignoredTags.contains(secondaryTag)) {
-                secondaryTagsBOrdinal = secondaryTag.ordinal();
+        // the tags are in the order of their numbers: the first one that counts is the lowest
+        for (final AnimationTokens.SecondaryTag secondaryTag : AnimationTokens.SecondaryTag.VALUES) {
+            if (secondaryTagsA.contains(secondaryTag) && !ignoredTags.contains(secondaryTag)) {
+                return secondaryTag.ordinal();
             }
         }
-        return secondaryTagsBOrdinal;
+        return Integer.MAX_VALUE;
     }
 
 }

@@ -7,6 +7,11 @@ public interface WTS {
 
 	String get(int key);
 
+	/** The letters outside of ASCII the texts have, the most frequent first. */
+	default String foreignLetters() {
+		return "";
+	}
+
 	WTS DO_NOTHING = new WTS() {
 		@Override
 		public String get(final int key) {

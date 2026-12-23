@@ -1243,6 +1243,12 @@
 									"type": "getLastCreatedBuff"
 								}
 						}]
+					},{
+						"type": "deleteStoredValue",
+						"key": {
+							"type": "rawString",
+							"value": "targetLoc"
+						}
 				}]
 			}]
 	},{
@@ -1281,45 +1287,63 @@
 					"type": "getAbilityDuration"
 				},
 				"actions": [{
-						"type": "for",
-						"times": {
-							"type": "randomInteger",
-							"lowerBound": {
-								"type": "getAbilityDataAsInteger",
-								"dataField": "B"
-							},
-							"upperBound": {
-								"type": "i+",
-								"value1": {
+							"type": "for",
+							"times": {
+								"type": "randomInteger",
+								"lowerBound": {
 									"type": "getAbilityDataAsInteger",
-									"dataField": "C"
+									"dataField": "B"
 								},
-								"value2": {
-									"type": "rawInteger",
-									"value": 1
+								"upperBound": {
+									"type": "i+",
+									"value1": {
+										"type": "getAbilityDataAsInteger",
+										"dataField": "C"
+									},
+									"value2": {
+										"type": "rawInteger",
+										"value": 1
+									}
 								}
-							}
-						},
-						"actions": [{
-							"type": "createUnit",
-							"id": {
-								"type": "getAbilityDataAsRandomIDFromList",
-								"dataField": "A"
 							},
-							"loc": {
-								"type": "getStoredLocationByKey",
-								"key": {
-									"type": "rawString",
-									"value": "targetLoc"
+							"actions": [{
+								"type": "createUnit",
+								"id": {
+									"type": "getAbilityDataAsRandomIDFromList",
+									"dataField": "A"
+								},
+								"loc": {
+									"type": "getStoredLocationByKey",
+									"key": {
+										"type": "rawString",
+										"value": "targetLoc"
+									}
 								}
-							}
-						}]
+							}]
+					},{
+						"type": "deleteStoredValue",
+						"key": {
+							"type": "rawString",
+							"value": "targetLoc"
+						}
 				}]
 			}]
 	},{
 		"ids": [{"id":"ANrc", "castId": "rainofchaos"}],
 		"type": "NORMAL_POINTTARGET",
 		"onAddDisabledAbility": [{
+				"type": "createAbilityFromId",
+				"id": {
+					"type": "getAbilityDataAsID",
+					"dataField": "A"
+				}
+			},{
+				"type": "prepUnownedAbilityForUse",
+				"ability": {
+					"type": "getLastCreatedAbility"
+				}
+		}],
+		"onLevelChange": [{
 				"type": "createAbilityFromId",
 				"id": {
 					"type": "getAbilityDataAsID",

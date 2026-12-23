@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -20,9 +21,6 @@ import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
  * icon, which pulses, and a marker points to where the hero is.
  */
 final class ThumbRingView implements Disposable {
-	private static final float TABLET_HEIGHT_PART = 0.15f;
-	private static final float PHONE_HEIGHT_PART = 0.18f;
-	private static final float MIN_MM = 9f;
 	private static final float IDLE_ALPHA = 0.35f;
 	private static final float HELD_ALPHA = 0.7f;
 	private static final int TEXTURE = 128;
@@ -36,8 +34,10 @@ final class ThumbRingView implements Disposable {
 	private static final Color GOLD = new Color(1.0f, 0.83f, 0.07f, 1.0f);
 
 	private final Viewport uiViewport;
+	private final Matrix4 transform = new Matrix4();
+	private final Matrix4 transformBefore = new Matrix4();
 	private final BooleanSupplier packageInterface;
-	private final float[] screen = new float[5];
+	private final float[] screen = new float[HudScreen.SIZE];
 	private final float[] usual = new float[4];
 	private final float[] placed = new float[4];
 	private final Vector2 temp = new Vector2();
@@ -114,18 +114,12 @@ final class ThumbRingView implements Disposable {
 	 * @param screen the visible screen as {@link HudScreen#bounds} gives it
 	 */
 	void usualRect(final float hudScale, final float[] screen, final float[] out) {
-		final float screenHeight = this.uiViewport.getScreenHeight();
-		final float ppi = Math.max(1f, Gdx.graphics.getPpiY());
-		final boolean tablet = ArenaHudLayout.isTablet(this.uiViewport.getScreenWidth(), screenHeight, ppi,
-				Gdx.graphics.getDensity());
-		final float wanted = (tablet ? TABLET_HEIGHT_PART : PHONE_HEIGHT_PART) * screenHeight * hudScale;
-		final float diameter = Math.max(wanted, (MIN_MM / 25.4f) * ppi);
-		final float perDesign = screenHeight / screen[2];
-		final float size = diameter / perDesign;
-		out[0] = screen[0] + TouchHudGeometry.STICK_LEFT;
-		out[1] = TouchHudGeometry.STICK_BOTTOM;
-		out[2] = size;
-		out[3] = size;
+		HeroArenaPlaces.stick(this.uiViewport.getScreenWidth(), this.uiViewport.getScreenHeight(), Gdx.graphics.getPpiY(),
+				Gdx.graphics.getDensity(), hudScale, screen, out);
+	}
+
+	private float perDesignAcross(final float[] screen) {
+		return this.uiViewport.getScreenWidth() / (screen[1] - screen[0]);
 	}
 
 	/**
@@ -136,15 +130,15 @@ final class ThumbRingView implements Disposable {
 	void layout(final float hudScale) {
 		HudScreen.bounds(this.uiViewport, this.packageInterface.getAsBoolean(), this.screen);
 		usualRect(hudScale, this.screen, this.usual);
-		TouchHudLayout.effective().place(Element.STICK, this.usual, this.screen[0], this.screen[1], this.screen[3],
+		TouchHudLayout.effective().place(Element.STICK, this.usual, this.screen[7], this.screen[8], this.screen[3],
 				this.screen[4], this.placed);
 		final float screenHeight = this.uiViewport.getScreenHeight();
-		final float perDesign = screenHeight / this.screen[2];
-		this.radius = (this.placed[2] * perDesign) / 2;
+		final float perDesign = screenHeight / (this.screen[6] - this.screen[5]);
+		this.radius = (this.placed[3] * perDesign) / 2;
 		this.centerX = this.uiViewport.getScreenX()
-				+ ((this.placed[0] + (this.placed[2] / 2) - this.screen[0]) * perDesign);
-		this.centerY = this.uiViewport.getScreenY()
-				+ ((this.screen[2] - (this.placed[1] + (this.placed[3] / 2))) * perDesign);
+				+ ((this.placed[0] + (this.placed[2] / 2) - this.screen[0]) * perDesignAcross(this.screen));
+		this.centerY = this.uiViewport.getTopGutterHeight()
+				+ ((this.screen[6] - (this.placed[1] + (this.placed[3] / 2))) * perDesign);
 	}
 
 	/** The middle and the radius, in screen pixels with y down. */
@@ -169,6 +163,15 @@ final class ThumbRingView implements Disposable {
 		final float cy = this.temp.y;
 		final float perPixel = this.uiViewport.getWorldHeight() / Math.max(1, this.uiViewport.getScreenHeight());
 		final float r = this.radius * perPixel;
+		// How much wider than high the interface's units are stretched: drawn narrower by it, the stick is round again.
+		final float narrower = (this.uiViewport.getWorldWidth() / Math.max(1, this.uiViewport.getScreenWidth()))
+				/ perPixel;
+		final boolean stretched = Math.abs(narrower - 1) > 0.01f;
+		if (stretched) {
+			this.transformBefore.set(batch.getTransformMatrix());
+			batch.setTransformMatrix(this.transform.set(this.transformBefore).translate(cx * (1 - narrower), 0, 0)
+					.scale(narrower, 1, 1));
+		}
 		final float alpha = held ? HELD_ALPHA : IDLE_ALPHA;
 		batch.setColor(this.color.set(this.ringSkin != null ? Color.WHITE : GREEN).mul(1, 1, 1, alpha));
 		batch.draw(this.ringSkin != null ? this.ringSkin : this.ring, cx - r, cy - r, 2 * r, 2 * r);
@@ -181,7 +184,7 @@ final class ThumbRingView implements Disposable {
 			if (held) {
 				this.temp.set(fingerX, fingerY);
 				this.uiViewport.unproject(this.temp);
-				final float dx = this.temp.x - cx;
+				final float dx = (this.temp.x - cx) / (stretched ? narrower : 1);
 				final float dy = this.temp.y - cy;
 				final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 				final float limit = r * 0.7f;
@@ -194,6 +197,9 @@ final class ThumbRingView implements Disposable {
 			batch.draw(this.knobSkin != null ? this.knobSkin : this.disc, knobX - knob, knobY - knob, 2 * knob, 2 * knob);
 		}
 		batch.setColor(Color.WHITE);
+		if (stretched) {
+			batch.setTransformMatrix(this.transformBefore);
+		}
 	}
 
 	/**

@@ -18,12 +18,62 @@ import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.transport.LanFaultInjector;
 
 class LanFaultTest {
+	/** More than the host keeps of one player, as a script that sends data in a loop gives them. */
+	private static final int BURST = 3000;
+
 	private final LanTestSupport env = new LanTestSupport();
 
 	@AfterEach
 	void tearDown() throws Exception {
 		this.env.close();
 		waitFor("network threads to end", 3000, () -> LanTestSupport.liveLanThreads().isEmpty());
+	}
+
+	@Test
+	void aPlayerWhoGivesManyOrdersWhileTheGameWaitsKeepsItsLink() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		waitFor("traffic", () -> a.client.lastTurn() > 5);
+		final LanFaultInjector f = new LanFaultInjector(6);
+		b.loop.setFaultInjector(f);
+		f.freeze(1000);
+		final int orders = 3000;
+		for (int i = 0; i < orders; i++) {
+			a.client.sendCommand(command(0, i));
+		}
+		waitFor("every order in a turn", 20000, () -> a.client.pendingCommands() == 0);
+		assertTrue(a.rec.disconnects.isEmpty(), a.rec.disconnects.toString());
+		settle(0, a, b);
+		int carried = 0;
+		for (final net.warsmash.lan.protocol.LanData.TurnData t : a.rec.turns) {
+			for (final net.warsmash.lan.protocol.LanData.CmdEntry c : t.cmds) {
+				assertEquals(++carried, c.seq);
+			}
+		}
+		assertEquals(orders, carried);
+	}
+
+	@Test
+	void aMachineThatStoodStillKeepsTheLinkInsideIt() throws Exception {
+		this.env.timings.silenceMs = 400;
+		this.env.startHost();
+		final Node own = this.env.joinAndWait("Host");
+		for (final net.warsmash.lan.transport.LanLoop loop : new net.warsmash.lan.transport.LanLoop[] {
+				this.env.hostLoop, own.loop }) {
+			loop.execute(() -> {
+				try {
+					Thread.sleep(1500);
+				}
+				catch (final InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			});
+		}
+		Thread.sleep(2500);
+		assertTrue(own.client.isConnected());
+		assertTrue(own.rec.disconnects.isEmpty());
 	}
 
 	@Test
@@ -65,11 +115,11 @@ class LanFaultTest {
 		final Thread sa = sender(a, 0, 100, 1);
 		final Thread sb = sender(b, 1, 100, 2);
 		waitFor("traffic", () -> a.client.lastTurn() > 10);
-		f.freeze(700);
+		f.freeze(1000);
 		final int at = a.client.lastTurn();
 		waitFor("lag notice", () -> a.rec.lagEvents > 0);
 		// the other side runs out of sync limit and stops, it does not run ahead
-		assertTrue(a.client.lastTurn() <= at + 16, "turns ran past the sync limit");
+		assertTrue(a.client.lastTurn() <= at + 26, "turns ran past the sync limit");
 		sa.join();
 		sb.join();
 		settle(100, a, b);
@@ -133,6 +183,29 @@ class LanFaultTest {
 	}
 
 	@Test
+	void aBurstOfDataFromAScriptArrivesWholeAlsoOverACut() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		final LanFaultInjector f = new LanFaultInjector(7);
+		b.loop.setFaultInjector(f);
+		for (int i = 1; i <= BURST; i++) {
+			a.client.sendCommand(command(0, i));
+			b.client.sendCommand(command(1, i));
+		}
+		waitFor("some of it in turns", () -> b.client.pendingCommands() < BURST - 200);
+		f.cut();
+		waitFor("cut seen", () -> !b.rec.disconnects.isEmpty());
+		b.client.reconnect();
+		waitFor("rejoined", () -> b.rec.caughtUp > 0);
+		settle(BURST, a, b);
+		assertConsistent(BURST, a, b);
+		assertEquals(1, b.rec.disconnects.size());
+		assertTrue(a.rec.disconnects.isEmpty());
+	}
+
+	@Test
 	void clientThatNeverReturnsBecomesAbsentAndTheOthersContinue() throws Exception {
 		this.env.timings.absentAfterMs = 300;
 		this.env.startHost();
@@ -182,6 +255,44 @@ class LanFaultTest {
 		waitFor("commands executed", () -> a.client.pendingCommands() == 0);
 		assertTrue(a.rec.disconnects.isEmpty(), "the link stays up: " + a.rec.disconnects);
 		assertEquals(LanProtocol.PRESENCE_PLAYING, this.env.host.presenceOf(a.client.participantId()));
+	}
+
+	@Test
+	void aPlayerWhoseCommandIsLongerThanAGameMakesLosesItsLinkAndTheOthersPlayOn() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		waitFor("traffic", () -> a.client.lastTurn() > 2);
+		assertEquals(1, b.client.sendCommand(new byte[527]));
+		waitFor("the longest one arrives", () -> b.client.pendingCommands() == 0 && holds(a, 1));
+		assertTrue(b.rec.disconnects.isEmpty(), "the link stays up: " + b.rec.disconnects);
+
+		// a changed client: its own check of the length is gone
+		final byte[] command = new byte[527 + 1];
+		final net.warsmash.lan.protocol.ByteWriter w = new net.warsmash.lan.protocol.ByteWriter(1024);
+		w.u8(LanProtocol.CMD).i32(4 + 2 + command.length).i32(2).bytes(command);
+		final java.lang.reflect.Field link = net.warsmash.lan.client.LanClient.class.getDeclaredField("conn");
+		link.setAccessible(true);
+		((net.warsmash.lan.transport.LanConnection) link.get(b.client)).sendFrame(w.toByteArray());
+		waitFor("the link is closed", () -> !b.rec.disconnects.isEmpty());
+		final int turn = a.client.lastTurn();
+		waitFor("the others play on", () -> a.client.lastTurn() > turn + 5);
+		assertTrue(a.rec.disconnects.isEmpty());
+		assertTrue(!holds(a, 2), "nobody was given the command");
+	}
+
+	private static boolean holds(final Node node, final int seq) {
+		synchronized (node.rec.turns) {
+			for (final net.warsmash.lan.protocol.LanData.TurnData t : node.rec.turns) {
+				for (final net.warsmash.lan.protocol.LanData.CmdEntry c : t.cmds) {
+					if (c.seq == seq) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	@Test

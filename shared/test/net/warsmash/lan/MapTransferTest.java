@@ -71,10 +71,11 @@ class MapTransferTest {
 
 		@Override
 		public void onMapState(final int s, final LanData.MapInfo map, final File f, final int fail) {
-			this.states.add(s);
-			this.state = s;
 			this.failure = fail;
 			this.file = f;
+			// last: the tests wait for these and then read the rest
+			this.states.add(s);
+			this.state = s;
 		}
 
 		@Override
@@ -91,7 +92,7 @@ class MapTransferTest {
 	}
 
 	/** Records what the host reports about transfers. */
-	static final class HostEvents implements LanHost.MapListener {
+	static class HostEvents implements LanHost.MapListener {
 		final AtomicInteger sendingEvents = new AtomicInteger();
 		final List<String> statuses = new CopyOnWriteArrayList<String>();
 		volatile long maxSent;
@@ -154,6 +155,89 @@ class MapTransferTest {
 
 	// ------------------------------------------------------------------ happy path
 
+	/** What the host's launcher does for a map file that has changed; counts how often it was asked. */
+	private AtomicInteger readsTheMapAgain(final File map) {
+		final AtomicInteger asked = new AtomicInteger();
+		final LanHost host = this.env.host;
+		host.setMapListener(new HostEvents() {
+			@Override
+			public boolean onMapFileChanged(final File file) {
+				if (asked.getAndIncrement() == 0) {
+					new Thread(() -> {
+						try {
+							Thread.sleep(300);
+							host.changeMap(new LanMapIndex(null, null).describe(map), map, 4, false);
+						}
+						catch (final IOException | InterruptedException e) {
+							throw new IllegalStateException(e);
+						}
+					}).start();
+				}
+				return true;
+			}
+		});
+		return asked;
+	}
+
+	private Node inTheMiddleOfTheTransfer(final File map, final MapRecorder rec) throws Exception {
+		this.env.startHost(hostConfig(map));
+		final Node owner = join("Owner", dir("dl0"), new MapRecorder(), map.getParentFile());
+		waitFor("the owner", () -> owner.rec.welcome != null);
+		final LanFaultInjector slow = new LanFaultInjector(4);
+		slow.setDelay(60, 0);
+		this.env.hostLoop.setFaultInjector(slow);
+		final Node a = join("Thrall", dir("dl"), rec);
+		waitFor("some of the map", 10000, () -> !rec.progress.isEmpty() && (rec.state == LanClient.MAP_DOWNLOADING));
+		return a;
+	}
+
+	@Test
+	void aGuestThatCannotKeepTheMapDoesNotLoadItAgainAndAgain() throws Exception {
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "One.w3x"), 400000, 26);
+		this.env.startHost(hostConfig(map));
+		final Node owner = join("Owner", dir("dl0"), new MapRecorder());
+		waitFor("the owner", () -> owner.rec.welcome != null);
+		final File full = dir("full");
+		// it cannot be opened, as a file on a full disk cannot be written
+		new File(net.warsmash.lan.client.MapDownload.partFile(full, new LanMapIndex(null, null).describe(map)), "x").mkdirs();
+		final LanClient.Config c = clientConfig("Thrall", full);
+		c.hostTemplate = LanTestSupport.hostConfig();
+		c.reconnectMs = 20000;
+		final MapRecorder rec = new MapRecorder();
+		this.env.join(c, rec);
+		waitFor("the end of it", 10000, () -> !rec.disconnects.isEmpty());
+		assertEquals(1, rec.states.stream().filter(s -> s == LanClient.MAP_FAILED).count());
+		assertEquals(net.warsmash.lan.client.MapDownload.FAIL_IO, rec.failure);
+	}
+
+	@Test
+	void aMapFileThatChangesWhileItIsSentIsAnnouncedAgain() throws Exception {
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "One.w3x"), 6_000_000, 26);
+		final MapRecorder rec = new MapRecorder();
+		inTheMiddleOfTheTransfer(map, rec);
+		final AtomicInteger asked = readsTheMapAgain(map);
+		MapTestFiles.writeMap(map, 6_000_000, 27);
+		map.setLastModified(map.lastModified() + 5000);
+		waitFor("the map", 20000, () -> (rec.state == LanClient.MAP_READY) || (rec.state == LanClient.MAP_FAILED));
+		assertEquals(LanClient.MAP_READY, rec.state);
+		assertTrue(asked.get() > 0);
+		assertSameContent(map, rec.file);
+	}
+
+	@Test
+	void aMapFileOfWhichOnlyTheDateChangesGoesOnBeingSent() throws Exception {
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "One.w3x"), 6_000_000, 26);
+		final MapRecorder rec = new MapRecorder();
+		inTheMiddleOfTheTransfer(map, rec);
+		final AtomicInteger asked = readsTheMapAgain(map);
+		map.setLastModified(map.lastModified() + 5000);
+		waitFor("the map", 20000, () -> (rec.state == LanClient.MAP_READY) || (rec.state == LanClient.MAP_FAILED));
+		assertEquals(LanClient.MAP_READY, rec.state);
+		assertTrue(asked.get() > 0);
+		assertEquals(1, rec.states.stream().filter(s -> s == LanClient.MAP_DOWNLOADING).count());
+		assertSameContent(map, rec.file);
+	}
+
 	@Test
 	void threeMegabytesReachTwoClientsWhoThenStartTheGame() throws Exception {
 		final File map = MapTestFiles.writeMap(new File(dir("host"), "Three.w3x"), 3 * 1024 * 1024, 21);
@@ -185,12 +269,13 @@ class MapTransferTest {
 		}
 		assertEquals(3 * 1024 * 1024, last);
 		assertEquals(3 * 1024 * 1024, ra.total);
-		assertTrue(hostEvents.sendingEvents.get() >= 2);
-		assertEquals(3 * 1024 * 1024, hostEvents.maxSent);
 		final int idA = a.rec.welcome.participantId;
 		final int idB = b.rec.welcome.participantId;
 		waitFor("host heard HAVE from both", () -> this.env.host.mapStatusOf(idA) == LanProtocol.MAP_STATUS_HAVE
 				&& this.env.host.mapStatusOf(idB) == LanProtocol.MAP_STATUS_HAVE);
+		// the host counts the last chunk after handing it over, so a client can be done before it has
+		assertTrue(hostEvents.sendingEvents.get() >= 2);
+		assertEquals(3 * 1024 * 1024, hostEvents.maxSent);
 		assertTrue(hostEvents.statuses.contains(idA + ":" + LanProtocol.MAP_STATUS_HAVE));
 
 		this.env.startGame(a, b);
@@ -499,7 +584,7 @@ class MapTransferTest {
 	@Test
 	void unsafeAnnouncedNamesNeverTouchTheDisk() throws Exception {
 		final String[] names = { "..\\Evil.w3x", "../Evil.w3x", "sub/Evil.w3x", "C:\\Evil.w3x", "Evil.exe",
-				"Evil.w3x.bat", "con.w3x", "...w3x" };
+				"Evil.w3x.bat", "con.w3x", "con.1.w3x", "nul .w3x", "...w3x" };
 		final File map = MapTestFiles.writeMap(new File(dir("host"), "Fine.w3x"), 100000, 32);
 		final MapHash.Result h = MapHash.compute(map);
 		for (final String name : names) {

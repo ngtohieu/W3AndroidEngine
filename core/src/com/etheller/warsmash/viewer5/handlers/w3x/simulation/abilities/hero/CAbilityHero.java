@@ -40,6 +40,8 @@ public class CAbilityHero extends AbstractCAbility {
 	private boolean xpSuspended;
 	private int heroLevel = 0;
 	private int skillPoints = 1;
+	/** Skill points of levels lost in a form without skills; paid with skills once the hero has them again. */
+	private int skillPointsOwed;
 
 	private HeroStatValue strength;
 	private HeroStatValue agility;
@@ -140,6 +142,7 @@ public class CAbilityHero extends AbstractCAbility {
 			}
 			else {
 				setSkillLevel(game, caster, skillId, abilityType, existingAbility, existingAbility.getLevel() + 1);
+				caster.internalPublishHeroStatsChanged();
 				caster.fireHeroSkillEvents(game, skillId, existingAbility.getLevel());
 			}
 		}
@@ -203,6 +206,7 @@ public class CAbilityHero extends AbstractCAbility {
 	public void setXpQuiet(final CSimulation game, final CUnit unit, final int xp) {
 		this.xp = xp;
 		levelUpHero(game, unit, false, false);
+		clampXpAtLevelCap(game);
 		calculateDerivatedFields(game, unit);
 		unit.internalPublishHeroStatsChanged();
 	}
@@ -231,13 +235,27 @@ public class CAbilityHero extends AbstractCAbility {
 		while (this.heroLevel > newLevel) {
 			this.heroLevel--;
 			this.skillPoints--;
-			unlearnForHeroLevel(game, unit);
+			if (!isDisabled()) {
+				unlearnForHeroLevel(game, unit);
+			}
+			else if (this.skillPoints < 0) {
+				this.skillPoints = 0;
+				this.skillPointsOwed++;
+			}
 		}
 		this.xp = newLevel > 1 ? game.getGameplayConstants().getNeedHeroXPSum(newLevel - 1) : 0;
 		this.skillPoints = Math.max(0, this.skillPoints);
 		calculateDerivatedFields(game, unit);
 		unit.internalPublishHeroStatsChanged();
 		return true;
+	}
+
+	/** The unit is a hero again and has its skills back: levels it lost meanwhile take theirs now. */
+	public void unlearnForLevelsLostInForm(final CSimulation game, final CUnit unit) {
+		this.skillPoints -= this.skillPointsOwed;
+		this.skillPointsOwed = 0;
+		unlearnForHeroLevel(game, unit);
+		this.skillPoints = Math.max(0, this.skillPoints);
 	}
 
 	private void unlearnForHeroLevel(final CSimulation game, final CUnit unit) {
@@ -326,7 +344,10 @@ public class CAbilityHero extends AbstractCAbility {
 			}
 			this.skillPoints += Math.max(0, ((CLevelingAbility) ability).getLevel());
 			this.learnedAbilities.remove(ability);
-			unit.remove(game, ability);
+			// In a form that is no hero the skills are off already; taken off again they would take their bonus twice.
+			if (unit.getAbilities().contains(ability)) {
+				unit.remove(game, ability);
+			}
 		}
 		unit.internalPublishHeroStatsChanged();
 	}
@@ -353,10 +374,16 @@ public class CAbilityHero extends AbstractCAbility {
 		return skills;
 	}
 
-	/** Whether any of the hero's skills is below its top level; the Learn Skills button is there only then. */
+	/**
+	 * Whether any of the hero's skills that its player may use is below its top level; the Learn Skills button is
+	 * there only then.
+	 */
 	public boolean hasSkillToLearn(final CSimulation game, final CUnit unit) {
 		final CAbilityData abilityData = game.getAbilityData();
 		for (final War3ID skill : getCurrentSkills(unit)) {
+			if (isUnavailable(game, unit, skill)) {
+				continue;
+			}
 			final int levelCount = abilityData.getLevelCount(skill);
 			if ((levelCount < 0) || (unit.getAbilityLevel(skill) < Math.max(1, levelCount))) {
 				return true;
@@ -373,9 +400,21 @@ public class CAbilityHero extends AbstractCAbility {
 		final CAbilityData abilityData = game.getAbilityData();
 		int levels = 0;
 		for (final War3ID skill : getCurrentSkills(unit)) {
-			levels += Math.max(0, Math.max(1, abilityData.getLevelCount(skill)) - unit.getAbilityLevel(skill));
+			levels += Math.max(0, Math.max(1, abilityData.getLevelCount(skill)) - skillLevel(unit, skill));
 		}
 		return levels;
+	}
+
+	private int skillLevel(final CUnit unit, final War3ID skill) {
+		if (isDisabled()) {
+			// In a form that is no hero the unit has none of the skills it learned.
+			for (final CAbility learned : this.learnedAbilities) {
+				if ((learned instanceof CLevelingAbility) && skill.equals(learned.getAlias())) {
+					return ((CLevelingAbility) learned).getLevel();
+				}
+			}
+		}
+		return unit.getAbilityLevel(skill);
 	}
 
 	/**
@@ -389,6 +428,11 @@ public class CAbilityHero extends AbstractCAbility {
 		this.skillPoints = Math.max(0, this.skillPoints + Math.min(delta, learnableLevels(game, unit)));
 		unit.internalPublishHeroStatsChanged();
 		return changes;
+	}
+
+	/** A script took the skill from the hero's player: it is not offered, but the script itself can still teach it. */
+	public static boolean isUnavailable(final CSimulation game, final CUnit unit, final War3ID skill) {
+		return game.getPlayer(unit.getPlayerIndex()).isAbilityDisabled(skill);
 	}
 
 	private boolean offersSkill(final CUnit unit, final War3ID skillId) {
@@ -406,7 +450,9 @@ public class CAbilityHero extends AbstractCAbility {
 			return;
 		}
 		final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
-		checkCanUse(game, caster, caster.getPlayerIndex(), skillId.getValue(), false, activationReceiver);
+		if (!isDisabled()) {
+			checkCanLearn(game, caster, skillId, activationReceiver);
+		}
 		if (activationReceiver.isOk()) {
 			learnSkill(game, caster, skillId);
 		}
@@ -464,6 +510,16 @@ public class CAbilityHero extends AbstractCAbility {
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
 		final War3ID orderIdAsRawtype = new War3ID(orderId);
+		if (offersSkill(unit, orderIdAsRawtype) && isUnavailable(game, unit, orderIdAsRawtype)) {
+			receiver.techtreeMaximumReached();
+		}
+		else {
+			checkCanLearn(game, unit, orderIdAsRawtype, receiver);
+		}
+	}
+
+	private void checkCanLearn(final CSimulation game, final CUnit unit, final War3ID orderIdAsRawtype,
+			final AbilityActivationReceiver receiver) {
 		if (offersSkill(unit, orderIdAsRawtype)) {
 			if (this.skillPoints > 0) {
 				final CAbilityData abilityData = game.getAbilityData();
@@ -581,15 +637,18 @@ public class CAbilityHero extends AbstractCAbility {
 
 	public void setStrengthBaseRaisingMaximums(final CSimulation game, final CUnit unit, final int strengthBase) {
 		raisingMaximums(game, unit, () -> setStrengthBase(game, unit, strengthBase));
+		unit.internalPublishHeroStatsChanged();
 	}
 
 	public void setAgilityBaseRaisingMaximums(final CSimulation game, final CUnit unit, final int agilityBase) {
 		raisingMaximums(game, unit, () -> setAgilityBase(game, unit, agilityBase));
+		unit.internalPublishHeroStatsChanged();
 	}
 
 	public void setIntelligenceBaseRaisingMaximums(final CSimulation game, final CUnit unit,
 			final int intelligenceBase) {
 		raisingMaximums(game, unit, () -> setIntelligenceBase(game, unit, intelligenceBase));
+		unit.internalPublishHeroStatsChanged();
 	}
 
 	private void levelUpHero(final CSimulation simulation, final CUnit unit, final boolean showEffect,
@@ -600,7 +659,12 @@ public class CAbilityHero extends AbstractCAbility {
 			this.heroLevel++;
 			// Measured: a level gives its point only while the hero has a skill level to spend it on, and holds the
 			// points it has above that back down.
-			this.skillPoints = Math.min(this.skillPoints + 1, learnableLevels(simulation, unit));
+			if (this.skillPointsOwed > 0) {
+				this.skillPointsOwed--;
+			}
+			else {
+				this.skillPoints = Math.min(this.skillPoints + 1, learnableLevels(simulation, unit));
+			}
 			if (fillMaximumGain) {
 				raisingMaximums(simulation, unit, () -> calculateDerivatedFields(simulation, unit));
 			}
@@ -612,7 +676,8 @@ public class CAbilityHero extends AbstractCAbility {
 	}
 
 	public void addXp(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEffect) {
-		gainXp(simulation, unit, xp * simulation.getPlayer(unit.getPlayerIndex()).getHandicapXP(), showEffect);
+		final float gained = xp * simulation.getPlayer(unit.getPlayerIndex()).getHandicapXP();
+		changeXp(simulation, unit, (int) (this.xp + gained), showEffect);
 	}
 
 	/**
@@ -620,12 +685,13 @@ public class CAbilityHero extends AbstractCAbility {
 	 * handicap, which only scales what the hero earns.
 	 */
 	public void addXpUnscaled(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEffect) {
-		gainXp(simulation, unit, xp, showEffect);
+		final long sum = (long) this.xp + xp;
+		changeXp(simulation, unit, (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, sum)), showEffect);
 	}
 
-	private void gainXp(final CSimulation simulation, final CUnit unit, final float xp, final boolean showEffect) {
+	private void changeXp(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEffect) {
 		final int before = this.xp;
-		this.xp += xp;
+		this.xp = xp;
 		simulation.getPlayer(unit.getPlayerIndex()).addExperienceGained(this.xp - before);
 		levelUpHero(simulation, unit, showEffect, true);
 		clampXpAtLevelCap(simulation);
@@ -649,7 +715,7 @@ public class CAbilityHero extends AbstractCAbility {
 	// setXp cannot be used to decrease the hero's xp or level.
 	public void setXp(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEyeCandy) {
 		if (xp > this.xp) {
-			addXpUnscaled(simulation, unit, xp - this.xp, showEyeCandy);
+			changeXp(simulation, unit, xp, showEyeCandy);
 		}
 	}
 
@@ -658,7 +724,7 @@ public class CAbilityHero extends AbstractCAbility {
 		final CGameplayConstants gameplayConstants = simulation.getGameplayConstants();
 		final int neededTotalXp = gameplayConstants.getNeedHeroXPSum(level - 1);
 		if (this.xp < neededTotalXp) {
-			addXpUnscaled(simulation, unit, neededTotalXp - this.xp, showEffect);
+			changeXp(simulation, unit, neededTotalXp, showEffect);
 		}
 		// Measured: a level below the hero's own changes nothing; only UnitStripHeroLevel lowers a level.
 	}
@@ -744,12 +810,8 @@ public class CAbilityHero extends AbstractCAbility {
 		this.agility.calculate(this.heroLevel);
 		this.intelligence.calculate(this.heroLevel);
 		final int currentStrength = this.strength.getCurrent();
-		final int deltaStrength = currentStrength - prevStrength;
 		final int currentIntelligence = this.intelligence.getCurrent();
-		final int deltaIntelligence = currentIntelligence - prevIntelligence;
 		final int currentAgility = this.agility.getCurrent();
-		final int currentAgilityBase = this.agility.getCurrentBase();
-		final int currentAgilityBonus = this.agility.getBonus() + this.agility.getBuffBonus();
 
 		final HeroStatValue primaryAttributeStat = getStat(unit.getUnitType().getPrimaryAttribute());
 		final int primaryAttributeBase = primaryAttributeStat.getCurrentBase();
@@ -763,75 +825,47 @@ public class CAbilityHero extends AbstractCAbility {
 			attack.setAgilityAttackSpeedBonus(agiAttackSpeedBonus);
 		}
 
-		final float hitPointIncrease = gameplayConstants.getStrHitPointBonus() * deltaStrength;
+		// The whole points of the attribute before and after: rounding each change by itself would leave a rest behind.
+		final int hitPointIncrease = Math.round(gameplayConstants.getStrHitPointBonus() * currentStrength)
+				- Math.round(gameplayConstants.getStrHitPointBonus() * prevStrength);
 		final int oldMaximumLife = unit.getMaximumLife();
 		final float oldLife = unit.getLife();
 		// The attribute bonus goes into the base maximum: the buffs on top (Metamorphosis) are not counted twice.
-		unit.setMaximumLife(Math.round(unit.getBaseMaximumLife() + hitPointIncrease));
-		final float newLife = (oldLife * unit.getMaximumLife()) / oldMaximumLife;
-		unit.setLife(game, newLife);
+		unit.setMaximumLife(unit.getBaseMaximumLife() + hitPointIncrease);
+		if ((oldMaximumLife <= 0) && !unit.hasEverDied()) {
+			// A type without hit points of its own has only those of its Strength, all of them.
+			unit.setLife(game, unit.getMaximumLife());
+		}
+		else {
+			unit.keepLifeShare(game, oldLife, oldMaximumLife);
+		}
 
-		final float manaPointIncrease = gameplayConstants.getIntManaBonus() * deltaIntelligence;
+		final int manaPointIncrease = Math.round(gameplayConstants.getIntManaBonus() * currentIntelligence)
+				- Math.round(gameplayConstants.getIntManaBonus() * prevIntelligence);
 		final int oldMaximumMana = unit.getMaximumMana();
 		final float oldMana = unit.getMana();
-		unit.setMaximumMana(Math.round(unit.getBaseMaximumMana() + manaPointIncrease));
-		final float newMana = (oldMana * unit.getMaximumMana()) / oldMaximumMana;
+		unit.setMaximumMana(unit.getBaseMaximumMana() + manaPointIncrease);
+		// A hero without mana gets an empty pool with its first Intelligence.
+		final float newMana = oldMaximumMana > 0 ? (oldMana * unit.getMaximumMana()) / oldMaximumMana : 0;
 		unit.setMana(newMana);
 
+		// Read only now: the script told of the life and mana above may have set the attributes anew.
 		final float agilityDefenseBonus = gameplayConstants.getAgiDefenseBase()
-				+ (gameplayConstants.getAgiDefenseBonus() * currentAgilityBase);
+				+ (gameplayConstants.getAgiDefenseBonus() * this.agility.getCurrentBase());
 		unit.setAgilityDefensePermanentBonus(agilityDefenseBonus);
-		unit.setAgilityDefenseTemporaryBonus(gameplayConstants.getAgiDefenseBonus() * currentAgilityBonus);
-		unit.setAgilityMoveBonus(gameplayConstants.getAgiMoveBonus() * currentAgility);
-		unit.setLifeRegenStrengthBonus(currentStrength * gameplayConstants.getStrRegenBonus());
-		unit.setManaRegenIntelligenceBonus(currentIntelligence * gameplayConstants.getIntRegenBonus());
+		unit.setAgilityDefenseTemporaryBonus(gameplayConstants.getAgiDefenseBonus()
+				* (this.agility.getBonus() + this.agility.getBuffBonus()));
+		unit.setAgilityMoveBonus(gameplayConstants.getAgiMoveBonus() * this.agility.getCurrent());
+		updateAttributeRegen(game, unit);
 	}
 
-	public void recalculateAllStats(final CSimulation game, final CUnit unit) {
+	/** What Strength and Intelligence add to the regeneration; it depends on the owner of the hero too. */
+	public void updateAttributeRegen(final CSimulation game, final CUnit unit) {
 		final CGameplayConstants gameplayConstants = game.getGameplayConstants();
-		this.strength.calculate(this.heroLevel);
-		this.agility.calculate(this.heroLevel);
-		this.intelligence.calculate(this.heroLevel);
-		final int currentStrength = this.strength.getCurrent();
-		final int currentIntelligence = this.intelligence.getCurrent();
-		final int currentAgility = this.agility.getCurrent();
-		final int currentAgilityBase = this.agility.getCurrentBase();
-		final int currentAgilityBonus = this.agility.getBonus() + this.agility.getBuffBonus();
-
-		final HeroStatValue primaryAttributeStat = getStat(unit.getUnitType().getPrimaryAttribute());
-		final int primaryAttributeBase = primaryAttributeStat.getCurrentBase();
-		final int primaryAttributeBonus = primaryAttributeStat.getBonus() + primaryAttributeStat.getBuffBonus();
-		final float agiAttackSpeedBonus = gameplayConstants.getAgiAttackSpeedBonus() * currentAgility;
-		for (final CUnitAttack attack : unit.getUnitSpecificAttacks()) {
-			attack.setPrimaryAttributePermanentDamageBonus(
-					(int) (primaryAttributeBase * gameplayConstants.getStrAttackBonus()));
-			attack.setPrimaryAttributeTemporaryDamageBonus(
-					(int) (primaryAttributeBonus * gameplayConstants.getStrAttackBonus()));
-			attack.setAgilityAttackSpeedBonus(agiAttackSpeedBonus);
-		}
-
-		final float hitPointIncrease = gameplayConstants.getStrHitPointBonus() * currentStrength;
-		final int oldMaximumLife = unit.getMaximumLife();
-		final float oldLife = unit.getLife();
-		// The attribute bonus goes into the base maximum: the buffs on top (Metamorphosis) are not counted twice.
-		unit.setMaximumLife(Math.round(unit.getBaseMaximumLife() + hitPointIncrease));
-		final float newLife = (oldLife * unit.getMaximumLife()) / oldMaximumLife;
-		unit.setLife(game, newLife);
-
-		final float manaPointIncrease = gameplayConstants.getIntManaBonus() * currentIntelligence;
-		final int oldMaximumMana = unit.getMaximumMana();
-		final float oldMana = unit.getMana();
-		unit.setMaximumMana(Math.round(unit.getBaseMaximumMana() + manaPointIncrease));
-		final float newMana = (oldMana * unit.getMaximumMana()) / oldMaximumMana;
-		unit.setMana(newMana);
-
-		final float agilityDefenseBonus = gameplayConstants.getAgiDefenseBase()
-				+ (gameplayConstants.getAgiDefenseBonus() * currentAgilityBase);
-		unit.setAgilityDefensePermanentBonus(agilityDefenseBonus);
-		unit.setAgilityDefenseTemporaryBonus(gameplayConstants.getAgiDefenseBonus() * currentAgilityBonus);
-		unit.setAgilityMoveBonus(gameplayConstants.getAgiMoveBonus() * currentAgility);
-		unit.setLifeRegenStrengthBonus(currentStrength * gameplayConstants.getStrRegenBonus());
-		unit.setManaRegenIntelligenceBonus(currentIntelligence * gameplayConstants.getIntRegenBonus());
+		final float factor = game.getPlayer(unit.getPlayerIndex()).getAttributeRegenFactor();
+		unit.setLifeRegenStrengthBonus(this.strength.getCurrent() * gameplayConstants.getStrRegenBonus() * factor);
+		unit.setManaRegenIntelligenceBonus(
+				this.intelligence.getCurrent() * gameplayConstants.getIntRegenBonus() * factor);
 	}
 
 	public static final class HeroStatValue {

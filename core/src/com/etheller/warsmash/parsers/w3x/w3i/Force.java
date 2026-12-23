@@ -2,8 +2,8 @@ package com.etheller.warsmash.parsers.w3x.w3i;
 
 import java.io.IOException;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class Force {
@@ -11,10 +11,10 @@ public class Force {
 	private long playerMasks;
 	private String name;
 
-	public void load(final LittleEndianDataInputStream stream) throws IOException {
-		this.flags = ParseUtils.readUInt32(stream);
-		this.playerMasks = ParseUtils.readUInt32(stream);
-		this.name = ParseUtils.readUntilNull(stream);
+	public void load(final MapFileInput stream) throws IOException {
+		this.flags = stream.readUInt32();
+		this.playerMasks = stream.readUInt32();
+		this.name = stream.readString();
 	}
 
 	public void save(final LittleEndianDataOutputStream stream) throws IOException {

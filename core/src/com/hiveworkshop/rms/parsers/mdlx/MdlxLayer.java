@@ -196,6 +196,7 @@ public class MdlxLayer extends MdlxAnimatedObject {
 				break;
 			case "Unlit":
 				this.flags |= 0x100;
+				break;
 			case MdlUtils.TOKEN_STATIC_TEXTURE_ID:
 				this.textureId = stream.readInt();
 				break;
@@ -270,7 +271,7 @@ public class MdlxLayer extends MdlxAnimatedObject {
 			stream.writeFlag(MdlUtils.TOKEN_NO_DEPTH_TEST);
 		}
 
-		if ((this.flags & 0x100) != 0) {
+		if ((this.flags & 0x80) != 0) {
 			stream.writeFlag(MdlUtils.TOKEN_NO_DEPTH_SET);
 		}
 

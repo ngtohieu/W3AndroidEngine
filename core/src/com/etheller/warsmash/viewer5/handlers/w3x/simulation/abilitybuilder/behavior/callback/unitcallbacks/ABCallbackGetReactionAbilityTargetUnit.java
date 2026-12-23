@@ -12,7 +12,7 @@ public class ABCallbackGetReactionAbilityTargetUnit extends ABUnitCallback {
 
 	@Override
 	public CUnit callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
-		AbilityTarget tar = (AbilityTarget) localStore.get(ABLocalStoreKeys.REACTIONABILITYCASTER+castId);
+		AbilityTarget tar = (AbilityTarget) localStore.get(ABLocalStoreKeys.REACTIONABILITYTARGET+castId);
 		return tar.visit(AbilityTargetVisitor.UNIT);
 	}
 

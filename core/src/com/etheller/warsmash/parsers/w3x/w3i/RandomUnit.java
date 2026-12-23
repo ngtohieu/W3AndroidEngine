@@ -4,20 +4,20 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class RandomUnit {
 	private int chance;
 	private final List<War3ID> ids = new ArrayList<>();
 
-	public void load(final LittleEndianDataInputStream stream, final int positions) throws IOException {
+	public void load(final MapFileInput stream, final int positions) throws IOException {
 		this.chance = stream.readInt();
 
 		for (int i = 0; i < positions; i++) {
-			this.ids.add(ParseUtils.readWar3ID(stream));
+			this.ids.add(stream.readId());
 		}
 	}
 

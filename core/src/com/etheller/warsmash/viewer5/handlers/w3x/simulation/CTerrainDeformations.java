@@ -1,9 +1,11 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
@@ -23,6 +25,12 @@ public final class CTerrainDeformations {
 	private float originX;
 	private float originY;
 	private int lastTick = -1;
+	/** Something was stopped: the ground is moved once for all that a step stops, when its height is read or it ends. */
+	@SavedTransient
+	private boolean stopped;
+	/** The slot numbers of the active ones, found again after a load. */
+	@SavedTransient
+	private BitSet slots;
 	private final int[] pushedRect = { 0, 0, -1, -1 };
 	private int randomSeed = 0x2F6E2B1;
 
@@ -81,21 +89,53 @@ public final class CTerrainDeformations {
 		if ((target == null) || !this.active.contains(target)) {
 			return;
 		}
-		sync(simulation);
+		advance(simulation);
 		if (durationMs <= 0) {
-			this.active.remove(target);
+			if (this.active.contains(target)) {
+				remove(this.active.indexOf(target));
+			}
 		}
 		else if (target.stopDuration < 0) {
 			target.stopStart = target.elapsed;
 			target.stopDuration = durationMs / 1000f;
 		}
-		push(simulation);
+		groundStopped(simulation);
 	}
 
 	public void stopAll(final CSimulation simulation) {
-		sync(simulation);
+		advance(simulation);
 		this.active.clear();
-		push(simulation);
+		this.slots = null;
+		groundStopped(simulation);
+	}
+
+	private void groundStopped(final CSimulation simulation) {
+		if (initGrid(simulation)) {
+			this.stopped = true;
+			watchReads(simulation);
+		}
+	}
+
+	private void watchReads(final CSimulation simulation) {
+		simulation.getTerrainData().setDeformationDue(
+				this.stopped || !this.active.isEmpty() ? () -> sync(simulation) : null);
+	}
+
+	private void remove(final int index) {
+		final int slot = this.active.remove(index).slot;
+		if (this.slots != null) {
+			this.slots.clear(slot);
+		}
+	}
+
+	private int freeSlot() {
+		if (this.slots == null) {
+			this.slots = new BitSet();
+			for (final Deformation deformation : this.active) {
+				this.slots.set(deformation.slot);
+			}
+		}
+		return this.slots.nextClearBit(0);
 	}
 
 	private Deformation bySlot(final int slot) {
@@ -111,15 +151,13 @@ public final class CTerrainDeformations {
 		if (!initGrid(simulation)) {
 			return deformation;
 		}
-		sync(simulation);
-		int slot = 0;
-		while (bySlot(slot) != null) {
-			slot++;
-		}
-		deformation.slot = slot;
+		advance(simulation);
+		deformation.slot = freeSlot();
+		this.slots.set(deformation.slot);
 		deformation.startTick = simulation.getGameTurnTick();
 		deformation.bounds(this);
 		this.active.add(deformation);
+		watchReads(simulation);
 		this.timer.setRepeats(true);
 		if (!this.timer.isRunning()) {
 			this.timer.setTimeoutTime(WarsmashConstants.SIMULATION_STEP_TIME);
@@ -144,8 +182,20 @@ public final class CTerrainDeformations {
 		return true;
 	}
 
-	/** Brings the ground up to the current game tick; heights read by scripts go through here. */
+	/** Brings the ground up to the current game tick, as every read of a height does. */
 	public void sync(final CSimulation simulation) {
+		advance(simulation);
+		flushStopped(simulation);
+	}
+
+	/** At the end of a step: what it stopped leaves the ground. */
+	public void flushStopped(final CSimulation simulation) {
+		if (this.stopped) {
+			push(simulation);
+		}
+	}
+
+	private void advance(final CSimulation simulation) {
 		final int tick = simulation.getGameTurnTick();
 		if ((tick == this.lastTick) || this.active.isEmpty()) {
 			this.lastTick = tick;
@@ -158,10 +208,10 @@ public final class CTerrainDeformations {
 			final boolean stopped = (deformation.stopDuration >= 0)
 					&& (deformation.elapsed >= (deformation.stopStart + deformation.stopDuration));
 			if (stopped) {
-				this.active.remove(i);
+				remove(i);
 			}
 			else if (deformation.elapsed >= deformation.totalTime()) {
-				this.active.remove(i);
+				remove(i);
 				if (deformation.leavesShape()) {
 					bake(deformation);
 				}
@@ -183,6 +233,8 @@ public final class CTerrainDeformations {
 	}
 
 	private void push(final CSimulation simulation) {
+		this.stopped = false;
+		watchReads(simulation);
 		int x0 = Integer.MAX_VALUE;
 		int y0 = Integer.MAX_VALUE;
 		int x1 = Integer.MIN_VALUE;
@@ -254,6 +306,7 @@ public final class CTerrainDeformations {
 			return;
 		}
 		this.lastTick = -1;
+		watchReads(simulation);
 		if (this.permanent != null) {
 			pushRect(simulation, 0, 0, this.columns - 1, this.rows - 1);
 		}

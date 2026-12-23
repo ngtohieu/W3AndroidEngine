@@ -16,6 +16,7 @@ import com.etheller.warsmash.datasources.MpqDataSource;
 import com.etheller.warsmash.parsers.w3x.w3f.War3CampaignW3f;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.units.custom.WTSFile;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.FileReadChannel;
 import com.etheller.warsmash.util.StreamBytes;
 
@@ -39,9 +40,14 @@ public final class War3Campaign implements Closeable {
 	private final DataSource contents;
 	private final War3CampaignW3f info;
 	private final WTS strings;
+	/** What the file was when it was opened. */
+	private final long modified;
+	private final long length;
 
 	private War3Campaign(final File file, final MpqDataSource archive) throws IOException {
 		this.file = file;
+		this.modified = file.lastModified();
+		this.length = file.length();
 		this.archive = archive;
 		this.contents = War3Map.localized(archive, GameLanguage.inGame());
 		final byte[] infoBytes;
@@ -52,14 +58,11 @@ public final class War3Campaign implements Closeable {
 			infoBytes = StreamBytes.readAll(in);
 		}
 		this.info = new War3CampaignW3f(infoBytes);
-		if (this.contents.has(STRINGS_FILE)) {
-			try (InputStream in = this.contents.getResourceAsStream(STRINGS_FILE)) {
-				this.strings = new WTSFile(in);
-			}
+		if (this.info.getProblem() != null) {
+			DataErrors.report(DataErrors.BAD_ENTRY, file.getName() + ": " + INFO_FILE,
+					file.getName() + ": " + this.info.getProblem());
 		}
-		else {
-			this.strings = WTS.DO_NOTHING;
-		}
+		this.strings = WTSFile.read(this.contents, STRINGS_FILE);
 	}
 
 	/** Opens a campaign file; the archive is read from the file as it is needed, none of it kept in the heap. */
@@ -156,10 +159,11 @@ public final class War3Campaign implements Closeable {
 
 	/**
 	 * Makes a campaign the one whose files the maps opened from now on see; the campaign played before is closed. The
-	 * same file stays open when it is played on.
+	 * same file stays open when it is played on, unless another version of it has taken its place.
 	 */
 	public static synchronized War3Campaign play(final File file) throws IOException {
-		if ((active != null) && active.file.getAbsoluteFile().equals(file.getAbsoluteFile())) {
+		if ((active != null) && active.file.getAbsoluteFile().equals(file.getAbsoluteFile())
+				&& (active.modified == file.lastModified()) && (active.length == file.length())) {
 			return active;
 		}
 		final War3Campaign opened = open(file);

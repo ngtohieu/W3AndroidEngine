@@ -26,7 +26,7 @@ public final class EdgeScroll {
 		}
 	}
 
-	private final float zonePx;
+	private float zonePx;
 	private final float speed;
 	private Kind kind = Kind.NONE;
 	private float ramp;
@@ -36,6 +36,10 @@ public final class EdgeScroll {
 	public EdgeScroll(final float zonePx, final float speed) {
 		this.zonePx = zonePx;
 		this.speed = speed;
+	}
+
+	void setZonePx(final float zonePx) {
+		this.zonePx = zonePx;
 	}
 
 	public void setKind(final Kind kind) {

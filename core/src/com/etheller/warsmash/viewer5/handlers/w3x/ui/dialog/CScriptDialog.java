@@ -10,6 +10,7 @@ import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -19,6 +20,7 @@ import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.FrameTextFit;
 
 public class CScriptDialog extends AllocatedHandle {
 	private static final float LOST_TITLE_HEIGHT = 0.0001f;
@@ -44,6 +46,9 @@ public class CScriptDialog extends AllocatedHandle {
 	public static final float BUTTON_HEIGHT = 0.034f;
 	public static final float BUTTON_GAP = 0.004f;
 	public static final float FIRST_BUTTON_GAP = 0.015f;
+	/** How far above the middle of the screen the middle of the box is. */
+	public static final float CENTER_LIFT = 0.056f;
+	private static final float SCREEN_HEIGHT = 0.6f;
 
 	public CScriptDialog(final GlobalScope globalScope, final SimpleFrame scriptDialogFrame,
 			final StringFrame scriptDialogTextFrame) {
@@ -72,7 +77,8 @@ public class CScriptDialog extends AllocatedHandle {
 				// Back to the height of its text.
 				this.scriptDialogTextFrame.setHeight(0);
 			}
-			rootFrame.setText(this.scriptDialogTextFrame, text);
+			// How many lines the screen has room for is known once the buttons are under it.
+			fitTitle(rootFrame, Float.MAX_VALUE);
 		}
 		this.titleLost = false;
 		this.titleApplied = false;
@@ -223,8 +229,26 @@ public class CScriptDialog extends AllocatedHandle {
 		scriptDialogButton.setupEvents(onPress);
 	}
 
+	private void fitTitle(final GameUI rootFrame, final float height) {
+		FrameTextFit.lines(rootFrame, this.scriptDialogTextFrame, this.title, this.scriptDialogTextFrame.getAssignedWidth(),
+				height);
+	}
+
 	private void fitHeight(final GameUI rootFrame, final Viewport uiViewport, final UIFrame lastButtonFrame) {
 		fitBox(rootFrame, uiViewport, this.scriptDialogFrame, this.scriptDialogTextFrame, lastButtonFrame);
+		final float over = this.scriptDialogFrame.getAssignedHeight() - GameUI.convertY(uiViewport, SCREEN_HEIGHT);
+		if ((over > 0) && (this.title != null) && !this.titleLost) {
+			fitTitle(rootFrame, this.scriptDialogTextFrame.getPredictedViewportHeight() - over);
+			for (final CScriptDialogButton button : this.buttons) {
+				button.getButtonFrame().positionBounds(rootFrame, uiViewport);
+			}
+			fitBox(rootFrame, uiViewport, this.scriptDialogFrame, this.scriptDialogTextFrame, lastButtonFrame);
+		}
+		// A box too tall to stand that high goes down as far as it has to for its top to be on the screen.
+		final float height = GameUI.unconvertY(uiViewport, this.scriptDialogFrame.getAssignedHeight());
+		this.scriptDialogFrame.addAnchor(new AnchorDefinition(FramePoint.CENTER, 0,
+				GameUI.convertY(uiViewport, Math.min(CENTER_LIFT, (SCREEN_HEIGHT - height) / 2))));
+		this.scriptDialogFrame.positionBounds(rootFrame, uiViewport);
 	}
 
 	/**

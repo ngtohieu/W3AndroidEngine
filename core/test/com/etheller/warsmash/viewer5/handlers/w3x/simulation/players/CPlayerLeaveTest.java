@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CPlatformData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
@@ -48,6 +49,7 @@ class CPlayerLeaveTest {
 			players.add(player);
 		}
 		TestObjects.set(game, "players", players);
+		TestObjects.set(game, "platformData", new CPlatformData());
 		return game;
 	}
 

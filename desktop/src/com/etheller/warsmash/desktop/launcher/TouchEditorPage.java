@@ -5,6 +5,7 @@ import com.etheller.warsmash.input.touch.TouchHudEditor;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
+import com.etheller.warsmash.input.touch.TouchHudPicture;
 import com.etheller.warsmash.launcher.EngineSettings;
 import com.etheller.warsmash.launcher.LauncherBoard;
 
@@ -15,7 +16,7 @@ import com.etheller.warsmash.launcher.LauncherBoard;
 final class TouchEditorPage {
 	private final EngineSettings engine;
 	private final TouchHudEditor editor;
-	private final float[] screen = new float[5];
+	private final TouchHudPicture picture;
 	private final float[] handle = new float[2];
 	private boolean held;
 
@@ -25,9 +26,8 @@ final class TouchEditorPage {
 
 	TouchEditorPage(final EngineSettings engine, final float aspect, final Element... editable) {
 		this.engine = engine;
-		TouchHudGeometry.visible(aspect, engine.hudScalePercent() / 100f, this.screen);
-		this.editor = new TouchHudEditor(engine.touchHudLayout(), this.screen[0], this.screen[1], this.screen[2],
-				this.screen[3], this.screen[4]);
+		this.picture = new TouchHudPicture(aspect, engine.hudScalePercent() / 100f, false);
+		this.editor = this.picture.editor(engine.touchHudLayout());
 		this.editor.restrictTo(editable);
 	}
 
@@ -42,26 +42,23 @@ final class TouchEditorPage {
 		final float y0 = b.contentY + pf + gap;
 		final float w = b.contentW - (2 * (pf + gap));
 		final float previewH = b.contentH - (2 * (pf + gap)) - buttonH - gap;
-		final float aspect = (this.screen[1] - this.screen[0]) / this.screen[2];
-		float pw = w;
-		float ph = pw / aspect;
-		if (ph > previewH) {
-			ph = previewH;
-			pw = ph * aspect;
-		}
-		final float ax = x0 + ((w - pw) / 2);
-		final float ay = y0 + ((previewH - ph) / 2);
-		final float unit = ph / this.screen[2];
+		final TouchHudPicture picture = this.picture;
+		picture.fit(x0, y0, w, previewH);
+		final float ax = picture.left();
+		final float ay = picture.top();
+		final float pw = picture.right() - ax;
+		final float ph = picture.bottom() - ay;
+		final float unit = picture.unit();
 
 		g.fill(ax, ay, pw, ph, 0xFF263E22);
-		g.fill(ax, ay + ph - (this.screen[3] * unit), pw, this.screen[3] * unit, 0xFF2A211B);
-		g.fill(ax + ((0.01f - this.screen[0]) * unit), ay + ph - (0.12f * unit), 0.14f * unit, 0.11f * unit, 0xFF14281E);
-		g.fill(ax + ((0.60f - this.screen[0]) * unit), ay + ph - (0.12f * unit), 0.19f * unit, 0.11f * unit, 0xFF1A1A1A);
+		g.fill(ax, picture.consoleTop(), pw, picture.bottom() - picture.consoleTop(), 0xFF2A211B);
+		g.fill(picture.x(0.01f), picture.y(0.12f), 0.14f * unit, 0.11f * unit, 0xFF14281E);
+		g.fill(picture.x(0.60f), picture.y(0.12f), 0.19f * unit, 0.11f * unit, 0xFF1A1A1A);
 
 		final int state = g.hit("touchPreview", ax, ay, pw, ph);
 		final boolean down = (state & Gui.HELD) != 0;
-		final float designX = this.screen[0] + ((g.mouseX - ax) / unit);
-		final float designY = ((ay + ph) - g.mouseY) / unit;
+		final float designX = picture.designX(g.mouseX);
+		final float designY = picture.designY(g.mouseY);
 		if (down && !this.held) {
 			this.editor.press(designX, designY);
 		}
@@ -80,8 +77,8 @@ final class TouchEditorPage {
 				continue;
 			}
 			final float[] at = this.editor.rect(element);
-			final float left = ax + ((at[0] - this.screen[0]) * unit);
-			final float top = (ay + ph) - ((at[1] + at[3]) * unit);
+			final float left = picture.x(at[0]);
+			final float top = picture.y(at[1] + at[3]);
 			final int color = element == selected ? g.palette.gold : g.palette.text;
 			g.fill(left, top, at[2] * unit, at[3] * unit, (color & 0x00FFFFFF) | (element == selected ? 0x38000000 : 0x1E000000));
 			g.outline(left, top, at[2] * unit, at[3] * unit, Math.max(2, unit * 0.003f), color);
@@ -102,8 +99,7 @@ final class TouchEditorPage {
 			}
 			this.editor.handle(element, this.handle);
 			final float half = TouchHudEditor.HANDLE_REACH * unit / 2;
-			g.fill(ax + ((this.handle[0] - this.screen[0]) * unit) - half, ((ay + ph) - (this.handle[1] * unit)) - half,
-					2 * half, 2 * half, color);
+			g.fill(picture.x(this.handle[0]) - half, picture.y(this.handle[1]) - half, 2 * half, 2 * half, color);
 		}
 
 		final float buttonW = Math.min(b.tablet ? 460 : 300, (w - (2 * gap)) / 3);

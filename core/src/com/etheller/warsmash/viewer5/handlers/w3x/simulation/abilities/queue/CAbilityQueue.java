@@ -21,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
@@ -73,8 +74,8 @@ public final class CAbilityQueue extends AbstractCAbility {
 				if (requirementsMet) {
 					if ((player.getGold() >= unitType.getGoldCost()) || skipGoldLumberCost) {
 						if ((player.getLumber() >= unitType.getLumberCost()) || skipGoldLumberCost) {
-							if ((unitType.getFoodUsed() == 0)
-									|| ((player.getFoodUsed() + unitType.getFoodUsed()) <= player.getFoodCapLimit())) {
+							if (player.isFoodAvailableForTraining(unitType.getFoodUsed(),
+									unit.getBuildQueueTypes()[0] == null)) {
 								receiver.useOk();
 							}
 							else {
@@ -238,7 +239,7 @@ public final class CAbilityQueue extends AbstractCAbility {
 		if (orderId == OrderIds.cancel) {
 			caster.cancelLastBuildQueueItem(game);
 		}
-		else {
+		else if (!caster.isDead() && !caster.isRemovalPending() && isStillUsable(game, caster, playerIndex, orderId)) {
 			final War3ID rawcode = new War3ID(orderId);
 			if (this.unitsTrained.contains(rawcode)) {
 				caster.queueTrainingUnit(game, rawcode);
@@ -248,6 +249,14 @@ public final class CAbilityQueue extends AbstractCAbility {
 			}
 		}
 		return null;
+	}
+
+	/** A script of the order's events may have taken away what the order needs. */
+	private boolean isStillUsable(final CSimulation game, final CUnit caster, final int playerIndex,
+			final int orderId) {
+		final BooleanAbilityActivationReceiver receiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+		checkCanUse(game, caster, playerIndex, orderId, false, receiver);
+		return receiver.isOk();
 	}
 
 	@Override

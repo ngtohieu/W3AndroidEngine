@@ -45,6 +45,11 @@ public class CBuffImmolationCaster extends AbstractCBuff {
 	}
 
 	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		this.nextDamageTick++;
+	}
+
+	@Override
 	public void onTick(final CSimulation game, final CUnit caster) {
 		final int currentTick = game.getGameTurnTick();
 		if (currentTick >= this.nextDamageTick) {

@@ -28,10 +28,27 @@ public class CAbilityItemAttackBonus extends AbstractCAbilityPassiveNoOrders {
 		}
 	}
 
+	/** The attacks of the new type are fresh copies without the bonus. */
+	@Override
+	public void onSetUnitType(final CSimulation game, final CUnit unit) {
+		if (!isDisabled()) {
+			onAdd(game, unit);
+		}
+	}
+
+	public int getDamageBonus() {
+		return this.damageBonus;
+	}
+
 	public void setDamageBonus(final CSimulation game, final CUnit unit, final int damageBonus) {
-		onRemove(game, unit);
+		final boolean gives = !unit.isSwitchedOff(this);
+		if (gives) {
+			onRemove(game, unit);
+		}
 		this.damageBonus = damageBonus;
-		onAdd(game, unit);
+		if (gives) {
+			onAdd(game, unit);
+		}
 	}
 
 }

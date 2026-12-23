@@ -28,6 +28,7 @@ class UnpackedMapTest {
 		Files.createDirectories(map.toPath());
 		Files.write(new File(map, "war3map.w3i").toPath(), new byte[] { 1 });
 		Files.write(new File(map, "war3map.j").toPath(), new byte[] { 1 });
+		Files.write(new File(map, "war3map.w3e").toPath(), new byte[] { 1 });
 		final File melee = new File(this.temp, "maps/(2)bootybay.w3m");
 		Files.createDirectories(melee.toPath());
 		Files.write(new File(melee, "war3map.w3i").toPath(), new byte[] { 1 });

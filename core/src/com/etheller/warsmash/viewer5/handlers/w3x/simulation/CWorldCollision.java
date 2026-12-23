@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -13,6 +14,7 @@ import com.etheller.warsmash.util.QuadtreeIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 
@@ -50,7 +52,13 @@ public class CWorldCollision implements SavedAddedFields {
 	private int unitChanges;
 	private final List<List<CUnit>> foundLists = new ArrayList<>();
 	private int foundListDepth;
+	private long cellEntries;
+	/** Made when a script first searches, and again after a load; the units know in which order they came in. */
+	@SavedTransient
+	private CUnitCells cells;
 	private final EnumCollector enumCollector = new EnumCollector();
+	@SavedTransient
+	private PassingCollector passingCollector;
 	private DirectWalker directWalker = new DirectWalker();
 	private DirectWalker buildingWalker = new DirectWalker();
 	private final RangeMatcher rangeMatcher = new RangeMatcher();
@@ -153,6 +161,41 @@ public class CWorldCollision implements SavedAddedFields {
 		if ((trees & AIR_TREE) != 0) {
 			this.airUnitCollision.add(unit, bounds);
 		}
+		enterCells(unit, bounds);
+	}
+
+	private void enterCells(final CUnit unit, final Rectangle bounds) {
+		unit.placement.cellEntry = ++this.cellEntries;
+		if (this.cells != null) {
+			this.cells.add(unit, bounds.x, bounds.y, bounds.width, bounds.height);
+		}
+	}
+
+	private CUnitCells cells() {
+		if (this.cells == null) {
+			final Rectangle map = this.anyUnitEnumerableCollision.getBounds();
+			final CUnitCells cells = new CUnitCells(map);
+			final Set<CUnit> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+			final List<CUnit> units = new ArrayList<>();
+			final Quadtree.NodeTester<CUnit> lister = (unit, unitBounds) -> {
+				if (seen.add(unit)) {
+					units.add(unit);
+				}
+				return false;
+			};
+			this.anyUnitEnumerableCollision.intersectNodes(map, lister);
+			this.deadUnitCollision.intersectNodes(map, lister);
+			this.dyingUnitCollision.intersectNodes(map, lister);
+			// A save from before the entries were counted has none: its units came in as they were made.
+			units.sort(Comparator.comparingLong((CUnit unit) -> unit.placement.cellEntry)
+					.thenComparingInt(CUnit::getHandleId));
+			for (final CUnit unit : units) {
+				final Rectangle bounds = unit.getCollisionRectangle();
+				cells.add(unit, bounds.x, bounds.y, bounds.width, bounds.height);
+			}
+			this.cells = cells;
+		}
+		return this.cells;
 	}
 
 	// The trees a unit goes into for what it is now. Buildings are in the building tree so that we can include them
@@ -165,7 +208,10 @@ public class CWorldCollision implements SavedAddedFields {
 			return DYING_TREE;
 		}
 		if (unit.isBuilding()) {
-			return ANY_TREE | BUILDING_TREE;
+			// A building without a footprint stands in the way with its collision size, like a unit.
+			final CUnitType type = unit.getUnitType();
+			return (type.getBuildingPathingPixelMap() == null) && (type.getCollisionSize() > 0)
+					? ANY_TREE | BUILDING_TREE | GROUND_TREE : ANY_TREE | BUILDING_TREE;
 		}
 		final MovementType movementType = unit.getMovementType();
 		if (movementType == null) {
@@ -199,6 +245,9 @@ public class CWorldCollision implements SavedAddedFields {
 
 	private void removeFromTrees(final CUnit unit, final Rectangle bounds, final int trees) {
 		this.unitChanges++;
+		if (this.cells != null) {
+			this.cells.remove(unit, bounds.x, bounds.y, bounds.width, bounds.height);
+		}
 		if ((trees & ANY_TREE) != 0) {
 			this.anyUnitEnumerableCollision.remove(unit, bounds);
 		}
@@ -256,7 +305,7 @@ public class CWorldCollision implements SavedAddedFields {
 	}
 
 	public void enumUnitsInRect(final Rectangle rect, final CUnitEnumFunction callback) {
-		enumSnapshot(rect, callback, true, false, false);
+		enumSnapshot(rect, callback, true, false);
 	}
 
 	/**
@@ -268,7 +317,7 @@ public class CWorldCollision implements SavedAddedFields {
 	 */
 	public void enumUnitsInRectReadOnly(final Rectangle rect, final CUnitEnumFunction callback, final int skipOwners) {
 		if (this.directWalker.callback != null) {
-			enumSnapshot(rect, callback, true, false, false);
+			enumSnapshot(rect, callback, true, false);
 			return;
 		}
 		final DirectWalker walker = this.directWalker;
@@ -290,7 +339,7 @@ public class CWorldCollision implements SavedAddedFields {
 	public void enumBuildingsInRectReadOnly(final Rectangle rect, final CUnitEnumFunction callback) {
 		final DirectWalker walker = this.buildingWalker;
 		if (walker.callback != null) {
-			enumSnapshot(rect, callback, true, false, false);
+			enumSnapshot(rect, callback, true, false);
 			return;
 		}
 		walker.stamp = ++this.enumStampCounter;
@@ -309,12 +358,47 @@ public class CWorldCollision implements SavedAddedFields {
 	}
 
 	public void enumCorpsesInRect(final Rectangle rect, final CUnitEnumFunction callback) {
-		enumSnapshot(rect, callback, false, true, false);
+		enumSnapshot(rect, callback, false, true);
 	}
 
 	/** What the script enumerations find: the living, the corpses and the dead not removed yet. */
 	public void enumUnitsOrCorpsesInRect(final Rectangle rect, final CUnitEnumFunction callback) {
-		enumSnapshot(rect, callback, true, true, true);
+		final List<CUnit> found = beginFoundList();
+		try {
+			cells().collect(rect, ++this.enumStampCounter, found);
+			callEach(found, callback);
+		}
+		finally {
+			endFoundList(found);
+		}
+	}
+
+	/** An empty list to keep units in for a moment, given back with {@link #endFoundList}, the last one taken first. */
+	List<CUnit> beginFoundList() {
+		if (this.foundListDepth == this.foundLists.size()) {
+			this.foundLists.add(new ArrayList<>());
+		}
+		final List<CUnit> found = this.foundLists.get(this.foundListDepth++);
+		found.clear();
+		return found;
+	}
+
+	void endFoundList(final List<CUnit> found) {
+		found.clear();
+		this.foundListDepth--;
+	}
+
+	private static void callEach(final List<CUnit> found, final CUnitEnumFunction callback) {
+		for (int i = 0, size = found.size(); i < size; i++) {
+			final CUnit unit = found.get(i);
+			// RemoveUnit hides the unit and takes it out of the collision at once.
+			if ((unit.getCollisionRectangle() != null) && (unit.isHidden() || unit.isUnenumerable())) {
+				continue;
+			}
+			if (callback.call(unit)) {
+				return;
+			}
+		}
 	}
 
 	/**
@@ -325,13 +409,9 @@ public class CWorldCollision implements SavedAddedFields {
 	 * unit carries the stamp of the last walk that met it, which replaces a set that had to be emptied each time.
 	 */
 	private void enumSnapshot(final Rectangle rect, final CUnitEnumFunction callback, final boolean units,
-			final boolean corpses, final boolean dying) {
-		if (this.foundListDepth == this.foundLists.size()) {
-			this.foundLists.add(new ArrayList<>());
-		}
-		final List<CUnit> found = this.foundLists.get(this.foundListDepth++);
+			final boolean corpses) {
+		final List<CUnit> found = beginFoundList();
 		try {
-			found.clear();
 			final EnumCollector collector = this.enumCollector;
 			collector.stamp = ++this.enumStampCounter;
 			collector.found = found;
@@ -341,25 +421,21 @@ public class CWorldCollision implements SavedAddedFields {
 			if (corpses) {
 				this.deadUnitCollision.intersect(rect, collector);
 			}
-			if (dying) {
-				this.dyingUnitCollision.intersect(rect, collector);
-			}
 			collector.found = null;
-			for (int i = 0, size = found.size(); i < size; i++) {
-				final CUnit unit = found.get(i);
-				// RemoveUnit hides the unit and takes it out of the collision at once.
-				if ((unit.getCollisionRectangle() != null) && (unit.isHidden() || unit.isUnenumerable())) {
-					continue;
-				}
-				if (callback.call(unit)) {
-					return;
-				}
-			}
+			callEach(found, callback);
 		}
 		finally {
-			found.clear();
-			this.foundListDepth--;
+			endFoundList(found);
 		}
+	}
+
+	/** Adds the units {@link #enumUnitsInRectReadOnly} would call for to the list, in the same order. */
+	void collectUnitsInRect(final Rectangle rect, final int skipOwners, final List<CUnit> found) {
+		final EnumCollector collector = this.enumCollector;
+		collector.stamp = ++this.enumStampCounter;
+		collector.found = found;
+		this.anyUnitEnumerableCollision.intersectSkipping(rect, collector, skipOwners & ~(1 << MAX_OWNER_MASK_BIT));
+		collector.found = null;
 	}
 
 	private static final class DirectWalker implements QuadtreeIntersector<CUnit> {
@@ -649,6 +725,30 @@ public class CWorldCollision implements SavedAddedFields {
 		return false;
 	}
 
+	boolean intersectsGroundOrSeaUnit(final Rectangle area, final QuadtreeIntersector<CUnit> intersector) {
+		return this.groundUnitCollision.intersect(area, intersector) || this.seaUnitCollision.intersect(area, intersector);
+	}
+
+	boolean intersectsAirUnit(final Rectangle area, final QuadtreeIntersector<CUnit> intersector) {
+		return this.airUnitCollision.intersect(area, intersector);
+	}
+
+	boolean intersectsEnumeratedUnit(final Rectangle area, final QuadtreeIntersector<CUnit> intersector) {
+		return this.anyUnitEnumerableCollision.intersect(area, intersector);
+	}
+
+	/** A unit that had no movement when it was put in (a ward): it is found by enumeration only, not by collision. */
+	static boolean isOnlyEnumerated(final CUnit unit) {
+		return unit.placement.collisionTrees == ANY_TREE;
+	}
+
+	/** Whether a unit of its state keeps a structure off the ground it stands on. */
+	static boolean isKeepingStructuresOff(final CUnit unit) {
+		return !unit.isHidden() && !unit.isUnenumerable()
+				&& (!MovementType.FOOT_NO_COLLISION.equals(unit.getMovementType()) || unit.isPathingDisabled())
+				&& !unit.isNoBuildingCollision();
+	}
+
 	/**
 	 * Whether a ground unit of the given footprint (PathingGrid.getFootprintCells) at x, y shares a pathing cell with the
 	 * footprint of another ground unit. Measured: this, not the overlap of collision squares, is what keeps a unit from
@@ -687,15 +787,28 @@ public class CWorldCollision implements SavedAddedFields {
 				checkFootprintReach(pathingGrid, x, y, footprintCells, intersector, area, amphibious);
 			}
 			if (amphibious) {
-				return this.seaUnitCollision.intersect(area, intersector)
-						|| this.groundUnitCollision.intersect(area, intersector);
+				return this.seaUnitCollision.intersectLooking(area, intersector)
+						|| this.groundUnitCollision.intersectLooking(area, intersector);
 			}
-			return this.groundUnitCollision.intersect(area, intersector);
+			return this.groundUnitCollision.intersectLooking(area, intersector);
 		}
 		finally {
 			intersector.walkingTick = NOT_A_TICK;
 			intersector.footprint(null, 0, 0, 0);
 		}
+	}
+
+	/**
+	 * Whether the tests that leave out walking units also leave out the ones on their way that others hold up just now.
+	 */
+	public void leaveOutHeldUpUnits(final boolean leaveOut) {
+		this.anyUnitExceptTwoIntersector.leavesOutHeldUp = leaveOut;
+		this.anyUnitExceptTwoIntersector.metHeldUp = false;
+	}
+
+	/** Whether a unit that is held up on its way counted in one of those tests since leaveOutHeldUpUnits. */
+	public boolean hasMetHeldUpUnit() {
+		return this.anyUnitExceptTwoIntersector.metHeldUp;
 	}
 
 	public int getUnitChanges() {
@@ -761,16 +874,30 @@ public class CWorldCollision implements SavedAddedFields {
 
 	private void collectPassing(final Rectangle area, final AnyUnitExceptTwoIntersector intersector,
 			final boolean amphibious, final List<CUnit> out) {
-		final QuadtreeIntersector<CUnit> collector = (unit) -> {
-			if (intersector.onIntersect(unit)) {
-				out.add(unit);
-			}
-			return false;
-		};
+		if (this.passingCollector == null) {
+			this.passingCollector = new PassingCollector();
+		}
+		final PassingCollector collector = this.passingCollector;
+		collector.intersector = intersector;
+		collector.found = out;
 		if (amphibious) {
 			this.seaUnitCollision.intersect(area, collector);
 		}
 		this.groundUnitCollision.intersect(area, collector);
+		collector.found = null;
+	}
+
+	private static final class PassingCollector implements QuadtreeIntersector<CUnit> {
+		private AnyUnitExceptTwoIntersector intersector;
+		private List<CUnit> found;
+
+		@Override
+		public boolean onIntersect(final CUnit unit) {
+			if (this.intersector.onIntersect(unit)) {
+				this.found.add(unit);
+			}
+			return false;
+		}
 	}
 
 	public void translate(final CUnit unit, final float xShift, final float yShift) {
@@ -804,6 +931,13 @@ public class CWorldCollision implements SavedAddedFields {
 			if ((trees & AIR_TREE) != 0) {
 				translateIn(this.airUnitCollision, unit, bounds, oldX, oldY, xShift, yShift);
 			}
+			if (CUnitCells.cellsDiffer(this.anyUnitEnumerableCollision.getBounds(), oldX, oldY, bounds.x, bounds.y,
+					bounds.width, bounds.height)) {
+				unit.placement.cellEntry = ++this.cellEntries;
+				if (this.cells != null) {
+					this.cells.move(unit, oldX, oldY, bounds.x, bounds.y, bounds.width, bounds.height);
+				}
+			}
 		} // else probably moving a dead unit that isn't corpse yet
 	}
 
@@ -812,7 +946,7 @@ public class CWorldCollision implements SavedAddedFields {
 			final float oldX, final float oldY, final float xShift, final float yShift) {
 		bounds.x = oldX;
 		bounds.y = oldY;
-		tree.translate(unit, bounds, xShift, yShift);
+		tree.translateUnwalked(unit, bounds, xShift, yShift);
 	}
 
 	public void translate(final CItem item, final float xShift, final float yShift) {
@@ -832,6 +966,8 @@ public class CWorldCollision implements SavedAddedFields {
 		private CSimulation simulation;
 		private int ignoredControllerIndex = -1;
 		private int walkingTick = NOT_A_TICK;
+		private boolean leavesOutHeldUp;
+		private boolean metHeldUp;
 		private Rectangle overlappedAt;
 		private PathingGrid footprintGrid;
 		private int footprintX;
@@ -869,10 +1005,18 @@ public class CWorldCollision implements SavedAddedFields {
 					|| (!this.forConstruction && intersectingObject.isNoUnitCollision())) {
 				return false;
 			}
-			if ((this.walkingTick != NOT_A_TICK) && intersectingObject.isWalking(this.walkingTick)) {
-				return false;
+			if (this.walkingTick != NOT_A_TICK) {
+				if (intersectingObject.isWalking(this.walkingTick)) {
+					return false;
+				}
+				if (CBehaviorMove.isUnderWay(intersectingObject)) {
+					if (this.leavesOutHeldUp) {
+						return false;
+					}
+					this.metHeldUp = true;
+				}
 			}
-			if (this.ignoredControllerIndex >= 0) {
+			if ((this.ignoredControllerIndex >= 0) && !intersectingObject.isBuilding()) {
 				final int ownerIndex = intersectingObject.getPlayerIndex();
 				if ((ownerIndex == this.ignoredControllerIndex) || this.simulation.getPlayer(ownerIndex)
 						.hasAlliance(this.ignoredControllerIndex, CAllianceType.SHARED_CONTROL)) {

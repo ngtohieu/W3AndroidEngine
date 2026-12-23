@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -134,7 +135,7 @@ final class LobbyPage extends LauncherViews {
 				this.activity.art.text2(), 4);
 		this.hostTip.setVisibility(View.GONE);
 		this.hostTip.setPadding(px(4), 0, px(4), px(t ? 10 : 4));
-		this.chatScroll = new ScrollView(this.activity);
+		this.chatScroll = new LauncherScroll(this.activity);
 		this.chatScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 		this.chatLines = new LinearLayout(this.activity);
 		this.chatLines.setOrientation(LinearLayout.VERTICAL);
@@ -406,18 +407,30 @@ final class LobbyPage extends LauncherViews {
 			nameLine.addView(menu, new LinearLayout.LayoutParams(px(t ? 360 : 220), px(rowH * 0.46f)));
 		}
 		else {
-			nameLine.addView(text(w.name + (w.you ? " (you)" : ""), t ? 34 : 19, this.activity.art.text()));
+			nameLine.addView(text(LanText.watcherName(w.name, w.you), t ? 34 : 19, this.activity.art.text()));
 		}
 		if (w.keyboardAndMouse) {
-			nameLine.addView(kbmMark(t ? 36 : 24));
+			nameLine.addView(kbmMark(t ? 36 : 24, markTouch((t ? 36 : 24) * 1.5f, rowH), rowH));
 		}
-		texts.addView(nameLine);
-		texts.addView(text(LanText.role(w.role) + (w.role == LanProtocol.ROLE_REFEREE ? " · can pause, chats with all" : ""),
+		// As in a player's row: the mark's touch box takes no height from the line under the name.
+		texts.addView(nameLine, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(rowH * 0.5f)));
+		texts.addView(text(LanText.watcherRole(w.role),
 				t ? 22 : 14, this.activity.art.gold()));
 		final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
 		params.leftMargin = px(t ? 20 : 8);
 		row.addView(texts, params);
 		return row;
+	}
+
+	/** Holding a player's portrait or name asks the host whether to remove that player. */
+	private void askToKick(final View held, final LanLobbyView.Row row) {
+		final int who = row.participantId;
+		held.setOnLongClickListener(v -> {
+			this.activity.dialogs.showQuestion(row.name, null,
+					new CharSequence[] { glueLabel("CANCEL"), LauncherText.get("lan_kick") },
+					new Runnable[] { null, () -> this.activity.lan().kickPlayer(who) });
+			return true;
+		});
 	}
 
 	private View slotRow(final LanLobbyView view, final LanLobbyView.Row row, final float w, final float rowH) {
@@ -439,11 +452,12 @@ final class LobbyPage extends LauncherViews {
 		final float size = t ? 30 : 17;
 		final boolean human = row.kind == LanLobbyView.PLAYER;
 		final boolean player = human || (row.kind == LanLobbyView.COMPUTER);
+		View portrait = null;
 		if (player) {
 			final int argb = CustomGame.PLAYER_COLORS[Math.floorMod(row.color, CustomGame.PLAYER_COLORS.length)];
-			place(cell, row.kind == LanLobbyView.COMPUTER ? LanPage.computerPortrait(this.activity, argb, pp)
-					: LanPage.portraitSquare(this.activity, row.portraitFile, row.portrait, argb, row.name, pp), 8,
-					(rowH - pp) / 2, pp, pp);
+			portrait = row.kind == LanLobbyView.COMPUTER ? LanPage.computerPortrait(this.activity, argb, pp)
+					: LanPage.portraitSquare(this.activity, row.portraitFile, row.portrait, argb, row.name, pp);
+			place(cell, portrait, 8, (rowH - pp) / 2, pp, pp);
 		}
 		else if ((row.kind == LanLobbyView.CLOSED) && this.activity.art.has(SkinArt.SLOT_CLOSED)) {
 			final ImageView closed = new ImageView(this.activity);
@@ -460,9 +474,8 @@ final class LobbyPage extends LauncherViews {
 		}
 		final int slot = row.slot;
 		// The phone has no room for the full touch box beside a name; the tablet keeps it.
-		final float markW = t ? Math.max(36 * 1.5f, 48 * this.activity.getResources().getDisplayMetrics().density
-				/ this.activity.scale) : (24 * 1.5f) + 4;
-		final String who = row.host && row.you ? "HOST · you" : row.host ? "HOST" : row.you ? "you" : "";
+		final float markW = t ? markTouch(36 * 1.5f, rowH) : (24 * 1.5f) + 4;
+		final String who = LanText.tag(row.host, row.you);
 		// The line under a name: the part the player has and the connection's delay, when it is known.
 		final String tag = (human && (row.pingMs > 0)) ? who + (who.isEmpty() ? "" : " · ") + row.pingMs + " ms" : who;
 		if (row.hostMenu) {
@@ -527,7 +540,7 @@ final class LobbyPage extends LauncherViews {
 						ViewGroup.LayoutParams.WRAP_CONTENT));
 			}
 			if (row.keyboardAndMouse) {
-				nameLine.addView(kbmMark(t ? 36 : 24, markW));
+				nameLine.addView(kbmMark(t ? 36 : 24, markW, rowH));
 			}
 			// The name and the line under it stand as one block in the middle of the portrait, whether the line is
 			// there or not; a fixed height keeps the mark's touch box from pushing the name off the middle.
@@ -540,6 +553,10 @@ final class LobbyPage extends LauncherViews {
 						new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 			}
 			place(cell, block, x1, 0, nameW - 8, rowH);
+			if (row.kickable) {
+				askToKick(portrait, row);
+				askToKick(block, row);
+			}
 		}
 		if (!player) {
 			return cell;
@@ -618,17 +635,11 @@ final class LobbyPage extends LauncherViews {
 	// ------------------------------------------------- keyboard and mouse mark
 
 	/** The mark of a keyboard and mouse player; hover, a tap or a long press shows what it means for two seconds. */
-	private View kbmMark(final float size) {
-		return kbmMark(size, Math.max(size * 1.5f, 48 * this.activity.getResources().getDisplayMetrics().density
-				/ this.activity.scale));
-	}
-
-	private View kbmMark(final float size, final float touch) {
+	private View kbmMark(final float size, final float touch, final float rowH) {
 		final FrameLayout box = new FrameLayout(this.activity);
 		final KbmIcon icon = new KbmIcon(this.activity);
 		box.addView(icon, new FrameLayout.LayoutParams(px(size * 1.5f), px(size), Gravity.CENTER));
-		final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(px(touch), px(Math.max(size,
-				48 * this.activity.getResources().getDisplayMetrics().density / this.activity.scale)));
+		final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(px(touch), px(markTouch(size, rowH)));
 		// Without a gap the icon sits against the last letter and reads as part of the name.
 		params.leftMargin = px(kbmGap(size));
 		box.setLayoutParams(params);
@@ -654,24 +665,26 @@ final class LobbyPage extends LauncherViews {
 		return box;
 	}
 
+	private float markTouch(final float drawn, final float rowH) {
+		return LauncherBoard.markTouch(drawn, rowH, this.activity.getResources().getDisplayMetrics().density,
+				this.activity.scale);
+	}
+
 	private static float kbmGap(final float size) {
 		return size * 0.5f;
 	}
 
 	private void showTooltip(final View anchor) {
 		hideTooltip();
-		final int[] at = new int[2];
-		anchor.getLocationInWindow(at);
-		final int[] origin = new int[2];
-		this.activity.root.getLocationInWindow(origin);
+		final Rect at = this.activity.placeOf(anchor);
 		final boolean t = this.activity.board.tablet;
 		final TextView tip = text(LanText.kbmTooltip(), t ? 26 : 16, Color.WHITE);
 		tip.setBackgroundColor(Color.argb(0xE6, 0x10, 0x10, 0x18));
 		tip.setPadding(px(14), px(8), px(14), px(8));
 		final FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT);
-		params.leftMargin = Math.max(0, at[0] - origin[0] - px(8));
-		params.topMargin = at[1] - origin[1] + anchor.getHeight() + px(8);
+		params.leftMargin = Math.max(0, at.left - px(8));
+		params.topMargin = at.top + anchor.getHeight() + px(8);
 		this.activity.root.addView(tip, params);
 		this.tooltip = tip;
 		tip.postDelayed(this::hideTooltip, TOOLTIP_MILLIS);

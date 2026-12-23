@@ -29,17 +29,24 @@ public final class LauncherKeys {
 	public static final String KEY_RENDER_SCALE = "renderScale";
 	public static final String KEY_CAMPAIGN = "campaign";
 	public static final String KEY_MISSION = "mission";
-	/** The custom campaign chosen while {@link #KEY_CAMPAIGN} names custom campaigns: its file name. */
+	/**
+	 * The custom campaign chosen while {@link #KEY_CAMPAIGN} names custom campaigns: its file, or its file name alone,
+	 * see {@link GameCatalog.Campaigns#customCampaign}.
+	 */
 	public static final String KEY_CUSTOM_CAMPAIGN = "customCampaign";
 	public static final String KEY_DIFFICULTY = "difficulty";
 	public static final String KEY_MAP = "customMap";
 	/** The folder open in the custom game's map list and in the LAN map list, kept apart; "" is the top. */
 	public static final String KEY_MAP_FOLDER = "customMapFolder";
 	public static final String KEY_LAN_MAP_FOLDER = "lanMapFolder";
+	/** The folder open in the replay list and in the custom campaign list, kept as the map lists'. */
+	public static final String KEY_REPLAY_FOLDER = "replayFolder";
+	public static final String KEY_CAMPAIGN_FOLDER = "customCampaignFolder";
 	public static final String KEY_OPTIONS = "customOptions";
 	/** The slot settings of a custom game, kept per map: this prefix, a colon and the map's path. */
 	public static final String KEY_SLOTS = "customSlots";
 	public static final String KEY_SAVE = "save";
+	/** The replay chosen: its file name, behind its folders and slashes when it lies in some. */
 	public static final String KEY_REPLAY = "replay";
 	public static final String KEY_RETURN_PAGE = "returnPage";
 	/** The race the player chose for the custom game started last (lobby race index), for the statistics. */

@@ -35,6 +35,13 @@ public final class WorldObjectFrameState {
 	public float[] targetY = new float[0];
 	public int[] flags = new int[0];
 
+	// Trees, writer only: the arrays keep the rows of the frame that used the slot before, and these say how far that one
+	// had come, so that only what changed since is written again.
+	SimFrameWriter keptBy;
+	int keptRows;
+	int keptRestarts;
+	long keptChanges;
+
 	public void clear() {
 		count = 0;
 	}
@@ -42,6 +49,7 @@ public final class WorldObjectFrameState {
 	/** Empties the state and lets its arrays go. */
 	void trim() {
 		count = 0;
+		keptBy = null;
 		if (handle.length > 0) {
 			handle = new int[0];
 			serial = new int[0];
@@ -68,6 +76,11 @@ public final class WorldObjectFrameState {
 	public int indexOf(final int objectHandle, final int objectSerial) {
 		final int index = indexOf(objectHandle);
 		return (index >= 0) && (serial[index] == objectSerial) ? index : -1;
+	}
+
+	/** Takes up the rows the arrays still hold from the frame that used them before. */
+	void restoreRows(final int rows) {
+		count = rows;
 	}
 
 	public int addRow() {

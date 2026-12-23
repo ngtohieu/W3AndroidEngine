@@ -78,7 +78,10 @@ class CommonTriggerExecutionScopeDeriveTest {
 
 	private static void assertSameFieldsExcept(final CommonTriggerExecutionScope expected,
 			final CommonTriggerExecutionScope actual, final String... except) {
-		final List<String> skipped = List.of(except);
+		final List<String> skipped = new ArrayList<>(List.of(except));
+		// say who holds this very object and whether a script changed it
+		skipped.add("kept");
+		skipped.add("changed");
 		for (final Field field : fields()) {
 			if (skipped.contains(field.getName())) {
 				continue;

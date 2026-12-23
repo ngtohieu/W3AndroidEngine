@@ -26,10 +26,10 @@ import com.google.common.io.LittleEndianDataOutputStream;
 class CTerrainDataTest {
 	private static final int COLUMNS = 4;
 	private static final int ROWS = 3;
-	private static final float ORIGIN_X = -256;
-	private static final float ORIGIN_Y = -128;
+	static final float ORIGIN_X = -256;
+	static final float ORIGIN_Y = -128;
 
-	private interface CornerValue {
+	interface CornerValue {
 		int get(int column, int row);
 	}
 
@@ -46,8 +46,17 @@ class CTerrainDataTest {
 				(column, row) -> 0);
 	}
 
-	private static War3MapW3e map(final int columns, final int rows, final CornerValue layer, final CornerValue water,
+	static War3MapW3e map(final int columns, final int rows, final CornerValue layer, final CornerValue water,
 			final CornerValue ramp) throws IOException {
+		return map(columns, rows, layer, water, ramp, (column, row) -> false);
+	}
+
+	interface CornerFlag {
+		boolean is(int column, int row);
+	}
+
+	static War3MapW3e map(final int columns, final int rows, final CornerValue layer, final CornerValue water,
+			final CornerValue ramp, final CornerFlag boundary) throws IOException {
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (LittleEndianDataOutputStream out = new LittleEndianDataOutputStream(bytes)) {
 			ParseUtils.writeWar3ID(out, War3ID.fromString("W3E!"));
@@ -65,7 +74,8 @@ class CTerrainDataTest {
 					out.writeShort(8192);
 					out.writeShort(8192);
 					out.write(((water.get(column, row) != 0) ? 0b01000000 : 0)
-							| ((ramp.get(column, row) != 0) ? 0b00010000 : 0));
+							| ((ramp.get(column, row) != 0) ? 0b00010000 : 0)
+							| (boundary.is(column, row) ? 0b10000000 : 0));
 					out.write(0);
 					out.write(layer.get(column, row));
 				}
@@ -103,6 +113,18 @@ class CTerrainDataTest {
 				ORIGIN_Y));
 		assertFalse(terrain.isWater(ORIGIN_X + 128, ORIGIN_Y + (ROWS * 128)));
 		assertEquals(0f, terrain.getLocationZ(ORIGIN_X - 300, ORIGIN_Y));
+	}
+
+	@Test
+	void theNearestLevelChangesHalfWayUpARamp() throws IOException {
+		final CTerrainData terrain = new CTerrainData(
+				map(3, 3, (column, row) -> column == 0 ? 2 : 3, (column, row) -> 0, (column, row) -> 1), 'L');
+		final int[] levels = new int[4];
+		for (int cell = 0; cell < 4; cell++) {
+			levels[cell] = terrain.getNearestLayerHeight(ORIGIN_X + (cell * 32) + 16, ORIGIN_Y + 16);
+		}
+		assertArrayEquals(new int[] { 2, 2, 3, 3 }, levels);
+		assertEquals(CTerrainData.OUTSIDE_LAYER_HEIGHT, terrain.getNearestLayerHeight(ORIGIN_X - 100, ORIGIN_Y));
 	}
 
 	@Test
@@ -166,6 +188,7 @@ class CTerrainDataTest {
 		terrain.hideCell(3, 2);
 		assertTrue(terrain.isRamp(x(2.5f), y(2.5f)));
 		terrain.flushHiddenCells();
+		terrain.endCliffLayout();
 		assertFalse(terrain.isRamp(x(2.5f), y(2.5f)));
 		assertFalse(terrain.isRamp(x(3.5f), y(2.5f)));
 	}

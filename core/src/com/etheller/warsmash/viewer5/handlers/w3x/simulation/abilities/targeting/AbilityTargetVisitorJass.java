@@ -71,7 +71,7 @@ public class AbilityTargetVisitorJass extends CExtensibleHandleAbstract implemen
 	@Override
 	public Void accept(final CItem target) {
 		final List<JassValue> arguments = new ArrayList<>();
-		arguments.add(new HandleJassValue(this.globalScope.getHandleType("location"), target));
+		arguments.add(new HandleJassValue(this.globalScope.getHandleType("item"), target));
 		runMethodReturnNothing(this.globalScope, this.visitItemIdxVtable, arguments);
 		return null;
 	}

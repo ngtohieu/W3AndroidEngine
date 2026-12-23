@@ -22,6 +22,7 @@ public class ABCollisionProjectileListener implements CAbilityCollisionProjectil
 	private List<ABAction> onPreHits;
 	private List<ABCondition> canHitTarget;
 	private List<ABAction> onHit;
+	private List<ABAction> onEnd;
 	
 	private CUnit caster;
 	private Map<String, Object> localStore;
@@ -29,11 +30,17 @@ public class ABCollisionProjectileListener implements CAbilityCollisionProjectil
 
 	public ABCollisionProjectileListener(List<ABAction> onLaunch, List<ABAction> onPreHits, List<ABCondition> canHitTarget, List<ABAction> onHit, CUnit caster,
 			Map<String, Object> localStore, int castId) {
+		this(onLaunch, onPreHits, canHitTarget, onHit, null, caster, localStore, castId);
+	}
+
+	public ABCollisionProjectileListener(List<ABAction> onLaunch, List<ABAction> onPreHits, List<ABCondition> canHitTarget, List<ABAction> onHit, List<ABAction> onEnd, CUnit caster,
+			Map<String, Object> localStore, int castId) {
 		super();
 		this.onLaunch = onLaunch;
 		this.onPreHits = onPreHits;
 		this.canHitTarget = canHitTarget;
 		this.onHit = onHit;
+		this.onEnd = onEnd;
 		this.caster = caster;
 		this.localStore = localStore;
 		this.castId = castId;
@@ -108,6 +115,18 @@ public class ABCollisionProjectileListener implements CAbilityCollisionProjectil
 	@Override
 	public void setCurrentLocation(AbilityPointTarget loc) {
 		localStore.put(ABLocalStoreKeys.PROJECTILECURRENTLOC+castId, loc);
+	}
+
+	@Override
+	public void onEnd(final CSimulation game, final CProjectile projectile) {
+		localStore.remove(ABLocalStoreKeys.PROJECTILEUNITTARGETS+castId);
+		localStore.remove(ABLocalStoreKeys.PROJECTILEDESTTARGETS+castId);
+		localStore.remove(ABLocalStoreKeys.PROJECTILECURRENTLOC+castId);
+		if (onEnd != null) {
+			for (ABAction action : onEnd) {
+				action.runAction(game, caster, localStore, castId);
+			}
+		}
 	}
 
 }

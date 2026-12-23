@@ -123,6 +123,8 @@ final class HdrResolve {
 	private ShaderProgram resolveShader;
 	private ShaderProgram sharpenedShader;
 	private int quadBuffer;
+	/** The GL these were made with, which leaves deletes alone once its context is lost. */
+	private GL30 gl;
 	private int bloomWidth;
 	private int bloomHeight;
 	private final int[] bloomTexture = new int[2];
@@ -133,7 +135,7 @@ final class HdrResolve {
 	void draw(final WebGL webGL, final int sceneTexture, final int width, final int height, final Rectangle world,
 			final float scale, final float sharpen) {
 		final GL30 gl = Gdx.gl30;
-		prepare(webGL);
+		prepare(webGL, sharpen > 0);
 		final boolean blend = gl.glIsEnabled(GL20.GL_BLEND);
 		final boolean cull = gl.glIsEnabled(GL20.GL_CULL_FACE);
 		gl.glDisable(GL20.GL_SCISSOR_TEST);
@@ -153,16 +155,7 @@ final class HdrResolve {
 		final int sourceWidth = Math.max(1, Scene.scaled(world.width, scale));
 		final int sourceHeight = Math.max(1, Scene.scaled(world.height, scale));
 		gl.glViewport((int) world.x, (int) world.y, (int) world.width, (int) world.height);
-		final ShaderProgram resolve;
-		if (sharpen > 0) {
-			if (this.sharpenedShader == null) {
-				this.sharpenedShader = webGL.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_SHARPENED + RESOLVE_TAIL);
-			}
-			resolve = this.sharpenedShader;
-		}
-		else {
-			resolve = this.resolveShader;
-		}
+		final ShaderProgram resolve = sharpen > 0 ? this.sharpenedShader : this.resolveShader;
 		webGL.useShaderProgram(resolve);
 		gl.glActiveTexture(GL20.GL_TEXTURE1);
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, bloom ? this.bloomTexture[0] : sceneTexture);
@@ -225,14 +218,21 @@ final class HdrResolve {
 		Gdx.gl30.glDrawArrays(GL20.GL_TRIANGLE_STRIP, 0, 4);
 	}
 
-	private void prepare(final WebGL webGL) {
-		if (this.resolveShader != null) {
+	/** Compiles the programs; before the first picture the loading screen does it. */
+	void prepare(final WebGL webGL, final boolean sharpened) {
+		if (sharpened && (this.sharpenedShader == null)) {
+			this.sharpenedShader = webGL.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_SHARPENED + RESOLVE_TAIL);
+		}
+		if (!sharpened && (this.resolveShader == null)) {
+			this.resolveShader = webGL.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_PLAIN + RESOLVE_TAIL);
+		}
+		if (this.extractShader != null) {
 			return;
 		}
 		final GL30 gl = Gdx.gl30;
+		this.gl = gl;
 		this.extractShader = webGL.createShaderProgram(VERTEX, EXTRACT_FRAGMENT);
 		this.blurShader = webGL.createShaderProgram(VERTEX, BLUR_FRAGMENT);
-		this.resolveShader = webGL.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_PLAIN + RESOLVE_TAIL);
 		this.quadBuffer = gl.glGenBuffer();
 		final FloatBuffer quad = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
 		quad.put(new float[] { -1, -1, 1, -1, -1, 1, 1, 1 }).flip();
@@ -280,7 +280,7 @@ final class HdrResolve {
 	}
 
 	private void disposeBloom() {
-		final GL30 gl = Gdx.gl30;
+		final GL30 gl = this.gl;
 		for (int i = 0; i < 2; i++) {
 			if (this.bloomFramebuffer[i] != 0) {
 				gl.glDeleteFramebuffer(this.bloomFramebuffer[i]);
@@ -298,7 +298,7 @@ final class HdrResolve {
 	void dispose() {
 		disposeBloom();
 		if (this.quadBuffer != 0) {
-			Gdx.gl30.glDeleteBuffer(this.quadBuffer);
+			this.gl.glDeleteBuffer(this.quadBuffer);
 			this.quadBuffer = 0;
 		}
 	}

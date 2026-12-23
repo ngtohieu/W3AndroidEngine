@@ -1,13 +1,12 @@
 package com.etheller.warsmash.parsers.w3x.w3f;
 
 import java.io.IOException;
-import java.nio.BufferUnderflowException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 
 /**
  * war3campaign.w3f - the information of a custom campaign (.w3n): its name and texts, the campaign screen's look, the
@@ -80,42 +79,39 @@ public final class War3CampaignW3f {
 	private int interfaceRace;
 	private List<Button> buttons = Collections.emptyList();
 	private List<String> maps = Collections.emptyList();
+	private String problem;
 
 	public War3CampaignW3f(final byte[] data) throws IOException {
-		final ByteBuffer in = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-		try {
-			this.version = in.getInt();
-			this.campaignVersion = in.getInt();
-			this.editorVersion = in.getInt();
-			this.name = string(in);
-			this.difficulty = string(in);
-			this.author = string(in);
-			this.description = string(in);
-			this.flags = in.getInt();
-			this.backgroundIndex = in.getInt();
-			this.backgroundModel = string(in);
-			this.previewImage = string(in);
-			this.ambientSoundIndex = in.getInt();
-			this.ambientSound = string(in);
-			this.fogStyle = in.getInt();
-			this.fogStart = in.getFloat();
-			this.fogEnd = in.getFloat();
-			this.fogDensity = in.getFloat();
-			// stored blue first
-			this.fogColor[2] = in.get() & 0xFF;
-			this.fogColor[1] = in.get() & 0xFF;
-			this.fogColor[0] = in.get() & 0xFF;
-			this.fogColor[3] = in.get() & 0xFF;
-			this.interfaceRace = in.getInt();
-		}
-		catch (final BufferUnderflowException e) {
-			throw new IOException("The campaign information ends too early", e);
-		}
+		final MapFileInput in = new MapFileInput("war3campaign.w3f", data);
+		this.version = in.readVersion();
+		this.campaignVersion = in.readInt();
+		this.editorVersion = in.readInt();
+		this.name = in.readEndedString();
+		this.difficulty = in.readEndedString();
+		this.author = in.readEndedString();
+		this.description = in.readEndedString();
+		this.flags = in.readInt();
+		this.backgroundIndex = in.readInt();
+		this.backgroundModel = in.readEndedString();
+		this.previewImage = in.readEndedString();
+		this.ambientSoundIndex = in.readInt();
+		this.ambientSound = in.readEndedString();
+		this.fogStyle = in.readInt();
+		this.fogStart = in.readFloat();
+		this.fogEnd = in.readFloat();
+		this.fogDensity = in.readFloat();
+		// stored blue first
+		this.fogColor[2] = in.readUInt8();
+		this.fogColor[1] = in.readUInt8();
+		this.fogColor[0] = in.readUInt8();
+		this.fogColor[3] = in.readUInt8();
+		this.interfaceRace = in.readInt();
 		// The first format lists the buttons right after the interface race. Later editors put fields of their own
 		// there, which no document describes; the lists are found where they read through to the end of the file.
 		// Format 2 has one: the version of the background.
 		final int listsAt = in.position();
 		final int expectedSkipped = this.version >= 2 ? 1 : 0;
+		int mostMissions = 0;
 		for (int attempt = -1; attempt <= MAX_LATER_FIELDS; attempt++) {
 			final int skipped = attempt < 0 ? expectedSkipped : attempt;
 			if ((attempt >= 0) && (skipped == expectedSkipped)) {
@@ -125,55 +121,80 @@ public final class War3CampaignW3f {
 			if (at > data.length) {
 				continue;
 			}
-			if (readLists(data, at)) {
+			final List<Button> buttons = new ArrayList<>();
+			final List<String> maps = new ArrayList<>();
+			String damage = null;
+			try {
+				in.backTo(at);
+				readLists(in, buttons, maps);
+			}
+			catch (final MapFileInput.DamagedException e) {
+				damage = e.getMessage();
+			}
+			// In a damaged file the place that shows the most missions is that of the lists; another one may end with
+			// the file by chance.
+			final int missions = missions(buttons);
+			if ((missions <= mostMissions) && ((damage != null) || (mostMissions > 0))) {
+				continue;
+			}
+			mostMissions = missions;
+			this.buttons = Collections.unmodifiableList(buttons);
+			this.maps = Collections.unmodifiableList(maps);
+			this.problem = damage;
+			if (damage == null) {
 				return;
 			}
 		}
-		throw new IOException("The campaign's mission list cannot be read (format " + this.version + ")");
-	}
-
-	private boolean readLists(final byte[] data, final int at) {
-		final ByteBuffer in = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-		in.position(at);
-		try {
-			final int buttonCount = in.getInt();
-			if ((buttonCount < 0) || (buttonCount > in.remaining())) {
-				return false;
-			}
-			final List<Button> buttons = new ArrayList<>(buttonCount);
-			for (int i = 0; i < buttonCount; i++) {
-				final int buttonFlags = in.getInt();
-				buttons.add(new Button(buttonFlags, string(in), string(in), string(in)));
-			}
-			final int mapCount = in.getInt();
-			if ((mapCount < 0) || (mapCount > in.remaining())) {
-				return false;
-			}
-			final List<String> maps = new ArrayList<>(mapCount);
-			for (int i = 0; i < mapCount; i++) {
-				// A text before each map's path, empty in every campaign seen.
-				string(in);
-				maps.add(string(in));
-			}
-			if (in.hasRemaining()) {
-				return false;
-			}
-			this.buttons = Collections.unmodifiableList(buttons);
-			this.maps = Collections.unmodifiableList(maps);
-			return true;
-		}
-		catch (final BufferUnderflowException | IllegalArgumentException e) {
-			return false;
+		if (mostMissions == 0) {
+			in.backTo(listsAt);
+			in.at("the mission list", -1);
+			throw in.damaged("no mission can be read");
 		}
 	}
 
-	private static String string(final ByteBuffer in) {
-		final int start = in.position();
-		int end = start;
-		while (in.get() != 0) {
-			end++;
+	/** Reads the buttons and maps up to the end of the file, or to a place that does not read. */
+	private static void readLists(final MapFileInput in, final List<Button> buttons, final List<String> maps)
+			throws IOException {
+		final int buttonCount = in.readInt();
+		if (buttonCount < 0) {
+			throw in.damaged("a count of " + buttonCount + " missions");
 		}
-		return new String(in.array(), start, end - start, StandardCharsets.UTF_8);
+		for (int i = 0; i < buttonCount; i++) {
+			in.at("mission", i);
+			final int buttonFlags = in.readInt();
+			buttons.add(new Button(buttonFlags, in.readEndedString(), in.readEndedString(), in.readEndedString()));
+		}
+		in.at("the map list", -1);
+		final int mapCount = in.readInt();
+		if (mapCount < 0) {
+			throw in.damaged("a count of " + mapCount + " maps");
+		}
+		for (int i = 0; i < mapCount; i++) {
+			in.at("map", i);
+			// A text before each map's path, empty in every campaign seen.
+			in.readEndedString();
+			maps.add(in.readEndedString());
+		}
+		if (in.remaining() > 0) {
+			throw in.damaged("more bytes than the lists have");
+		}
+	}
+
+	/** The buttons that start a map. */
+	private static int missions(final List<Button> buttons) {
+		int count = 0;
+		for (final Button button : buttons) {
+			final String path = button.getMapPath().toLowerCase(Locale.ROOT);
+			if (path.endsWith(".w3x") || path.endsWith(".w3m")) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/** What is wrong with the file, or null: the missions before a damaged place are there. */
+	public String getProblem() {
+		return this.problem;
 	}
 
 	public int getVersion() {

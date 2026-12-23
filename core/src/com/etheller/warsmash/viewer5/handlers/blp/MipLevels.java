@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.blp;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -84,6 +85,18 @@ public final class MipLevels {
 		return buffer;
 	}
 
+	/** Some rows of a level from the top, for one upload as {@link #getRgbaForUpload}. */
+	public ByteBuffer getRowsForUpload(final int level, final int firstRow, final int rows) {
+		final int rowBytes = getWidth(level) * 4;
+		final byte[] rgba = this.arrays.get(level);
+		if (rgba != null) {
+			return UploadStaging.of(rgba, firstRow * rowBytes, rows * rowBytes);
+		}
+		final ByteBuffer buffer = this.pixels.get(level).duplicate();
+		buffer.limit((firstRow + rows) * rowBytes).position(firstRow * rowBytes);
+		return buffer.slice().order(ByteOrder.nativeOrder());
+	}
+
 	/** Gives back the levels decoded outside the Java heap; their buffers may not be used afterwards. */
 	public void free() {
 		for (int level = 0; level < this.blocks.size(); level++) {
@@ -134,6 +147,21 @@ public final class MipLevels {
 			count++;
 		}
 		return count;
+	}
+
+	/** 2048 x 2048: a level up to this size is decoded whatever the file holds of it. */
+	private static final int UNCHECKED_PIXELS = 1 << 22;
+
+	/**
+	 * A level cut short by the end of its file still decodes, its missing part as zeros. A large one of which the file
+	 * holds next to nothing is a damaged size field, which must not reserve hundreds of megabytes.
+	 */
+	static void checkStored(final int width, final int height, final long storedBytes, final long neededBytes)
+			throws IOException {
+		if ((((long) width * height) > UNCHECKED_PIXELS) && (storedBytes < (neededBytes / 16))) {
+			throw new IOException("The image gives its size as " + width + "x" + height + ", but the file holds only "
+					+ storedBytes + " of its " + neededBytes + " bytes");
+		}
 	}
 
 	/** A texture left smaller than this by skipped levels would lose more than its largest level's detail. */

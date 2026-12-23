@@ -69,6 +69,11 @@ public class Light extends GenericObject {
 		return this.getScalarValue(out, AnimationMap.KLAV.getWar3id(), sequence, frame, counter, 1);
 	}
 
+	@Override
+	boolean isVisibilityVariant(final int sequence) {
+		return this.isVariant(AnimationMap.KLAV.getWar3id(), sequence);
+	}
+
 	public static enum Type {
 		// Omnidirectional light used for in-game sun
 		OMNIDIRECTIONAL,

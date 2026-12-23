@@ -27,9 +27,13 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 	private final EnumMap<CPlayerState, Integer>[] taxRates;
 	private final EnumMap<CPlayerState, Integer> configPlayerStates;
 	private boolean onScoreScreen;
+	/** Whether a script took the player off the score screen. */
+	private boolean offScoreScreen;
 	private boolean raceSelectable;
 	private CRacePreference raceSkin;
 	private CMapControl mapControl = CMapControl.NONE;
+	private Integer unknownController;
+	private Integer unknownColor;
 	private boolean mapComputer;
 	private CPlayerSlotState slotState = CPlayerSlotState.EMPTY;
 	private AIDifficulty aiDifficulty = null;
@@ -48,9 +52,11 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 		this.taxRates = other.taxRates;
 		this.configPlayerStates = other.configPlayerStates;
 		this.onScoreScreen = other.onScoreScreen;
+		this.offScoreScreen = other.offScoreScreen;
 		this.raceSelectable = other.raceSelectable;
 		this.raceSkin = other.raceSkin;
 		this.mapControl = other.mapControl;
+		this.unknownController = other.unknownController;
 		this.mapComputer = other.mapComputer;
 		this.slotState = other.slotState;
 		this.aiDifficulty = other.aiDifficulty;
@@ -106,6 +112,13 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 	@Override
 	public void setOnScoreScreen(final boolean onScoreScreen) {
 		this.onScoreScreen = onScoreScreen;
+		this.offScoreScreen = !onScoreScreen;
+	}
+
+	/** Whether the score screen lists the player if it played; it does unless a script said otherwise. */
+	public boolean isOnScoreScreen() {
+		// Saves from before this was read have every player's onScoreScreen false.
+		return !this.offScoreScreen;
 	}
 
 	@Override
@@ -209,7 +222,33 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 	@Override
 	public void setController(final CMapControl mapControl) {
 		this.mapControl = mapControl;
+		this.unknownController = null;
+	}
 
+	/**
+	 * A controller value the engine has no constant for: scripts read it back (measured on 1.29), and the engine keeps
+	 * treating the player as its last controller says.
+	 */
+	@Override
+	public void setUnknownController(final int controller) {
+		this.unknownController = controller;
+	}
+
+	/** A color the engine cannot draw: kept for the script only, the units keep their last color. Null for none. */
+	@Override
+	public void setUnknownColor(final Integer color) {
+		this.unknownColor = color;
+	}
+
+	@Override
+	public Integer getUnknownColor() {
+		return this.unknownColor;
+	}
+
+	/** Null while the player has a controller the engine knows. */
+	@Override
+	public Integer getUnknownController() {
+		return this.unknownController;
 	}
 
 	@Override

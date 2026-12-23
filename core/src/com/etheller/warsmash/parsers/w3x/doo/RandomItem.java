@@ -2,17 +2,17 @@ package com.etheller.warsmash.parsers.w3x.doo;
 
 import java.io.IOException;
 
+import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
-import com.google.common.io.LittleEndianDataInputStream;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class RandomItem {
 	private War3ID id;
 	private int chance;
 
-	public void load(final LittleEndianDataInputStream stream) throws IOException {
-		this.id = ParseUtils.readWar3ID(stream);
+	public void load(final MapFileInput stream) throws IOException {
+		this.id = stream.readId();
 		this.chance = stream.readInt();
 	}
 

@@ -18,6 +18,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.TextureData;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.IntSet;
@@ -73,6 +74,9 @@ final class GlContextWatch implements ApplicationListener {
 	/** On the rendering thread, while libGDX reloads its managed textures into a new context, the marker first. */
 	private void reloading() {
 		GlMemory.reset();
+		// Only the screens have programs, and they make theirs again: libGDX, whose turn for them is still to come,
+		// would compile all of the lost ones first.
+		ShaderProgram.clearAllShaderPrograms(Gdx.app);
 		if (this.gl != null) {
 			this.gl.reloaded = new IntSet();
 			this.gl.reloaded.add(this.markerTexture.getTextureObjectHandle());
@@ -201,8 +205,9 @@ final class GlContextWatch implements ApplicationListener {
 
 	/**
 	 * The GL of one context. What the engine made with GL calls keeps the GL it was made with; once that context is
-	 * lost, deletes through it leave the names alone, as the new context may have given them to other objects. The
-	 * libGDX objects that reloaded themselves into the new context delete through the new GL.
+	 * lost, that GL does nothing more: the new context may have given the names to other objects, and what the game
+	 * still makes until its save is written has nobody to delete it. The libGDX objects that reloaded themselves into
+	 * the new context delete through the new GL.
 	 */
 	private static final class ContextGL30 extends AndroidGL30 {
 		private volatile boolean lost;
@@ -212,6 +217,8 @@ final class GlContextWatch implements ApplicationListener {
 		 * gave out under the same names.
 		 */
 		private final IntSet textures = new IntSet();
+		/** The same for the programs and shaders, which share their names. */
+		private final IntSet programs = new IntSet();
 		/** The texture names libGDX reloaded into a new context through this GL, from the loss on. */
 		private IntSet reloaded;
 
@@ -220,7 +227,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.activeTexture(texture);
 			}
-			super.glActiveTexture(texture);
+			if (!quiet()) {
+				super.glActiveTexture(texture);
+			}
 		}
 
 		@Override
@@ -228,7 +237,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bindTexture(target, texture);
 			}
-			super.glBindTexture(target, texture);
+			if (!quiet()) {
+				super.glBindTexture(target, texture);
+			}
 		}
 
 		@Override
@@ -237,7 +248,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.texImage(target, level, internalformat, width, height, 1, format, type);
 			}
-			super.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+			if (!quiet()) {
+				super.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
+			}
 		}
 
 		@Override
@@ -246,7 +259,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.texImage(target, level, internalformat, width, height, 1, format, type);
 			}
-			super.glTexImage2D(target, level, internalformat, width, height, border, format, type, offset);
+			if (!quiet()) {
+				super.glTexImage2D(target, level, internalformat, width, height, border, format, type, offset);
+			}
 		}
 
 		@Override
@@ -256,7 +271,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.texImage(target, level, internalformat, width, height, depth, format, type);
 			}
-			super.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
+			if (!quiet()) {
+				super.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels);
+			}
 		}
 
 		@Override
@@ -266,7 +283,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.texImage(target, level, internalformat, width, height, depth, format, type);
 			}
-			super.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, offset);
+			if (!quiet()) {
+				super.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, offset);
+			}
 		}
 
 		@Override
@@ -275,7 +294,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.compressedTexImage(target, level, internalformat, width, height, imageSize);
 			}
-			super.glCompressedTexImage2D(target, level, internalformat, width, height, border, imageSize, data);
+			if (!quiet()) {
+				super.glCompressedTexImage2D(target, level, internalformat, width, height, border, imageSize, data);
+			}
 		}
 
 		@Override
@@ -283,7 +304,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.generateMipmap(target);
 			}
-			super.glGenerateMipmap(target);
+			if (!quiet()) {
+				super.glGenerateMipmap(target);
+			}
 		}
 
 		@Override
@@ -291,7 +314,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bindBuffer(target, buffer);
 			}
-			super.glBindBuffer(target, buffer);
+			if (!quiet()) {
+				super.glBindBuffer(target, buffer);
+			}
 		}
 
 		@Override
@@ -299,7 +324,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bindBuffer(target, buffer);
 			}
-			super.glBindBufferBase(target, index, buffer);
+			if (!quiet()) {
+				super.glBindBufferBase(target, index, buffer);
+			}
 		}
 
 		@Override
@@ -308,7 +335,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bindBuffer(target, buffer);
 			}
-			super.glBindBufferRange(target, index, buffer, offset, size);
+			if (!quiet()) {
+				super.glBindBufferRange(target, index, buffer, offset, size);
+			}
 		}
 
 		@Override
@@ -316,7 +345,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bindVertexArray(array);
 			}
-			super.glBindVertexArray(array);
+			if (!quiet()) {
+				super.glBindVertexArray(array);
+			}
 		}
 
 		@Override
@@ -324,7 +355,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bufferData(target, size);
 			}
-			super.glBufferData(target, size, data, usage);
+			if (!quiet()) {
+				super.glBufferData(target, size, data, usage);
+			}
 		}
 
 		@Override
@@ -332,7 +365,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.bindRenderbuffer(renderbuffer);
 			}
-			super.glBindRenderbuffer(target, renderbuffer);
+			if (!quiet()) {
+				super.glBindRenderbuffer(target, renderbuffer);
+			}
 		}
 
 		@Override
@@ -341,7 +376,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.renderbufferStorage(internalformat, width, height, 1);
 			}
-			super.glRenderbufferStorage(target, internalformat, width, height);
+			if (!quiet()) {
+				super.glRenderbufferStorage(target, internalformat, width, height);
+			}
 		}
 
 		@Override
@@ -350,7 +387,9 @@ final class GlContextWatch implements ApplicationListener {
 			if (GlMemory.ON) {
 				GlMemory.renderbufferStorage(internalformat, width, height, samples);
 			}
-			super.glRenderbufferStorageMultisample(target, samples, internalformat, width, height);
+			if (!quiet()) {
+				super.glRenderbufferStorageMultisample(target, samples, internalformat, width, height);
+			}
 		}
 
 		private boolean quiet() {
@@ -363,6 +402,9 @@ final class GlContextWatch implements ApplicationListener {
 
 		@Override
 		public int glGenTexture() {
+			if (quiet()) {
+				return 0;
+			}
 			final int texture = super.glGenTexture();
 			made(texture);
 			return texture;
@@ -370,10 +412,90 @@ final class GlContextWatch implements ApplicationListener {
 
 		@Override
 		public void glGenTextures(final int n, final IntBuffer textures) {
+			if (quiet()) {
+				return;
+			}
 			super.glGenTextures(n, textures);
 			for (int i = 0; i < n; i++) {
 				made(textures.get(textures.position() + i));
 			}
+		}
+
+		@Override
+		public int glGenBuffer() {
+			return quiet() ? 0 : super.glGenBuffer();
+		}
+
+		@Override
+		public int glGenFramebuffer() {
+			return quiet() ? 0 : super.glGenFramebuffer();
+		}
+
+		@Override
+		public int glGenRenderbuffer() {
+			return quiet() ? 0 : super.glGenRenderbuffer();
+		}
+
+		@Override
+		public void glTexSubImage2D(final int target, final int level, final int xoffset, final int yoffset,
+				final int width, final int height, final int format, final int type, final Buffer pixels) {
+			if (!quiet()) {
+				super.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
+			}
+		}
+
+		@Override
+		public void glTexSubImage3D(final int target, final int level, final int xoffset, final int yoffset,
+				final int zoffset, final int width, final int height, final int depth, final int format, final int type,
+				final Buffer pixels) {
+			if (!quiet()) {
+				super.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
+						pixels);
+			}
+		}
+
+		@Override
+		public void glTexSubImage3D(final int target, final int level, final int xoffset, final int yoffset,
+				final int zoffset, final int width, final int height, final int depth, final int format, final int type,
+				final int offset) {
+			if (!quiet()) {
+				super.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
+						offset);
+			}
+		}
+
+		@Override
+		public void glTexParameteri(final int target, final int pname, final int param) {
+			if (!quiet()) {
+				super.glTexParameteri(target, pname, param);
+			}
+		}
+
+		@Override
+		public void glBufferSubData(final int target, final int offset, final int size, final Buffer data) {
+			if (!quiet()) {
+				super.glBufferSubData(target, offset, size, data);
+			}
+		}
+
+		@Override
+		public int glCreateProgram() {
+			if (quiet()) {
+				return 0;
+			}
+			final int program = super.glCreateProgram();
+			this.programs.add(program);
+			return program;
+		}
+
+		@Override
+		public int glCreateShader(final int type) {
+			if (quiet()) {
+				return 0;
+			}
+			final int shader = super.glCreateShader(type);
+			this.programs.add(shader);
+			return shader;
 		}
 
 		@Override
@@ -414,7 +536,7 @@ final class GlContextWatch implements ApplicationListener {
 
 		@Override
 		public void glDeleteProgram(final int program) {
-			if (!quiet()) {
+			if (!quiet() && this.programs.remove(program)) {
 				super.glDeleteProgram(program);
 			}
 		}
@@ -443,7 +565,7 @@ final class GlContextWatch implements ApplicationListener {
 
 		@Override
 		public void glDeleteShader(final int shader) {
-			if (!quiet()) {
+			if (!quiet() && this.programs.remove(shader)) {
 				super.glDeleteShader(shader);
 			}
 		}

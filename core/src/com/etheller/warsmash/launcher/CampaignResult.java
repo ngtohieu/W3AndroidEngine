@@ -322,6 +322,24 @@ public final class CampaignResult {
 				&& "victory".equals(result.result) && result.straightOn;
 	}
 
+	/**
+	 * Whether the screen stays black while the campaigns are read after a game: a mission's result, or the mission that
+	 * follows it, comes next, with no page of the launcher between. Without one the page tells that it is loading.
+	 */
+	public static boolean waitsInBlack(final GameResult result) {
+		return returnsToCampaign(result);
+	}
+
+	/**
+	 * Whether a tap on the rail's entry of the shown page closes that page, going back to Home. A mission's result only
+	 * stands in the place of its campaign's pages: there the entry opens the campaigns, as it does from any other page.
+	 *
+	 * @param shown the mission's result on the page, or null
+	 */
+	public static boolean railCloses(final boolean shownEntry, final GameResult shown) {
+		return shownEntry && (shown == null);
+	}
+
 	/** The row's two numbers, as the Reforged result counts them: the score and the killed or razed. */
 	public static int[] numbers(final GameResult.Score score, final int row) {
 		switch (row) {

@@ -1,6 +1,7 @@
 package mpq;
 
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
 
 import mpq.util.Cryption;
 
@@ -12,9 +13,12 @@ public class HashLookup implements Serializable {
 	public final int index;
 	
 	public HashLookup(String path){
-		// *** convert string to 8 bit ascii
-		byte[] raw = Cryption.stringToHashable(path);
-		
+		this(path.getBytes(StandardCharsets.UTF_8));
+	}
+
+	public HashLookup(final byte[] path){
+		final byte[] raw = Cryption.toHashable(path);
+
 		// *** generate hashtable lookup arguments
 		hash = Cryption.HashString(raw, Cryption.MPQ_HASH_NAME_A) & 0xFFFFFFFFL | (long)Cryption.HashString(raw, Cryption.MPQ_HASH_NAME_B)<<32;
 		index = Cryption.HashString(raw, Cryption.MPQ_HASH_TABLE_OFFSET);

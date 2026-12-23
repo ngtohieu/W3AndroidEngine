@@ -29,6 +29,7 @@ import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.launcher.RenderScaleStore;
+import com.etheller.warsmash.launcher.ReplayProblemText;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
@@ -48,6 +49,7 @@ import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.util.DataSourceFileHandle;
+import com.etheller.warsmash.util.HiddenFiles;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -257,6 +259,7 @@ public class MenuUI {
 		// =================================
 		this.rootFrame = new GameUI(this.dataSource, GameUI.loadSkin(this.dataSource, WarsmashConstants.GAME_VERSION),
 				this.uiViewport, this.uiScene, this.viewer, 0, WTS.DO_NOTHING);
+		this.rootFrame.setWideRootInset(HudScreen.corner(this.uiViewport));
 		this.rootFrame.setWideRoot(true);
 
 		if (!this.launcherMode) {
@@ -475,7 +478,7 @@ public class MenuUI {
 		if (this.launcherMode) {
 			return;
 		}
-		playMusic(this.rootFrame.trySkinField("GlueMusic"), true, 0);
+		playMusic(this.rootFrame.musicField("GlueMusic"), true, 0);
 		this.glueScreenLoop.play(this.uiScene.audioContext, 0f, 0f, 0f);
 	}
 
@@ -490,6 +493,11 @@ public class MenuUI {
 	/** The launcher's preferences, whose map version choice of the current profile the campaign screens follow. */
 	public void setLauncherPreferences(final String name) {
 		this.campaigns.setLauncherPreferences(name);
+	}
+
+	/** The save the next previewed map is started for, whose players the loading screen lists; or null. */
+	public void setStartupSave(final FileHandle savedGame) {
+		this.loadingScreen.setStartupSave(savedGame);
 	}
 
 	/** The profile a launcher starts the game with, for a loading screen previewed before it is taken on. */
@@ -853,6 +861,7 @@ public class MenuUI {
 			// the surface can resize before the UI exists; the frames read the viewport when they are created
 			return;
 		}
+		this.rootFrame.setWideRootInset(HudScreen.corner(this.uiViewport));
 		this.rootFrame.updateRootBounds();
 		this.rootFrame.positionBounds(this.rootFrame, this.uiViewport);
 	}
@@ -862,7 +871,7 @@ public class MenuUI {
 			final BitmapFont font20 = this.rootFrame.getFont20();
 			final Rectangle screen = this.rootFrame.getRenderBounds();
 			this.perfIndicator.draw(batch, this.rootFrame.getFont14(), System.nanoTime(), screen.x + 8,
-					(screen.y + screen.height) - 8);
+					screen.y + screen.height, Float.POSITIVE_INFINITY, Double.NaN, 8);
 			if (!this.loadingScreen.render(batch, font20, glyphLayout)) {
 				this.rootFrame.render(batch, font20, glyphLayout);
 			}
@@ -922,6 +931,9 @@ public class MenuUI {
 		if ((this.focusUIFrame != null) && !this.focusUIFrame.isVisibleOnScreen()) {
 			setFocusFrame(this.rootFrame.getNextFocusFrame());
 		}
+		if ((this.focusUIFrame != null) && this.focusUIFrame.isKeyRepeating(deltaTime)) {
+			this.focusUIFrame.repeatKey();
+		}
 
 		final int baseMouseX = VirtualCursor.getX();
 		int mouseX = baseMouseX;
@@ -929,7 +941,7 @@ public class MenuUI {
 		int mouseY = baseMouseY;
 		final int minX = this.uiViewport.getScreenX();
 		final int maxX = minX + this.uiViewport.getScreenWidth();
-		final int minY = this.uiViewport.getScreenY();
+		final int minY = this.uiViewport.getTopGutterHeight();
 		final int maxY = minY + this.uiViewport.getScreenHeight();
 
 		mouseX = Math.max(minX, Math.min(maxX, mouseX));
@@ -1211,13 +1223,13 @@ public class MenuUI {
 		}
 	}
 
-	private static final String REPLAY_DAMAGED = "damaged";
-
 	/** The replays of the Replay folder: the last game's first, then the newest first. */
 	private List<String> replayNames() {
 		final List<FileHandle> files = new ArrayList<>();
 		for (final FileHandle file : GameReplays.folder().list(GameReplays.EXTENSION)) {
-			files.add(file);
+			if (!HiddenFiles.isHidden(file.name())) {
+				files.add(file);
+			}
 		}
 		files.sort((a, b) -> {
 			final boolean lastA = a.nameWithoutExtension().equalsIgnoreCase(GameReplays.LAST_REPLAY);
@@ -1231,16 +1243,11 @@ public class MenuUI {
 		return names;
 	}
 
-	/** Why a replay is not played as it is: REPLAY_DAMAGED for a file that cannot be read, else the engine's reason. */
+	/** Why a replay is not played as it is, as the launcher words it, or null. */
 	private String replayProblem(final String name) {
-		try {
-			final CReplay replay = GameReplays.load(GameReplays.folder().child(name + GameReplays.EXTENSION));
-			return GameReplays.unplayableReason(replay, this.gameData != null ? this.gameData : this.dataSource,
-					this.warsmashIni);
-		}
-		catch (final IOException | RuntimeException e) {
-			return REPLAY_DAMAGED;
-		}
+		return ReplayProblemText.ofFile(GameReplays.folder().child(name + GameReplays.EXTENSION),
+				this.gameData != null ? this.gameData : this.dataSource, this.warsmashIni,
+				this.rootFrame.getTemplates().getDecoratedString("REPLAY_CONFIRM_DESC"));
 	}
 
 	/** Whether a replay may be tried anyway: a damaged file or one of another simulation version may not. */
@@ -1297,11 +1304,22 @@ public class MenuUI {
 				if (soundKey != null) {
 					this.uiSounds.getSound(soundKey).play(this.uiScene.audioContext, 0, 0, 0);
 				}
+				this.mouseDownUIFrame.mouseUp(this.rootFrame, this.uiViewport);
 			}
-			this.mouseDownUIFrame.mouseUp(this.rootFrame, this.uiViewport);
+			else {
+				this.mouseDownUIFrame.mouseCalledOff(this.rootFrame, this.uiViewport);
+			}
 		}
 		this.mouseDownUIFrame = null;
 		return false;
+	}
+
+	/** The press in progress was none: its button comes up again and does nothing. */
+	public void touchCancelled() {
+		if (this.mouseDownUIFrame != null) {
+			this.mouseDownUIFrame.mouseCalledOff(this.rootFrame, this.uiViewport);
+			this.mouseDownUIFrame = null;
+		}
 	}
 
 	public boolean touchDragged(final int screenX, final int screenY, final float worldScreenY, final int pointer) {
@@ -1414,6 +1432,7 @@ public class MenuUI {
 	}
 
 	public void dispose() {
+		this.mapStart.dispose();
 		this.loadingScreen.clearReforgedLoading();
 		if (this.rootFrame != null) {
 			this.rootFrame.dispose();

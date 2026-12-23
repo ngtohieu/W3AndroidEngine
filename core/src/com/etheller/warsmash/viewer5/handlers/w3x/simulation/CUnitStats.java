@@ -1,8 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import java.util.Collections;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABGenericAuraBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
@@ -14,9 +18,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityRoot;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CAbilityAuraBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template.AbstractCAbilityAbilityBuilderAuraTemplate;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStun;
@@ -74,12 +81,46 @@ final class CUnitStats {
 
 	/**
 	 * Measured on 1.29: a polymorphed or hexed hero keeps its items and their bonuses; its inventory is not one of the
-	 * passive abilities the spell switches off, since switching it off drops everything it holds.
+	 * passive abilities the spell switches off, since switching it off drops everything it holds. Its auras stay only
+	 * when the constants let polymorphed units bestow them.
 	 */
-	private static boolean keptThroughPolymorph(final CUnit self, final CAbility ability) {
+	private static boolean keptThroughPolymorph(final CUnit self, final CGameplayConstants constants,
+			final CAbility ability) {
+		if (((ability instanceof CAbilityAuraBase) || (ability instanceof AbstractCAbilityAbilityBuilderAuraTemplate))
+				&& constants.isPolymorphedUnitsBestowAuras()) {
+			return true;
+		}
 		final CAbilityInventory inventory = self.getInventoryData();
 		return (inventory != null) && ((ability == inventory)
 				|| ((ability.getAbilityCategory() == CAbilityCategory.PASSIVE) && inventory.isHeldItemAbility(ability)));
+	}
+
+	/**
+	 * Measured on 1.29: the first event of a Footman being hexed is its order undefend. It comes with Defend on or off,
+	 * researched or not, but not from a Defend already disabled for another reason.
+	 */
+	private static List<COrderNoTarget> offOrdersOfPolymorph(final CUnit self, final CSimulation game) {
+		final List<COrderNoTarget> orders = new ArrayList<>();
+		for (final CAbility ability : self.abilities) {
+			if ((ability instanceof CAbilityAbilityBuilderGenericActive)
+					&& !((CAbilityAbilityBuilderGenericActive) ability).isSwitchedOffByEffect()
+					&& !keptThroughPolymorph(self, game.getGameplayConstants(), ability)) {
+				final int orderId = ((CAbilityAbilityBuilderGenericActive) ability).getOrderWhenDisabled(game, self);
+				if (orderId != 0) {
+					orders.add(new COrderNoTarget(self.playerIndex, ability.getHandleId(), orderId, false));
+				}
+			}
+		}
+		return orders;
+	}
+
+	static boolean hasStateModBuff(final CUnit self, final StateModBuffType type) {
+		for (final StateModBuff buff : self.stateModBuffs) {
+			if ((buff.getBuffType() == type) && (buff.getValue() != 0)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	static void computeUnitState(final CUnit self, final CSimulation game, final StateModBuffType type) {
@@ -174,6 +215,8 @@ final class CUnitStats {
 //			if (attack != null) {
 //				attack.setDisabled(isDisableAttack, CAbilityDisableType.ATTACKDISABLED);
 //			}
+			final List<COrderNoTarget> offOrders = isPolymorphed && !self.isDead() ? offOrdersOfPolymorph(self, game)
+					: Collections.emptyList();
 			for (final CAbility ability : self.abilities) {
 				if (((isDisableAttack || isEthereal) && (ability.getAbilityCategory() == CAbilityCategory.ATTACK))
 						|| (isDisableMove && (ability.getAbilityCategory() == CAbilityCategory.MOVEMENT))
@@ -182,7 +225,7 @@ final class CUnitStats {
 						|| (isEthereal && ability.isPhysical()
 								&& ((ability.getAbilityCategory() == CAbilityCategory.SPELL)
 										|| (ability.getAbilityCategory() == CAbilityCategory.CORE)))
-						|| (isPolymorphed && !keptThroughPolymorph(self, ability)
+						|| (isPolymorphed && !keptThroughPolymorph(self, game.getGameplayConstants(), ability)
 								&& ((ability.getAbilityCategory() == CAbilityCategory.SPELL)
 								|| (ability.getAbilityCategory() == CAbilityCategory.PASSIVE
 										|| ability.getAbilityCategory() == CAbilityCategory.ATTACK
@@ -194,9 +237,12 @@ final class CUnitStats {
 				}
 			}
 			final List<CUnitAttack> newAttackList = new ArrayList<CUnitAttack>();
+			final CAbilityRoot root = self.getFirstAbilityOfType(CAbilityRoot.class);
+			final int attacksEnabled = root != null ? root.getWeaponsAttackBits(self.getUnitType().getAttacksEnabled())
+					: self.getUnitType().getAttacksEnabled();
 			for (int i = 0; i < self.unitSpecificAttacks.size(); i++) {
 				final CUnitAttack attack = self.unitSpecificAttacks.get(i);
-				if ((((self.getUnitType().getAttacksEnabled() & (1 << i)) != 0) || ((extraEnabledAttacks & (1 << i)) != 0))
+				if ((((attacksEnabled & (1 << i)) != 0) || ((extraEnabledAttacks & (1 << i)) != 0))
 						&& ((disabledAttacks & (1 << i)) == 0) && !isDisableAttack
 						&& (!isDisableMeleeAttack || !attack.getWeaponType().equals(CWeaponType.NORMAL))
 						&& (!isDisableRangedAttack || attack.getWeaponType().equals(CWeaponType.NORMAL))
@@ -252,8 +298,13 @@ final class CUnitStats {
 			default:
 				break;
 			}
+			// Last, for a script may change the unit in these events.
+			for (int i = 0, n = offOrders.size(); i < n; i++) {
+				self.fireOrderEvents(game, offOrders.get(i));
+			}
 
-			if (isEthereal) {
+			// An ability given back or taken away just now may have begun or ended it.
+			if (hasStateModBuff(self, StateModBuffType.ETHEREAL)) {
 				if (!self.damageTakenModificationListeners.contains(CUnitDefaultEtherealDamageModListener.INSTANCE)) {
 					self.addDamageTakenModificationListener(CUnitDefaultEtherealDamageModListener.INSTANCE);
 				}
@@ -275,6 +326,9 @@ final class CUnitStats {
 				}
 			}
 			self.auto.autoAttack = !isDisableAutoAttack;
+			if (!isDisableAutoAttack) {
+				self.aggro.castInOwnFight = false;
+			}
 			break;
 		case DISABLE_AUTO_CAST:
 			boolean isDisableAutoCast = false;
@@ -385,6 +439,10 @@ final class CUnitStats {
 					final boolean orderedDuringStun = (resumed == null) && !self.orders.orderQueue.isEmpty();
 					self.setDefaultBehavior(self.orders.interruptedDefaultBehavior);
 					final CBehavior next = self.pollNextOrderBehavior(game);
+					if (orderedDuringStun && (next == self.orders.currentBehavior)) {
+						// A script of the events of that order stunned it anew.
+						return;
+					}
 					self.orders.interruptedBehavior = null;
 					self.orders.interruptedDefaultBehavior = null;
 					if (!orderedDuringStun) {
@@ -438,6 +496,7 @@ final class CUnitStats {
 			}
 			if (self.paused != isPaused) {
 				self.paused = isPaused;
+				renewConstructionSpeed(self);
 				computeUnitState(self, game, StateModBuffType.INVISIBLE);
 			}
 			break;
@@ -633,10 +692,20 @@ final class CUnitStats {
 					}
 				}
 			}
-			self.blocked.constructionBlocked = isConstructionBlocked;
+			if (self.blocked.constructionBlocked != isConstructionBlocked) {
+				self.blocked.constructionBlocked = isConstructionBlocked;
+				renewConstructionSpeed(self);
+			}
 			break;
 		default:
 			break;
+		}
+	}
+
+	/** A construction that builds itself is given its speed anew when it goes on; workers do that for theirs. */
+	private static void renewConstructionSpeed(final CUnit self) {
+		if (!self.production.constructingPaused) {
+			self.production.progressLeft = 0;
 		}
 	}
 
@@ -680,10 +749,11 @@ final class CUnitStats {
 			break;
 		case MVSPDPCT:
 		case MVSPD:
-			float totalNSMvSpdBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MVSPD, 0);
-			totalNSMvSpdBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MVSPDPCT, totalNSMvSpdBuff,
-					self.stats.baseSpeed);
-			self.stats.speedBonus = Math.round(totalNSMvSpdBuff + self.defenseState.agilityMoveBonus);
+			// Only the largest flat bonus counts, and the percentages, added to each other, raise it with the base.
+			final float flatSpeedBonus = self.nonStackingStatBuffs.largestBonus(NonStackingStatBuffType.MVSPD)
+					+ self.defenseState.agilityMoveBonus;
+			self.stats.speedBonus = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MVSPDPCT,
+					flatSpeedBonus, self.stats.baseSpeed + flatSpeedBonus);
 			self.computeFinalSpeed();
 			break;
 		case MELEEATK:
@@ -807,7 +877,7 @@ final class CUnitStats {
 		switch (type) {
 		case STRPCT:
 		case STR:
-			if (self.isHero()) {
+			if (self.getHeroData() != null) {
 				float totalStrBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.STR, 0);
 				totalStrBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.STRPCT, totalStrBuff,
 						self.getHeroData().getStrength().getCurrentBase());
@@ -816,7 +886,7 @@ final class CUnitStats {
 			break;
 		case AGIPCT:
 		case AGI:
-			if (self.isHero()) {
+			if (self.getHeroData() != null) {
 				float totalAgiBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.AGI, 0);
 				totalAgiBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.AGIPCT, totalAgiBuff,
 						self.getHeroData().getAgility().getCurrentBase());
@@ -825,7 +895,7 @@ final class CUnitStats {
 			break;
 		case INTPCT:
 		case INT:
-			if (self.isHero()) {
+			if (self.getHeroData() != null) {
 				float totalIntBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.INT, 0);
 				totalIntBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.INTPCT, totalIntBuff,
 						self.getHeroData().getIntelligence().getCurrentBase());
@@ -926,6 +996,17 @@ final class CUnitStats {
 		}
 	}
 
+	static void leaveAuras(final CUnit self, final CSimulation game, final ABGenericAuraBuff shown) {
+		final List<CBuff> buffs = self.nonStackingDisplayBuffs.get(shown.getAlias().asStringValue());
+		if (buffs != null) {
+			for (final CBuff buff : new ArrayList<>(buffs)) {
+				if (buff instanceof ABGenericAuraBuff) {
+					((ABGenericAuraBuff) buff).leaveAura(game, self);
+				}
+			}
+		}
+	}
+
 	static void computeAllDerivedFields(final CUnit self) {
 		self.stats.baseLifeRegenPerTick = self.stats.lifeRegen * WarsmashConstants.SIMULATION_STEP_TIME;
 		computeDerivedFields(self, NonStackingStatBuffType.DEF);
@@ -978,9 +1059,15 @@ final class CUnitStats {
 				self.setDeadScriptLife(game, value);
 				return;
 			}
+			if (!Double.isNaN(self.stats.newLifeRegenFrom)) {
+				self.stats.newLifeRegenFrom = CTimer.currentTime(game);
+			}
 			self.applyLife(game, Math.min(value, self.getMaximumLife()));
 			break;
 		case MANA:
+			if (!Double.isNaN(self.stats.newManaRegenFrom)) {
+				self.stats.newManaRegenFrom = CTimer.currentTime(game);
+			}
 			self.stats.mana = Math.max(0, Math.min(value, self.getMaximumMana()));
 			self.stateNotifier.manaChanged();
 			break;
@@ -1001,7 +1088,10 @@ final class CUnitStats {
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_STATE_LIMIT);
 		if (eventList != null) {
 			for (final CWidgetEvent event : CEventLists.firingNewestFirst(eventList)) {
-				((CUnitStateEvent) event).check(self, written);
+				// One registered by TriggerRegisterUnitEvent has no limit to reach.
+				if (event instanceof CUnitStateEvent) {
+					((CUnitStateEvent) event).check(self, written);
+				}
 			}
 		}
 	}
@@ -1022,27 +1112,72 @@ final class CUnitStats {
 
 	/** The life the unit regenerates a second where it is now, as its update gives it when it is not paused. */
 	static float lifeRegenPerSecond(final CUnit self, final CSimulation game) {
-		final boolean active;
-		switch (self.getUnitType().getLifeRegenType()) {
-		case ALWAYS:
-			active = true;
-			break;
-		case DAY:
-			active = game.isDay();
-			break;
-		case NIGHT:
-			active = game.isNight();
-			break;
-		case BLIGHT:
-			active = PathingFlags.isPathingFlag(game.getPathingGrid().getPathing(self.getX(), self.getY()),
-					PathingFlags.BLIGHTED);
-			break;
-		default:
-			active = false;
-		}
-		final float perTick = active ? self.stats.currentLifeRegenPerTick
+		final float perTick = isLifeRegenActive(self, game) ? self.stats.currentLifeRegenPerTick
 				: self.stats.currentLifeRegenPerTick - self.stats.baseLifeRegenPerTick;
 		return perTick / WarsmashConstants.SIMULATION_STEP_TIME;
+	}
+
+	/** Whether the unit type's own life regeneration works now: by day, at night or on blight for some. */
+	private static boolean isLifeRegenActive(final CUnit self, final CSimulation game) {
+		switch (self.getLifeRegenType()) {
+		case ALWAYS:
+			return true;
+		case DAY:
+			return game.isDay();
+		case NIGHT:
+			return game.isNight();
+		case BLIGHT:
+			return PathingFlags.isPathingFlag(game.getPathingGrid().getPathing(self.getX(), self.getY()),
+					PathingFlags.BLIGHTED);
+		default:
+			return false;
+		}
+	}
+
+	static void startNewUnitRegen(final CUnit self, final CSimulation game) {
+		self.stats.newLifeRegenFrom = CTimer.currentTime(game);
+		self.stats.newManaRegenFrom = self.stats.newLifeRegenFrom;
+	}
+
+	static void endNewUnitRegen(final CUnit self) {
+		self.stats.newLifeRegenFrom = Double.NaN;
+		self.stats.newManaRegenFrom = Double.NaN;
+	}
+
+	/** The life of a unit not yet in the unit list with what it has regenerated up to the given time. */
+	static float newUnitLifeAt(final CUnit self, final CSimulation game, final double time) {
+		final float perSecond;
+		if (self.production.constructing) {
+			perSecond = 0;
+		}
+		else if (!self.paused) {
+			perSecond = lifeRegenPerSecond(self, game);
+		}
+		else {
+			perSecond = isLifeRegenActive(self, game)
+					? lifeRegenPerSecond(self, game) - self.stats.lifeRegenStrengthBonus
+					: 0;
+		}
+		return grown(self.life, perSecond, time - self.stats.newLifeRegenFrom, self.stats.maximumLife);
+	}
+
+	/** As above, its mana. */
+	static float newUnitManaAt(final CUnit self, final double time) {
+		float perSecond = 0;
+		if (!self.production.constructing) {
+			perSecond = self.stats.currentManaRegenPerTick / WarsmashConstants.SIMULATION_STEP_TIME;
+			if (self.paused) {
+				perSecond -= self.stats.manaRegenIntelligenceBonus;
+			}
+		}
+		return grown(self.stats.mana, perSecond, time - self.stats.newManaRegenFrom, self.stats.maximumMana);
+	}
+
+	private static float grown(final float value, final float perSecond, final double seconds, final int maximum) {
+		if ((perSecond == 0) || (seconds <= 0) || ((perSecond > 0) && (value >= maximum))) {
+			return value;
+		}
+		return (float) Math.max(0, Math.min(value + (perSecond * seconds), maximum));
 	}
 
 	static float getScriptUnitState(final CUnit self, final CSimulation game, final CUnitState whichUnitState) {
@@ -1052,8 +1187,14 @@ final class CUnitStats {
 			if (self.isDead()) {
 				return self.getScriptLife(game);
 			}
+			if (!Double.isNaN(self.stats.newLifeRegenFrom)) {
+				return newUnitLifeAt(self, game, CTimer.currentTime(game));
+			}
 			return value - regenNotYetDue(self, game, self.life, self.stats.lifeAfterRegen, self.stats.lifeRegenGiven);
 		case MANA:
+			if (!Double.isNaN(self.stats.newManaRegenFrom)) {
+				return newUnitManaAt(self, CTimer.currentTime(game));
+			}
 			return value - regenNotYetDue(self, game, self.stats.mana, self.stats.manaAfterRegen, self.stats.manaRegenGiven);
 		default:
 			return value;
