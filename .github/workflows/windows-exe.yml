@@ -1,4 +1,4 @@
-name: Desktop builds
+name: Windows exe
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: desktop-builds-${{ github.ref }}
+  group: windows-exe-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -23,23 +23,15 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: windows-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {target: windows-x64, runner: windows-latest}
-          # The engine's native libraries (LWJGL, FFmpeg) are chosen by the CPU of the machine that builds: Apple Silicon only.
-          - {target: macos-arm64, runner: macos-latest}
     outputs:
       label: ${{ steps.buildid.outputs.label }}
     env:
       # settings.gradle adds the android module when it finds an SDK; the desktop build does without it.
       ANDROID_HOME: ''
       ANDROID_SDK_ROOT: ''
-      ZIP_NAME: Warsmash-${{ matrix.target }}.zip
+      ZIP_NAME: Warsmash-windows-x64.zip
     defaults:
       run:
         shell: bash
@@ -112,7 +104,6 @@ jobs:
           jlink --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --compress=2 --output "$RUNNER_TEMP/runtime"
 
       - name: Put the Windows folder together
-        if: runner.os == 'Windows'
         run: |
           OUT="$RUNNER_TEMP/out/Warsmash"
           mkdir -p "$OUT/core"
@@ -133,71 +124,18 @@ jobs:
           "$OUT/runtime/bin/java.exe" -cp "$OUT/lib/*" -version
           cd "$RUNNER_TEMP/out" && 7z a -tzip -mx=9 "$ZIP_NAME" Warsmash > /dev/null
 
-      - name: Put the macOS app together
-        if: runner.os == 'macOS'
-        env:
-          LABEL: ${{ steps.buildid.outputs.label }}
-        run: |
-          APP="$RUNNER_TEMP/out/Warsmash.app"
-          GAME="$APP/Contents/Resources/game"
-          mkdir -p "$APP/Contents/MacOS" "$GAME/core"
-          tr -d '\r' < fork/packaging/macos/Warsmash > "$APP/Contents/MacOS/Warsmash"
-          chmod +x "$APP/Contents/MacOS/Warsmash"
-          cp -R "$RUNNER_TEMP/runtime" "$GAME/runtime"
-          cp -R src/desktop/build/install/warsmash/lib "$GAME/lib"
-          cp -R src/core/assets "$GAME/core/assets"
-          cp -R src/resources "$GAME/resources"
-          cp src/LICENSE "$GAME/"
-
-          ICONS="$RUNNER_TEMP/Warsmash.iconset"
-          mkdir -p "$ICONS"
-          PNG=src/core/assets/resources
-          cp "$PNG/Icon16.png" "$ICONS/icon_16x16.png"
-          cp "$PNG/Icon32.png" "$ICONS/icon_16x16@2x.png"
-          cp "$PNG/Icon32.png" "$ICONS/icon_32x32.png"
-          cp "$PNG/Icon64.png" "$ICONS/icon_32x32@2x.png"
-          cp "$PNG/Icon128.png" "$ICONS/icon_128x128.png"
-          sips -z 256 256 "$PNG/Icon128.png" --out "$ICONS/icon_128x128@2x.png" > /dev/null
-          iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/Warsmash.icns"
-
-          VERSION=$(echo "$LABEL" | sed -E 's/^v([^ ]+).*/\1/')
-          cat > "$APP/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>Warsmash</string>
-            <key>CFBundleDisplayName</key><string>Warsmash</string>
-            <key>CFBundleIdentifier</key><string>io.github.ngtohieu.warsmash</string>
-            <key>CFBundleExecutable</key><string>Warsmash</string>
-            <key>CFBundleIconFile</key><string>Warsmash.icns</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>$VERSION</string>
-            <key>CFBundleVersion</key><string>$VERSION</string>
-            <key>CFBundleGetInfoString</key><string>$LABEL</string>
-            <key>LSMinimumSystemVersion</key><string>11.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          EOF
-
-          # Not signed by a developer: an ad-hoc signature only, which Apple Silicon needs to run the natives at all.
-          codesign --force --deep --sign - "$APP"
-          "$GAME/runtime/bin/java" -cp "$GAME/lib/*" -version
-          cd "$RUNNER_TEMP/out" && ditto -c -k --keepParent Warsmash.app "$ZIP_NAME"
-
-      # The zip itself is the artifact: zipping the folder again would lose the macOS file permissions.
+      # The zip itself is the artifact, as it is published.
       - uses: actions/upload-artifact@v5
         with:
-          name: Warsmash-${{ matrix.target }}
+          name: Warsmash-windows-x64
           path: ${{ runner.temp }}/out/${{ env.ZIP_NAME }}
           compression-level: 0
           retention-days: 30
 
   publish:
     needs: build
-    # A platform that failed keeps its zip from the build before; the others are still published.
-    if: ${{ !cancelled() }}
+    # Only a finished build is published.
+    if: success()
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -212,14 +150,14 @@ jobs:
       - name: Publish a release for a tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          NOTES="Portable desktop builds of $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe. macOS: extract and open Warsmash.app (Apple Silicon only)."
+          NOTES="Windows x64 portable build of $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe."
           gh release create "$GITHUB_REF_NAME" zips/*.zip --title "$GITHUB_REF_NAME" --notes "$NOTES" \
             || gh release upload "$GITHUB_REF_NAME" zips/*.zip --clobber
 
       - name: Publish the latest build of main
         if: github.ref == 'refs/heads/main'
         run: |
-          NOTES="Built automatically: $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe. macOS: extract and open Warsmash.app (Apple Silicon only)."
+          NOTES="Built automatically: $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe."
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
             || gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA" > /dev/null
           gh release view latest > /dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "$NOTES"
