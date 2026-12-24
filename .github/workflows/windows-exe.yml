@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Commit or tag of nikoltu/W3AndroidEngine to build (empty: the official commit this fork is based on)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -12,6 +17,9 @@ permissions:
 concurrency:
   group: windows-exe-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  UPSTREAM: nikoltu/W3AndroidEngine
 
 jobs:
   build:
@@ -25,44 +33,87 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      # The fork holds only the packaging; the game is built from an official commit untouched, so its build id
+      # ("v0.6.163 (3c4371a)") is the official one and its replays and LAN games match the official builds.
+      - uses: actions/checkout@v5
+        with:
+          path: fork
+          fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - name: Find the official commit to build
+        id: source
+        env:
+          SOURCE_REF: ${{ github.event.inputs.source_ref }}
+        run: |
+          cd fork
+          git fetch --quiet "https://github.com/$UPSTREAM.git" main
+          if [ -n "$SOURCE_REF" ]; then
+            git fetch --quiet --tags "https://github.com/$UPSTREAM.git"
+            SHA=$(git rev-parse "$SOURCE_REF^{commit}")
+          else
+            # The newest official commit in the fork's history: the commit the fork was made or last synced from.
+            SHA=$(git merge-base HEAD FETCH_HEAD)
+          fi
+          echo "Building $UPSTREAM at $SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ steps.source.outputs.sha }}
+          path: src
+
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
 
       - name: Build the desktop jars
+        working-directory: src
         run: ./gradlew --console=plain desktop:installDist
+
+      - name: Check the build id
+        working-directory: src
+        run: |
+          PROPS=core/build/generated/engineVersion/com/etheller/warsmash/build.properties
+          cat "$PROPS"
+          if grep -q '^dirty=true' "$PROPS"; then
+            git status --porcelain
+            echo "::error::The source tree had changes, so the build id is not the official commit's."
+            exit 1
+          fi
+          VERSION=$(sed -n 's/^versionName=//p' "$PROPS" | tr -d '\r')
+          COMMIT=$(sed -n 's/^commit=//p' "$PROPS" | tr -d '\r')
+          echo "LABEL=v$VERSION ($COMMIT)" >> "$GITHUB_ENV"
 
       - name: Make a Java runtime for the game
         run: |
-          LIB=desktop/build/install/warsmash/lib
+          LIB=src/desktop/build/install/warsmash/lib
           DEPS=$(jdeps --ignore-missing-deps --multi-release 17 --print-module-deps -q "$LIB"/*.jar 2>/dev/null || true)
           echo "jdeps: $DEPS"
           # The modules jdeps can miss (reflection, crypto for the network, locales for the translations).
           BASE=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,java.xml,jdk.charsets,jdk.crypto.ec,jdk.localedata,jdk.unsupported,jdk.zipfs
           MODULES="$BASE${DEPS:+,$DEPS}"
           echo "modules: $MODULES"
-          jlink --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --compress=2 --output build/runtime
+          jlink --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --compress=2 --output "$RUNNER_TEMP/runtime"
 
       - name: Build Warsmash.exe
         run: |
           gcc --version
-          gcc -O2 -municode -mwindows -o build/Warsmash.exe packaging/windows/launcher.c -lshell32
+          gcc -O2 -municode -mwindows -o "$RUNNER_TEMP/Warsmash.exe" fork/packaging/windows/launcher.c -lshell32
 
       - name: Put the portable folder together
         run: |
-          OUT=build/Warsmash
+          OUT="$RUNNER_TEMP/out/Warsmash"
           mkdir -p "$OUT/core"
-          cp build/Warsmash.exe "$OUT/"
-          cp -r build/runtime "$OUT/runtime"
-          cp -r desktop/build/install/warsmash/lib "$OUT/lib"
-          cp -r core/assets "$OUT/core/assets"
-          cp -r resources "$OUT/resources"
-          cp LICENSE "$OUT/"
+          cp "$RUNNER_TEMP/Warsmash.exe" "$OUT/"
+          cp -r "$RUNNER_TEMP/runtime" "$OUT/runtime"
+          cp -r src/desktop/build/install/warsmash/lib "$OUT/lib"
+          cp -r src/core/assets "$OUT/core/assets"
+          cp -r src/resources "$OUT/resources"
+          cp src/LICENSE "$OUT/"
           cat > "$OUT/Warsmash-console.bat" <<'EOF'
           @echo off
           rem Starts the engine with a console window, to see what it prints.
@@ -70,33 +121,40 @@ jobs:
           "%~dp0runtime\bin\java.exe" -cp "%~dp0lib\*" com.etheller.warsmash.desktop.DesktopLauncher %*
           pause
           EOF
-          cd build && 7z a -tzip -mx=9 Warsmash-windows-x64.zip Warsmash > /dev/null
+          cd "$RUNNER_TEMP/out" && 7z a -tzip -mx=9 Warsmash-windows-x64.zip Warsmash > /dev/null
           ls -la Warsmash-windows-x64.zip
+          echo "ZIP=$RUNNER_TEMP/out/Warsmash-windows-x64.zip" >> "$GITHUB_ENV"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
 
-      - name: Check that the engine starts its classes
+      - name: Check that the bundled runtime starts
         run: |
-          build/Warsmash/runtime/bin/java.exe -cp "build/Warsmash/lib/*" -XX:+PrintCommandLineFlags -version
-          build/Warsmash/runtime/bin/java.exe --list-modules | head -40
+          "$OUT/runtime/bin/java.exe" -cp "$OUT/lib/*" -version
+          "$OUT/runtime/bin/java.exe" --list-modules | head -40
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Warsmash-windows-x64
-          path: build/Warsmash/
+          path: ${{ env.OUT }}
           retention-days: 30
 
       - name: Publish a release for a tag
         if: startsWith(github.ref, 'refs/tags/')
+        working-directory: fork
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/Warsmash-windows-x64.zip --title "$GITHUB_REF_NAME" --notes "Windows x64 portable build: extract the zip and start Warsmash.exe." \
-            || gh release upload "$GITHUB_REF_NAME" build/Warsmash-windows-x64.zip --clobber
+          NOTES="Windows x64 portable build of $LABEL from $UPSTREAM. Extract the zip and start Warsmash.exe."
+          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$GITHUB_REF_NAME" --notes "$NOTES" \
+            || gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
 
       - name: Publish the latest build of main
         if: github.ref == 'refs/heads/main'
+        working-directory: fork
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES="Built automatically: $LABEL from $UPSTREAM. Extract the zip and start Warsmash.exe."
           git tag -f latest && git push -f origin latest
-          gh release view latest > /dev/null 2>&1 || gh release create latest --prerelease --title "Latest build of main" --notes "Built automatically from main. Extract the zip and start Warsmash.exe."
-          gh release upload latest build/Warsmash-windows-x64.zip --clobber
+          gh release view latest > /dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "$NOTES"
+          gh release edit latest --title "Latest build: $LABEL" --notes "$NOTES"
+          gh release upload latest "$ZIP" --clobber
