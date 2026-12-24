@@ -31,9 +31,8 @@ jobs:
       matrix:
         include:
           - {target: windows-x64, runner: windows-latest}
-          # The engine's native libraries (LWJGL, FFmpeg) are chosen by the CPU of the machine that builds.
+          # The engine's native libraries (LWJGL, FFmpeg) are chosen by the CPU of the machine that builds: Apple Silicon only.
           - {target: macos-arm64, runner: macos-latest}
-          - {target: macos-x64, runner: macos-15-intel}
     outputs:
       label: ${{ steps.buildid.outputs.label }}
     env:
@@ -213,14 +212,14 @@ jobs:
       - name: Publish a release for a tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          NOTES="Portable desktop builds of $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe. macOS: extract and open Warsmash.app (arm64 for Apple Silicon, x64 for Intel)."
+          NOTES="Portable desktop builds of $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe. macOS: extract and open Warsmash.app (Apple Silicon only)."
           gh release create "$GITHUB_REF_NAME" zips/*.zip --title "$GITHUB_REF_NAME" --notes "$NOTES" \
             || gh release upload "$GITHUB_REF_NAME" zips/*.zip --clobber
 
       - name: Publish the latest build of main
         if: github.ref == 'refs/heads/main'
         run: |
-          NOTES="Built automatically: $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe. macOS: extract and open Warsmash.app (arm64 for Apple Silicon, x64 for Intel)."
+          NOTES="Built automatically: $LABEL from $UPSTREAM. Windows: extract and start Warsmash.exe. macOS: extract and open Warsmash.app (Apple Silicon only)."
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
             || gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA" > /dev/null
           gh release view latest > /dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "$NOTES"
