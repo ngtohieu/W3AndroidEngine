@@ -11,9 +11,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMoveIntoRangeFor.PairAbilityLocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohold.CBehaviorBoard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 public class CBehaviorBoardTransport extends CBehaviorMoveIntoRangeFor implements PairAbilityLocator {
+	/** A unit that is there but not taken in yet asks again only this often. */
+	private static final int RETRY_TICKS = CTimer.wholeSteps(0.5f);
+
 	private final CBehaviorBoard boardMovingTransport;
+	private int nextTryTick;
 
 	public CBehaviorBoardTransport(final CUnit unit) {
 		super(unit);
@@ -21,6 +26,7 @@ public class CBehaviorBoardTransport extends CBehaviorMoveIntoRangeFor implement
 	}
 
 	public CBehavior reset(final CSimulation game, final int higlightOrderId, final CWidget target) {
+		this.nextTryTick = 0;
 		final CUnit transport = target.visit(AbilityTargetVisitor.UNIT);
 		if (transport != null) {
 			final CAbilityLoad transportLoad = CAbilityLoad.getTransportLoad(game, this.unit, transport, true, false);
@@ -29,6 +35,40 @@ public class CBehaviorBoardTransport extends CBehaviorMoveIntoRangeFor implement
 			}
 		}
 		return super.reset(game, higlightOrderId, target, this);
+	}
+
+	@Override
+	protected void resetBeforeMoving(final CSimulation simulation) {
+		this.nextTryTick = 0;
+	}
+
+	@Override
+	public boolean isWithinRange(final CSimulation simulation) {
+		return isWaiting(simulation) || super.isWithinRange(simulation) || isAtBurrow();
+	}
+
+	/** A burrow that has filled up or is upgraded meanwhile is not walked on against: the unit waits beside it. */
+	private boolean isAtBurrow() {
+		final CUnit transport = this.target.visit(AbilityTargetVisitor.UNIT);
+		final CAbilityCargoHoldBurrow burrow = transport == null ? null
+				: transport.getFirstAbilityOfType(CAbilityCargoHoldBurrow.class);
+		return (burrow != null) && this.unit.canReach(transport, burrow.getCastRange());
+	}
+
+	private boolean isWaiting(final CSimulation simulation) {
+		return (this.unit.getCurrentBehavior() == this) && (simulation.getGameTurnTick() < this.nextTryTick);
+	}
+
+	@Override
+	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
+		if (isWaiting(simulation)) {
+			return this;
+		}
+		final CUnit transport = this.target.visit(AbilityTargetVisitor.UNIT);
+		if ((transport != null) && (transport.getFirstAbilityOfType(CAbilityWayGate.class) == null)) {
+			this.nextTryTick = simulation.getGameTurnTick() + RETRY_TICKS;
+		}
+		return super.update(simulation, withinFacingWindow);
 	}
 
 	@Override

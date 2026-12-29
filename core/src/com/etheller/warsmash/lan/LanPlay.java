@@ -133,6 +133,7 @@ public final class LanPlay {
 	private final LongSupplier clock;
 	private final Map<Integer, Integer> presence = new HashMap<Integer, Integer>();
 	private final Map<Integer, Integer> controlSchemes = new HashMap<Integer, Integer>();
+	private final Map<Integer, Integer> delays = new HashMap<Integer, Integer>();
 	private final ArrayDeque<String> messages = new ArrayDeque<String>();
 	private final ArrayDeque<WatcherChat> chats = new ArrayDeque<WatcherChat>();
 	private List<LagEntry> lag = Collections.emptyList();
@@ -209,6 +210,25 @@ public final class LanPlay {
 			}
 		}
 		return false;
+	}
+
+	/** The delay in ms of each participant's link to the host, 0 where it is not known. */
+	public synchronized void onDelays(final Map<Integer, Integer> now) {
+		this.delays.clear();
+		this.delays.putAll(now);
+	}
+
+	/**
+	 * The delay in ms shown beside the player in this slot, 0 when it is not known. The host has none to itself: beside
+	 * its name stands the delay of this machine's own link to it.
+	 */
+	public synchronized int delayOf(final int slot) {
+		for (final ParticipantInfo p : this.setup.participants) {
+			if (p.slot == slot) {
+				return this.delays.getOrDefault(p.id == this.currentHost ? this.me : p.id, 0);
+			}
+		}
+		return 0;
 	}
 
 	/** The player slots (bit i: slot i) whose humans play with a keyboard and mouse; a replay header keeps them. */

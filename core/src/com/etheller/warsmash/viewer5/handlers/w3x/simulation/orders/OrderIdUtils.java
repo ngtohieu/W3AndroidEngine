@@ -154,6 +154,20 @@ public class OrderIdUtils {
 		return 0x40000000 | (hash & 0x3FFFFFFF);
 	}
 
+	/** The id of the order that an ability's data names; the given one when it names none. */
+	public static int getFieldOrderId(final String fieldValue, final int defaultOrderId) {
+		// How the data files write that there is none.
+		if ((fieldValue == null) || "_".equals(fieldValue.trim())) {
+			return defaultOrderId;
+		}
+		final String customName = customOrderName(fieldValue);
+		if (customName != null) {
+			return customOrderId(customName);
+		}
+		final int builtIn = getOrderId(fieldValue.trim());
+		return builtIn == 0 ? defaultOrderId : builtIn;
+	}
+
 	public static String getStringFromOrderId(final Integer orderId) {
 		final String name = orderIdToString.get(orderId);
 		// "_" names are placeholders for ids the game has no string for (1.29 OrderId2String gives null)

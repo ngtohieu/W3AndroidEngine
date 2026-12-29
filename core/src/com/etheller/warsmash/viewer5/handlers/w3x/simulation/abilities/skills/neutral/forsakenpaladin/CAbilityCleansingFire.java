@@ -4,9 +4,9 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffStun;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CDispel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
@@ -15,12 +15,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Cleansing Fire: friends lose their debuffs, heal (Data A, plus Data B per debuff) and deal more damage for Data C
@@ -71,7 +67,7 @@ public class CAbilityCleansingFire extends CAbilityNoTargetSpellBase {
 				return false;
 			}
 			final boolean ally = enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()));
-			final int removed = dispel(simulation, enumUnit, !ally);
+			final int removed = CDispel.removeBuffs(simulation, enumUnit, !ally);
 			if (ally) {
 				enumUnit.heal(simulation, this.heal + (removed * this.healPerDebuff));
 				enumUnit.add(simulation,
@@ -79,6 +75,9 @@ public class CAbilityCleansingFire extends CAbilityNoTargetSpellBase {
 								this.damageBonus + (removed * this.damageBonusPerDebuff)));
 			}
 			else {
+				if (!enumUnit.isUnitType(CUnitTypeJass.SUMMONED)) {
+					enumUnit.raiseSpellEffectHitEvents(simulation, caster, 1);
+				}
 				enumUnit.add(simulation,
 						new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, this.stunDuration));
 				if (enumUnit.isUnitType(CUnitTypeJass.SUMMONED)) {
@@ -89,21 +88,5 @@ public class CAbilityCleansingFire extends CAbilityNoTargetSpellBase {
 			return false;
 		});
 		return false;
-	}
-
-	private static int dispel(final CSimulation simulation, final CUnit unit, final boolean positiveBuffs) {
-		final List<CBuff> buffs = new ArrayList<>();
-		for (final CAbility ability : unit.getAbilities()) {
-			if (ability.getAbilityCategory() == CAbilityCategory.BUFF) {
-				final CBuff buff = (CBuff) ability;
-				if (buff.isDispellable() && (buff.isPositive() == positiveBuffs)) {
-					buffs.add(buff);
-				}
-			}
-		}
-		for (final CBuff buff : buffs) {
-			unit.remove(simulation, buff);
-		}
-		return buffs.size();
 	}
 }

@@ -4,7 +4,9 @@ import java.util.Map;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CGenericDamageFlags;
 
@@ -18,6 +20,8 @@ final class ABDamageFlagsBuilder {
 			final ABBooleanCallback damageInvulnerable, final ABBooleanCallback explodeOnDeath,
 			final ABBooleanCallback onlyDamageSummons, final ABBooleanCallback nonlethal) {
 		final CDamageFlags flags = new CGenericDamageFlags(false, true);
+		// The passive ones only add to attacks (poison, cleaving) or send a missile back.
+		flags.setSpell(localStore.get(ABLocalStoreKeys.ABILITY) instanceof AbilityBuilderActiveAbility);
 		if (isAttack != null) {
 			flags.setAttack(isAttack.callback(game, caster, localStore, castId));
 		}

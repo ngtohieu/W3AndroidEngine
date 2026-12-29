@@ -122,7 +122,7 @@ public class MdxRenderBatch extends RenderBatch {
 					if (BatchGroup.isPending(gl, mappedTexture)) {
 						continue;
 					}
-					viewer.webGL.bindTexture(mappedTexture, 0);
+					viewer.webGL.bindTexture(mappedTexture, 0, BatchGroup.colorStandIn(layer.filterMode));
 
 					layer.bind(shader);
 

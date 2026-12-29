@@ -31,6 +31,8 @@ final class AIConstruction {
 	/** Fewer open cells than this are no room for even the smallest structure and the search for its place. */
 	private static final int ROOM_CELLS = 64;
 	private static final int ROOM_REACH = 12;
+	private static final float EXPANSION_HALL_LONG = 576f;
+	private static final float EXPANSION_HALL_SHORT = 512f;
 
 	private AIConstruction() {
 	}
@@ -280,9 +282,36 @@ final class AIConstruction {
 			return null;
 		}
 		final float minRadius = halfWidth(mine.getUnitType()) + halfWidth(type) + 160;
-		final float awayAngle = (float) StrictMath.atan2(mapCenterY(ai) - mine.getY(), mapCenterX(ai) - mine.getX());
+		final float middleX = mapCenterX(ai) - mine.getX();
+		final float middleY = mapCenterY(ai) - mine.getY();
+		float awayAngle = (float) StrictMath.atan2(middleY, middleX);
+		if (town.getId() != 0) {
+			// Measured: an expansion's hall stands on a diagonal from its mine, in the quarter towards the map's middle.
+			// Which of the two offsets is the longer one is not measured: here the one along the longer way to the middle.
+			final boolean wide = Math.abs(middleX) >= Math.abs(middleY);
+			final float offsetX = (wide ? EXPANSION_HALL_LONG : EXPANSION_HALL_SHORT) * ((middleX < 0) ? -1 : 1);
+			final float offsetY = (wide ? EXPANSION_HALL_SHORT : EXPANSION_HALL_LONG) * ((middleY < 0) ? -1 : 1);
+			final AbilityPointTarget diagonal = new AbilityPointTarget(mine.getX() + offsetX, mine.getY() + offsetY);
+			AbstractCAbilityBuild.roundTargetPoint(diagonal, type);
+			if (isSiteFree(ai, type, builder, CBuildingPlaceSearch.minesToAvoid(ai.simulation, type), diagonal)) {
+				return diagonal;
+			}
+			awayAngle = (float) StrictMath.atan2(offsetY, offsetX);
+		}
 		return searchLocation(ai, type, builder, mine.getX(), mine.getY(), minRadius, minRadius + 384, awayAngle,
 				null);
+	}
+
+	/** Whether nothing stands there, nobody is about to build there and a cell of room is left around it. */
+	private static boolean isSiteFree(final AIController ai, final CUnitType type, final CUnit builder,
+			final List<CUnit> minesToAvoid, final AbilityPointTarget point) {
+		return (type.isCanBeBuiltOnThem() || !CBuildingPlaceSearch.isMineNear(minesToAvoid, point.x, point.y))
+				&& !overlapsBuildJob(ai, type, point.x, point.y)
+				&& !isGroundObstructed(ai, type, builder, point.x, point.y)
+				&& (type.isCanBeBuiltOnThem() || (!isGroundObstructed(ai, type, builder, point.x + BUILDING_GAP, point.y)
+						&& !isGroundObstructed(ai, type, builder, point.x - BUILDING_GAP, point.y)
+						&& !isGroundObstructed(ai, type, builder, point.x, point.y + BUILDING_GAP)
+						&& !isGroundObstructed(ai, type, builder, point.x, point.y - BUILDING_GAP)));
 	}
 
 	private static float mapCenterX(final AIController ai) {
@@ -340,15 +369,7 @@ final class AIConstruction {
 						ai.attackCaptain.getHomeY()) < (size + 400f))) {
 					continue;
 				}
-				if ((!type.isCanBeBuiltOnThem() && CBuildingPlaceSearch.isMineNear(minesToAvoid, point.x, point.y))
-						|| overlapsBuildJob(ai, type, point.x, point.y)
-						|| isGroundObstructed(ai, type, builder, point.x, point.y)) {
-					continue;
-				}
-				if (!type.isCanBeBuiltOnThem() && (isGroundObstructed(ai, type, builder, point.x + BUILDING_GAP, point.y)
-						|| isGroundObstructed(ai, type, builder, point.x - BUILDING_GAP, point.y)
-						|| isGroundObstructed(ai, type, builder, point.x, point.y + BUILDING_GAP)
-						|| isGroundObstructed(ai, type, builder, point.x, point.y - BUILDING_GAP))) {
+				if (!isSiteFree(ai, type, builder, minesToAvoid, point)) {
 					continue;
 				}
 				return new AbilityPointTarget(point.x, point.y);

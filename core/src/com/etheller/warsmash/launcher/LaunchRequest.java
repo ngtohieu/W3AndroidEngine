@@ -7,6 +7,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
@@ -285,10 +286,15 @@ public final class LaunchRequest {
 		return false;
 	}
 
-	/** Plays the custom campaign of a mission, or none for any other game; a campaign that cannot be read is none. */
-	private void playCustomCampaign() {
+	/**
+	 * Plays the custom campaign of a mission, or none for any other game; a campaign that cannot be read is none. A
+	 * launcher that runs one game after another in its own process still has the progress of the campaign played before
+	 * chosen, which would take this game's wins.
+	 */
+	void playCustomCampaign() {
 		if (this.customCampaign == null) {
 			War3Campaign.stopPlaying();
+			CCampaignProgress.setCustomCampaign(null);
 			return;
 		}
 		try {

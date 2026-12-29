@@ -235,7 +235,7 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 	private static final int UNBUILDABLE_PIXEL = 0xFF0000FF;
 
 	/** The cells a building without a footprint needs free where it is placed: as wide as its collision size. */
-	private static ArgbImage collisionSquare(final float collisionSize) {
+	public static ArgbImage collisionSquare(final float collisionSize) {
 		final int cells = (int) Math.ceil((collisionSize * 2) / 32f);
 		final int[] pixels = new int[cells * cells];
 		Arrays.fill(pixels, UNBUILDABLE_PIXEL);

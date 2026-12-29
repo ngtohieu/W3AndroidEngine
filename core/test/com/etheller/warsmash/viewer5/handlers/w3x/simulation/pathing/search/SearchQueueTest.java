@@ -27,13 +27,48 @@ class SearchQueueTest {
 
 	@Test
 	void unitsWaitForTheBudgetInTheirOrder() {
-		final SearchPot<Integer> pot = new SearchPot<>(300);
+		final SearchPot<Integer> pot = new SearchPot<>(299);
 		for (int unit = 1; unit <= 12; unit++) {
 			pot.put(unit, unit);
 		}
 		assertEquals(Arrays.asList(1, 2, 3), tick(pot, 100));
 		assertEquals(Arrays.asList(4, 5, 6), tick(pot, 100));
 		assertEquals(6, pot.size());
+	}
+
+	@Test
+	void aSearchStartsWhileThePotIsNotOverItsLimit() {
+		final SearchPot<Integer> pot = new SearchPot<>(300);
+		for (int unit = 1; unit <= 6; unit++) {
+			pot.put(unit, unit);
+		}
+		assertEquals(Arrays.asList(1, 2, 3, 4), tick(pot, 100));
+	}
+
+	private static String startsIn(final Kind kind, final int nodes) {
+		final PlayerSearches<Integer> searches = new PlayerSearches<>();
+		for (int unit = 0; unit < 9; unit++) {
+			searches.get(kind).put(unit, unit);
+		}
+		final StringBuilder starts = new StringBuilder();
+		for (int tick = 6; tick < 12; tick++) {
+			searches.beginTick(tick);
+			int count = 0;
+			while (searches.get(kind).takeNext() != null) {
+				searches.get(kind).use(nodes);
+				count++;
+			}
+			starts.append(count);
+		}
+		return starts.toString();
+	}
+
+	@Test
+	void eachPotHasItsLimitAndIsEmptiedAfterItsTicks() {
+		assertEquals("222210", startsIn(Kind.LOCAL, 1100));
+		assertEquals("202020", startsIn(Kind.CHEAP_LONG, 900));
+		assertEquals("202020", startsIn(Kind.LONG_TO_UNIT, 300));
+		assertEquals("200200", startsIn(Kind.LONG, 800));
 	}
 
 	@Test

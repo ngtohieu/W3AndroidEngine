@@ -1,6 +1,7 @@
 package com.etheller.warsmash.android;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -8,8 +9,10 @@ import java.util.List;
 import java.util.Locale;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.MediaCodec;
@@ -30,15 +33,17 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.movie.AviReader;
 import com.etheller.warsmash.movie.CaptionFonts;
 import com.etheller.warsmash.movie.Movie;
 import com.etheller.warsmash.movie.MovieCaptions;
 
 /**
- * Plays the game's movies full screen, one after another: the VP9 picture read out of its AVI file into the device's
- * decoder, the sound beside it, and the captions under the picture. A tap or Back skips the movie playing; leaving the
- * screen stops it, and coming back goes on from where it stopped.
+ * Plays the game's movies full screen, one after another: the picture (VP9, or the MPEG-4 of the old games) read out of
+ * its AVI file into the device's decoder, the sound beside it, and the captions under the picture. A tap or Back skips
+ * the movie playing; leaving the screen stops it, and coming back goes on from where it stopped.
  */
 public final class MovieActivity extends Activity implements SurfaceHolder.Callback {
 	private static final String TAG = "Warsmash";
@@ -46,8 +51,17 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	private static final String EXTRA_AUDIOS = "audios";
 	private static final String EXTRA_CAPTIONS = "captions";
 	private static final String VP9 = MediaFormat.MIMETYPE_VIDEO_VP9;
+	private static final String MPEG4 = MediaFormat.MIMETYPE_VIDEO_MPEG4;
 	private static final int MAX_FRAME_BYTES = 2 << 20;
+	/** How long the old video may give no picture before it counts as one the device cannot play. */
+	private static final long NO_PICTURE_MILLIS = 5000;
 	private static final long CAPTION_MILLIS = 100;
+
+	/** Whether the device has a decoder for the old games' movies, at their size. */
+	static boolean decodesOldVideo() {
+		return new MediaCodecList(MediaCodecList.REGULAR_CODECS)
+				.findDecoderForFormat(MediaFormat.createVideoFormat(MPEG4, 800, 368)) != null;
+	}
 
 	static Intent intent(final Context context, final List<Movie> movies) {
 		final ArrayList<String> videos = new ArrayList<>();
@@ -79,6 +93,8 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	private float volume;
 	private boolean subtitles;
 	private boolean done;
+	/** The message on the screen that a movie could not be played; the next one waits for it. */
+	private AlertDialog notice;
 	private int movieWidth;
 	private int movieHeight;
 
@@ -192,13 +208,20 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	@Override
 	protected void onDestroy() {
 		stopPlaying();
+		if (this.notice != null) {
+			this.notice.setOnDismissListener(null);
+			this.notice.dismiss();
+		}
 		super.onDestroy();
 	}
 
 	private void skip() {
 		if (this.playing != null) {
-			Log.i(TAG, "Movie skipped: " + this.playing.video.getName());
+			final Playback skipped = this.playing;
+			Log.i(TAG, "Movie skipped: " + skipped.video.getName());
 			stopPlaying();
+			// The decoder must let go of the surface before the next movie's takes it, or that one could not be played.
+			skipped.join();
 			playNext();
 		}
 	}
@@ -213,10 +236,11 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	}
 
 	private void playNext() {
-		if (this.done) {
+		if (this.done || (this.notice != null)) {
 			return;
 		}
-		if (this.next >= this.videos.size()) {
+		// A movie to go on with comes before the end of the list: it was the one taken last.
+		if ((this.resumeMovie < 0) && (this.next >= this.videos.size())) {
 			finishPlaying();
 			return;
 		}
@@ -290,6 +314,29 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		}
 	}
 
+	/** A movie of the old games gave no picture: it is left out, and the player is told the first time. */
+	private void oldVideoFailed(final Playback playback) {
+		if (this.playing != playback) {
+			return;
+		}
+		final SharedPreferences preferences = getSharedPreferences(LauncherKeys.PREFERENCES, MODE_PRIVATE);
+		if (preferences.getBoolean(LauncherKeys.KEY_OLD_MOVIES_TOLD, false) || isFinishing()) {
+			movieEnded(playback);
+			return;
+		}
+		preferences.edit().putBoolean(LauncherKeys.KEY_OLD_MOVIES_TOLD, true).apply();
+		this.playing = null;
+		this.captionView.setText("");
+		this.notice = new AlertDialog.Builder(this).setTitle(LauncherText.inGame("movie_old_title"))
+				.setMessage(LauncherText.inGame("movie_old_data")).setPositiveButton(android.R.string.ok, null).create();
+		this.notice.setOnDismissListener(dialog -> {
+			this.notice = null;
+			hideSystemBars();
+			playNext();
+		});
+		this.notice.show();
+	}
+
 	private void finishPlaying() {
 		if (this.done) {
 			return;
@@ -327,6 +374,8 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		private MediaPlayer sound;
 		private volatile boolean cancelled;
 		private volatile long startedAt = -1;
+		/** Whether the decoder has given out any picture. */
+		private boolean decoded;
 
 		Playback(final File video, final AviReader reader, final File audio, final MovieCaptions captions,
 				final long startMicros) {
@@ -339,22 +388,53 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		}
 
 		void start() {
-			this.sound = prepareSound();
+			// The sound inside the movie itself is taken out first, on the movie's thread.
+			if (!video().equals(this.audio)) {
+				this.sound = prepareSound(this.audio);
+			}
 			this.thread.start();
 			if (this.captions.size() > 0) {
 				MovieActivity.this.captionView.postDelayed(this::showCaption, CAPTION_MILLIS);
 			}
 		}
 
-		private MediaPlayer prepareSound() {
-			if (this.audio == null) {
+		private File video() {
+			return this.video;
+		}
+
+		/** The sound of an old movie, copied out of it into a file of its own that the player can open. */
+		private MediaPlayer prepareOwnSound() {
+			File copy = null;
+			try {
+				copy = File.createTempFile("movie", ".mp3", getCacheDir());
+				try (FileOutputStream out = new FileOutputStream(copy)) {
+					if (this.reader.writeSound(out.getChannel()) == 0) {
+						return null;
+					}
+				}
+				return prepareSound(copy);
+			}
+			catch (final IOException | RuntimeException e) {
+				Log.w(TAG, "The movie sound cannot play: " + this.video, e);
+				return null;
+			}
+			finally {
+				// The player keeps the file it has opened.
+				if (copy != null) {
+					copy.delete();
+				}
+			}
+		}
+
+		private MediaPlayer prepareSound(final File file) {
+			if (file == null) {
 				return null;
 			}
 			final MediaPlayer player = new MediaPlayer();
 			try {
 				player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
 						.setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build());
-				player.setDataSource(this.audio.getAbsolutePath());
+				player.setDataSource(file.getAbsolutePath());
 				player.setVolume(MovieActivity.this.volume, MovieActivity.this.volume);
 				player.prepare();
 				if (this.startMicros > 0) {
@@ -363,7 +443,7 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 				return player;
 			}
 			catch (final IOException | RuntimeException e) {
-				Log.w(TAG, "The movie sound cannot play: " + this.audio, e);
+				Log.w(TAG, "The movie sound cannot play: " + file, e);
 				player.release();
 				return null;
 			}
@@ -408,6 +488,9 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 			try {
 				codec = decoder();
 				if (codec != null) {
+					if (this.video.equals(this.audio)) {
+						this.sound = prepareOwnSound();
+					}
 					decode(codec);
 				}
 			}
@@ -418,6 +501,7 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 				// skipped
 			}
 			finally {
+				final boolean unplayable = !this.decoded && this.reader.isMpeg4();
 				if (codec != null) {
 					try {
 						codec.stop();
@@ -445,27 +529,34 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 					player.release();
 				}
 				if (!this.cancelled) {
-					runOnUiThread(() -> movieEnded(this));
+					runOnUiThread(unplayable ? () -> oldVideoFailed(this) : () -> movieEnded(this));
 				}
 			}
 		}
 
 		private MediaCodec decoder() throws IOException {
-			if (!"VP90".equalsIgnoreCase(this.reader.getCodec())) {
-				Log.w(TAG, "The movie " + this.video + " is " + this.reader.getCodec() + ", not VP9");
+			final boolean old = this.reader.isMpeg4();
+			if (!old && !"VP90".equalsIgnoreCase(this.reader.getCodec())) {
+				Log.w(TAG, "The movie " + this.video + " is " + this.reader.getCodec() + ", neither VP9 nor MPEG-4");
 				return null;
 			}
-			final MediaFormat format = MediaFormat.createVideoFormat(VP9, this.reader.getWidth(),
+			final MediaFormat format = MediaFormat.createVideoFormat(old ? MPEG4 : VP9, this.reader.getWidth(),
 					this.reader.getHeight());
 			format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_FRAME_BYTES);
 			final String name = new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format);
 			if (name == null) {
-				Log.w(TAG, "No VP9 decoder for " + this.reader.getWidth() + "x" + this.reader.getHeight());
+				Log.w(TAG, "No " + this.reader.getCodec() + " decoder for " + this.reader.getWidth() + "x" + this.reader.getHeight());
 				return null;
 			}
 			final Surface target = MovieActivity.this.surface;
 			if ((target == null) || this.cancelled) {
 				return null;
+			}
+			if (old) {
+				final byte[] header = this.reader.videoHeader();
+				if (header.length > 0) {
+					format.setByteBuffer("csd-0", ByteBuffer.wrap(header));
+				}
 			}
 			final MediaCodec codec = MediaCodec.createByCodecName(name);
 			codec.configure(format, target, null, 0);
@@ -479,8 +570,14 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 			final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 			final long frameMicros = Math.max(1, this.reader.frameTimeMicros(1));
 			if (this.startMicros > 0) {
-				this.reader.seekKeyFrame(this.startMicros / frameMicros, MovieActivity::isVp9KeyFrame);
+				if (this.reader.isMpeg4()) {
+					this.reader.seekMpeg4KeyFrame(this.startMicros / frameMicros);
+				}
+				else {
+					this.reader.seekKeyFrame(this.startMicros / frameMicros, MovieActivity::isVp9KeyFrame);
+				}
 			}
+			final long asked = SystemClock.elapsedRealtime();
 			boolean inputDone = false;
 			long dropped = 0;
 			while (!this.cancelled) {
@@ -501,8 +598,13 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 				}
 				final int out = codec.dequeueOutputBuffer(info, 5000);
 				if (out < 0) {
+					if (!this.decoded && this.reader.isMpeg4()
+							&& ((SystemClock.elapsedRealtime() - asked) > NO_PICTURE_MILLIS)) {
+						throw new IOException("The decoder gives no picture");
+					}
 					continue;
 				}
+				this.decoded |= info.size > 0;
 				final boolean last = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
 				if ((info.size <= 0) || (info.presentationTimeUs < this.startMicros)) {
 					codec.releaseOutputBuffer(out, false);

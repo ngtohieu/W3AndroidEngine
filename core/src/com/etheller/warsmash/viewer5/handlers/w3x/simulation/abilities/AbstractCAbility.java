@@ -69,6 +69,16 @@ public abstract class AbstractCAbility extends CExtensibleHandleAbstract impleme
 		this.scriptFields.put(key, value);
 	}
 
+	/** Whether a script set a value of its own on this ability. */
+	public boolean hasScriptValues() {
+		return this.scriptFields != null;
+	}
+
+	/** Gets a copy of the values a script set on another ability of the kind. */
+	public void copyScriptValues(final AbstractCAbility from) {
+		this.scriptFields = from.scriptFields == null ? null : new HashMap<>(from.scriptFields);
+	}
+
 	public int getScriptLevel() {
 		return this.scriptLevel;
 	}

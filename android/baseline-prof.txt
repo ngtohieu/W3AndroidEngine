@@ -1084,7 +1084,6 @@ HSPLcom/etheller/interpreter/ast/function/JassNativeManager;->convertedConstant(
 SPLcom/etheller/interpreter/ast/function/JassNativeManager;->createConstantConverter(Lcom/etheller/interpreter/ast/value/HandleJassType;)Lcom/etheller/interpreter/ast/function/JassFunction;
 SPLcom/etheller/interpreter/ast/function/JassNativeManager;->createNative(Ljava/lang/String;Lcom/etheller/interpreter/ast/function/JassFunction;)V
 SPLcom/etheller/interpreter/ast/function/JassNativeManager;->isConstantConverter(Ljava/lang/String;Ljava/util/List;Lcom/etheller/interpreter/ast/value/JassType;)Z
-SPLcom/etheller/interpreter/ast/function/JassNativeManager;->lambda$convertedConstant$2(Lcom/etheller/interpreter/ast/value/HandleJassType;ILjava/lang/String;)Lcom/etheller/interpreter/ast/value/HandleJassValue;
 HSPLcom/etheller/interpreter/ast/function/JassNativeManager;->lambda$createConstantConverter$1(Lcom/etheller/interpreter/ast/value/HandleJassType;Ljava/util/List;Lcom/etheller/interpreter/ast/scope/GlobalScope;Lcom/etheller/interpreter/ast/scope/TriggerExecutionScope;)Lcom/etheller/interpreter/ast/value/JassValue;
 SPLcom/etheller/interpreter/ast/function/JassNativeManager;->registerNativeCode(ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lcom/etheller/interpreter/ast/type/JassTypeToken;Lcom/etheller/interpreter/ast/scope/Scope;)V
 SPLcom/etheller/interpreter/ast/function/JassParameter;-><init>(Lcom/etheller/interpreter/ast/value/JassType;Ljava/lang/String;)V
@@ -1341,6 +1340,8 @@ SPLcom/etheller/interpreter/ast/value/HandleJassType;->getName()Ljava/lang/Strin
 HSPLcom/etheller/interpreter/ast/value/HandleJassType;->getNullValue()Lcom/etheller/interpreter/ast/value/HandleJassValue;
 SPLcom/etheller/interpreter/ast/value/HandleJassType;->getNullValue()Lcom/etheller/interpreter/ast/value/JassValue;
 PLcom/etheller/interpreter/ast/value/HandleJassType;->getSuperType()Lcom/etheller/interpreter/ast/value/HandleJassType;
+HSPLcom/etheller/interpreter/ast/value/HandleJassType;->getConvertedConstant(I)Lcom/etheller/interpreter/ast/value/HandleJassValue;
+SPLcom/etheller/interpreter/ast/value/HandleJassType;->lambda$getConvertedConstant$0(Ljava/lang/Integer;)Lcom/etheller/interpreter/ast/value/HandleJassValue;
 SPLcom/etheller/interpreter/ast/value/HandleJassType;->getUnknownEnumValue(I)Lcom/etheller/interpreter/ast/value/HandleJassValue;
 HSPLcom/etheller/interpreter/ast/value/HandleJassType;->isAssignableFrom(Lcom/etheller/interpreter/ast/value/JassType;)Z
 PLcom/etheller/interpreter/ast/value/HandleJassType;->isEnumZero(Ljava/lang/Object;)Z
@@ -1853,7 +1854,7 @@ SPLcom/etheller/warsmash/datasources/CascDataSource$Product;->getKey()Ljava/lang
 SPLcom/etheller/warsmash/datasources/CascDataSource;->$r8$lambda$OV8nZr-5rZ6y3BML4pag0bbrbnY(Lcom/etheller/warsmash/datasources/CascDataSource;Ljava/lang/String;)Ljava/io/InputStream;
 SPLcom/etheller/warsmash/datasources/CascDataSource;-><clinit>()V
 SPLcom/etheller/warsmash/datasources/CascDataSource;-><init>(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Z)V
-HSPLcom/etheller/warsmash/datasources/CascDataSource;->cachedFileAliases(Ljava/io/InputStream;)Ljava/util/Map;
+HSPLcom/etheller/warsmash/datasources/CascDataSource;->cachedFileAliases(Ljava/io/InputStream;)Lcom/etheller/warsmash/datasources/CascDataSource$ParsedAliases;
 SPLcom/etheller/warsmash/datasources/CascDataSource;->deleteContents(Ljava/io/File;)V
 HSPLcom/etheller/warsmash/datasources/CascDataSource;->findFirst([Ljava/lang/String;)Ljava/lang/String;
 HSPLcom/etheller/warsmash/datasources/CascDataSource;->findReadable(Ljava/lang/String;)Ljava/lang/String;
@@ -1899,12 +1900,11 @@ HSPLcom/etheller/warsmash/datasources/DataSource;->getListfile(Ljava/util/functi
 SPLcom/etheller/warsmash/datasources/DataSource;->graphicsIndependent()Lcom/etheller/warsmash/datasources/DataSource;
 SPLcom/etheller/warsmash/datasources/DataSource;->opener(Ljava/lang/String;)Lcom/etheller/warsmash/datasources/IndependentStream$Opener;
 SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;-><init>(Ljava/nio/file/Path;)V
-SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->add(Ljava/lang/String;)V
-SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->add(Ljava/nio/file/Path;Ljava/util/Map;)V
+SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->add(Ljava/nio/file/Path;Ljava/util/Map;Ljava/util/List;)V
 SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->attributesOf(Ljava/nio/file/Path;)Ljava/nio/file/attribute/BasicFileAttributes;
 SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->isCurrent()Z
 SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->list(Ljava/nio/file/Path;Ljava/util/List;Ljava/util/Map;Ljava/util/List;)V
-SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->walk(Ljava/nio/file/Path;)V
+SPLcom/etheller/warsmash/datasources/FolderDataSource$FolderIndex;->walk(Ljava/nio/file/Path;Ljava/util/List;)V
 SPLcom/etheller/warsmash/datasources/FolderDataSource;-><clinit>()V
 SPLcom/etheller/warsmash/datasources/FolderDataSource;-><init>(Ljava/nio/file/Path;)V
 HSPLcom/etheller/warsmash/datasources/FolderDataSource;->asciiKeyHash(Ljava/lang/String;)I
@@ -1912,7 +1912,7 @@ HSPLcom/etheller/warsmash/datasources/FolderDataSource;->findStoredPath(Ljava/la
 SPLcom/etheller/warsmash/datasources/FolderDataSource;->getListfile()Ljava/util/Collection;
 SPLcom/etheller/warsmash/datasources/FolderDataSource;->getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;
 HSPLcom/etheller/warsmash/datasources/FolderDataSource;->has(Ljava/lang/String;)Z
-SPLcom/etheller/warsmash/datasources/FolderDataSource;->lookupKey(Ljava/lang/String;)Ljava/lang/String;
+SPLcom/etheller/warsmash/datasources/StoredPaths;->find(Ljava/lang/String;I)Ljava/lang/String;
 SPLcom/etheller/warsmash/datasources/FolderDataSource;->read(Ljava/lang/String;)Ljava/nio/ByteBuffer;
 SPLcom/etheller/warsmash/datasources/FolderDataSource;->useCurrentIndex()V
 SPLcom/etheller/warsmash/datasources/FolderDataSourceDescriptor;-><init>(Ljava/lang/String;)V
@@ -4212,7 +4212,8 @@ SPLcom/etheller/warsmash/units/custom/WTSFile$ParseState;-><init>(Ljava/lang/Str
 SPLcom/etheller/warsmash/units/custom/WTSFile$ParseState;->values()[Lcom/etheller/warsmash/units/custom/WTSFile$ParseState;
 SPLcom/etheller/warsmash/units/custom/WTSFile;-><init>(Ljava/io/InputStream;)V
 SPLcom/etheller/warsmash/units/custom/WTSFile;->get(I)Ljava/lang/String;
-HSPLcom/etheller/warsmash/units/custom/WTSFile;->parse()V
+HSPLcom/etheller/warsmash/units/custom/WTSFile;->parse(Lcom/etheller/warsmash/units/custom/WTSFile$Lines;)V
+HSPLcom/etheller/warsmash/units/custom/WTSFile$Lines;->next()Ljava/lang/String;
 SPLcom/etheller/warsmash/units/custom/War3ObjectDataChangeset;-><clinit>()V
 SPLcom/etheller/warsmash/units/custom/War3ObjectDataChangeset;-><init>(C)V
 SPLcom/etheller/warsmash/units/custom/War3ObjectDataChangeset;->detectKind(Lcom/etheller/warsmash/util/War3ID;)Z
@@ -4274,7 +4275,7 @@ SPLcom/etheller/warsmash/util/GameDataConstants;->mapGameVersion(Ljava/lang/Stri
 SPLcom/etheller/warsmash/util/GlMemory;-><clinit>()V
 SPLcom/etheller/warsmash/util/GlMemory;->configure()V
 SPLcom/etheller/warsmash/util/GraphicsContext;->generation()I
-SPLcom/etheller/warsmash/util/ImageUtils$Prefetch;-><init>(Lcom/etheller/warsmash/datasources/DataSource;)V
+SPLcom/etheller/warsmash/util/ImageUtils$Prefetch;-><init>(Lcom/etheller/warsmash/datasources/DataSource;Z)V
 PLcom/etheller/warsmash/util/ImageUtils$Prefetch;->await()Z
 SPLcom/etheller/warsmash/util/ImageUtils$Prefetch;->keep(Lcom/etheller/warsmash/util/ImageUtils$RgbaImage;)Lcom/etheller/warsmash/util/ImageUtils$RgbaImage;
 PLcom/etheller/warsmash/util/ImageUtils$Prefetch;->release()V
@@ -4303,10 +4304,10 @@ SPLcom/etheller/warsmash/util/ImageUtils;->isClassPresent(Ljava/lang/String;)Z
 SPLcom/etheller/warsmash/util/ImageUtils;->lambda$prefetchExecutor$2(Ljava/lang/Runnable;)Ljava/lang/Thread;
 SPLcom/etheller/warsmash/util/ImageUtils;->lambda$prefetchTexture$0(Lcom/etheller/warsmash/util/OffHeapBlock;Lcom/etheller/warsmash/util/ImageUtils$Prefetch;Z)Lcom/etheller/warsmash/util/ImageUtils$RgbaImage;
 SPLcom/etheller/warsmash/util/ImageUtils;->prefetchExecutor()Ljava/util/concurrent/ExecutorService;
-SPLcom/etheller/warsmash/util/ImageUtils;->prefetchTexture(Lcom/etheller/warsmash/datasources/DataSource;Ljava/lang/String;)V
+SPLcom/etheller/warsmash/util/ImageUtils;->prefetchTexture(Lcom/etheller/warsmash/datasources/DataSource;Ljava/lang/String;Z)V
 SPLcom/etheller/warsmash/util/ImageUtils;->readFully(Lcom/etheller/warsmash/datasources/DataSource;Ljava/lang/String;)Ljava/nio/ByteBuffer;
-SPLcom/etheller/warsmash/util/ImageUtils;->readUiTextureList()Ljava/util/List;
-SPLcom/etheller/warsmash/util/ImageUtils;->takePrefetched(Lcom/etheller/warsmash/datasources/DataSource;Ljava/lang/String;)Lcom/etheller/warsmash/util/ImageUtils$Prefetch;
+SPLcom/etheller/warsmash/util/ImageUtils;->readUiTextureList()Ljava/util/Map;
+SPLcom/etheller/warsmash/util/ImageUtils;->takePrefetched(Lcom/etheller/warsmash/datasources/DataSource;Ljava/lang/String;Z)Lcom/etheller/warsmash/util/ImageUtils$Prefetch;
 HSPLcom/etheller/warsmash/util/Interpolator;->interpolateVector([F[F[F[F[FFI)V
 PLcom/etheller/warsmash/util/JassRandom;->intFromDraw(III)I
 PLcom/etheller/warsmash/util/JassRandom;->nextInt(Ljava/util/Random;II)I
@@ -4893,13 +4894,14 @@ HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->changed(II)Z
 HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->changed(I[FII)Z
 SPLcom/etheller/warsmash/viewer5/gl/UniformCache;->clear()V
 PLcom/etheller/warsmash/viewer5/gl/UniformCache;->grow(I)V
-HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->markKnown(I)Z
-HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->same([FIF)Z
-HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->slot(II)[F
+HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->knownPlace(II)I
+SPLcom/etheller/warsmash/viewer5/gl/UniformCache;->makePlace(II)I
+HSPLcom/etheller/warsmash/viewer5/gl/UniformCache;->same(IF)Z
 SPLcom/etheller/warsmash/viewer5/gl/WebGL;-><clinit>()V
 SPLcom/etheller/warsmash/viewer5/gl/WebGL;-><init>(Lcom/badlogic/gdx/graphics/GL20;)V
 SPLcom/etheller/warsmash/viewer5/gl/WebGL;->adaptToGLES(Ljava/lang/String;)Ljava/lang/String;
 HSPLcom/etheller/warsmash/viewer5/gl/WebGL;->bindTexture(Lcom/etheller/warsmash/viewer5/Texture;I)V
+HSPLcom/etheller/warsmash/viewer5/gl/WebGL;->bindTexture(Lcom/etheller/warsmash/viewer5/Texture;ILcom/etheller/warsmash/viewer5/gl/WebGL$StandIn;)V
 SPLcom/etheller/warsmash/viewer5/gl/WebGL;->createShaderProgram(Ljava/lang/String;Ljava/lang/String;)Lcom/badlogic/gdx/graphics/glutils/ShaderProgram;
 SPLcom/etheller/warsmash/viewer5/gl/WebGL;->disableVertexAttribs(II)V
 SPLcom/etheller/warsmash/viewer5/gl/WebGL;->enableVertexAttribs(II)V
@@ -5061,6 +5063,7 @@ HSPLcom/etheller/warsmash/viewer5/handlers/mdx/ArrayPool$IntKey;->equals(Ljava/l
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/ArrayPool$IntKey;->hashCode()I
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/ArrayPool;-><init>()V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/ArrayPool;->intern([F)[F
+HSPLcom/etheller/warsmash/viewer5/handlers/mdx/ArrayPool;->intern([C)[C
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/ArrayPool;->intern([I)[I
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/Attachment;-><init>(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;Lcom/hiveworkshop/rms/parsers/mdlx/MdlxAttachment;I)V
 PLcom/etheller/warsmash/viewer5/handlers/mdx/Attachment;->getName()Ljava/lang/String;
@@ -5075,7 +5078,7 @@ SPLcom/etheller/warsmash/viewer5/handlers/mdx/Batch;->getIndex()I
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;-><clinit>()V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;-><init>(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;Lcom/etheller/warsmash/viewer5/handlers/mdx/SkinningType;Z)V
 HPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;->bindCutoutTexture(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;Lcom/etheller/warsmash/viewer5/handlers/mdx/Layer;)V
-HPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;->isFallback(Lcom/etheller/warsmash/viewer5/Texture;)Z
+HSPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;->colorStandIn(I)Lcom/etheller/warsmash/viewer5/gl/WebGL$StandIn;
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;->isPending(Lcom/badlogic/gdx/graphics/GL20;Lcom/etheller/warsmash/viewer5/Texture;)Z
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;->render(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;Lcom/badlogic/gdx/math/Matrix4;)V
 HPLcom/etheller/warsmash/viewer5/handlers/mdx/BatchGroup;->renderShadowMesh(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;Lcom/badlogic/gdx/graphics/glutils/ShaderProgram;Lcom/etheller/warsmash/viewer5/handlers/mdx/ShadowMesh;Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxShadowCaster$ProgramState;)V
@@ -5145,7 +5148,7 @@ HSPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->load(L
 HPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->ok()Z
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->prefetchSounds(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;Lcom/hiveworkshop/rms/parsers/mdlx/MdlxEventObject;Ljava/util/Set;)V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->soundFileNames(Lcom/etheller/warsmash/util/MappedDataRow;)[Ljava/lang/String;
-SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->soundFilePath(Lcom/etheller/warsmash/util/MappedDataRow;Ljava/lang/String;)Ljava/lang/String;
+SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->soundFilePaths(Lcom/etheller/warsmash/viewer5/ModelViewer;Lcom/etheller/warsmash/util/MappedDataRow;)Ljava/util/List;
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;->soundTables(Lcom/etheller/warsmash/viewer5/ModelViewer;Lcom/etheller/warsmash/viewer5/PathSolver;Ljava/lang/Object;Ljava/util/List;)Z
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectSndEmitter;-><init>(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;Lcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectEmitterObject;)V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/EventObjectSound;-><init>(Lcom/badlogic/gdx/files/FileHandle;Lcom/badlogic/gdx/files/FileHandle;)V
@@ -5162,7 +5165,7 @@ SPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericGroup;-><init>()V
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericGroup;->getObjectArray()[I
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject$Variants;-><init>(I)V
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject$Variants;->shareUnset(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;)V
-HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject$Variants;->shared([ZLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;)[Z
+HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject$Variants;->of(I)I
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject;-><init>(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;Lcom/hiveworkshop/rms/parsers/mdlx/MdlxGenericObject;I)V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject;->getIndex()I
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject;->getRotation([FIII)I
@@ -5247,7 +5250,7 @@ SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->initNode([Lco
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->initNode([Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxNode;Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxNode;Lcom/etheller/warsmash/viewer5/handlers/mdx/GenericObject;Lcom/etheller/warsmash/viewer5/UpdatableObject;)V
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->load()V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->modelLoaded()V
-SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->ownReplaceableTextures()[Lcom/etheller/warsmash/viewer5/Texture;
+SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->replaced([Lcom/etheller/warsmash/viewer5/Texture;ILjava/lang/String;)[Lcom/etheller/warsmash/viewer5/Texture;
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->packBones(Lcom/etheller/warsmash/viewer5/gl/BoneAtlas;)V
 PLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->packedBoneBase()I
 HPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;->packedBoneTexture()Lcom/etheller/warsmash/viewer5/gl/DataTexture;
@@ -5351,7 +5354,6 @@ SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->load(Ljava/io/InputStre
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->load(Ljava/lang/Object;)V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->maxObjectId(Ljava/util/List;)I
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->nameCliffTextures(Lcom/hiveworkshop/rms/parsers/mdlx/MdlxModel;)V
-SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->noFlags(I)[Z
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->noVariants(I)[B
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->nodeIndexOf(I)I
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;->prepareLater(Ljava/io/InputStream;Ljava/util/concurrent/ExecutorService;)Z
@@ -5503,8 +5505,8 @@ SPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets$Upload;->reportGpuMem
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets$Upload;->uploadNext()V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;-><clinit>()V
 HSPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->needsWideSkin(Lcom/hiveworkshop/rms/parsers/mdlx/MdlxGeoset;)Z
-HSPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->prepare(Ljava/util/List;Ljava/util/List;Z)Lcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets$Prepared;
-HSPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->prepareSkin(Lcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets$PreparedGeoset;Lcom/hiveworkshop/rms/parsers/mdlx/MdlxGeoset;IZ)V
+HSPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->prepare(Ljava/util/List;Ljava/util/List;ZZ)Lcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets$Prepared;
+HSPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->prepareSkin(Lcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets$PreparedGeoset;Lcom/hiveworkshop/rms/parsers/mdlx/MdlxGeoset;IZZ)V
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->uploadBytes([B)Ljava/nio/ByteBuffer;
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->uploadFaces([SI)Ljava/nio/ByteBuffer;
 SPLcom/etheller/warsmash/viewer5/handlers/mdx/SetupGeosets;->uploadFloats([F)Ljava/nio/ByteBuffer;
@@ -5579,7 +5581,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/CasterSoundLoops$Caster;->hashCode(
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/CasterSoundLoops;-><init>()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/CasterSoundLoops;->takeAll(Ljava/lang/Object;)Ljava/util/List;
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/DialogueLabels;-><clinit>()V
-SPLcom/etheller/warsmash/viewer5/handlers/w3x/DialogueLabels;->resolve(Lcom/etheller/warsmash/datasources/DataSource;Lcom/etheller/warsmash/units/DataTable;Lcom/etheller/warsmash/util/StringBundle;)V
+SPLcom/etheller/warsmash/viewer5/handlers/w3x/DialogueLabels;->resolve(Lcom/etheller/warsmash/units/DataTable;Z)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/DynamicShadowManager;-><clinit>()V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/DynamicShadowManager;-><init>()V
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/DynamicShadowManager;->castsSceneShadow(Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;F)Z
@@ -5610,9 +5612,9 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CBlight;->roundHalfAwayF
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->$r8$lambda$_VyJ2PBOsXxZyEOMR8E4T438_cA(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/parsers/w3x/doo/War3MapDoo;Lcom/etheller/warsmash/parsers/w3x/objectdata/Warcraft3MapRuntimeObjectData;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->$r8$lambda$b7ghWjL5L3bPJKMOWEo9BI2bfOw(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/parsers/w3x/objectdata/Warcraft3MapRuntimeObjectData;Lcom/etheller/warsmash/parsers/w3x/doo/Doodad;)V
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->$r8$lambda$y3hmWSWaNBOcLOcU5-hTt01OS0s(Lcom/etheller/warsmash/parsers/w3x/objectdata/Warcraft3MapRuntimeObjectData;Lcom/etheller/warsmash/util/War3ID;)[F
-HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->createDestructableOrDoodad(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/util/War3ID;Lcom/etheller/warsmash/parsers/w3x/objectdata/Warcraft3MapRuntimeObjectData;I[FFS[F)Z
-HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->createDoodad(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/units/GameObject;I[FF[F)V
-HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->createNewDestructable(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/util/War3ID;Lcom/etheller/warsmash/units/GameObject;I[FFS[F)Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderDestructable;
+HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->createDestructableOrDoodad(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/util/War3ID;Lcom/etheller/warsmash/util/War3ID;Lcom/etheller/warsmash/parsers/w3x/objectdata/Warcraft3MapRuntimeObjectData;I[FFS[F)Z
+HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->createDoodad(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/units/GameObject;Lcom/etheller/warsmash/units/GameObject;I[FF[F)V
+HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->createNewDestructable(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/util/War3ID;Lcom/etheller/warsmash/units/GameObject;Lcom/etheller/warsmash/units/GameObject;I[FFS[F)Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderDestructable;
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->getDestructableFacing(Lcom/etheller/warsmash/units/GameObject;F)F
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->getDoodadModel(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;ILcom/etheller/warsmash/units/GameObject;)Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerDoodads;->getPathingRotation(F)I
@@ -5622,7 +5624,6 @@ SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects$1;-><clinit>()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->$r8$lambda$Fvg5D_Hg9NrQK8F2YBrtHms_gvQ(Ljava/lang/Runnable;Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxComplexInstance;Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;Ljava/util/List;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->addSpecialEffect(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/lang/String;FFF)Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderSpellEffect;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->addSpecialEffectTarget(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/lang/String;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CWidget;Ljava/util/List;)Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderSpellEffect;
-SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->applyMapGlobalWeather(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/parsers/w3x/w3i/War3MapW3i;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->createWeatherEffect(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/util/War3ID;FFFF)Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/util/SimulationRenderComponentWeather;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->getEffectAttachmentUI(Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/ability/AbilityUI;Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/ability/BuffUI;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/trigger/enumtypes/CEffectType;I)Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/ability/EffectAttachmentUI;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerEffects;->getEffectAttachmentUIList(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/util/War3ID;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/trigger/enumtypes/CEffectType;)Ljava/util/List;
@@ -5689,7 +5690,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$loadPrelo
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$mostOftenFirst$22(Ljava/util/Map$Entry;Ljava/util/Map$Entry;)I
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchAmbientSounds$39(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/lang/String;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchAmbientSounds$40()V
-SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchInterfaceTextures$33(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/lang/String;)V
+SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchInterfaceTextures$33(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;ZLjava/util/Map;Ljava/lang/String;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchInterfaceTextures$34()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchScriptSounds$41(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/lang/String;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerPrewarm;->lambda$prefetchScriptSounds$42()V
@@ -6231,7 +6232,7 @@ HPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid$RemovableP
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid$RemovablePathingMapInstance;->setOccluderHeight(F)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;-><clinit>()V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;-><init>(Lcom/etheller/warsmash/parsers/w3x/wpm/War3MapWpm;[F)V
-HSPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;->blitPathingOverlayTexture(FFILcom/etheller/warsmash/util/ArgbImage;ZIIII)V
+HSPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;->blitPathingOverlayTexture(FFILcom/etheller/warsmash/util/ArgbImage;ZZIIII)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;->blitRemovablePathingOverlayTexture(FFILcom/etheller/warsmash/util/ArgbImage;)Lcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid$RemovablePathingMapInstance;
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;->checkPathingTexture(FFILcom/etheller/warsmash/util/ArgbImage;Ljava/util/EnumSet;Ljava/util/EnumSet;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CWorldCollision;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;)Z
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;->checkPathingTexture(FFILcom/etheller/warsmash/util/ArgbImage;Ljava/util/EnumSet;Ljava/util/EnumSet;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CWorldCollision;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;IZ)Z
@@ -6291,7 +6292,6 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain$2;->remove()V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain$3;-><init>(Lcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain;Ljava/util/List;[F)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain$3;->remove()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain$Splat;-><init>()V
-SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain$UnloadedTexture;-><init>(IILjava/nio/Buffer;Ljava/lang/String;Ljava/lang/String;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain;-><clinit>()V
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain;-><init>(Lcom/etheller/warsmash/parsers/w3x/w3e/War3MapW3e;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/TerrainTables;Lcom/etheller/warsmash/parsers/w3x/wpm/War3MapWpm;Lcom/etheller/warsmash/parsers/w3x/w3i/War3MapW3i;Lcom/etheller/warsmash/viewer5/gl/WebGL;Lcom/etheller/warsmash/datasources/DataSource;Lcom/etheller/warsmash/util/WorldEditStrings;Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/units/DataTable;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/environment/Terrain;->addShadow(Ljava/lang/String;FF)Lcom/etheller/warsmash/viewer5/handlers/w3x/environment/BuildingShadow;
@@ -6459,7 +6459,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->minimapLandm
 PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->onRemove(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->populateCommandCard(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;Lcom/etheller/warsmash/parsers/fdf/GameUI;Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/commandbuttons/CommandButtonListener;Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/ability/AbilityDataUI;IZI)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->removeBuildingDecalSplats(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
-PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->removeSplats(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
+PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->removeSplats(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Z)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->repositioned(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->resetRenderUnit(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;FFFFFZILcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnitType;ZLcom/etheller/warsmash/viewer5/handlers/w3x/environment/BuildingShadow;FFFF)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;->setPlayerColor(I)V
@@ -6660,6 +6660,7 @@ HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$ScopeThreads;-><ini
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$ScopeThreads;->of(Lcom/etheller/interpreter/ast/scope/GlobalScope;)Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$ScopeThreads;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$ScopeThreads;->restore(Lcom/etheller/interpreter/ast/scope/GlobalScope;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;-><init>()V
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->announceLoad(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/badlogic/gdx/files/FileHandle;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->bytesOf(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/campaign/CSaveStorage$Writer;)[B
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->checkFile(Lcom/badlogic/gdx/files/FileHandle;J[Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$Header;)Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$Checked;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->checkIntact([B)V
@@ -6697,6 +6698,8 @@ HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->writeFile(Lcom/ba
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->checked(Lcom/badlogic/gdx/files/FileHandle;)Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$Checked;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->describe(Lcom/badlogic/gdx/files/FileHandle;J)Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame$Described;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->showWeathers(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/util/List;)V
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->mapIssue(Lcom/badlogic/gdx/files/FileHandle;Lcom/etheller/warsmash/launcher/SavedMaps;)Lcom/etheller/warsmash/launcher/MapIssue;
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGame;->frameRegistrationsOf(Ljava/lang/Object;Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedObjectGraph$Reader;)Ljava/util/List;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGameRules$Constant;-><init>(Ljava/lang/Object;Ljava/lang/String;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGameRules;-><init>(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Ljava/util/List;Ljava/util/List;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGameRules;->constantsOf(Ljava/lang/Class;)[Lcom/etheller/warsmash/viewer5/handlers/w3x/save/SavedGameRules$Constant;
@@ -7069,7 +7072,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->createUnit
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->createUnit(Lcom/etheller/warsmash/util/War3ID;IFFFZ)Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->createUnitSimple(Lcom/etheller/warsmash/util/War3ID;IFFF)Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->expireScriptTextTags()V
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->findBuildingPlace(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnitType;FF)Lcom/badlogic/gdx/math/Vector2;
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->findBuildingPlace(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnitType;IFF)Lcom/badlogic/gdx/math/Vector2;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->findNaiveSlowPath(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;FFLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathPoint;Lcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid$MovementType;FZLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->finishAddingNewUnits()V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;->fireDueTimers()V
@@ -7753,7 +7756,6 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum$Scope
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum$Sliced;-><init>(I)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum$Sliced;->afterStep(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)Z
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum$Sliced;->value()I
-PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->$r8$lambda$Cfd-KM6AQpVDmXtr6kkeyEjru9E(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum$GameLines;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->$r8$lambda$NqmA_cVW-dW_yV-oGB4AjoLx3_U(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;Ljava/lang/Object;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;-><clinit>()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;-><init>()V
@@ -7795,7 +7797,6 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->id(
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->isDefault(Lcom/etheller/interpreter/ast/value/JassValue;)Z
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->isImmutable(Lcom/etheller/interpreter/ast/value/JassValue;)Z
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->jassLine(ILjava/lang/String;Ljava/lang/String;ILcom/etheller/interpreter/ast/value/JassValue;)V
-PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->lambda$gameLines$0(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum$GameLines;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->lambda$hashUnitChunk$1(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;Ljava/lang/Object;)V
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->multiplyModP(II)I
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;->name(I)Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/SimulationChecksum;
@@ -9432,7 +9433,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->getTurnStep(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;)F
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->getUnit()Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->internalResetMove(IFF)V
-PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->isLastLegToFollowedUnit()Z
+PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->isLastLegToFollowedUnit(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)Z
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->onMoveGiveUp(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->pathFound(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/pathing/CPathPoint;Ljava/util/List;ZLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/behaviors/CBehaviorMove;->pathFound(Ljava/util/List;ZLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;)V
@@ -10714,7 +10715,6 @@ HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->isScriptDialogShown()
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->isSelectionOn(I)Z
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->isSimulationDriven()Z
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->isSinglePlayerGame()Z
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->lambda$new$1(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;FF)F
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->lanPlay()Lcom/etheller/warsmash/lan/LanPlay;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->lipSync()Lcom/etheller/warsmash/viewer5/handlers/w3x/ui/PortraitLipSync;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->lumberChanged()V
@@ -10742,7 +10742,6 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->setMapMusic(Ljava/lang
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->setReforgedSkin(Z)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->setResultShownOutside(Z)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->setupWorldFrameViewport(II)Lcom/badlogic/gdx/math/Rectangle;
-PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->smoothedGroundHeight(FF)F
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->update(F)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUI;->waypointsChanged()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUICinematics$CinematicPortrait;-><init>(Lcom/etheller/warsmash/parsers/fdf/frames/SpriteFrame2;Lcom/etheller/warsmash/parsers/fdf/frames/UIFrame;)V
@@ -10814,7 +10813,7 @@ HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInfoPanel;->portraitBoun
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInfoPanel;->positionPortrait()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInfoPanel;->reloadSelectedUnitUI(Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInfoPanel;->updateBuildTimeIndicators()V
-PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInfoPanel;->updateRankAndFoodIcons(Lcom/etheller/warsmash/viewer5/handlers/w3x/simthread/ui/UnitDetailsModel;)V
+PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInfoPanel;->updateRankFoodAndGoldIcons(Lcom/etheller/warsmash/viewer5/handlers/w3x/simthread/ui/UnitDetailsModel;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput$AnyClickableUnitFilter;-><init>(Lcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput$AnyTargetableUnitFilter;-><init>(Lcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput$SelectionHarvestsTreeFilter;-><init>(Lcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;)V
@@ -10827,7 +10826,6 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->fireSelectionEven
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->flushMouseMove()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->flushScriptSelection()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->isSelectionVoiced(III)Z
-PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->presentSelection(Ljava/util/List;Ljava/util/List;)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->scriptClearSelection()V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->scriptSelectUnit(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;Z)V
 PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIInput;->selectUnit(Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/RenderUnit;)V
@@ -10890,7 +10888,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;-><init>(Lcom/bad
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->addIcon(Lcom/badlogic/gdx/graphics/Texture;IFFFFFFFF)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->addPictureIcon(Lcom/badlogic/gdx/graphics/Texture;IFFIFFF)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->addScriptIcons(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CSimulation;Lcom/etheller/warsmash/viewer5/handlers/w3x/environment/PathingGrid;Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/players/vision/CPlayerFogOfWar;Lcom/etheller/warsmash/viewer5/handlers/w3x/simthread/UnitFrameState;Z)V
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->addUnitIcon(IZZZLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;I[FZZFFZ)V
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->addUnitIcon(IZZZLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/CUnit;[FI[FZZFFZ)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->addUnitIcon(Lcom/badlogic/gdx/graphics/Texture;IFFFFFFFF)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->drawCameraFrame(Lcom/badlogic/gdx/graphics/g2d/SpriteBatch;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MeleeUIMinimap;->drawIcons(Lcom/badlogic/gdx/graphics/g2d/SpriteBatch;II)V
@@ -11048,7 +11046,7 @@ SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->requireCompiledS
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->requireJassScript(Lcom/etheller/warsmash/parsers/w3x/War3Map;Ljava/lang/String;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->setMapLoadFailureListener(Ljava/util/function/Predicate;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->setPendingLoad(Lcom/badlogic/gdx/files/FileHandle;Z)V
-PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->showStartingScreen()V
+PLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->showStartingScreen(F)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->shuffleStartLocations(Lcom/etheller/warsmash/viewer5/handlers/w3x/simulation/config/War3MapConfig;[ILjava/util/Random;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->startLocationRandom()Ljava/util/Random;
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/ui/MenuMapStart;->startMap(Ljava/lang/String;Ljava/lang/String;)Z

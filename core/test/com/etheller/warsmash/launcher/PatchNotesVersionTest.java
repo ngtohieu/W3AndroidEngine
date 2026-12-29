@@ -31,6 +31,21 @@ class PatchNotesVersionTest {
 	}
 
 	@Test
+	void headingsOfOtherLanguagesCount() throws IOException {
+		assertEquals("1.21b", newest("Parche 1.21b\nParche 1.21\n", ""));
+		final byte[] korean = "\ud328\uce58 1.24e\n".getBytes(StandardCharsets.UTF_8);
+		assertEquals("1.24e", PatchNotesVersion.newest(new ByteArrayInputStream(korean), ""));
+		final byte[] russian = "\u0412\u0435\u0440\u0441\u0438\u044f 1.23a \n".getBytes("windows-1251");
+		assertEquals("1.23a", PatchNotesVersion.newest(new ByteArrayInputStream(russian), ""));
+	}
+
+	@Test
+	void proseBrokenBeforeAVersionIsNoHeading() throws IOException {
+		assertEquals("1.21", newest("Patch 1.21\nfixed since\npatch 1.99\n- 1.98\nAs of patch 1.97\nBalance, 1.96\n"
+				+ "Parche 1.95 (PTR)\nGame version: 1.94\n", ""));
+	}
+
+	@Test
 	void bestOfTwoHistories() throws IOException {
 		assertEquals("1.21b", newest("Patch 1.20e\n", newest("Patch 1.21b\n", "")));
 		assertEquals("1.21b", newest("Patch 1.21b\n", newest("Patch 1.20e\n", "")));

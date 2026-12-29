@@ -191,7 +191,7 @@ class EventRegistrationBothWaysTest {
 			"18: 12 event 75 unit 9",
 			"19: 10 wakes with 5",
 			"19: 10 second action with 5",
-			"20: 14 event 270 unit 10",
+			"20: 14 event " + JassGameEventsWar3.EVENT_PLAYER_UNIT_CHANGE_OWNER.getHandleId() + " unit 10",
 			"21: 16 event 60 unit 12",
 			"22: 14 event 20 unit 10",
 			"22: 13 event 53 unit 10",

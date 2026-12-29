@@ -8,6 +8,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +32,7 @@ import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
 import com.etheller.warsmash.viewer5.gl.CachedShaderProgram;
 import com.etheller.warsmash.viewer5.gl.ClientBuffer;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
+import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.StreamBuffer;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.w3x.TestLights;
@@ -208,6 +212,120 @@ class EmitterDrawingTest {
 		final long bytes = AllocatedBytes.perRun(draw);
 		assertTrue(drawn[0] > 100, "drawn " + drawn[0]);
 		assertEquals(0, bytes);
+	}
+
+	/** What the program has for each draw, and how often it was told something. */
+	private static final class ToldShader extends CachedShaderProgram {
+		private final Map<Integer, String> values = new TreeMap<>();
+		private int told;
+
+		private ToldShader() {
+			super("", "");
+		}
+
+		private void tell(final int location, final Object value) {
+			this.told++;
+			this.values.put(location, value.toString());
+		}
+
+		@Override
+		public void setUniformi(final int location, final int value) {
+			tell(location, value);
+		}
+
+		@Override
+		public void setUniformf(final int location, final float value) {
+			tell(location, value);
+		}
+
+		@Override
+		public void setUniformf(final int location, final float x, final float y, final float z, final float w) {
+			tell(location, Arrays.asList(x, y, z, w));
+		}
+
+		@Override
+		public void setUniform3fv(final int location, final float[] values, final int offset, final int length) {
+			tell(location, Arrays.toString(Arrays.copyOfRange(values, offset, offset + length)));
+		}
+
+		@Override
+		public void setUniform4fv(final int location, final float[] values, final int offset, final int length) {
+			tell(location, Arrays.toString(Arrays.copyOfRange(values, offset, offset + length)));
+		}
+	}
+
+	private ParticleEmitter2 particlesOf(final ParticleEmitter2Object kind) {
+		final ParticleEmitter2 particles = new ParticleEmitter2(this.instance, kind);
+		for (int i = 0; i < 10; i++) {
+			particles.update(FRAME, true);
+		}
+		return particles;
+	}
+
+	/** Two passes over the scene, between which the fog and the camera change. */
+	private List<String> drawnWith(final ToldShader told, final boolean known, final int... order) {
+		final List<String> draws = new ArrayList<>();
+		this.model.viewer.webGL.instancedArrays = new ANGLEInstancedArrays() {
+			@Override
+			public void glVertexAttribDivisorANGLE(final int index, final int divisor) {
+			}
+
+			@Override
+			public void glDrawElementsInstancedANGLE(final int mode, final int count, final int type,
+					final int indicesOffset, final int instanceCount) {
+			}
+
+			@Override
+			public void glDrawArraysInstancedANGLE(final int mode, final int first, final int count,
+					final int instanceCount) {
+				draws.add(told.values.toString());
+			}
+		};
+		final EmitterLocations locations = EmitterLocations.of(told);
+		for (int pass = 1; pass <= 2; pass++) {
+			this.instance.scene.fogSettings.end = 1000 * pass;
+			this.instance.scene.camera.vectors[1].x = pass;
+			this.instance.scene.camera.billboardedVectors[6].x = pass;
+			if (known) {
+				DrawState.begin();
+			}
+			try {
+				for (final int node : order) {
+					GeometryEmitterFuncs.renderEmitters(this.instance.nodes, new int[] { node }, this.model.viewer, told,
+							locations);
+				}
+			}
+			finally {
+				DrawState.end();
+			}
+		}
+		return draws;
+	}
+
+	@Test
+	void particlesOfOneKindAreDescribedToTheDriverOnceAPass() {
+		final ParticleEmitter2 one = particles();
+		TestObjects.set(one.emitterObject, "xYQuad", 1);
+		final ParticleEmitter2 other = particles();
+		other.emitterObject.lifeSpan = 0.7f;
+		final RibbonEmitter ribbon = ribbon();
+		hang(particlesOf(one.emitterObject), particlesOf(one.emitterObject), particlesOf(other.emitterObject), ribbon);
+		for (int i = 0; i < 10; i++) {
+			ribbon.update(FRAME, true);
+		}
+		this.staging.add(this.instance.nodes, this.nodes);
+		this.staging.upload(this.model.viewer);
+		final int[] order = { 0, 1, 2, 0, 3, 1, 0 };
+		final List<String> draws = drawnWith(new ToldShader(), true, order);
+		assertEquals(2 * order.length, draws.size());
+		assertEquals(drawnWith(new ToldShader(), false, order), draws);
+
+		final ToldShader few = new ToldShader();
+		drawnWith(few, true, 0);
+		final ToldShader many = new ToldShader();
+		drawnWith(many, true, 0, 1, 0, 1, 0, 1);
+		// the kind of the emitter is still said for each
+		assertEquals(few.told + (2 * 5), many.told);
 	}
 
 	/** The places of the dead are kept for the next ones; they are not drawn, and nothing is copied for them. */

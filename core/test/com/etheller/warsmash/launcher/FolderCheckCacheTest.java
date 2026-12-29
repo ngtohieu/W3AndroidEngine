@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import com.etheller.warsmash.datasources.FolderSignature;
+import com.etheller.warsmash.testing.OwnTime;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -199,21 +200,20 @@ class FolderCheckCacheTest {
 	@Test
 	void anImportDoesNotWaitWhenNoTimeIsNeededToSettle() throws IOException {
 		walk();
-		final long waited = importFile("units/imported.slk");
-		assertTrue(waited < 300, "waited " + waited + " ms");
+		final long before = OwnTime.waits();
+		importFile("units/imported.slk");
+		assertEquals(before, OwnTime.waits());
 		assertNotNull(DataFolderCheck.current(this.data));
 	}
 
 	@Test
 	void aFolderChangedWhileAnImportWaitsForItToSettleIsNotKept() throws Exception {
 		walk();
-		FolderSignature.settleMillis = 600;
+		FolderSignature.settleMillis = 2000;
+		final Thread importing = Thread.currentThread();
 		final Thread other = new Thread(() -> {
-			try {
-				Thread.sleep(200);
-			}
-			catch (final InterruptedException e) {
-				return;
+			while (importing.getState() != Thread.State.TIMED_WAITING) {
+				Thread.onSpinWait();
 			}
 			touch(new File(this.data, "units"));
 		});

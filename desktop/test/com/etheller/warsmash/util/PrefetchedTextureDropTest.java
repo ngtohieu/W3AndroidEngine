@@ -116,7 +116,7 @@ class PrefetchedTextureDropTest {
 		warnings.start();
 		try {
 			for (int i = 0; i < 3000; i++) {
-				ImageUtils.prefetchTexture(data, PATH);
+				ImageUtils.prefetchTexture(data, PATH, false);
 				assertNotNull(ImageUtils.getAnyExtensionTexture(data, PATH));
 				assertEquals(0, this.wrongPixels);
 			}

@@ -113,6 +113,20 @@ public abstract class SpellCastWorld {
 		rows.put(id, row);
 	}
 
+	/** Another row for the data of the abilities, its fields as name and value in turn. */
+	static void row(final String id, final String... fields) {
+		abilities();
+		final Element row = new Element(id, rows);
+		row.setField("levels", "1");
+		for (int i = 0; i < fields.length; i += 2) {
+			int part = 0;
+			for (final String value : fields[i + 1].split(",")) {
+				row.setField(fields[i], value, part++);
+			}
+		}
+		rows.put(id, row);
+	}
+
 	Object draw(final Object proxy, final Method method, final Object[] args) {
 		if (method.getName().equals("createUnit")) {
 			return soldier((Integer) args[2], (Float) args[3], (Float) args[4]);
@@ -364,6 +378,10 @@ public abstract class SpellCastWorld {
 			throws Exception {
 		setUp();
 		learn(id, on.equals("corpse"));
+		if (on.equals("corpse")) {
+			// Raise Dead takes no body whose death animation still plays.
+			steps(22);
+		}
 		final CUnit target = on.equals("friend") ? this.friend : on.equals("corpse") ? this.corpse : this.enemy;
 		order(on.equals("point") ? new AbilityPointTarget(1850, 2500) : on.equals("nothing") ? null : target);
 		steps(moment);

@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
@@ -143,7 +142,7 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 			this.destinationX = target.getX();
 			this.destinationY = target.getY();
 		}
-		final float delay = Math.max(0, getCastingTime() - caster.getUnitType().getCastPoint());
+		final float delay = Math.max(0, getCastingTime() - caster.getCastPoint());
 		this.teleportTick = simulation.getGameTurnTick()
 				+ CTimer.ceilSteps(delay);
 		this.sourceEffect = simulation.spawnSpellEffectOnPoint(caster.getX(), caster.getY(), 0, getAlias(),
@@ -175,7 +174,7 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 			return false;
 		});
 		// Measured on 1.29: the units take the free spots around the user in the order they were made.
-		units.sort(Comparator.comparingInt(CUnit::getHandleId));
+		units.sort(CUnit::compareCreation);
 		while (units.size() > Math.max(0, this.numberOfUnits - 1)) {
 			units.remove(units.size() - 1);
 		}

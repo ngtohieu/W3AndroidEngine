@@ -42,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMinimapPing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
@@ -65,6 +66,9 @@ final class MeleeUIMinimapPanel {
 	private final List<MinimapPing> minimapPings = new ArrayList<>();
 	private Scene pingScene;
 	private final ArrayDeque<SpriteFrame> freeMinimapPings = new ArrayDeque<>();
+	/** The pings with extra effects, whose rings reach over the interface around the minimap. */
+	private Scene widePingScene;
+	private final ArrayDeque<SpriteFrame> freeWidePings = new ArrayDeque<>();
 	private Runnable minimapTerrainRedraw = () -> {
 	};
 	private Runnable minimapCreepRedraw = () -> {
@@ -83,7 +87,8 @@ final class MeleeUIMinimapPanel {
 	private final Vector2 cornerPoint = new Vector2();
 	private final float[] cornerRay = new float[6];
 
-	private final Map<Integer, Float> lastAttackAlertTimes = new HashMap<>();
+	/** Time, x and y of the last alert of each kind. */
+	private final Map<Integer, float[]> lastAttackAlerts = new HashMap<>();
 	private float attackNotifyDelay = -1;
 
 	// Measured on 1.29: the ring spans about a sixth of the minimap's width.
@@ -96,12 +101,19 @@ final class MeleeUIMinimapPanel {
 	private static final int MINIMAP_ALLY_PING_BIRTH = 3;
 	private static final int MINIMAP_ALLY_PING_STAND = 4;
 	private static final int MINIMAP_ALLY_PING_DEATH = 5;
+	/** The blight's color is the mean of its picture, for which a small one is enough. */
+	private static final int BLIGHT_COLOR_PICTURE_SIZE = 32;
 	// Measured on 1.29: the signal is gone about 5 s after the click, its death included.
 	private static final float MINIMAP_SIGNAL_SECONDS = 4.6f;
 	private static final float ATTACK_PING_SECONDS = 4.6f;
-	// Measured on 1.29: with AttackNotifyDelay 30 the next alert of a player comes 13.7 to 13.9 s after the last, at any
-	// distance from it (a unit 800 away is alerted for after 14 s and not after 10, one 4800 away the same).
+	// Measured on 1.29: with AttackNotifyDelay 30 the next alert of a player comes 13.7 to 13.9 s after the last, for a
+	// fight elsewhere (800 or 4800 away), and 18 s after it, for an ally 36 s, where the last one was (300 away is still
+	// there).
 	private static final float ATTACK_NOTIFY_DELAY_SCALE = 0.4583f;
+	private static final float ATTACK_NOTIFY_SAME_PLACE_SCALE = 0.6f;
+	private static final float ATTACK_NOTIFY_SAME_PLACE_RANGE = 500;
+	/** Measured on 1.29: no alert for what is nearer than this to the middle of the view, even just off the screen. */
+	private static final float ATTACK_NOTIFY_VIEW_RANGE = 1000;
 	private static final long CREEP_CAMPS_REFRESH_MILLIS = 1000;
 
 	final MeleeUI ui;
@@ -152,7 +164,9 @@ final class MeleeUIMinimapPanel {
 		final MeleeUIMinimap minimap = new MeleeUIMinimap(minimapDisplayArea, playableMapArea, minimapTexture, teamColors,
 				specialIcons);
 		minimap.setInterfaceUnit(GameUI.convertX(this.ui.uiViewport, 1f), GameUI.convertY(this.ui.uiViewport, 1f));
-		minimap.setBorderColor(minimapBorderColor(war3MapViewer.miscData));
+		minimap.setBorderColor(minimapBorderColor(war3MapViewer.miscData,
+				war3MapViewer.isReforgedGraphics()));
+		minimap.setBlight(war3MapViewer.terrain, blightColor(war3MapViewer));
 		minimap.setMaskedAreasPartiallyVisible(war3MapViewer.isMaskedAreasPartiallyVisible());
 		minimap.setFrameSource(war3MapViewer::getPresentation, war3MapViewer::uiFrameSource);
 		final Element fogOfWar = war3MapViewer.miscData == null ? null : war3MapViewer.miscData.get("FogOfWar");
@@ -162,8 +176,29 @@ final class MeleeUIMinimapPanel {
 		return minimap;
 	}
 
-	/** The line beside a map that is not square, from the data alone: without the entry there is none. */
-	private static Color minimapBorderColor(final DataTable miscData) {
+	/** What the blight's ground picture looks like from far away; null where it does not read. */
+	private static float[] blightColor(final War3MapViewer war3MapViewer) {
+		final String path = war3MapViewer.terrain.getBlightTexturePath();
+		try {
+			final ImageUtils.RgbaImage picture = ImageUtils.getAnyExtensionRgbaImage(war3MapViewer.dataSource, path,
+					path, false, BLIGHT_COLOR_PICTURE_SIZE);
+			return ImageUtils.meanColor(picture.getPixels(), picture.getWidth() * picture.getHeight());
+		}
+		catch (final IOException e) {
+			Log.error("Could not read the blight's color from " + path);
+			Log.error(e);
+			return null;
+		}
+	}
+
+	/**
+	 * The line beside a map that is not square, from the data alone: without the entry there is none. The Reforged
+	 * graphics have the entry too but draw no line.
+	 */
+	static Color minimapBorderColor(final DataTable miscData, final boolean reforgedGraphics) {
+		if (reforgedGraphics) {
+			return null;
+		}
 		for (final String section : new String[] { "Minimap", "FogOfWar" }) {
 			final Color color = miscData == null ? null
 					: minimapColor(miscData.get(section), "MinimapColorBorder", null);
@@ -246,7 +281,7 @@ final class MeleeUIMinimapPanel {
 				? players.playerColor[playerIndex]
 				: this.ui.war3MapViewer.simulation.getPlayer(playerIndex).getColor());
 		pingMinimap(x, y, MINIMAP_SIGNAL_SECONDS, (rgba >>> 24) & 0xFF, (rgba >>> 16) & 0xFF, (rgba >>> 8) & 0xFF,
-				MINIMAP_ALLY_PING_BIRTH, MINIMAP_ALLY_PING_STAND, MINIMAP_ALLY_PING_DEATH);
+				MINIMAP_ALLY_PING_BIRTH, MINIMAP_ALLY_PING_STAND, MINIMAP_ALLY_PING_DEATH, false);
 		this.ui.war3MapViewer.getUiSounds().getSound("MapPing").play(this.ui.uiScene.audioContext, 0, 0, 0);
 	}
 
@@ -554,13 +589,20 @@ final class MeleeUIMinimapPanel {
 		final ExtendViewport viewport = this.ui.uiViewport;
 		this.ui.meleeUIMinimap.setScreenPixel(viewport.getWorldWidth() / viewport.getScreenWidth(),
 				viewport.getWorldHeight() / viewport.getScreenHeight());
+		this.ui.meleeUIMinimap.setCameraBounds(this.ui.cameraManager.getCameraBounds());
 		frameView(this.ui.meleeUIMinimap, this.ui.war3MapViewer.worldScene.camera,
 				this.ui.cameraManager.getShownTarget(), this.cornerPoint, this.cornerRay);
 	}
 
 	/**
-	 * The minimap frames as much ground as the camera sees at the height of its target: an upright box round the
-	 * target, as wide and high as the corners of the view lie apart there.
+	 * Measured on 1.29 at 1280x720: the frame is that of a view with a half width of the tangent of half the field of
+	 * view and 2.2 times as wide as high, which is this part of the picture between the top bar and the console.
+	 */
+	private static final float FRAMED_PART = 0.95f;
+
+	/**
+	 * The minimap frames the ground the camera sees at the height of its target: an upright box round the target, as
+	 * wide and high as the corners of the framed part of the view lie apart there.
 	 */
 	static void frameView(final MeleeUIMinimap minimap, final Camera camera, final Vector3 target, final Vector2 corner,
 			final float[] ray) {
@@ -568,9 +610,15 @@ final class MeleeUIMinimapPanel {
 		float minY = Float.MAX_VALUE;
 		float maxX = -Float.MAX_VALUE;
 		float maxY = -Float.MAX_VALUE;
+		// The world that is drawn beside the console, under the picture, does not count.
 		final Rectangle view = camera.rect;
+		final float halfWidth = view.width / 2;
+		final float halfHeight = (view.height - camera.getBelow()) / 2;
+		final float middleX = view.x + halfWidth;
+		final float middleY = view.y + camera.getBelow() + halfHeight;
 		for (int i = 0; i < 4; i++) {
-			corner.set((i & 1) == 0 ? view.x : view.x + view.width, (i & 2) == 0 ? view.y : view.y + view.height);
+			corner.set(middleX + ((i & 1) == 0 ? -halfWidth * FRAMED_PART : halfWidth * FRAMED_PART),
+					middleY + ((i & 2) == 0 ? -halfHeight * FRAMED_PART : halfHeight * FRAMED_PART));
 			camera.screenToWorldRay(ray, corner);
 			// The edge of the view ends at its far corner where it does not reach that height before.
 			final float fall = ray[5] - ray[2];
@@ -689,7 +737,7 @@ final class MeleeUIMinimapPanel {
 
 	private void raiseAttackAlert(final int owner, final String ownerName, final boolean own, final boolean town,
 			final float x, final float y, final int tick) {
-		if (isOnScreen(x, y)) {
+		if (isNearView(x, y) || isOnScreen(x, y)) {
 			return;
 		}
 		if (this.attackNotifyDelay < 0) {
@@ -697,11 +745,18 @@ final class MeleeUIMinimapPanel {
 		}
 		final float now = tick * WarsmashConstants.SIMULATION_STEP_TIME;
 		final int timer = (owner << 1) | (town ? 1 : 0);
-		final Float last = this.lastAttackAlertTimes.get(timer);
-		if ((last != null) && ((now - last) < this.attackNotifyDelay)) {
-			return;
+		final float[] last = this.lastAttackAlerts.get(timer);
+		if (last == null) {
+			this.lastAttackAlerts.put(timer, new float[] { now, x, y });
 		}
-		this.lastAttackAlertTimes.put(timer, now);
+		else {
+			if (!isAlertDue(now - last[0], x - last[1], y - last[2], this.attackNotifyDelay, own)) {
+				return;
+			}
+			last[0] = now;
+			last[1] = x;
+			last[2] = y;
+		}
 		final String soundKey;
 		if (own) {
 			soundKey = town ? "TownAttackSound" : "UnderAttackSound";
@@ -723,8 +778,26 @@ final class MeleeUIMinimapPanel {
 		}
 		final int[] color = attackPingColor();
 		pingMinimap(x, y, ATTACK_PING_SECONDS, color[0], color[1], color[2], MINIMAP_PING_BIRTH,
-				MINIMAP_PING_STAND, MINIMAP_PING_DEATH);
+				MINIMAP_PING_STAND, MINIMAP_PING_DEATH, false);
 		this.ui.getCameraManager().setQuickPosition(x, y);
+	}
+
+	/** Whether an alert may follow the last one of its kind, that long after it and that far from it. */
+	static boolean isAlertDue(final float since, final float dx, final float dy, final float notifyDelay,
+			final boolean own) {
+		final boolean samePlace = ((dx * dx) + (dy * dy)) < (ATTACK_NOTIFY_SAME_PLACE_RANGE
+				* ATTACK_NOTIFY_SAME_PLACE_RANGE);
+		if (samePlace) {
+			return since >= (notifyDelay * ATTACK_NOTIFY_SAME_PLACE_SCALE * (own ? 1 : 2));
+		}
+		return since >= (notifyDelay * ATTACK_NOTIFY_DELAY_SCALE);
+	}
+
+	private boolean isNearView(final float x, final float y) {
+		final Vector3 middle = this.ui.getCameraManager().target;
+		final float dx = x - middle.x;
+		final float dy = y - middle.y;
+		return ((dx * dx) + (dy * dy)) < (ATTACK_NOTIFY_VIEW_RANGE * ATTACK_NOTIFY_VIEW_RANGE);
 	}
 
 	private boolean isOnScreen(final float x, final float y) {
@@ -737,7 +810,7 @@ final class MeleeUIMinimapPanel {
 
 	private void readAttackNotifySettings() {
 		final CGameplayConstants constants = this.ui.war3MapViewer.simulation.getGameplayConstants();
-		this.attackNotifyDelay = constants.getAttackNotifyDelay() * ATTACK_NOTIFY_DELAY_SCALE;
+		this.attackNotifyDelay = constants.getAttackNotifyDelay();
 	}
 
 	private int[] pingColor() {
@@ -769,16 +842,18 @@ final class MeleeUIMinimapPanel {
 	public void pingMinimap(final float x, final float y, final float duration) {
 		final int[] color = pingColor();
 		pingMinimap(x, y, duration, color[0], color[1], color[2], MINIMAP_PING_STAND, MINIMAP_PING_STAND,
-				MINIMAP_PING_DEATH);
+				MINIMAP_PING_DEATH, false);
 	}
 
 	public void pingMinimap(final float x, final float y, final float duration, final int red, final int green,
 			final int blue, final boolean extraEffects) {
-		pingMinimap(x, y, duration, red, green, blue, MINIMAP_PING_BIRTH, MINIMAP_PING_BIRTH, MINIMAP_PING_DEATH);
+		pingMinimap(x, y, duration, red, green, blue, MINIMAP_PING_BIRTH, MINIMAP_PING_BIRTH, MINIMAP_PING_DEATH,
+				extraEffects);
 	}
 
 	private void pingMinimap(final float x, final float y, final float duration, final int red, final int green,
-			final int blue, final int firstSequence, final int sequence, final int deathSequence) {
+			final int blue, final int firstSequence, final int sequence, final int deathSequence,
+			final boolean wide) {
 		if (Gdx.app.getType() == Application.ApplicationType.HeadlessDesktop) {
 			// Nothing draws or animates the ping there, so it would never end and be given back.
 			return;
@@ -798,16 +873,16 @@ final class MeleeUIMinimapPanel {
 
 				@Override
 				public void show(final int tick) {
-					pingMinimap(x, y, left(tick), red, green, blue, sequence, sequence, deathSequence);
+					pingMinimap(x, y, left(tick), red, green, blue, sequence, sequence, deathSequence, wide);
 				}
 			}, start);
 			return;
 		}
-		SpriteFrame frame = this.freeMinimapPings.pollFirst();
+		SpriteFrame frame = freePings(wide).pollFirst();
 		if (frame == null) {
 			frame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE", "SmashMinimapPing", this.ui.rootFrame,
 					"", 0);
-			frame.setScene(pingScene());
+			frame.setScene(wide ? widePingScene() : pingScene());
 			this.ui.rootFrame.setSpriteFrameModel(frame, this.ui.rootFrame.getSkinField("MinimapIndicator"));
 			frame.setZDepth(0.5f);
 			frame.setModelScale(MINIMAP_PING_SCALE);
@@ -817,9 +892,13 @@ final class MeleeUIMinimapPanel {
 		frame.setVisible(true);
 		final MinimapPing ping = new MinimapPing();
 		ping.frame = frame;
+		ping.wide = wide;
 		ping.x = x;
 		ping.y = y;
 		placePing(ping);
+		ping.red = red;
+		ping.green = green;
+		ping.blue = blue;
 		ping.sequence = sequence;
 		ping.deathSequence = deathSequence;
 		ping.expireMillis = TimeUtils.millis() + (long) (duration * 1000);
@@ -835,16 +914,30 @@ final class MeleeUIMinimapPanel {
 			this.pingScene = this.ui.war3MapViewer.addSimpleScene();
 			this.pingScene.alpha = true;
 			this.pingScene.clip = new Rectangle();
+			placePingScene();
 		}
 		return this.pingScene;
+	}
+
+	private Scene widePingScene() {
+		if (this.widePingScene == null) {
+			this.widePingScene = this.ui.war3MapViewer.addSimpleScene();
+			this.widePingScene.alpha = true;
+		}
+		return this.widePingScene;
+	}
+
+	private ArrayDeque<SpriteFrame> freePings(final boolean wide) {
+		return wide ? this.freeWidePings : this.freeMinimapPings;
 	}
 
 	/** Puts the ping scene over the interface's and cuts it to the minimap's pixels. */
 	private void placePingScene() {
 		final Scene interfaceScene = this.ui.uiScene;
-		this.pingScene.show = interfaceScene.show;
-		this.pingScene.camera.copyProjection(interfaceScene.camera);
 		final MeleeUIMinimap minimap = this.ui.meleeUIMinimap;
+		// The pings go on while a cinematic has the minimap off the screen, and show again with it.
+		this.pingScene.show = interfaceScene.show && ((minimap == null) || (minimap.pressedArea() != null));
+		this.pingScene.camera.copyProjection(interfaceScene.camera);
 		if (minimap == null) {
 			return;
 		}
@@ -866,9 +959,40 @@ final class MeleeUIMinimapPanel {
 		this.pingScene.clip.set(x0, y0, x1 - x0, y1 - y0);
 	}
 
+	List<SavedMinimapPing> capturePings() {
+		final List<SavedMinimapPing> pings = new ArrayList<>();
+		final long now = TimeUtils.millis();
+		for (final MinimapPing ping : this.minimapPings) {
+			if (!ping.dying && (now < ping.expireMillis)) {
+				final SavedMinimapPing saved = new SavedMinimapPing();
+				saved.x = ping.x;
+				saved.y = ping.y;
+				saved.secondsLeft = (ping.expireMillis - now) / 1000f;
+				saved.red = ping.red;
+				saved.green = ping.green;
+				saved.blue = ping.blue;
+				saved.sequence = ping.sequence;
+				saved.deathSequence = ping.deathSequence;
+				pings.add(saved);
+			}
+		}
+		return pings;
+	}
+
+	void restorePings(final List<SavedMinimapPing> pings) {
+		for (final SavedMinimapPing ping : pings) {
+			pingMinimap(ping.x, ping.y, ping.secondsLeft, ping.red, ping.green, ping.blue, ping.sequence, ping.sequence,
+					ping.deathSequence, false);
+		}
+	}
+
 	void updateMinimapPings(final long currentMillis) {
 		if (this.pingScene != null) {
 			placePingScene();
+		}
+		if (this.widePingScene != null) {
+			this.widePingScene.show = this.ui.uiScene.show;
+			this.widePingScene.camera.copyProjection(this.ui.uiScene.camera);
 		}
 		for (int i = 0; i < this.minimapPings.size(); i++) {
 			final MinimapPing ping = this.minimapPings.get(i);
@@ -877,7 +1001,7 @@ final class MeleeUIMinimapPanel {
 			if (ping.dying) {
 				if (ping.frame.isSequenceEnded()) {
 					ping.frame.setVisible(false);
-					this.freeMinimapPings.add(ping.frame);
+					freePings(ping.wide).add(ping.frame);
 					this.minimapPings.remove(i--);
 				}
 			}
@@ -898,8 +1022,12 @@ final class MeleeUIMinimapPanel {
 
 	private static final class MinimapPing {
 		private SpriteFrame frame;
+		private boolean wide;
 		private float x;
 		private float y;
+		private int red;
+		private int green;
+		private int blue;
 		private long expireMillis;
 		private int sequence;
 		private int deathSequence;

@@ -86,6 +86,11 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	void endGame(boolean showScoreScreen);
 
+	/** The local player pressed a dialog's quit button. */
+	default void quitByButton(final boolean showScoreScreen) {
+		endGame(showScoreScreen);
+	}
+
 	GameCameraManager getCameraManager();
 
 	Music playMusic(String musicField, boolean random, int index);
@@ -93,6 +98,13 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	Music setMapMusic(String musicField, boolean random, int index);
 
 	void playMapMusic();
+
+	/** Music played once over the other, which goes on after it. */
+	default void playThematicMusic(final String musicField, final int fromMSecs) {
+	}
+
+	default void endThematicMusic() {
+	}
 
 	Music playMusicEx(String musicField, boolean random, int index, int fromMSecs, int fadeInMSecs);
 
@@ -128,6 +140,8 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	boolean isOverInventorySlot(int screenX, int screenY);
 
 	boolean isOverAutocastButton(int screenX, int screenY);
+
+	boolean isOverAmountField(int screenX, int screenY);
 
 	int inventorySlotAt(int screenX, int screenY);
 
@@ -168,6 +182,14 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 		return false;
 	}
 
+	default Object followTargetAt(final int screenX, final int screenY) {
+		return null;
+	}
+
+	default boolean isWayGateAt(final int screenX, final int screenY) {
+		return false;
+	}
+
 	/** Where a drag scrolls the camera at the edges: left, top, right, console top; false if it does not now. */
 	default boolean touchScrollBounds(final float[] out) {
 		return false;
@@ -183,6 +205,10 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 		return false;
 	}
 
+	default boolean touchMinimapBox(final float[] out) {
+		return false;
+	}
+
 	default boolean touchCameraAwayFromHero() {
 		return false;
 	}
@@ -192,6 +218,9 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	default int touchArenaSlotAt(final int screenX, final int screenY) {
 		return -1;
+	}
+
+	default void touchShown(final float screenX, final float screenY, final float radius) {
 	}
 
 	default void touchArenaHold(final int slot) {
@@ -238,6 +267,10 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	void clearTextMessages();
 
 	void showInterface(boolean show, float fadeDuration);
+
+	/** A script shows the game's own frames again after BlzHideOriginFrames. */
+	default void originFramesShown() {
+	}
 
 	void setCinematicScene(int portraitUnitId, CPlayerColor color, String speakerTitle, String text,
 			float sceneDuration, float voiceoverDuration);

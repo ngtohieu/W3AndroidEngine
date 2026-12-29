@@ -84,6 +84,9 @@ public interface SimulationRenderController {
 
 	void spawnEffectOnUnit(CUnit unit, String effectPath);
 
+	/** The coins over a kill that paid its bounty, seen by the player who was paid. */
+	void spawnBountyEffect(float x, float y, int playerIndex);
+
 	void spawnTemporarySpellEffectOnUnit(CUnit unit, War3ID alias, CEffectType effectType);
 
 	SimulationRenderComponentModel spawnPersistentSpellEffectOnUnit(CUnit unit, War3ID alias, CEffectType effectType);

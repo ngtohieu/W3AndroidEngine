@@ -50,7 +50,7 @@ public class CUnitAttackNormal extends CUnitAttack {
 			float damageDealt = widget.damage(simulation, unit, ATTACK_FLAGS, getAttackType(),
 					getWeaponType().getDamageType(), modDamage.isMiss() ? null : getWeaponSound(),
 					modDamage.computeFinalDamage(), modDamage.getBonusDamage());
-			runPostDamageListeners(simulation, unit, target, damageDealt, this.attackModifier);
+			runAfterHit(simulation, unit, target, damageDealt, this.attackModifier, modDamage);
 			attackListener.onHit(target, damage);
 		}
 	}

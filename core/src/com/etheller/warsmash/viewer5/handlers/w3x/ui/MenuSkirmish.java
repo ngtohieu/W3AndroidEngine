@@ -165,8 +165,10 @@ final class MenuSkirmish {
 		war3MapConfig.applyMapInformation(mapInfo);
 		this.skirmishAdvancedOptionsPane.setMapInformation(mapInfo);
 		MenuMapStart.requireJassScript(map, mapPath);
-		Jass2.loadConfig(map, this.menu.uiViewport, this.menu.uiScene, rootFrame, war3MapConfig,
-				WarsmashConstants.JASS_FILE_LIST).config();
+		try (Jass2.ConfigEnvironment environment = Jass2.loadConfig(map, this.menu.uiViewport, this.menu.uiScene,
+				rootFrame, war3MapConfig, WarsmashConstants.JASS_FILE_LIST)) {
+			environment.config();
+		}
 		this.mapPlayerNames = new String[WarsmashConstants.MAX_PLAYERS];
 		for (int i = 0; i < this.mapPlayerNames.length; i++) {
 			this.mapPlayerNames[i] = war3MapConfig.getPlayer(i).getName();

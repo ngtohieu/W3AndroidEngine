@@ -99,6 +99,25 @@ class PlayedLanguageTest {
 		assertShowsWhatIsRead(configuration("deDE"), "deDE", "deDE", "esES");
 	}
 
+	/** The marker beside the manifest only names the tool and the number of files. */
+	@Test
+	void aPackageIsPlayedInTheLanguageItsManifestNames() throws IOException {
+		write("units/UnitData.slk", "x");
+		write(DataManifest.MANIFEST, "format=2\ntool=Packer 2\nlocale=esES\ngameVersion=1.27.1.7085\n");
+		write(DataPackage.MARKER, "tool=Packer\nentries=5\n");
+		texts("", "esES");
+		texts("_locales/dede.w3mod/", "deDE");
+		assertShowsWhatIsRead(configuration(""), "esES", "deDE", "esES");
+	}
+
+	@Test
+	void aPackageIsOfTheVersionItsManifestNames() throws IOException {
+		write(DataManifest.MANIFEST, "format=2\ntool=Packer 2\ngameVersion=1.27.1.7085\n");
+		write(DataPackage.MARKER, "tool=Packer\nentries=5\n");
+		assertEquals("1.27.1.7085", DataFolderCheck.folderGameVersion(this.folder));
+		assertEquals("Packer 2", DataFolderCheck.packerTool(this.folder));
+	}
+
 	@Test
 	void aChosenLanguageThatTheDataDoesNotHoldIsNotShown() throws IOException {
 		write("units/UnitData.slk", "x");

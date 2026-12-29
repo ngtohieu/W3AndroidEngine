@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 
 import com.hiveworkshop.blizzard.casc.Key;
@@ -127,6 +128,15 @@ public class IndexFile {
 		}
 
 		fileBuffer.position(fileBuffer.position() + sourceBuffer.position());
+	}
+
+	/** Marks the number of every data file that an entry of this index points at. */
+	public void markStores(final BitSet stores) {
+		for (int i = 0; i < this.entryTotal; i += 1) {
+			if (this.fileSizes[i] != 0) {
+				stores.set(getStoreIndex(this.dataOffsets[i]));
+			}
+		}
 	}
 
 	public int getBucketIndex() {

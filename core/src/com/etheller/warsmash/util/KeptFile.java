@@ -419,7 +419,7 @@ public final class KeptFile {
 			throws IOException {
 		final File target = file.getAbsoluteFile();
 		target.getParentFile().mkdirs();
-		AtomicFileWrite.sweep(target, ".tmp");
+		AtomicFileWrite.sweep(target.getParentFile(), Arrays.asList(target.getName(), copyOf(target).getName()), ".tmp");
 		put(copyOf(target), copy, false, disk);
 		put(target, bytes, true, disk);
 	}

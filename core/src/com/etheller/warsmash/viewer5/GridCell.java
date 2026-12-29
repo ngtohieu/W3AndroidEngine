@@ -12,6 +12,8 @@ public class GridCell {
 	public final float top;
 	public int plane;
 	final List<ModelInstance> instances;
+	/** What gets its instance when the cell first comes into view, or null. */
+	List<UnmadeInstance> unmade;
 	public final boolean visible;
 
 	public GridCell(final float left, final float right, final float bottom, final float top) {
@@ -34,6 +36,7 @@ public class GridCell {
 
 	public void clear() {
 		this.instances.clear();
+		this.unmade = null;
 	}
 
 	public boolean isVisible(final Camera camera) {

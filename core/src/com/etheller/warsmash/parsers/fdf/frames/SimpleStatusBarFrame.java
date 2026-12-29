@@ -14,6 +14,8 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 	private final TextureFrame barFrame;
 	private final TextureFrame borderFrame;
 	private final float barInset;
+	/** The inset in force: {@link #barInset}, or less on a bar too low to hold it. */
+	private float inset;
 	private float lastValue = Float.NaN;
 	/** Where {@link #place} put the bar; reused, since the bars of the world move with every frame of a moving view. */
 	private Place place;
@@ -28,6 +30,7 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 		super(name, parent);
 		this.decorateFileNames = decorateFileNames;
 		this.barInset = barInset;
+		this.inset = barInset;
 		this.barFrame = new TextureFrame(name + "Bar", this, decorateFileNames, new Vector4Definition(0, 1, 0, 1)) {
 			@Override
 			protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont,
@@ -56,8 +59,15 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
+		// The inset is a fixed length, the bar is not: on a low screen or a small button the two insets would take all
+		// of its height and more, so a fill always keeps half of it.
+		final float fitting = Math.max(0, Math.min(this.barInset, this.renderBounds.height / 4));
+		if (fitting != this.inset) {
+			this.inset = fitting;
+			this.barFrame.setSetAllPoints(true, fitting);
+		}
 		if (!Float.isNaN(this.lastValue)) {
-			this.barFrame.setWidth(((this.renderBounds.width - (this.barInset * 2)) * this.lastValue));
+			this.barFrame.setWidth(((this.renderBounds.width - (this.inset * 2)) * this.lastValue));
 		}
 		super.innerPositionBounds(gameUI, viewport);
 	}
@@ -76,7 +86,7 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 		// texture coordinates and width would run on over the frames beside it.
 		value = Float.isNaN(value) ? 0f : Math.max(0f, Math.min(1f, value));
 		this.barFrame.setTexCoord(0, value, 0, 1);
-		this.barFrame.setWidth(((this.renderBounds.width - (this.barInset * 2)) * value));
+		this.barFrame.setWidth(((this.renderBounds.width - (this.inset * 2)) * value));
 		this.lastValue = value;
 		notifyValues();
 	}

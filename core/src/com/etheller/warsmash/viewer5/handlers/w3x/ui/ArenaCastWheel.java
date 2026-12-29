@@ -25,6 +25,8 @@ final class ArenaCastWheel {
 	private boolean dragging;
 	private float pushX;
 	private float pushY;
+	private float cancelZone;
+	private boolean back;
 
 	/**
 	 * A finger came down on a button.
@@ -44,6 +46,16 @@ final class ArenaCastWheel {
 		this.dragging = false;
 		this.pushX = 0;
 		this.pushY = 0;
+		this.cancelZone = 0;
+		this.back = false;
+	}
+
+	/**
+	 * The push is then measured from the middle of the button: a finger within the radius of it calls the aim off,
+	 * and the range starts at that radius. 0 keeps the push measured from where the finger came down.
+	 */
+	void cancelZone(final float radius) {
+		this.cancelZone = radius;
 	}
 
 	/** The part of the screen a finger can reach: near its edge the rim is reached with a shorter drag. */
@@ -58,10 +70,17 @@ final class ArenaCastWheel {
 		if (!this.armed) {
 			return;
 		}
-		final float dx = x - this.downX;
-		final float dy = y - this.downY;
-		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
+		float dx = x - this.downX;
+		float dy = y - this.downY;
+		float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 		this.dragging |= length > this.slop;
+		if (this.cancelZone > 0) {
+			dx = x - this.centerX;
+			dy = y - this.centerY;
+			length = (float) Math.sqrt((dx * dx) + (dy * dy));
+			moveFromButton(dx, dy, length);
+			return;
+		}
 		if (!this.dragging || (length <= this.slop)) {
 			this.pushX = 0;
 			this.pushY = 0;
@@ -69,26 +88,56 @@ final class ArenaCastWheel {
 		}
 		final float ux = dx / length;
 		final float uy = dy / length;
-		final float reach = reach(ux, uy);
+		final float reach = reach(this.downX, this.downY, ux, uy);
 		final float strength = Math.min(1f, (length - this.slop) / (reach - this.slop));
 		this.pushX = ux * strength;
 		this.pushY = uy * strength;
 	}
 
+	private void moveFromButton(final float dx, final float dy, final float length) {
+		this.pushX = 0;
+		this.pushY = 0;
+		this.back = false;
+		if (!this.dragging) {
+			return;
+		}
+		if (length <= 0) {
+			this.back = true;
+			return;
+		}
+		final float ux = dx / length;
+		final float uy = dy / length;
+		final float reach = reach(this.centerX, this.centerY, ux, uy);
+		// Close to the screen's edge the zone gives way, so that the range can still be told apart there.
+		final float zone = Math.min(this.cancelZone, reach / 2);
+		if (length <= zone) {
+			this.back = true;
+			return;
+		}
+		final float strength = Math.min(1f, (length - zone) / (reach - zone));
+		this.pushX = ux * strength;
+		this.pushY = uy * strength;
+	}
+
+	/** Whether a finger that left the tap behind is back on its button, where letting go casts nothing. */
+	boolean isBack() {
+		return this.back;
+	}
+
 	/** How far the finger goes in the direction for the whole range. */
-	private float reach(final float ux, final float uy) {
+	private float reach(final float fromX, final float fromY, final float ux, final float uy) {
 		float room = this.radius;
 		if (ux > 0) {
-			room = Math.min(room, (this.right - this.downX) / ux);
+			room = Math.min(room, (this.right - fromX) / ux);
 		}
 		else if (ux < 0) {
-			room = Math.min(room, (this.left - this.downX) / ux);
+			room = Math.min(room, (this.left - fromX) / ux);
 		}
 		if (uy > 0) {
-			room = Math.min(room, (this.top - this.downY) / uy);
+			room = Math.min(room, (this.top - fromY) / uy);
 		}
 		else if (uy < 0) {
-			room = Math.min(room, (this.bottom - this.downY) / uy);
+			room = Math.min(room, (this.bottom - fromY) / uy);
 		}
 		return Math.max(this.slop * LEAST_REACH, room);
 	}
@@ -96,6 +145,7 @@ final class ArenaCastWheel {
 	void cancel() {
 		this.armed = false;
 		this.dragging = false;
+		this.back = false;
 		this.pushX = 0;
 		this.pushY = 0;
 	}

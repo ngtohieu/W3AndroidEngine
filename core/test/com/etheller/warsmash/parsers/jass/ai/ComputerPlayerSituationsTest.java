@@ -9,6 +9,7 @@ import static com.etheller.warsmash.parsers.jass.ai.ComputerPlayerNativesTest.un
 import static com.etheller.warsmash.parsers.jass.ai.ComputerPlayersEconomyTest.orders;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -64,6 +65,14 @@ class ComputerPlayerSituationsTest {
 		final CUnit given = script.ai.attackCaptain.getMembers().get(0);
 		give(script.game, given, 1);
 		assertFalse(script.isTrue("AddAssault", integer(1), id("ha01")), "one given away does not count");
+	}
+
+	@Test
+	void withPathingDisabledNoWaterKeepsTheCaptainFromATarget() throws Exception {
+		final Script script = settled(4);
+		assertFalse(script.ai.amphibious);
+		script.call("DisablePathing");
+		assertTrue(script.ai.amphibious);
 	}
 
 	@Test
@@ -352,5 +361,37 @@ class ComputerPlayerSituationsTest {
 		}
 		assertTrue(worker.distance(992, 2016) < 128, "still shut in");
 		assertTrue(orders(match, match.sides[0], "work " + worker.getHandleId() + " ") <= 6);
+	}
+
+	/** A script that stops time for a moment, on whose units nothing else works meanwhile. */
+	@Test
+	void anArmyAScriptPausedOnItsWayGoesOnToItsCamp() throws Exception {
+		final ComputerPlayersEnduranceTest.Match match = new ComputerPlayersEnduranceTest.Match(0, 0, 1);
+		final CSimulation game = match.game;
+		final AIController ai = match.sides[0].ai;
+		for (int i = 0; i < 4; i++) {
+			unit(game, "ha01", 0, 1500 + (i * 80), 1300);
+		}
+		int neutral = 0;
+		while (!game.isNeutralAggressive(neutral)) {
+			neutral++;
+		}
+		final CUnit creep = unit(game, "oa01", neutral, 5500, 1300);
+		run(game, 2 * SECOND);
+		ai.createCaptains();
+		ai.initAssault();
+		ai.addAssault(4, War3ID.fromString("ha01").getValue());
+		run(game, 2 * SECOND);
+		ai.attackMoveKill(creep);
+		run(game, 4 * SECOND);
+		final List<CUnit> army = new ArrayList<>(ai.attackCaptain.getMembers());
+		assertEquals(4, army.size());
+		army.forEach(unit -> unit.pauseByScript(true, game));
+		run(game, 10 * SECOND);
+		army.forEach(unit -> unit.pauseByScript(false, game));
+		assertTrue(ai.attackCaptain.hasGoal());
+		assertNotNull(AIMapKnowledge.getCreepCamp(ai, 0, 99, true));
+		run(game, 60 * SECOND);
+		assertTrue(creep.isDead());
 	}
 }

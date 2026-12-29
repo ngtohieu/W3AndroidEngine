@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerScore;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.MeleeUIAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -82,6 +83,14 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		return unitType.getLumberCost();
 	}
 
+	/** A button that cannot be used for another reason still shows how long until the stock is back. */
+	private static void showRestock(final CSimulation game, final SellStockState state,
+			final AbilityActivationReceiver receiver) {
+		if ((state.getStock() <= 0) && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
+			receiver.cooldownNotYetReady(state.getCooldownRemaining(game.getGameTurnTick()), state.getCooldownMax());
+		}
+	}
+
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
@@ -116,10 +125,12 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 			}
 		}
 		if (!requirementsMet) {
+			showRestock(game, sellState, receiver);
 			return;
 		}
 		if (!CAbilityNeutralBuilding.hasPatron(unit, playerIndex)) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
+			showRestock(game, sellState, receiver);
 		}
 		else if (sellState.getStock() <= 0) {
 			receiver.noChargesRemaining();
@@ -257,7 +268,8 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		if (!unitType.isHero()) {
 			buyer.addScore(CPlayerScore.MERCS_HIRED, 1);
 		}
-		soldUnit.nudgeAround(game, caster);
+		// Measured on 1.29: a camp keeps its units off the border of its pathing picture, as a building that trains does.
+		soldUnit.placeTrainedUnit(game, caster, null);
 		game.unitTrainedEvent(caster, soldUnit);
 		final CAbilityNeutralBuilding neutralBuildingData = caster.getNeutralBuildingData();
 		final CUnit buyingUnit = neutralBuildingData == null ? null

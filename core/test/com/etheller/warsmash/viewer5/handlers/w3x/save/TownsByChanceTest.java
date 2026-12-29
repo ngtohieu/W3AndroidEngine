@@ -176,7 +176,7 @@ class TownsByChanceTest {
 				put("x0m2", player, 2500, 1200 + (player * 900)).getOverlayedGoldMineData().setParentMine(beneath,
 						beneath.getGoldMineData());
 				beneath.setHidden(true);
-				beneath.setPaused(true);
+				beneath.setPaused(true, story.game);
 			}
 			put("x0s1", PASSIVE, 1500, 1200);
 			put("x0s2", PASSIVE, 1900, 1200);
@@ -401,7 +401,7 @@ class TownsByChanceTest {
 				unit.changeOwner(game, 1 - player, true);
 				break;
 			case 3:
-				unit.setPaused(!unit.isPaused());
+				unit.setPaused(!unit.isPaused(), game);
 				break;
 			case 4:
 				unit.setHidden(!unit.isHidden());

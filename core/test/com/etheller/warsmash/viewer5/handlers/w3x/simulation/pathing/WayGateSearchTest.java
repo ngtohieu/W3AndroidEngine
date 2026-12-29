@@ -216,6 +216,33 @@ public class WayGateSearchTest {
 		assertTrue(onFoot > 100, "ways on foot " + onFoot);
 	}
 
+	/** Two gates in one place before a wall over the whole map: the way leads through the one that ends behind it. */
+	@Test
+	void ofGatesInOnePlaceTheOneThatLeadsToTheGoalIsTaken() throws IOException {
+		final int size = 60;
+		final short[] pathing = new short[size * size];
+		for (int y = 0; y < size; y++) {
+			pathing[(y * size) + 30] = PathingFlags.UNWALKABLE;
+			pathing[(y * size) + 31] = PathingFlags.UNWALKABLE;
+		}
+		final PathingGrid grid = CPathfindingEquivalenceTest.grid(size, size, pathing);
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, size * CELL, size * CELL), 64f);
+		for (final boolean closed : new boolean[] { true, false }) {
+			for (final boolean first : new boolean[] { true, false }) {
+				final CWayGates gates = new CWayGates();
+				if (first) {
+					add(gates, 500, 900, 1500, 900);
+				}
+				add(gates, 500, 900, 300, 300, 200f).setGateEnabled(!closed);
+				if (!first) {
+					add(gates, 500, 900, 1500, 900);
+				}
+				final Result way = search(grid, collision, gates, 200, 900, 1700, 900, MovementType.FOOT, 16, false);
+				assertTrue(way.reachesGoal, "closed " + closed + ", first " + first);
+			}
+		}
+	}
+
 	private static long pointsOfAllSearches() throws ReflectiveOperationException {
 		final Field points = PerfStats.class.getDeclaredField("pathIterations");
 		points.setAccessible(true);

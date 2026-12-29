@@ -127,6 +127,10 @@
 				},
 				"onHitActions": [{
 						"type": "createTimedBuff",
+						"positive": {
+							"type": "rawBoolean",
+							"value": "false"
+						},
 						"buffId": {
 							"type": "getFirstBuffId"
 						},
@@ -341,7 +345,19 @@
 					}
 				},
 				"iterationActions": [{
+					"type": "raiseSpellHitEvents",
+					"source": {
+						"type": "getCastingUnit"
+					},
+					"target": {
+						"type": "getEnumUnit"
+					}
+				}, {
 						"type": "createTimedBuff",
+						"positive": {
+							"type": "rawBoolean",
+							"value": "false"
+						},
 						"buffId": {
 							"type": "getFirstBuffId"
 						},

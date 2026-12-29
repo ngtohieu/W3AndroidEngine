@@ -6,30 +6,32 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.launcher.FrameGeometry;
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.testing.Waiting;
+import com.etheller.warsmash.util.FileReadChannel;
 
 /** The pictures read beside the window: those of the open page first, and none for a window that is closed. */
 class ArtPicturesTest {
 	private final ArtPictures pictures = new ArtPictures();
 
 	private ArtPictures.Picture next() throws InterruptedException {
-		for (int i = 0; i < 500; i++) {
-			final ArtPictures.Picture picture = this.pictures.take();
-			if (picture != null) {
-				return picture;
-			}
-			Thread.sleep(10);
-		}
-		return null;
+		final ArtPictures.Picture[] picture = new ArtPictures.Picture[1];
+		Waiting.until(() -> (picture[0] = this.pictures.take()) != null);
+		return picture[0];
 	}
 
 	/** A slow disk that an interrupted reader waits for all the same. */
@@ -89,6 +91,33 @@ class ArtPicturesTest {
 	}
 
 	@Test
+	void theGameDataStaysOpenWhenALookIsLeft() throws Exception {
+		final File archive = File.createTempFile("archive", ".mpq");
+		Files.write(archive.toPath(), new byte[64]);
+		try (FileReadChannel data = new FileReadChannel(archive)) {
+			final CountDownLatch slow = new CountDownLatch(1);
+			final CountDownLatch busy = new CountDownLatch(1);
+			this.pictures.ask("slow", () -> {
+				busy.countDown();
+				while (slow.getCount() > 0) {
+					data.position(0);
+					data.read(ByteBuffer.allocate(64));
+				}
+				return null;
+			});
+			busy.await();
+			this.pictures.close();
+			slow.countDown();
+			final ThreadPoolExecutor readers = (ThreadPoolExecutor) TestObjects.get(this.pictures, "readers");
+			assertTrue(Waiting.until(() -> readers.getActiveCount() == 0));
+			assertTrue(data.isOpen());
+		}
+		finally {
+			Files.delete(archive.toPath());
+		}
+	}
+
+	@Test
 	void aClosedWindowGetsNothingLate() throws Exception {
 		final CountDownLatch slow = new CountDownLatch(1);
 		final CountDownLatch busy = new CountDownLatch(1);
@@ -100,7 +129,8 @@ class ArtPicturesTest {
 		busy.await();
 		this.pictures.close();
 		slow.countDown();
-		Thread.sleep(100);
+		final ThreadPoolExecutor readers = (ThreadPoolExecutor) TestObjects.get(this.pictures, "readers");
+		assertTrue(Waiting.until(() -> readers.getActiveCount() == 0));
 		assertNull(this.pictures.take());
 		this.pictures.ask("after", () -> null);
 		assertFalse(this.pictures.awaits("after"));

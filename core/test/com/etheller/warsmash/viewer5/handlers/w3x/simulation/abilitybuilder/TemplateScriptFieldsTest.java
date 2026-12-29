@@ -8,8 +8,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
-import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldValues;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template.StatBuffFromDataField;
 
@@ -33,17 +33,7 @@ class TemplateScriptFieldsTest {
 	/** What the natives that set a field do with it. */
 	private void set(final CLevelingAbility ability, final String column, final String value) {
 		((AbstractCAbility) ability).setScriptField(column + "#0", value);
-		try {
-			final Class<?> type = Class.forName("com.etheller.warsmash.parsers.jass.AbilityFieldNatives");
-			final Object natives = TestObjects.allocate(type);
-			final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
-			viewer.simulation = this.bench.game;
-			TestObjects.set(natives, "viewer", viewer);
-			TestObjects.call(natives, "refill", new Class<?>[] { AbstractCAbility.class }, ability);
-		}
-		catch (final ClassNotFoundException exc) {
-			throw new IllegalStateException(exc);
-		}
+		ScriptFieldValues.refill(this.bench.game, (AbstractCAbility) ability);
 	}
 
 	private static float bonus(final CLevelingAbility ability, final int index) {
@@ -82,5 +72,25 @@ class TemplateScriptFieldsTest {
 		set(bonus, "DataA1", "0.4");
 		assertEquals(0.4f, bonus(bonus, 0));
 		assertEquals(0.1f, bonus(ability("AIas"), 0));
+	}
+
+	@Test
+	void theBonusAndTheAuraOfADroppedItemTakeItToo() {
+		final BuilderBench.BenchUnit unit = this.bench.unit(100, 100);
+		final BuilderBench.BenchUnit friend = this.bench.unit(150, 100);
+		final CLevelingAbility bonus = ability("AIas");
+		unit.add(this.bench.game, bonus);
+		unit.remove(this.bench.game, bonus);
+		set(bonus, "DataA1", "0.4");
+		assertEquals(0.4f, bonus(bonus, 0));
+
+		final CLevelingAbility aura = ability("AOae");
+		unit.add(this.bench.game, aura);
+		((Set<Object>) TestObjects.get(aura, "auraGroup")).add(friend);
+		unit.remove(this.bench.game, aura);
+		set(aura, "DataB1", "0.5");
+		set(aura, "Area1", "300");
+		assertEquals(0.5f, bonus(aura, 0));
+		assertEquals(300f, TestObjects.get(aura, "range"));
 	}
 }

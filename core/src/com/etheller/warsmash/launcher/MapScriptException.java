@@ -14,6 +14,11 @@ public final class MapScriptException extends IOException {
 
 	/** The sentence in the launcher's language, with the script's error as the parser words it. */
 	public String shown() {
-		return LauncherText.get("map_script_error", this.scriptError);
+		return shown(LauncherText::get);
+	}
+
+	/** @param words {@link LauncherText#get} for a launcher or {@link LauncherText#inGame} for the game's own menu */
+	public String shown(final LauncherText.Source words) {
+		return words.get("map_script_error", this.scriptError);
 	}
 }

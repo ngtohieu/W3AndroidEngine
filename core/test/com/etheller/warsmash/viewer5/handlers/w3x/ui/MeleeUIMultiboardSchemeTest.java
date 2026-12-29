@@ -47,6 +47,12 @@ class MeleeUIMultiboardSchemeTest {
 	}
 
 	@Test
+	void theButtonOfAMinimizedBoardTakesThePicturesThatOpenIt() {
+		assertEquals("MultiboardMaximizeButton", MeleeUIMultiboard.arrowSkin(true));
+		assertEquals("MultiboardMinimizeButton", MeleeUIMultiboard.arrowSkin(false));
+	}
+
+	@Test
 	void onlyHeroArenaNarrowsTheBoard() {
 		for (final TouchLayout layout : TouchLayout.values()) {
 			assertEquals(layout == TouchLayout.HERO_ARENA, MeleeUIMultiboard.narrowedByScheme(layout), layout.name());

@@ -51,7 +51,10 @@ public class DynamicShadowManager {
 	/** The light's direction when the map has no day and night light: a shadow is 1.14 times as long as its caster is high. */
 	private static final float DEFAULT_LIGHT_X = -1.05f;
 	private static final float DEFAULT_LIGHT_Y = -0.45f;
-	/** A shadow is never longer than this many times the height of what casts it, however low the light is. */
+	/**
+	 * A shadow is never longer than this many times the height of what casts it, however low the light is: a guard for
+	 * the size of the map the models read their shadows from.
+	 */
 	private static final float MAX_SHADOW_LENGTH = 3.5f;
 	private static final float DAY_STRENGTH = 0.6f;
 	private static final float NIGHT_STRENGTH = 0.5f;
@@ -106,7 +109,7 @@ public class DynamicShadowManager {
 			"    varying vec2 v_uv;\r\n" + //
 			"    void main() {\r\n" + //
 			"      v_uv = a_position * 0.5 + 0.5;\r\n" + //
-			"      gl_Position = vec4(a_position, 0.0, 1.0);\r\n" + //
+			"      gl_Position = vec4(a_position, 1.0, 1.0);\r\n" + //
 			"    }";
 
 	private static final String COMPOSITE_FRAGMENT = "    uniform sampler2D u_mask;\r\n" + //
@@ -127,6 +130,9 @@ public class DynamicShadowManager {
 	private final Vector3 viewHeap2 = new Vector3();
 	private float night;
 	private float strength = DAY_STRENGTH;
+	/** The intensities of the Reforged day and night light, the direct one below 0 for the other graphics. */
+	private float lightDirect = -1f;
+	private float lightAmbient;
 	private final MdxShadowCaster caster = new MdxShadowCaster();
 	private final List<MdxComplexInstance> casters = new ArrayList<>();
 	private final List<MdxComplexInstance> sceneryCasters = new ArrayList<>();
@@ -134,6 +140,9 @@ public class DynamicShadowManager {
 	private int[] inView = new int[256];
 	private final IndexSorter nearest = new IndexSorter();
 	private final IndexSorter byModel = new IndexSorter();
+	private final ShadowCasterChoice choice = new ShadowCasterChoice();
+	private final int[] taken = new int[MAX_SCENERY];
+	private final int[] covered = new int[MAX_SCENERY];
 	/** How far the foot of the caster last passed to shadowInView is from the middle of the view, squared. */
 	private float viewDistance;
 	private boolean modelShadows;
@@ -176,7 +185,8 @@ public class DynamicShadowManager {
 
 	/**
 	 * Takes the direction and length of the shadows from the main light of the day and night cycle, which keeps one
-	 * direction the whole day and night, and their strength from the time of day.
+	 * direction the whole day and night, and their strength from the time of day, or with the Reforged graphics from
+	 * that light.
 	 *
 	 * @param towardLight the unit vector from the ground towards the cycle's main light, or null for the default
 	 * @param dayRatio    how far the day is, 0 to 1, with the middle at noon
@@ -187,7 +197,15 @@ public class DynamicShadowManager {
 		}
 		final float hour = (dayRatio - (float) Math.floor(dayRatio)) * 24f;
 		this.night = hour < 12f ? 1f - smoothStep(5f, 7f, hour) : smoothStep(17f, 19f, hour);
-		this.strength = DAY_STRENGTH + ((NIGHT_STRENGTH - DAY_STRENGTH) * this.night);
+		this.strength = this.lightDirect < 0f ? DAY_STRENGTH + ((NIGHT_STRENGTH - DAY_STRENGTH) * this.night)
+				: ShadowStrength.of(this.lightDirect, this.lightAmbient, this.sunDirection.z);
+	}
+
+	/** Takes the intensities of the light the Reforged models are lit by at this time of day. */
+	void setReforgedLight(final float direct, final float ambient) {
+		this.lightDirect = direct;
+		this.lightAmbient = ambient;
+		this.strength = ShadowStrength.of(direct, ambient, this.sunDirection.z);
 	}
 
 	/** 1 at night, 0 by day, following the time of day last passed to setSunLight. */
@@ -376,6 +394,9 @@ public class DynamicShadowManager {
 		}
 		if (count > limit) {
 			this.nearest.sort();
+			if (scenery && (this.lightDirect >= 0f)) {
+				takeCoveredLast(list, count, limit);
+			}
 			count = limit;
 		}
 		// The mask is a union, so the order does not matter: casters of one model are drawn together, which keeps
@@ -395,6 +416,47 @@ public class DynamicShadowManager {
 					: this.shadowLight;
 			this.caster.draw(webGL, instance, viewProjection, light, groundZ,
 					levelUnder(terrain, instance.worldLocation.x, instance.worldLocation.y, groundZ, light), scenery);
+		}
+	}
+
+	/**
+	 * Puts first the scenery that may cast, from the middle of the view outwards, that whose shadow falls only on other
+	 * scenery after all the rest.
+	 */
+	private void takeCoveredLast(final List<MdxComplexInstance> list, final int count, final int limit) {
+		final ShadowCasterChoice choice = this.choice;
+		choice.clear();
+		for (int i = 0; i < count; i++) {
+			final MdxComplexInstance instance = list.get(this.inView[i]);
+			final BoundingBox box = instance.model.bounds.getBoundingBox();
+			final float scale = instance.worldScale.z;
+			if (box == null) {
+				choice.add(instance.worldLocation.x, instance.worldLocation.y, CULL_HEIGHT, 0f);
+			}
+			else {
+				choice.add(instance.worldLocation.x, instance.worldLocation.y, box.max.z * scale,
+						Math.max(box.max.x - box.min.x, box.max.y - box.min.y) * 0.5f * scale);
+			}
+		}
+		choice.arrange();
+		final float shadowX = -(this.shadowLight.x / this.shadowLight.z);
+		final float shadowY = -(this.shadowLight.y / this.shadowLight.z);
+		int taken = 0;
+		int covered = 0;
+		for (int i = 0; (i < count) && (taken < limit); i++) {
+			final int place = this.nearest.get(i);
+			if (!choice.isCovered(place, shadowX, shadowY)) {
+				this.taken[taken++] = this.inView[place];
+			}
+			else if (covered < limit) {
+				this.covered[covered++] = this.inView[place];
+			}
+		}
+		System.arraycopy(this.covered, 0, this.taken, taken, limit - taken);
+		System.arraycopy(this.taken, 0, this.inView, 0, limit);
+		this.nearest.clear();
+		for (int i = 0; i < limit; i++) {
+			this.nearest.add(i);
 		}
 	}
 
@@ -726,7 +788,10 @@ public class DynamicShadowManager {
 		return this.strength;
 	}
 
-	/** Lays the mask of {@link #renderUnitShadowMask} over what is drawn so far, the ground. */
+	/**
+	 * Lays the mask of {@link #renderUnitShadowMask} over the ground. Seen from low down a shadow reaches past the end of
+	 * the ground, so it is drawn at the far plane and only over what is nearer: the sky leaves no depth.
+	 */
 	public void compositeUnitShadows(final WebGL webGL) {
 		if ((this.maskFramebuffer == 0) || (this.casters.isEmpty() && this.sceneryCasters.isEmpty())) {
 			return;
@@ -739,7 +804,8 @@ public class DynamicShadowManager {
 		this.compositeShader.setUniformi("u_mask", 0);
 		this.compositeShader.setUniformf("u_texel", EDGE_SOFTNESS / this.maskWidth, EDGE_SOFTNESS / this.maskHeight);
 		this.compositeShader.setUniformf("u_strength", this.strength);
-		gl.glDisable(GL20.GL_DEPTH_TEST);
+		gl.glEnable(GL20.GL_DEPTH_TEST);
+		gl.glDepthFunc(GL20.GL_GREATER);
 		gl.glDepthMask(false);
 		gl.glDisable(GL20.GL_CULL_FACE);
 		gl.glEnable(GL20.GL_BLEND);
@@ -748,7 +814,7 @@ public class DynamicShadowManager {
 		this.compositeShader.setVertexAttribute("a_position", 2, GL20.GL_FLOAT, false, 0, 0);
 		PerfStats.draw();
 		gl.glDrawArrays(GL20.GL_TRIANGLE_STRIP, 0, 4);
-		gl.glEnable(GL20.GL_DEPTH_TEST);
+		gl.glDepthFunc(GL20.GL_LEQUAL);
 		gl.glDepthMask(true);
 	}
 

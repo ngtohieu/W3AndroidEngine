@@ -41,6 +41,8 @@ public final class ProfileData {
 	public String icon = "";
 	/** Games and wins by race, Random first. */
 	public final int[][] races = new int[RACES][2];
+	/** The ties among the games by race, which are no part of the share of wins. */
+	public final int[] raceTies = new int[RACES];
 	public int wins;
 	public int losses;
 	public long seconds;
@@ -63,20 +65,24 @@ public final class ProfileData {
 		this.progress = progress;
 	}
 
-	/** The totals of the games: wins, losses, hours, the races, and the victories of each mission. */
+	/**
+	 * The totals of the games: wins, losses, hours, the races, and the victories of each mission. The same games count
+	 * as in the match list's statistics, those of custom campaigns among them.
+	 */
 	void count() {
 		for (final ProfileGame game : this.games) {
-			if (game.replay || game.observer || game.customCampaign || !game.countsInStatistics()) {
+			if (game.replay || game.observer || !game.countsInStatistics()) {
 				continue;
 			}
 			final boolean won = game.victory();
+			final boolean tie = "tie".equals(game.result);
 			if (won) {
 				this.wins++;
 			}
 			else if ("defeat".equals(game.result) || "quit".equals(game.result)) {
 				this.losses++;
 			}
-			else {
+			else if (!tie) {
 				continue;
 			}
 			if (game.seconds > 0) {
@@ -86,6 +92,9 @@ public final class ProfileData {
 				this.races[game.race][0]++;
 				if (won) {
 					this.races[game.race][1]++;
+				}
+				else if (tie) {
+					this.raceTies[game.race]++;
 				}
 			}
 		}
@@ -103,7 +112,7 @@ public final class ProfileData {
 
 	/** The key a campaign has in the progress, {@code edition:section}, for the edition its missions were played in. */
 	public static String campaignKey(final boolean reforged, final CampaignCatalog.Entry entry) {
-		return AchievementRules.editionName(reforged) + ":" + entry.getSection();
+		return AchievementRules.editionName(reforged) + ":" + entry.getProgressSection();
 	}
 
 	/** The missions of a campaign that are played (the in-engine cinematics are not). */
@@ -162,13 +171,9 @@ public final class ProfileData {
 			profiles.setUnseen(name, progress.unseen.size());
 			profiles.setIconTier(name, data.iconTier());
 		});
-		int total = 0;
-		for (final int count : inputs.missionCounts.values()) {
-			total += count;
-		}
-		data.missionTotal = total > 0 ? total : progress.missions.size();
+		data.missionTotal = progress.missionTotal();
 		data.rating = CampaignMastery.rating(progress.missions.values(), data.missionTotal);
-		data.tier = CampaignMastery.tier(progress.missions, data.missionTotal);
+		data.tier = Math.max(CampaignMastery.tier(progress.missions, data.missionTotal), progress.highestTier);
 		return data;
 	}
 
@@ -180,15 +185,29 @@ public final class ProfileData {
 		if (this.games.isEmpty() || (this.inputs == null)) {
 			return null;
 		}
-		final List<ProfileGame> earlier = this.games.subList(0, this.games.size() - 1);
-		final ProfileProgress before = ProfileProgress.rebuild(earlier, this.inputs, null);
+		return lastGameDelta(this.games, this.progress, this.inputs);
+	}
+
+	static ProgressDelta lastGameDelta(final List<ProfileGame> games, final ProfileProgress progress,
+			final ProfileProgress.Inputs inputs) {
+		final List<ProfileGame> earlier = games.subList(0, games.size() - 1);
+		final ProfileProgress before = ProfileProgress.rebuild(earlier, inputs, null);
+		if (!before.achievements.keySet().containsAll(progress.achievements.keySet())) {
+			// What these games do not give with these data was unlocked before, with other data.
+			final ProfileProgress all = ProfileProgress.rebuild(games, inputs, null);
+			for (final Map.Entry<String, Long> entry : progress.achievements.entrySet()) {
+				if (!all.achievements.containsKey(entry.getKey())) {
+					before.achievements.put(entry.getKey(), entry.getValue());
+				}
+			}
+		}
 		for (final ProfileGame game : earlier) {
 			if (game.continued) {
 				// It counted in the progress before the newest game, which is the same game played on.
 				game.xp = 0;
 			}
 		}
-		return ProgressDelta.between(before, this.progress, this.achievements);
+		return ProgressDelta.between(before, progress, inputs.achievements);
 	}
 
 	/** The games a filter of the match list keeps, the newest first; the list is not to be changed. */
@@ -235,10 +254,10 @@ public final class ProfileData {
 	 * @param mission the mission's index in the campaign's list, from 0
 	 */
 	public MissionRow mission(final CampaignCatalog.Entry entry, final int mission, final boolean reforged) {
-		String key = AchievementRules.missionKey(AchievementRules.editionName(reforged), entry.getSection(), mission);
+		String key = AchievementRules.missionKey(AchievementRules.editionName(reforged), entry.getProgressSection(), mission);
 		CampaignMastery.Mission state = this.progress.missions.get(key);
 		if (state == null) {
-			key = AchievementRules.missionKey(AchievementRules.editionName(!reforged), entry.getSection(), mission);
+			key = AchievementRules.missionKey(AchievementRules.editionName(!reforged), entry.getProgressSection(), mission);
 			state = this.progress.missions.get(key);
 		}
 		if (state == null) {

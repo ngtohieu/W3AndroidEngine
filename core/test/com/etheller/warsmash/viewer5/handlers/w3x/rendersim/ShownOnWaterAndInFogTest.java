@@ -21,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.Moveme
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
@@ -46,6 +47,42 @@ class ShownOnWaterAndInFogTest {
 		for (final String none : new String[] { "", "0", "_", "-", " " }) {
 			assertEquals(false, circleAboveWater("selCircOnWater=" + none + "\n"), "'" + none + "'");
 		}
+	}
+
+	private static CUnit unitOf(final MovementType type) throws ClassNotFoundException {
+		final CUnitType unitType = TestObjects.allocate(CUnitType.class);
+		TestObjects.set(unitType, "movementType", type);
+		final CUnit unit = TestObjects.allocate(CUnit.class);
+		TestObjects.set(unit, "unitType", unitType);
+		TestObjects.set(unit, "movement",
+				TestObjects.allocate(Class.forName(CUnit.class.getPackage().getName() + ".CUnitMovementState")));
+		TestObjects.set(unit, "moveBehavior", TestObjects.allocate(CBehaviorMove.class));
+		return unit;
+	}
+
+	@Test
+	void aSwimmerHeldInPlaceOrWithoutCollisionStaysOnTheWater() throws ClassNotFoundException {
+		for (final MovementType type : new MovementType[] { MovementType.AMPHIBIOUS, MovementType.FLOAT }) {
+			final CUnit unit = unitOf(type);
+			final Object movement = TestObjects.get(unit, "movement");
+			assertEquals("true true", onWater(unit), type + " free");
+			TestObjects.set(movement, "moveDisabled", true);
+			assertEquals("true true", onWater(unit), type + " held in place");
+			TestObjects.set(movement, "moveDisabled", false);
+			TestObjects.set(movement, "movementOverride", MovementType.FOOT_NO_COLLISION);
+			assertEquals("true true", onWater(unit), type + " without collision");
+		}
+		final CUnit walker = unitOf(MovementType.FOOT);
+		assertEquals("false false", onWater(walker));
+		TestObjects.set(walker, "scriptMovementOverride", MovementType.AMPHIBIOUS);
+		assertEquals("true true", onWater(walker), "made a swimmer by a script");
+		final CUnit building = unitOf(MovementType.DISABLED);
+		TestObjects.set(building, "moveBehavior", null);
+		assertEquals("false false", onWater(building), "a building");
+	}
+
+	private static String onWater(final CUnit unit) {
+		return RenderUnit.isSelectionCircleAboveWater(unit) + " " + unit.isMovementOnWaterAllowed();
 	}
 
 	/** Whether the doodad shows while its place is seen, fogged and never seen, and once it is seen again. */

@@ -12,6 +12,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityDashStrike;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CBuffEnsnare;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -40,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarg
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
@@ -51,6 +54,8 @@ public interface CCreepCastAbility {
 	// Measured on 1.29: War Stomp and Slam wait until the creep fights and three enemies have their edge within the
 	// area around its center; one, two, or a Footman with a Paladin get none.
 	int AREA_CAST_MINIMUM_TARGETS = 3;
+	// Measured on 1.29: every Flame Strike of a campaign hero had 2 to 5 enemies in its area; a lone Footman got none.
+	int CAMPAIGN_FLAME_STRIKE_MINIMUM_TARGETS = 2;
 	// Measured on 1.29 (Frost Revenant): Blizzard falls on a group of at least two enemies with no hero among them
 	// while the creep stays out of the area, like Rain of Fire.
 	int GROUP_CAST_MINIMUM_TARGETS = 2;
@@ -85,6 +90,7 @@ public interface CCreepCastAbility {
 	float FIREBOLT_LIFE_OVER_DAMAGE_MINIMUM = 50;
 	float FIREBOLT_LIFE_OVER_DAMAGE_MAXIMUM = 150;
 	int NOVA_MINIMUM_TARGETS = 3;
+	int SLEEP_MINIMUM_ATTACKERS = 2;
 	float ENSNARED_HERO_LIFE = 300;
 	// Thinks after which a hero stops waiting for a summon he cannot cast yet.
 	int SUMMON_WAIT_THINKS = 2;
@@ -219,23 +225,8 @@ public interface CCreepCastAbility {
 			if (!isFighting(game, creep)) {
 				return false;
 			}
-			final float area = getArea(ability);
-			final EnumSet<CTargetType> targetsAllowed = getTargetsAllowed(ability);
-			final CPlayer player = game.getPlayer(creep.getPlayerIndex());
-			final int[] count = { 0 };
-			game.getWorldCollision().enumUnitsInRange(creep.getX(), creep.getY(), area + 128, (enumUnit) -> {
-				if ((enumUnit != creep) && !enumUnit.isDead() && !enumUnit.isHidden() && !enumUnit.isUnitAlly(player)
-						&& ((StrictMath.hypot(enumUnit.getX() - creep.getX(), enumUnit.getY() - creep.getY())
-								- enumUnit.getUnitType().getCollisionSize()) <= area)
-						&& ((targetsAllowed == null) || enumUnit.canBeTargetedBy(game, creep, targetsAllowed))) {
-					count[0]++;
-				}
-				return false;
-			});
-			if (count[0] < AREA_CAST_MINIMUM_TARGETS) {
-				return false;
-			}
-			return creep.order(game, orderId, null, true);
+			return (countEnemiesInArea(game, creep, ability, creep) >= AREA_CAST_MINIMUM_TARGETS)
+					&& creep.order(game, orderId, null, true);
 		}
 		case GROUP:
 			return tryGroupCast(game, creep, ability, orderId, attackTarget, getArea(ability));
@@ -325,7 +316,8 @@ public interface CCreepCastAbility {
 
 	/**
 	 * Measured on 1.29: a healer heals a hurt ally as soon as an enemy is sent against that ally, before the fight
-	 * reaches the healer itself (Draenei Disciple), and keeps healing without attacking.
+	 * reaches the healer itself (Draenei Disciple), and keeps healing without attacking. The Heal of a creep
+	 * that guards its camp needs no enemy at all and does not come here.
 	 */
 	static boolean tryIdleCreepCast(final CSimulation game, final CUnit creep, final CAbility ability) {
 		if (!(ability instanceof GenericSingleIconActiveAbility)) {
@@ -626,7 +618,8 @@ public interface CCreepCastAbility {
 			final double distance = creep.distance(enumUnit);
 			if (((best[0] == null) || (distance < bestDistance[0]))
 					&& (!creepRules || isWorth(game, creep, ability, orderId, enumUnit))
-					&& canTarget(game, creep, ability, orderId, enumUnit)) {
+					&& canTarget(game, creep, ability, orderId, enumUnit)
+					&& isGroupedEnough(game, creep, ability, orderId, enumUnit)) {
 				best[0] = enumUnit;
 				bestDistance[0] = distance;
 			}
@@ -636,7 +629,8 @@ public interface CCreepCastAbility {
 		if ((target == null) && creep.canReach(attackTarget, range)
 				&& (!onlyAttackers || isAttacking(game, attackTarget, player)) && isRuleTarget(rule, attackTarget)
 				&& (!creepRules || isWorth(game, creep, ability, orderId, attackTarget))
-				&& canTarget(game, creep, ability, orderId, attackTarget)) {
+				&& canTarget(game, creep, ability, orderId, attackTarget)
+				&& isGroupedEnough(game, creep, ability, orderId, attackTarget)) {
 			target = attackTarget;
 		}
 		if ((target == null) || (gated && isClaimed(game, creep, target))) {
@@ -688,6 +682,58 @@ public interface CCreepCastAbility {
 		return true;
 	}
 
+	/** Held back like the spells at enemies, and holds them back. */
+	static boolean tryWindWalk(final CSimulation game, final CUnit creep, final CAbility ability) {
+		if (!isGateOpen(game, creep) || hasSpellBuff(ability, creep)
+				|| !creep.order(game, OrderIds.windwalk, null, true)) {
+			return false;
+		}
+		claim(game, creep, creep);
+		return true;
+	}
+
+	/** Measured on 1.29: Sleep needs two awake enemies with a weapon that attack; those that stand still do not count. */
+	static boolean isSleepWorth(final CSimulation game, final CUnit creep) {
+		final CPlayer player = game.getPlayer(creep.getPlayerIndex());
+		final int[] count = { 0 };
+		game.getWorldCollision().enumUnitsInRange(creep.getX(), creep.getY(), ATTACKER_SEARCH_RANGE, (enumUnit) -> {
+			if (!enumUnit.isDead() && !enumUnit.isHidden() && !enumUnit.isUnitAlly(player)
+					&& !enumUnit.isUnitType(CUnitTypeJass.SLEEPING) && !enumUnit.getCurrentAttacks().isEmpty()
+					&& isAttackingOrApproaching(enumUnit, player)) {
+				count[0]++;
+			}
+			return count[0] >= SLEEP_MINIMUM_ATTACKERS;
+		});
+		return count[0] >= SLEEP_MINIMUM_ATTACKERS;
+	}
+
+	/** The enemies the spell may hit that have their edge within its area around the unit, the unit itself too. */
+	private static int countEnemiesInArea(final CSimulation game, final CUnit caster, final CAbility ability,
+			final CUnit around) {
+		final float area = getArea(ability);
+		final EnumSet<CTargetType> targetsAllowed = getTargetsAllowed(ability);
+		final CPlayer player = game.getPlayer(caster.getPlayerIndex());
+		final int[] count = { 0 };
+		game.getWorldCollision().enumUnitsInRange(around.getX(), around.getY(), area + 128, (enumUnit) -> {
+			if ((enumUnit != caster) && !enumUnit.isDead() && !enumUnit.isHidden() && !enumUnit.isUnitAlly(player)
+					&& ((StrictMath.hypot(enumUnit.getX() - around.getX(), enumUnit.getY() - around.getY())
+							- enumUnit.getUnitType().getCollisionSize()) <= area)
+					&& ((targetsAllowed == null) || enumUnit.canBeTargetedBy(game, caster, targetsAllowed))) {
+				count[0]++;
+			}
+			return false;
+		});
+		return count[0];
+	}
+
+	/** Whether the enemy has enough others by it for a Flame Strike of a campaign hero; any other spell needs none. */
+	private static boolean isGroupedEnough(final CSimulation game, final CUnit caster, final CAbility ability,
+			final int orderId, final CUnit enemy) {
+		return (orderId != OrderIds.flamestrike) || (caster.getHeroData() == null)
+				|| !game.isCampaignAiPlayer(caster.getPlayerIndex())
+				|| (countEnemiesInArea(game, caster, ability, enemy) >= CAMPAIGN_FLAME_STRIKE_MINIMUM_TARGETS);
+	}
+
 	/** The conditions a creep's spell has on the enemy, apart from what it may target. */
 	private static boolean isWorth(final CSimulation game, final CUnit creep, final CAbility ability,
 			final int orderId, final CUnit enemy) {
@@ -709,6 +755,8 @@ public interface CCreepCastAbility {
 			return (enemy.getLife() >= nova.getAreaDamage())
 					&& (countArmedEnemies(game, creep, enemy, nova.getAreaOfEffect()) >= NOVA_MINIMUM_TARGETS);
 		}
+		case OrderIds.ensnare:
+			return enemy.getFirstAbilityOfType(CBuffEnsnare.class) == null;
 		default:
 			return true;
 		}
@@ -776,7 +824,7 @@ public interface CCreepCastAbility {
 			final CUnit attackTarget, final ArrivalWatch watch) {
 		final boolean creepRules = game.isNeutralAggressive(creep.getPlayerIndex());
 		final int orderId = ((GenericSingleIconActiveAbility) ability).getBaseOrderId();
-		boolean ready = (attackTarget != null) || (creepRules && creep.getCurrentAttacks().isEmpty());
+		boolean ready = (attackTarget != null) || (creepRules && isUnarmed(creep));
 		if (ready) {
 			final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
 			ability.checkCanUse(game, creep, creep.getPlayerIndex(), orderId, true, activation);
@@ -800,6 +848,7 @@ public interface CCreepCastAbility {
 			if (chooses && (creepRules || (enumUnit != attackTarget)) && !watch.wasSeen(id)) {
 				final double distance = creep.distance(enumUnit);
 				if (((watch.best == null) || (distance < watch.bestDistance))
+						&& (!creepRules || isWorth(game, creep, ability, orderId, enumUnit))
 						&& canTarget(game, creep, ability, orderId, enumUnit)) {
 					watch.best = enumUnit;
 					watch.bestDistance = distance;
@@ -828,6 +877,15 @@ public interface CCreepCastAbility {
 			return true;
 		}
 		return false;
+	}
+
+	/** Whether a creep that attacks the one, or nobody, nets the flyer that hit it. */
+	static boolean mayEnsnare(final CUnit creep, final CUnit attackTarget, final CUnit flyer) {
+		return ((attackTarget != null) || isUnarmed(creep)) && isRuleTarget(Rule.ENEMY_AIR_WEAK, flyer);
+	}
+
+	private static boolean isUnarmed(final CUnit creep) {
+		return creep.getCurrentAttacks().isEmpty();
 	}
 
 	private static boolean isInCircle(final CUnit creep, final CUnit unit, final double radius) {
@@ -1090,8 +1148,7 @@ public interface CCreepCastAbility {
 			ability.checkCanTarget(game, creep, creep.getPlayerIndex(), orderId, true, target, receiver);
 		}
 		if (!receiver.isTargetable()) {
-			if ((Rule.of(orderId) != Rule.ENEMY_LATE) && (orderId != OrderIds.dreadlordinferno)
-					&& (orderId != OrderIds.flamestrike)) {
+			if ((Rule.of(orderId) != Rule.ENEMY_LATE) && !isCastWhereTheEnemyStands(orderId)) {
 				return false;
 			}
 			final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> pointReceiver = new BooleanAbilityTargetCheckReceiver<AbilityPointTarget>();
@@ -1133,7 +1190,26 @@ public interface CCreepCastAbility {
 		return Float.isNaN(area) ? 0 : area;
 	}
 
+	private static boolean isCastWhereTheEnemyStands(final int orderId) {
+		switch (orderId) {
+		case OrderIds.dreadlordinferno:
+		case OrderIds.flamestrike:
+		case OrderIds.valiantcharge:
+		case OrderIds.batteringram:
+		case OrderIds.sweepingstrike:
+		case OrderIds.relentlesscleave:
+		case OrderIds.holywrath:
+		case OrderIds.witheringfire:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	static float getCastRange(final CAbility ability) {
+		if (ability instanceof CAbilityDashStrike) {
+			return ((CAbilityDashStrike) ability).getDashRange();
+		}
 		if (ability instanceof CAbilitySpellBase) {
 			return ((CAbilitySpellBase) ability).getCastRange();
 		}
@@ -1159,12 +1235,14 @@ public interface CCreepCastAbility {
 	 * one. War Stomp, Slam and Heal are cast as soon as they are ready, and so are buffs on allies from the second
 	 * thought on and Slow, Curse and buffs on the creep itself from the third (again right when the cooldown ends).
 	 * Cyclone and Cripple come at the first thought, Cripple only on enemies that shoot from afar; Ensnare (on any
-	 * enemy, flyer or not) comes once, 0.6 s after the creep is made or alerted, and on a flyer at any later thought;
+	 * enemy, flyer or not) comes once, 0.6 s after the creep is made or alerted, and on a flyer at any later thought (by
+	 * a creep that guards only when the flyer hits it, see CCreepCasting);
 	 * Sleep (on an enemy attacking the creep's side), Death Coil (heroes first), Frost Armor and Unholy Frenzy (on the
 	 * creep itself) at the second;
 	 * Faerie Fire and Raise Dead (with corpses near) at the third; Carrion Swarm and Crushing Wave at the fourth.
 	 * Frost Armor also goes on an ally an enemy is sent against before the fight, like Heal. Polymorph, Hex, Roar,
-	 * Abolish Magic and Rejuvenation on allies were never seen cast; Banish answers hits, see CCreepCasting. Heroes of
+	 * Abolish Magic and Rejuvenation on allies were never seen cast. Creeps that guard answer hits with Banish, Chain
+	 * Lightning, Purge, Sleep and Wind Walk, see CCreepCasting, and never cast Cyclone. Heroes of
 	 * such a player also cast Mirror Image,
 	 * Bladestorm, Divine Shield, Feral Spirit, Summon Phoenix and Spirit of Vengeance once they fight, Blizzard and
 	 * Inferno at once (Bladestorm from the second thought on, Mirror Image goes first even when learned later), Storm
@@ -1259,6 +1337,12 @@ public interface CCreepCastAbility {
 			case OrderIds.summonphoenix:
 			case OrderIds.spiritofvengeance:
 				return FIGHT;
+			case OrderIds.unyieldingguard:
+			case OrderIds.warcry:
+			case OrderIds.inspirecourage:
+			case OrderIds.heroicchallenge:
+			case OrderIds.headsplitter:
+				return FIGHT;
 			case OrderIds.whirlwind:
 				return BLADESTORM;
 			case OrderIds.forceofnature:
@@ -1272,6 +1356,15 @@ public interface CCreepCastAbility {
 			case OrderIds.thunderbolt:
 			case OrderIds.entanglingroots:
 			case OrderIds.manaburn:
+			case OrderIds.apprehend:
+			case OrderIds.mindcontrol:
+			case OrderIds.heroicslash:
+			case OrderIds.valiantcharge:
+			case OrderIds.batteringram:
+			case OrderIds.sweepingstrike:
+			case OrderIds.relentlesscleave:
+			case OrderIds.holywrath:
+			case OrderIds.witheringfire:
 				return ENEMY;
 			case OrderIds.purge:
 			case OrderIds.firebolt:

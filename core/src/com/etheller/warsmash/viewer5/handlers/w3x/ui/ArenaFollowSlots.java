@@ -32,6 +32,9 @@ final class ArenaFollowSlots {
 	/** A follower standing in the hero's lane this far from its new place walks there at once, in map units. */
 	static final float CLEAR_DISTANCE = 40f;
 
+	/** How far past the edge of the lane a unit steps, so that it does not stop short in it, in map units. */
+	static final float STEP_PAST = 16f;
+
 	private ArenaFollowSlots() {
 	}
 
@@ -81,6 +84,21 @@ final class ArenaFollowSlots {
 		final float beside = Math.abs((dy * (float) Math.cos(facing)) - (dx * (float) Math.sin(facing)));
 		final float room = heroCollision + followerCollision + LANE_MARGIN;
 		return (ahead > 0) && (ahead < (room + LANE_LENGTH)) && (beside < room);
+	}
+
+	/**
+	 * The place beside the lane of a walking hero where a unit placed in it lets the hero past: straight to the side it
+	 * already is on.
+	 */
+	static void besideLane(final float heroX, final float heroY, final float facing, final float unitX, final float unitY,
+			final float heroCollision, final float unitCollision, final float[] out) {
+		final float cos = (float) Math.cos(facing);
+		final float sin = (float) Math.sin(facing);
+		final float beside = ((unitY - heroY) * cos) - ((unitX - heroX) * sin);
+		final float room = heroCollision + unitCollision + LANE_MARGIN + STEP_PAST;
+		final float shift = (beside >= 0 ? room : -room) - beside;
+		out[0] = unitX - (sin * shift);
+		out[1] = unitY + (cos * shift);
 	}
 
 	/**

@@ -245,9 +245,10 @@ final class LoadPage extends LauncherViews {
 		final float size = t ? 30 : 19;
 		final float step = size * 1.6f;
 		if (!loadable) {
-			final TextView reason = lines(LauncherText.get(entry.reason()), size, ERROR, 3);
+			// Whole sentences and names of files, which beside the phone's picture would have no room.
+			final TextView reason = lines(entry.reasonText(LauncherText::get), size, ERROR, Integer.MAX_VALUE);
 			reason.setGravity(t ? Gravity.CENTER_HORIZONTAL : Gravity.START);
-			place(info, reason, factsX, factsY, factsW, -1);
+			place(info, reason, frame + (t ? 12 : 0), pictureY + pictureH + (t ? 40 : 16), inner - (t ? 24 : 0), -1);
 			return;
 		}
 		final TextView players = fact(info, glue("COLON_PLAYERS"), "", factsX, factsY, factsW, size);
@@ -345,7 +346,7 @@ final class LoadPage extends LauncherViews {
 			}
 			listAgain();
 			this.activity.dialogs.showMessage(getString(R.string.game_cannot_load),
-					entry == null ? name : LauncherText.get(entry.reason()));
+					entry == null ? name : entry.reasonText(LauncherText::get));
 		});
 	}
 

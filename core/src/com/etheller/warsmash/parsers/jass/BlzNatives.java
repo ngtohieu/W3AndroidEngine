@@ -546,7 +546,13 @@ final class BlzNatives {
 		// Measured: the value is the unit's fly height; a unit on the ground reads 0 whatever the terrain height.
 		add("BlzGetLocalUnitZ", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			return RealJassValue.of((unit == null) || unit.isRemovedFromGame() ? 0 : unit.getFlyHeight());
+			return RealJassValue.of((unit == null) || unit.isRemovedFromGame() ? 0 : this.simulation.getFlyHeightGoal(unit));
+		});
+		// The unit type's armor sound material, numbered like the uarm field; not the defense type.
+		add("BlzGetUnitArmorType", (arguments, globalScope, triggerScope) -> {
+			final CUnit unit = object(arguments, 0);
+			return IntegerJassValue.of((unit == null) || unit.isRemovedFromGame() ? 0
+					: ObjectFieldNatives.armorTypeIndex(unit.getArmorType()));
 		});
 		add("BlzGetUnitMovementType", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);

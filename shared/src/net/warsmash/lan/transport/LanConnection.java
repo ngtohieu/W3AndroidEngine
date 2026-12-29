@@ -73,6 +73,9 @@ public final class LanConnection implements LanLoop.Handler {
 	private String closeAfterFlushReason;
 	/** Our side is shut down after a flush; the socket stays open, unread, until the peer closes. */
 	private boolean lingering;
+	/** The part of a new answer's time in the round trip time shown: one late answer does not make a link poor. */
+	private static final float RTT_WEIGHT = 0.25f;
+	private float smoothedRtt = -1;
 	private volatile int rttMs = -1;
 	/** Every ping has a later stamp than the one before it: an answer is one to all pings up to its own. */
 	private long lastPingStamp;
@@ -130,7 +133,7 @@ public final class LanConnection implements LanLoop.Handler {
 		return this.remote;
 	}
 
-	/** Round trip time of the last answered PING, -1 before the first. */
+	/** Round trip time of the answered PINGs, smoothed, -1 before the first. */
 	public int rttMs() {
 		return this.rttMs;
 	}
@@ -161,7 +164,11 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 	}
 
+	/** Begins to read, unless whoever was handed the connection had no use for it any more and closed it. */
 	void start(final SelectionKey existing) throws IOException {
+		if (this.closed) {
+			return;
+		}
 		if (existing != null) {
 			this.key = existing;
 			existing.attach(this);
@@ -453,7 +460,9 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 		if (m instanceof LanMessages.Pong) {
 			final long stamp = ((LanMessages.Pong) m).stamp;
-			this.rttMs = (int) Math.max(0, this.lastRecv - stamp);
+			final float rtt = Math.max(0, this.lastRecv - stamp);
+			this.smoothedRtt = this.smoothedRtt < 0 ? rtt : this.smoothedRtt + ((rtt - this.smoothedRtt) * RTT_WEIGHT);
+			this.rttMs = Math.round(this.smoothedRtt);
 			while (!this.whenHandled.isEmpty() && this.whenHandled.firstKey() <= stamp) {
 				this.whenHandled.pollFirstEntry().getValue().run();
 			}

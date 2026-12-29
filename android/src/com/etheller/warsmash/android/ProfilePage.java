@@ -706,12 +706,12 @@ final class ProfilePage extends ProfileViews {
 					final String typed = field.getText().toString().trim();
 					this.activity.dialogs.closeDialog();
 					if (!typed.equals(name)) {
-						final int generation = this.activity.generation;
 						this.activity.profiles.rename(name, typed, LauncherDisk.WORK, renamed -> {
 							if (renamed) {
 								this.listData = null;
 								this.summary.forget();
-								if (generation == this.activity.generation) {
+								// The list may have been drawn again meanwhile, by a tap on another profile.
+								if (this.listGeneration == this.activity.generation) {
 									showProfileList(typed);
 								}
 							}

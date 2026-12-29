@@ -5,8 +5,10 @@ import static com.etheller.warsmash.launcher.LauncherKeys.DIFFICULTIES;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN_FOLDER;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CUSTOM_CAMPAIGN;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN_PART;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_DIFFICULTY;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MISSION;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_OLD_MOVIES_TOLD;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -14,6 +16,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.LongConsumer;
 
+import android.text.TextPaint;
+import android.text.Layout;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.Shader;
+import android.graphics.Bitmap;
 import android.animation.ValueAnimator;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
@@ -32,8 +39,10 @@ import android.widget.TextView;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignResult;
+import com.etheller.warsmash.launcher.CustomCampaigns;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.ProgressDelta;
 import com.etheller.warsmash.launcher.ResultMotion;
@@ -115,7 +124,12 @@ final class CampaignPage extends LauncherViews {
 	/** The list the Missions page goes back to: the campaigns, or the custom campaigns for a custom one. */
 	void showCampaignList() {
 		final CampaignCatalog.Entry entry = this.activity.campaigns != null ? chosenCampaign() : null;
-		if ((entry != null) && entry.isCustom()) {
+		if ((this.activity.shown == LauncherActivity.PAGE_MISSIONS) && (shownPart(entry) != null)) {
+			// A part's missions go back to the choice between the parts first.
+			this.activity.preferences.edit().remove(KEY_CAMPAIGN_PART).remove(KEY_MISSION).apply();
+			showMissions();
+		}
+		else if ((entry != null) && entry.isCustom()) {
 			showCustomCampaigns();
 		}
 		else {
@@ -123,9 +137,14 @@ final class CampaignPage extends LauncherViews {
 		}
 	}
 
+	/** The part of a campaign of parts whose missions are shown, null for the choice between them. */
+	private CampaignCatalog.Part shownPart(final CampaignCatalog.Entry entry) {
+		return CampaignChoice.shownPart(entry, this.activity.preferences.getInt(KEY_CAMPAIGN_PART, -1));
+	}
+
 	/** The scene of a campaign's pages over the free area, its figure in the middle of it. */
 	private void sceneBehind(final FrameLayout view, final CampaignCatalog.Entry entry) {
-		sceneBehind(view, entry, entry);
+		sceneBehind(view, entry, CampaignChoice.lookOfCampaign(entry));
 	}
 
 	/** The scene of a campaign's pages in the look of one of its chapters. */
@@ -180,8 +199,20 @@ final class CampaignPage extends LauncherViews {
 	/** A mission whose map the game cannot play shows the reason in the header's place and is greyed out. */
 	private View campaignRow(final String header, final String name, final boolean chosen,
 			final View.OnClickListener listener, final MapIssue issue) {
+		return campaignRow(header, name, chosen, listener, issue, false, null, null);
+	}
+
+	/**
+	 * @param part   a row of the choice between a campaign's parts: in small capitals and never cut, as the game's
+	 * @param wonIcon the icon of a campaign won to its end, at the row's right end; null without one
+	 * @param delete deletes the campaign, with a button at the row's right end; null without one
+	 */
+	private View campaignRow(final String header, final String name, final boolean chosen,
+			final View.OnClickListener listener, final MapIssue issue, final boolean part, final String wonIcon,
+			final View.OnClickListener delete) {
 		final float rowH = campaignRowH();
-		final float w = campaignListW();
+		final float deleteSize = rowH * 0.56f;
+		final float w = campaignListW() - (delete != null ? deleteSize + (rowH * 0.24f) : 0);
 		final FrameLayout row = new FrameLayout(this.activity);
 		// The design's row: the button takes 86 % of the row, the header and name follow at fixed fractions of it;
 		// 15 % of the text size stands for the space the page's text boxes keep above the letters.
@@ -189,24 +220,39 @@ final class CampaignPage extends LauncherViews {
 		final boolean reforged = this.activity.art.reforged() && this.activity.art.has(SkinArt.CHEVRON_RIGHT);
 		arrowMark(row, reforged, rowH, arrow);
 		final float textX = arrow + (rowH * 0.14f);
-		final float headerSize = rowH * 0.27f;
+		final String markIcon = CampaignResult.rowMark(wonIcon, this.activity.art.reforged(), this.activity.art::has);
+		final boolean marked = markIcon != null;
+		final float mark = rowH * 0.5f;
+		final float textEnd = marked ? w - mark - (rowH * 0.24f) : w - 8;
+		if (marked) {
+			place(row, image(markIcon, ImageView.ScaleType.FIT_CENTER), w - mark - (rowH * 0.12f), (rowH - mark) / 2,
+					mark, mark);
+		}
+		final float headerSize = rowH * (part ? 0.32f : 0.27f);
 		final float nameSize = rowH * 0.42f;
-		final CharSequence headerText = issue != MapIssue.NONE ? issueText(issue, true)
+		CharSequence headerText = issue != MapIssue.NONE ? issueText(issue, true)
 				: reforged ? upper(glueLabel(header, header)) : glueLabel(header, header);
-		final CharSequence nameText = reforged ? upper(glueLabel(name, name)) : glueLabel(name, name);
+		CharSequence nameText = reforged ? upper(glueLabel(name, name)) : glueLabel(name, name);
+		if (part && reforged) {
+			headerText = smallCaps(glueLabel(header, header));
+			nameText = smallCaps(glueLabel(name, name));
+		}
 		final boolean headed = headerText.length() > 0;
 		if (headed) {
-			place(row, fitWidth(text(headerText, headerSize, chosen ? this.activity.art.text() : this.activity.art.gold()),
-					0.7f), textX, (rowH * 0.04f) + (headerSize * 0.15f), w - textX - 8, -1);
+			final TextView above = text(headerText, headerSize,
+					chosen ? this.activity.art.text() : this.activity.art.gold());
+			place(row, part ? whole(bold(above)) : fitWidth(above, 0.7f), textX,
+					(rowH * 0.04f) + (headerSize * 0.15f), textEnd - textX, -1);
 		}
-		final TextView title = fitWidth(text(nameText, nameSize,
-				chosen ? this.activity.art.gold() : this.activity.art.text()), 0.6f);
+		final TextView below = text(nameText, nameSize,
+				chosen ? this.activity.art.gold() : this.activity.art.text());
+		final TextView title = part ? whole(below) : fitWidth(below, 0.6f);
 		if (chosen) {
 			title.setShadowLayer(nameSize * this.activity.scale * 0.35f, 0, 0, this.activity.art.gold());
 		}
 		// Under a chapter's own header the row has no header line, and its name stands in the middle.
-		place(row, title, textX, headed ? (rowH * 0.36f) + (nameSize * 0.15f) : (rowH - (nameSize * 1.2f)) / 2, w - textX - 8,
-				-1);
+		place(row, title, textX, headed ? (rowH * 0.36f) + (nameSize * 0.15f) : (rowH - (nameSize * 1.2f)) / 2,
+				textEnd - textX, -1);
 		if (listener != null) {
 			onTap(row, false, listener);
 		}
@@ -214,7 +260,12 @@ final class CampaignPage extends LauncherViews {
 			// A campaign still to come or a mission without a playable map: without colour, darker and half seen.
 			mute(row);
 		}
-		row.setContentDescription(headerText + " " + nameText);
+		if (delete != null) {
+			place(row, rowDelete(deleteSize, glue("DELETE") + " " + nameText, delete), w + (rowH * 0.12f),
+					(rowH - deleteSize) / 2, deleteSize, deleteSize);
+		}
+		row.setContentDescription(headerText + " " + nameText
+				+ (marked ? ", " + getString(R.string.campaign_completed) : ""));
 		return row;
 	}
 
@@ -358,15 +409,39 @@ final class CampaignPage extends LauncherViews {
 
 	/** A campaign's row of a list: tapped, the campaign is chosen and its missions shown. */
 	private View chooseRow(final CampaignCatalog.Entry entry, final CampaignCatalog.Entry chosen) {
-		return campaignRow(entry.getData().getHeader(), entry.getData().getName(), entry == chosen, v -> {
+		final View.OnClickListener choose = v -> {
 			if (CampaignChoice.choosesAnother(this.activity.campaigns, entry,
 					this.activity.preferences.getInt(KEY_CAMPAIGN, -1),
 					this.activity.preferences.getString(KEY_CUSTOM_CAMPAIGN, null))) {
 				this.activity.preferences.edit().putInt(KEY_CAMPAIGN, entry.getNumber())
 						.putString(KEY_CUSTOM_CAMPAIGN, CampaignChoice.customChoice(entry)).remove(KEY_MISSION).apply();
 			}
+			this.activity.preferences.edit().remove(KEY_CAMPAIGN_PART).apply();
 			showMissions();
-		});
+		};
+		return campaignRow(entry.getData().getHeader(), entry.getData().getName(), entry == chosen, choose,
+				MapIssue.NONE, false,
+				CampaignResult.campaignIcon(entry, this.activity.campaigns.progress, reforgedMaps(entry)),
+				this.activity.campaigns.isImported(entry) ? v -> askDelete(entry) : null);
+	}
+
+	private void askDelete(final CampaignCatalog.Entry entry) {
+		final File file = entry.getCustomFile();
+		final File root = this.activity.customContent.folder();
+		// Destructive: No comes first and is the plain way out.
+		this.activity.dialogs.showQuestion(
+				getString(R.string.campaign_delete, glueLabel(entry.getData().getName(), entry.getData().getName()),
+						file.getName()),
+				null, new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
+					glueLabel("YES", getString(R.string.game_yes)) },
+				new Runnable[] { null, () -> LauncherDisk.WORK.run(() -> CustomCampaigns.delete(root, file), deleted -> {
+					if (!Boolean.TRUE.equals(deleted)) {
+						this.activity.dialogs.showMessage(getString(R.string.game_delete_failed, file.getName()), null);
+					}
+					else if (this.activity.shown == LauncherActivity.PAGE_CUSTOM_CAMPAIGNS) {
+						refresh();
+					}
+				}) });
 	}
 
 	/**
@@ -490,6 +565,7 @@ final class CampaignPage extends LauncherViews {
 			return;
 		}
 		if (this.activity.campaignResult != null) {
+			showPartPlayed(entry, this.activity.campaignResult);
 			if (reforged) {
 				showResult(entry, this.activity.campaignResult);
 			}
@@ -499,6 +575,11 @@ final class CampaignPage extends LauncherViews {
 			return;
 		}
 		this.activity.campaignResult = null;
+		final CampaignCatalog.Part part = shownPart(entry);
+		if ((part == null) && !entry.getParts().isEmpty()) {
+			showParts(entry);
+			return;
+		}
 		final CCampaignProgress.Snapshot progress = this.activity.campaigns.progress(entry);
 		final boolean reforgedMaps = reforgedMaps(entry);
 		final List<CampaignMission> missions = entry.getMissions(reforgedMaps);
@@ -515,25 +596,38 @@ final class CampaignPage extends LauncherViews {
 				}
 			}
 		}
+		final int chosenListed = part == null ? -1 : CampaignChoice.chosenOfPart(entry, part,
+				this.activity.preferences.getInt(KEY_MISSION, -1), progress);
+		if (part != null) {
+			chosen = part.getButton(chosenListed);
+		}
 		final FrameLayout view = this.activity.homePage.shell(rail(entry), false);
 		sceneBehind(view, entry, CampaignChoice.lookOfMission(entry, chosen));
+		if (part != null) {
+			view.getChildAt(1).setBackground(gradient(false, CampaignChoice.partShadeColours(),
+					CampaignChoice.partShadeStops()));
+		}
 		final FrameLayout content = content(view, campaignExtra());
 		// The cinematics the campaign has, as the original list shows them: the introduction and the opening once
 		// open, before the missions, the ending after them once won. A cinematic has no mission number.
-		final CampaignMenuData data = entry.getData();
+		final CampaignMenuData data = part != null ? part.getData() : entry.getData();
 		final List<CampaignMission> shown = new ArrayList<>();
 		final List<Integer> numbers = new ArrayList<>();
 		addCinematic(shown, numbers, data.getIntroCinematic());
-		if (progress.isOpeningCinematicAvailable(entry.getNumber())) {
+		// A part is open from the start, so its opening is too.
+		if ((part != null) || progress.isOpeningCinematicAvailable(entry.getNumber())) {
 			addCinematic(shown, numbers, data.getOpenCinematic());
 		}
-		for (int i = 0; i < missions.size(); i++) {
-			if (CampaignCatalog.isMissionOpen(entry, i, progress)) {
-				shown.add(missions.get(i));
-				numbers.add(i);
+		final int count = part != null ? part.getMissions().size() : missions.size();
+		for (int i = 0; i < count; i++) {
+			final int button = part != null ? part.getButton(i) : i;
+			if (CampaignCatalog.isMissionOpen(entry, button, progress)) {
+				shown.add(part != null ? part.getMissions().get(i) : missions.get(i));
+				numbers.add(button);
 			}
 		}
-		if (progress.isEndingCinematicAvailable(entry.getNumber())) {
+		if (part != null ? part.wonButton(entry, count - 1, progress) >= 0
+				: progress.isEndingCinematicAvailable(entry.getNumber())) {
 			addCinematic(shown, numbers, data.getEndCinematic());
 		}
 		final float rowH = reforged ? chapterRowH() : campaignRowH();
@@ -541,11 +635,12 @@ final class CampaignPage extends LauncherViews {
 		float listY = 0;
 		// The campaign's name with the version and difficulty menus stand left of the list in both looks; a short
 		// chapter list stands level with the name.
-		final float middle = addCampaignBlock(content, entry);
+		final float middle = addCampaignBlock(content, entry, data, null);
 		final float headerH = rowH * SECTION_HEIGHT;
 		int groups = 0;
 		for (int i = 0; i < shown.size(); i++) {
-			if ((numbers.get(i) >= 0) && CampaignChoice.startsChapter(entry, i > 0 ? shown.get(i - 1) : null, shown.get(i))) {
+			if ((part == null) && (numbers.get(i) >= 0)
+					&& CampaignChoice.startsChapter(entry, i > 0 ? shown.get(i - 1) : null, shown.get(i))) {
 				groups++;
 			}
 		}
@@ -556,7 +651,7 @@ final class CampaignPage extends LauncherViews {
 		for (int i = 0; i < shown.size(); i++) {
 			final CampaignMission mission = shown.get(i);
 			final int number = numbers.get(i);
-			final boolean grouped = (number >= 0)
+			final boolean grouped = (part == null) && (number >= 0)
 					&& CampaignChoice.startsChapter(entry, i > 0 ? shown.get(i - 1) : null, mission);
 			if (grouped) {
 				rows.addView(sectionHeader(glueLabel(mission.getHeader(), mission.getHeader()).toString(), false, headerH),
@@ -567,15 +662,19 @@ final class CampaignPage extends LauncherViews {
 					: v -> launchMission(entry, number, LauncherActivity.PAGE_MISSIONS);
 			final View row;
 			if (reforged) {
-				final boolean won = (number >= 0)
-						&& CampaignCatalog.isMissionWon(entry, number, progress, reforgedMaps);
-				row = chapterRow(mission, number == chosen, entry.isCustom(),
+				// A mission of a part may be won on a later of its maps than the one it starts with.
+				final int wonAt = (number < 0) || (part == null) ? number
+						: part.wonButton(entry, part.listedOf(number), progress);
+				final boolean won = (wonAt >= 0)
+						&& CampaignCatalog.isMissionWon(entry, wonAt, progress, reforgedMaps);
+				row = chapterRow(mission, number == chosen, entry.isCustom() && (part == null),
 						number < 0 ? SkinArt.CHAPTER_CINEMATIC
-								: CampaignResult.chapterIcon(won, progress.getMissionWonDifficulty(entry.getNumber(), number)),
-						tap, issue);
+								: CampaignResult.chapterIcon(won,
+										progress.getMissionWonDifficulty(entry.getNumber(), Math.max(wonAt, 0))),
+						tap, issue, part != null);
 			}
 			else {
-				row = campaignRow(entry.isCustom() && (issue == MapIssue.NONE) ? "" : mission.getHeader(),
+				row = campaignRow(entry.isCustom() && (part == null) && (issue == MapIssue.NONE) ? "" : mission.getHeader(),
 						mission.getMissionName(), number == chosen, tap, issue);
 			}
 			rows.addView(row, new LinearLayout.LayoutParams(MATCH, px(rowH)));
@@ -587,6 +686,91 @@ final class CampaignPage extends LauncherViews {
 			reveal(chosenRow);
 		}
 		this.activity.setPage(view, LauncherActivity.PAGE_MISSIONS);
+		tellOldMovies(data);
+	}
+
+	/** Says once that this game data's movies are not played, where their rows would have been. */
+	private void tellOldMovies(final CampaignMenuData data) {
+		if (!this.activity.campaigns.needsNewerMovies(data)
+				|| this.activity.preferences.getBoolean(KEY_OLD_MOVIES_TOLD, false)) {
+			return;
+		}
+		this.activity.preferences.edit().putBoolean(KEY_OLD_MOVIES_TOLD, true).apply();
+		this.activity.dialogs.showMessage(LauncherText.get("movie_old_title"), LauncherText.get("movie_old_data"));
+	}
+
+	/** The first window of a campaign of parts: each part by its header and name, opening its missions. */
+	private void showParts(final CampaignCatalog.Entry entry) {
+		final LauncherBoard b = this.activity.board;
+		final FrameLayout view = this.activity.homePage.shell(rail(entry), false);
+		sceneBehind(view, entry);
+		frameSides(view);
+		final FrameLayout content = content(view, campaignExtra());
+		final float rowH = campaignRowH();
+		final float step = rowH * 1.5f;
+		float y = (b.contentH + campaignExtra() - rowH - (step * (entry.getParts().size() - 1))) / 2;
+		for (int i = 0; i < entry.getParts().size(); i++) {
+			final int number = i;
+			final CampaignMenuData data = entry.getParts().get(i).getData();
+			place(content, campaignRow(data.getHeader(), data.getName(), false, v -> {
+				this.activity.preferences.edit().putInt(KEY_CAMPAIGN_PART, number).remove(KEY_MISSION).apply();
+				showMissions();
+			}, MapIssue.NONE, true,
+					CampaignResult.partIcon(entry, entry.getParts().get(i), this.activity.campaigns.progress), null),
+					campaignListX(), y, campaignListW(), rowH);
+			y += step;
+		}
+		this.activity.setPage(view, LauncherActivity.PAGE_MISSIONS);
+	}
+
+	/**
+	 * The first window of a campaign of parts as the game shows it: not darkened, a chain down each side of the free
+	 * area and the chains and cogs in the lower corners. It lies behind the content, which keeps its size.
+	 */
+	private void frameSides(final FrameLayout view) {
+		view.getChildAt(1).setBackground(null);
+		final SkinCache.Art art = this.activity.art;
+		if (!art.has(SkinArt.SIDE_CHAIN) || !art.has(SkinArt.SIDE_CORNER_LEFT)
+				|| !art.has(SkinArt.SIDE_CORNER_RIGHT)) {
+			return;
+		}
+		final LauncherBoard b = this.activity.board;
+		final Bitmap link = art.bitmap(SkinArt.SIDE_CHAIN);
+		final int width = Math.max(1, px(b.height * CampaignChoice.SIDE_CHAIN_WIDTH));
+		final Bitmap scaled = Bitmap.createScaledBitmap(link, width,
+				Math.max(1, (width * link.getHeight()) / link.getWidth()), true);
+		final float corner = b.height * CampaignChoice.SIDE_CORNER;
+		final float cog = corner * CampaignChoice.SIDE_COG_SIZE;
+		final int inset = px((corner * CampaignChoice.SIDE_COG_INSET) - (cog / 2));
+		int at = 2;
+		for (final boolean left : new boolean[] { true, false }) {
+			final int side = left ? Gravity.LEFT : Gravity.RIGHT;
+			final int rail = left ? px(b.railW) : 0;
+			final BitmapDrawable chain = new BitmapDrawable(this.activity.getResources(), scaled);
+			chain.setTileModeY(Shader.TileMode.REPEAT);
+			final View edge = new View(this.activity);
+			edge.setBackground(chain);
+			final FrameLayout.LayoutParams along = new FrameLayout.LayoutParams(width, MATCH, side);
+			along.leftMargin = rail;
+			view.addView(edge, at++, along);
+			final FrameLayout.LayoutParams under = new FrameLayout.LayoutParams(px(corner), px(corner),
+					side | Gravity.BOTTOM);
+			under.leftMargin = rail;
+			view.addView(image(left ? SkinArt.SIDE_CORNER_LEFT : SkinArt.SIDE_CORNER_RIGHT,
+					ImageView.ScaleType.FIT_CENTER), at++, under);
+			if (art.has(SkinArt.SIDE_COG)) {
+				final FrameLayout.LayoutParams wheel = new FrameLayout.LayoutParams(px(cog), px(cog),
+						side | Gravity.BOTTOM);
+				if (left) {
+					wheel.leftMargin = rail + inset;
+				}
+				else {
+					wheel.rightMargin = inset;
+				}
+				wheel.bottomMargin = inset;
+				view.addView(image(SkinArt.SIDE_COG, ImageView.ScaleType.FIT_CENTER), at++, wheel);
+			}
+		}
 	}
 
 	/** The classic campaign's header and name, centred under the scene left of the list. */
@@ -680,45 +864,58 @@ final class CampaignPage extends LauncherViews {
 	 * and under the name one bar with the version and difficulty menus and the button to the saved games. Gives the
 	 * height of the name's middle.
 	 */
-	private float addCampaignBlock(final FrameLayout content, final CampaignCatalog.Entry entry) {
-		return addCampaignBlock(content, entry, null);
-	}
-
 	/** The campaign block; after a mission Continue stands in place of the version and difficulty menus. */
 	private float addCampaignBlock(final FrameLayout content, final CampaignCatalog.Entry entry,
-			final GameResult result) {
+			final CampaignMenuData data, final GameResult result) {
 		final boolean t = this.activity.board.tablet;
-		final CampaignMenuData data = entry.getData();
 		// A custom campaign has one version of its maps.
 		final boolean versions = this.activity.campaigns.catalog.hasReforgedMaps() && !entry.isCustom();
 		final String profile = this.activity.profiles.current();
-		final int version = !versions
+		// The parts are Reforged's own, whatever their single list.
+		final int version = !entry.getParts().isEmpty() ? 0 : !versions
 				|| LaunchContract.CAMPAIGN_MAPS_CLASSIC.equals(this.activity.profiles.campaignMaps(profile)) ? 1 : 0;
 		final float shield = t ? 176 : 84;
-		final float headerSize = t ? 46 : 22;
+		// A campaign of parts is lettered as in the game: a heading as large as the name, both in small capitals.
+		final boolean own = !entry.getParts().isEmpty();
 		final float nameSize = t ? 60 : 30;
+		final float headerSize = own ? nameSize : t ? 46 : 22;
 		final float menuH = t ? 98 : 96;
 		final float gap = t ? 12 : 6;
 		final float left = t ? 24 : 0;
 		final float right = campaignListX() - (t ? 48 : 16);
 		final float y = ((this.activity.board.contentH + campaignExtra()) - shield - gap - menuH) * 0.5f;
 		// The classic skin has no pictures of the Reforged interface: without the shield the texts start at the edge.
-		final String shieldArt = version == 0 ? SkinArt.VERSION_REFORGED : SkinArt.VERSION_CLASSIC;
+		final boolean definitive = own && this.activity.art.has(SkinArt.VERSION_DEFINITIVE);
+		final String shieldArt = definitive ? SkinArt.VERSION_DEFINITIVE
+				: version == 0 ? SkinArt.VERSION_REFORGED : SkinArt.VERSION_CLASSIC;
 		final boolean shielded = this.activity.art.has(shieldArt);
-		final String campaignTip = getString(versions ? R.string.launcher_campaign_maps_tip
-				: R.string.launcher_campaign_maps_missing_tip);
+		final String campaignTip = entry.isCustom() ? null
+				: getString(versions ? R.string.launcher_campaign_maps_tip
+						: R.string.launcher_campaign_maps_missing_tip);
 		if (shielded) {
 			final ImageView mark = image(shieldArt, ImageView.ScaleType.FIT_CENTER);
 			holdForTip(mark, campaignTip);
 			place(content, mark, left, y, shield, shield);
+			if (definitive) {
+				// The game letters the shield itself.
+				final TextView word = bold(text(smallCaps(glueLabel("DEFINITIVE")), shield * 0.11f,
+						this.activity.art.text()));
+				word.setGravity(Gravity.CENTER_HORIZONTAL);
+				place(content, whole(word), left + (shield * 0.2f), y + (shield * 0.11f), shield * 0.6f, -1);
+			}
 		}
 		final float tx = left + (shielded ? shield + (t ? 20 : 10) : (t ? 24 : 8));
-		final TextView header = fitted(text(upper(glueLabel(data.getHeader(), data.getHeader())), headerSize,
-				this.activity.art.gold()), headerSize, right - tx);
+		final TextView header = own
+				? whole(bold(text(smallCaps(glueLabel(data.getHeader(), data.getHeader())), headerSize,
+						this.activity.art.gold())))
+				: fitted(text(upper(glueLabel(data.getHeader(), data.getHeader())), headerSize,
+						this.activity.art.gold()), headerSize, right - tx);
 		holdForTip(header, campaignTip);
 		place(content, header, tx, y + (shield * 0.1f), right - tx, -1);
-		final TextView name = fitted(text(upper(glueLabel(data.getName(), data.getName())), nameSize,
-				this.activity.art.text()), nameSize, right - tx);
+		final TextView name = own
+				? whole(text(smallCaps(glueLabel(data.getName(), data.getName())), nameSize, this.activity.art.text()))
+				: fitted(text(upper(glueLabel(data.getName(), data.getName())), nameSize, this.activity.art.text()),
+						nameSize, right - tx);
 		holdForTip(name, campaignTip);
 		place(content, name, tx, y + (shield * 0.5f), right - tx, -1);
 		final float menuY = y + shield + gap;
@@ -771,6 +968,9 @@ final class CampaignPage extends LauncherViews {
 
 	/** Holding the campaign's shield or name tells how the campaign version comes about. */
 	private void holdForTip(final View view, final String tip) {
+		if (tip == null) {
+			return;
+		}
 		view.setOnLongClickListener(v -> {
 			showHint(view, tip);
 			return true;
@@ -784,9 +984,10 @@ final class CampaignPage extends LauncherViews {
 	private void showResult(final CampaignCatalog.Entry entry, final GameResult result) {
 		final LauncherBoard b = this.activity.board;
 		final FrameLayout view = this.activity.homePage.shell(rail(entry), false);
-		sceneBehind(view, entry);
+		final CampaignCatalog.Part part = resultPart(entry, result);
+		sceneBehind(view, entry, part != null ? part.getLook() : entry);
 		final FrameLayout content = content(view, campaignExtra());
-		addCampaignBlock(content, entry, result);
+		addCampaignBlock(content, entry, part != null ? part.getData() : entry.getData(), result);
 		final float centre = b.contentX + campaignListX() + (campaignListW() / 2);
 		final CampaignResult.Layout first = new CampaignResult.Layout(centre, b.width, b.height);
 		// A name wider than the banner goes on in a second line, which moves what follows.
@@ -797,7 +998,7 @@ final class CampaignPage extends LauncherViews {
 		final CampaignResult.Layout l = new CampaignResult.Layout(centre, b.width, b.height, nameLines.size());
 		// The banner falls in with its title; the numbers, the mission and the difficulty fade in after it.
 		final List<View> fading = new ArrayList<>();
-		final ImageView banner = image(CampaignResult.banner(entry.getSection()), ImageView.ScaleType.FIT_XY);
+		final ImageView banner = image(CampaignResult.banner(part != null ? part.getBannerSection() : entry.getSection()), ImageView.ScaleType.FIT_XY);
 		place(view, banner, l.x, l.bannerY, l.w, l.h);
 		final String title = CampaignResult.title(result);
 		final TextView titleView = bold(centred(view, smallCaps(glueLabel(title)), l.titleSize, Color.WHITE,
@@ -851,9 +1052,10 @@ final class CampaignPage extends LauncherViews {
 	private void showClassicResult(final CampaignCatalog.Entry entry, final GameResult result) {
 		final LauncherBoard b = this.activity.board;
 		final FrameLayout view = this.activity.homePage.shell(rail(entry), false);
-		sceneBehind(view, entry);
+		final CampaignCatalog.Part part = resultPart(entry, result);
+		sceneBehind(view, entry, part != null ? part.getLook() : entry);
 		final FrameLayout content = content(view, campaignExtra());
-		addClassicName(content, entry.getData());
+		addClassicName(content, part != null ? part.getData() : entry.getData());
 		final CampaignResult.ClassicLayout l = new CampaignResult.ClassicLayout(campaignListX(), 0, campaignListW(),
 				b.contentH + campaignExtra(), b.pageFrame, b.buttonH);
 		framed(content, l.x, l.y, l.w, l.h);
@@ -929,6 +1131,21 @@ final class CampaignPage extends LauncherViews {
 		place(parent, line, x, y, w, Math.max(h, 1 / this.activity.scale));
 	}
 
+	/** The part whose mission was played, null for a campaign without parts. */
+	private CampaignCatalog.Part resultPart(final CampaignCatalog.Entry entry, final GameResult result) {
+		return entry.partOfButton(CampaignResult.playedMission(this.activity.campaigns.catalog, entry, result.map));
+	}
+
+	/** The part that was played is the one whose missions follow the result, whichever was shown before the game. */
+	private void showPartPlayed(final CampaignCatalog.Entry entry, final GameResult result) {
+		final int stored = this.activity.preferences.getInt(KEY_CAMPAIGN_PART, -1);
+		final int part = CampaignChoice.partPlayed(entry,
+				CampaignResult.playedMission(this.activity.campaigns.catalog, entry, result.map), stored);
+		if (part != stored) {
+			this.activity.preferences.edit().putInt(KEY_CAMPAIGN_PART, part).apply();
+		}
+	}
+
 	/** The played mission's name as the list has it, else the map's own name. */
 	private CharSequence missionName(final CampaignCatalog.Entry entry, final GameResult result) {
 		final CharSequence listed = playedName(entry, result);
@@ -977,12 +1194,31 @@ final class CampaignPage extends LauncherViews {
 	/** A line made smaller, down to 60 %, rather than cut when it is wider than the place. */
 	private TextView fitted(final TextView line, final float size, final float width) {
 		final float natural = line.getPaint().measureText(line.getText().toString());
-		final float place = px(width);
+		// Glyph rounding at the smaller size would otherwise still cut the last letters.
+		final float place = px(width) * 0.97f;
 		if (natural > place) {
 			line.setTextSize(TypedValue.COMPLEX_UNIT_PX,
 					size * this.activity.scale * Math.max(0.6f, place / natural));
 		}
 		return line;
+	}
+
+	/** A line made as small as its box asks, never cut; the box's width is only known once it is laid out. */
+	private TextView whole(final TextView view) {
+		view.setEllipsize(null);
+		final float full = view.getTextSize();
+		view.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+			// Glyph rounding at a smaller size would otherwise still cut the last letter.
+			final float room = (right - left) * 0.96f;
+			final TextPaint paint = new TextPaint(view.getPaint());
+			paint.setTextSize(full);
+			final float wide = Layout.getDesiredWidth(view.getText(), paint);
+			final float size = (wide <= room) || (room <= 0) ? full : (full * room) / wide;
+			if (Math.abs(size - view.getTextSize()) > 0.5f) {
+				view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+			}
+		});
+		return view;
 	}
 
 	private float chapterRowH() {
@@ -991,7 +1227,7 @@ final class CampaignPage extends LauncherViews {
 
 	/** A Reforged chapter row: its icon (cinematic, won or not yet), the chapter's kind in gold and its name. */
 	private View chapterRow(final CampaignMission mission, final boolean chosen, final boolean underHeader,
-			final String icon, final View.OnClickListener listener, final MapIssue issue) {
+			final String icon, final View.OnClickListener listener, final MapIssue issue, final boolean part) {
 		final float rowH = chapterRowH();
 		final float w = campaignListW();
 		final FrameLayout row = new FrameLayout(this.activity);
@@ -1001,16 +1237,21 @@ final class CampaignPage extends LauncherViews {
 		final float headerSize = rowH * 0.22f;
 		final float nameSize = rowH * 0.32f;
 		// Under a chapter's own header the row has no header line of its own, unless it tells why it cannot be played.
-		final CharSequence headerText = issue != MapIssue.NONE ? issueText(issue, true)
+		CharSequence headerText = issue != MapIssue.NONE ? issueText(issue, true)
 				: underHeader ? "" : glueLabel(mission.getHeader(), mission.getHeader());
-		final CharSequence nameText = glueLabel(mission.getMissionName(), mission.getMissionName());
+		CharSequence nameText = glueLabel(mission.getMissionName(), mission.getMissionName());
+		if (part) {
+			headerText = smallCaps(headerText);
+			nameText = smallCaps(nameText);
+		}
 		final boolean headed = headerText.length() > 0;
 		if (headed) {
 			place(row, fitWidth(text(headerText, headerSize, this.activity.art.gold()), 0.6f), textX,
 					(rowH * 0.1f) + (headerSize * 0.15f), w - textX - 8, -1);
 		}
-		final TextView title = fitWidth(text(nameText, nameSize,
-				chosen ? this.activity.art.gold() : this.activity.art.text()), 0.6f);
+		final TextView below = text(nameText, nameSize,
+				chosen ? this.activity.art.gold() : this.activity.art.text());
+		final TextView title = part ? whole(below) : fitWidth(below, 0.6f);
 		place(row, title, textX, headed ? (rowH * 0.42f) + (nameSize * 0.15f) : (rowH - (nameSize * 1.2f)) / 2,
 				w - textX - 8, -1);
 		onTap(row, false, listener);
@@ -1041,7 +1282,7 @@ final class CampaignPage extends LauncherViews {
 		}
 		this.activity.preferences.edit().putInt(KEY_CAMPAIGN, entry.getNumber())
 				.putString(KEY_CUSTOM_CAMPAIGN, CampaignChoice.customChoice(entry)).putInt(KEY_MISSION, mission)
-				.apply();
+				.putInt(KEY_CAMPAIGN_PART, entry.getParts().indexOf(entry.partOfButton(mission))).apply();
 		this.activity.launchGame(this.activity.campaigns.mission(entry, mission,
 				this.activity.profiles.campaignMaps(this.activity.profiles.current()),
 				this.activity.preferences.getString(KEY_DIFFICULTY, DIFFICULTIES[0][0])), returnPage);

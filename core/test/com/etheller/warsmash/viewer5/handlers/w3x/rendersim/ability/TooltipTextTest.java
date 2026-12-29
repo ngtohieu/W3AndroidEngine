@@ -196,4 +196,10 @@ class TooltipTextTest {
 		assertEquals("Learn 50% Chance (100%) - [Level 3]", TooltipText.learnTip("Learn 50% Chance (100%) - [Level %d]", 3));
 		assertEquals("Learn 50% Chance", TooltipText.learnTip("Learn 50%% Chance", 1));
 	}
+
+	@Test
+	void theLearnTitleOfALearnedSkillNamesTheLevelItHas() {
+		assertEquals("Learn Remnant - [Level 3]", TooltipText.learnedTip("Learn Remnant - [Level %d]", 3));
+		assertEquals("Learn Remnant - [Level 1]", TooltipText.learnedTip("Learn Remnant - [Level %d]", 0));
+	}
 }

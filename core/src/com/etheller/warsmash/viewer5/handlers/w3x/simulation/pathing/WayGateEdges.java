@@ -12,7 +12,6 @@ public final class WayGateEdges {
 
 	private final CWayGates gates;
 	final int count;
-	private final int[] numbers;
 	private final CUnit[] units;
 	final float[] minX;
 	final float[] minY;
@@ -29,7 +28,6 @@ public final class WayGateEdges {
 			final float goalY) {
 		this.gates = gates;
 		this.count = count;
-		this.numbers = new int[count];
 		this.units = new CUnit[count];
 		this.minX = new float[count];
 		this.minY = new float[count];
@@ -44,7 +42,6 @@ public final class WayGateEdges {
 			final CAbilityWayGate ability = gates.getAbility(open[i]);
 			final float halfWidth = ability.getTeleportAreaWidth() / 2;
 			final float halfHeight = ability.getTeleportAreaHeight() / 2;
-			this.numbers[i] = gates.getNumber(open[i]);
 			this.units[i] = unit;
 			this.minX[i] = unit.getX() - halfWidth;
 			this.minY[i] = unit.getY() - halfHeight;
@@ -143,25 +140,27 @@ public final class WayGateEdges {
 				Math.max(0, Math.max(this.minY[edge] - y, y - this.maxY[edge])));
 	}
 
-	/** The gate a unit enters at a point, -1 for none. */
-	int edgeAt(final PathingGrid grid, final float x, final float y) {
-		final int number = this.gates.getNumberAt(grid, grid.getCellX(x), grid.getCellY(y));
-		if (number != 0) {
-			for (int i = 0; i < this.count; i++) {
-				if (this.numbers[i] == number) {
-					// a unit is only taken inside the area itself, which ends within the last of its cells
-					return isInArea(i, x, y) ? i : -1;
+	/**
+	 * The first gate from a number on that a unit can enter at a point, -1 for none. A cell is marked by one gate only,
+	 * which may be closed or lead elsewhere while another in the same place does not.
+	 */
+	int edgeAt(final PathingGrid grid, final float x, final float y, final int from) {
+		if (this.gates.getNumberAt(grid, grid.getCellX(x), grid.getCellY(y)) != 0) {
+			for (int i = from; i < this.count; i++) {
+				// a unit is only taken inside the area itself, which ends within the last of its cells
+				if (isInArea(i, x, y)) {
+					return i;
 				}
 			}
 		}
 		return -1;
 	}
 
-	boolean isInArea(final int edge, final float x, final float y) {
+	public boolean isInArea(final int edge, final float x, final float y) {
 		return (x >= this.minX[edge]) && (x <= this.maxX[edge]) && (y >= this.minY[edge]) && (y <= this.maxY[edge]);
 	}
 
-	CWayGatePoint point(final int edge, final float x, final float y) {
+	public CWayGatePoint point(final int edge, final float x, final float y) {
 		return new CWayGatePoint(x, y, this.units[edge], this.toX[edge], this.toY[edge]);
 	}
 

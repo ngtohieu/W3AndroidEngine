@@ -17,10 +17,15 @@ final class WindowFrames {
 	}
 
 	static String all(final float saveWindowHeight) {
+		return all(saveWindowHeight, false);
+	}
+
+	/** @param loose the save window's container has no place, what is in it hangs on the panel, as older files have it */
+	static String all(final float saveWindowHeight, final boolean loose) {
 		final WindowFrames frames = new WindowFrames();
 		frames.templates();
 		frames.menu();
-		frames.savedGames(saveWindowHeight);
+		frames.savedGames(saveWindowHeight, loose);
 		frames.options();
 		frames.chat();
 		frames.log();
@@ -142,27 +147,30 @@ final class WindowFrames {
 		close();
 	}
 
-	private void savedGames(final float height) {
+	private void savedGames(final float height, final boolean loose) {
+		final String window = loose ? "EscMenuSaveGamePanel" : "EscMenuSaveLoadContainer";
 		final float buttons = height - 0.03f - BUTTON_HEIGHT;
 		final float box = buttons - 0.04f;
 		add("Frame \"FRAME\" \"EscMenuSaveGamePanel\" { SetAllPoints,");
 		open("FRAME", "EscMenuSaveLoadContainer", 0.384f, height);
-		add("SetPoint TOP, \"EscMenuSaveGamePanel\", TOP, 0, 0,");
+		if (!loose) {
+			add("SetPoint TOP, \"EscMenuSaveGamePanel\", TOP, 0, 0,");
+		}
 		add("Frame \"FRAME\" \"SaveAndLoad\" { SetAllPoints,");
 		add("Frame \"FRAME\" \"FileListFrame\" { Width 0.33, Height %s, %s } }", box - 0.06f,
-				at("EscMenuSaveLoadContainer", 0.027f, 0.05f));
+				at(window, 0.027f, 0.05f));
 		add("Frame \"FRAME\" \"LoadOnly\" { SetAllPoints,");
-		label("LoadGameTitleText", "EscMenuSaveLoadContainer", 0.1f, 0.025f, 0.2f);
-		button("LoadGameLoadButton", "EscMenuSaveLoadContainer", 0.06f, buttons, 0.12f);
-		button("LoadGameCancelButton", "EscMenuSaveLoadContainer", 0.2f, buttons, 0.12f);
+		label("LoadGameTitleText", window, 0.1f, 0.025f, 0.2f);
+		button("LoadGameLoadButton", window, 0.06f, buttons, 0.12f);
+		button("LoadGameCancelButton", window, 0.2f, buttons, 0.12f);
 		add("}");
 		add("Frame \"FRAME\" \"SaveOnly\" { SetAllPoints,");
 		add("Frame \"EDITBOX\" \"SaveGameFileEditBox\" { Width 0.33, Height 0.033, EditTextFrame \"SaveGameFileEditBoxText\","
 				+ " EditBorderSize 0.009, %s Frame \"TEXT\" \"SaveGameFileEditBoxText\" { %s } }",
-				at("EscMenuSaveLoadContainer", 0.027f, box), FONT);
-		button("SaveGameSaveButton", "EscMenuSaveLoadContainer", 0.027f, buttons, 0.1f);
-		button("SaveGameDeleteButton", "EscMenuSaveLoadContainer", 0.14f, buttons, 0.1f);
-		button("SaveGameCancelButton", "EscMenuSaveLoadContainer", 0.253f, buttons, 0.1f);
+				at(window, 0.027f, box), FONT);
+		button("SaveGameSaveButton", window, 0.027f, buttons, 0.1f);
+		button("SaveGameDeleteButton", window, 0.14f, buttons, 0.1f);
+		button("SaveGameCancelButton", window, 0.253f, buttons, 0.1f);
 		add("} }");
 		question("Overwrite");
 		question("Delete");
@@ -219,7 +227,8 @@ final class WindowFrames {
 		slider("SoundVolumeSlider", "OptionsPanel", 0.024f, y + 0.01f);
 		slider("MusicVolumeSlider", "OptionsPanel", 0.024f, y + 0.04f);
 		close();
-		add("Frame \"FRAME\" \"NetworkPanel\" { SetAllPoints, }");
+		// Without a place or a size, as the panels of the pages are in the game data.
+		add("Frame \"FRAME\" \"NetworkPanel\" { }");
 		add("Frame \"FRAME\" \"BottomButtonPanel\" { SetAllPoints,");
 		for (final String button : new String[] { "OptionsOKButton", "OptionsCancelButton" }) {
 			add("Frame \"GLUETEXTBUTTON\" \"%s\" { Width 0.11, Height %s, ButtonText \"%sText\","

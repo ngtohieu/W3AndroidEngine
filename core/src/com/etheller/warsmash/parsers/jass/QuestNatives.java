@@ -178,6 +178,9 @@ final class QuestNatives extends CommonNatives {
 					release(dialog);
 					return null;
 				});
+		// Lets a dialog run without stopping a single player's game in later versions; dialogs here never stop it.
+		jassProgramVisitor.getJassNativeManager().createNative("DialogSetAsync",
+				(arguments, globalScope, triggerScope) -> null);
 		createRenderNative("DialogClear",
 				(arguments, globalScope, triggerScope) -> {
 					final CScriptDialog dialog = live(arguments, 0);
@@ -226,7 +229,7 @@ final class QuestNatives extends CommonNatives {
 						final CScriptDialogButton created = meleeUI.createScriptDialogButton(dialog, buttonText,
 								(char) hotkeyInt);
 						// The melee victory and defeat dialogs quit to the score screen.
-						created.setQuitAction(doScoreScreen, () -> meleeUI.endGame(doScoreScreen));
+						created.setQuitAction(doScoreScreen, () -> meleeUI.quitByButton(doScoreScreen));
 						return created;
 					});
 					return newHandle(buttonType, button);

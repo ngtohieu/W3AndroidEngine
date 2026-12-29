@@ -22,11 +22,7 @@ public class CBuffPhaseShift extends CBuffTimed {
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
 		unit.addStateModBuff(this.invulnerableBuff);
 		unit.computeUnitState(game, StateModBuffType.INVULNERABLE);
-		final float[] vertexColor = game.getUnitVertexColor(unit);
-		if (vertexColor != null) {
-			this.savedVertexColor = vertexColor.clone();
-			game.changeUnitVertexColor(unit, vertexColor[0], vertexColor[1], vertexColor[2], 0);
-		}
+		game.holdUnitAlpha(unit, 0);
 	}
 
 	@Override
@@ -37,6 +33,9 @@ public class CBuffPhaseShift extends CBuffTimed {
 			game.changeUnitVertexColor(unit, this.savedVertexColor[0], this.savedVertexColor[1],
 					this.savedVertexColor[2], this.savedVertexColor[3]);
 			this.savedVertexColor = null;
+		}
+		else {
+			game.releaseUnitAlpha(unit, 0);
 		}
 	}
 

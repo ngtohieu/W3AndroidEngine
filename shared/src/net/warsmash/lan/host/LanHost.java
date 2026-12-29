@@ -26,6 +26,7 @@ import net.warsmash.lan.TurnArchive;
 import net.warsmash.lan.maps.MapRules;
 import net.warsmash.lan.maps.MapSeats;
 import net.warsmash.lan.protocol.LanData;
+import net.warsmash.lan.protocol.LanDelay;
 import net.warsmash.lan.protocol.LanData.ChecksumGroup;
 import net.warsmash.lan.protocol.LanData.CmdEntry;
 import net.warsmash.lan.protocol.LanData.GameInfo;
@@ -212,9 +213,14 @@ public final class LanHost {
 		/** The number of turns the game had when it fell into two, for a participant that played on in the other part. */
 		int apartFrom = Integer.MAX_VALUE;
 		boolean fillAsked;
+		/** The delay the others were told last, and the link that heard it: a new one has heard nothing yet. */
+		int delayTold;
+		LanConnection delaysHeardOn;
 		/** Set when the old host had let it go while this one still loads: it holds turns of a start nobody else has. */
 		boolean startedBefore;
 		boolean connectedSinceTakeover;
+		/** Whether it has heard that this host took the game over; one who comes after that was said is told by itself. */
+		boolean knowsHost;
 		/** Whether a host that took the game over waits for this participant to come before it goes on. */
 		boolean awaited;
 		/** Its sums are ignored until it answers a resync: they are those of a game it has dropped. */
@@ -401,6 +407,7 @@ public final class LanHost {
 	private final Allowance lobbyBroadcasts = new Allowance(20, 20);
 	/** Set while a change of the lobby waits to be told. */
 	private LanLoop.Timer lobbyTimer;
+	private LanLoop.Timer delaysTimer;
 	private long nextTurnDue;
 	private long stalledSince;
 	private long lastLagBroadcast;
@@ -839,6 +846,12 @@ public final class LanHost {
 				closeOnLoop();
 			}
 		});
+		this.loop.run(new Runnable() {
+			@Override
+			public void run() {
+				scheduleDelays();
+			}
+		});
 		return this.server.port();
 	}
 
@@ -1084,6 +1097,12 @@ public final class LanHost {
 				closeOnLoop();
 			}
 		});
+		this.loop.run(new Runnable() {
+			@Override
+			public void run() {
+				scheduleDelays();
+			}
+		});
 	}
 
 	/** A connection somebody else accepted whose first message is already read. Loop thread. */
@@ -1319,6 +1338,11 @@ public final class LanHost {
 			}
 		}
 		broadcast(new LanMessages.HostChanged(this.ownerId, this.archive.size()));
+		for (final Participant p : this.participants.values()) {
+			if (p.conn != null) {
+				p.conn.whenHandled(() -> p.knowsHost = true);
+			}
+		}
 		lookForOtherHost();
 		if (this.state == LanProtocol.STATE_IN_GAME) {
 			this.nextTurnDue = LanLoop.nowMs() + this.config.turnIntervalMs;
@@ -2293,6 +2317,11 @@ public final class LanHost {
 		c.send(welcomeFor(p));
 		if (wasApart) {
 			c.send(new LanMessages.HostChanged(this.ownerId, this.nextTurn));
+			c.whenHandled(() -> p.knowsHost = true);
+		}
+		else if (this.migrationBase != Integer.MAX_VALUE && !this.migrating && !p.knowsHost) {
+			c.send(new LanMessages.HostChanged(this.ownerId, this.migrationBase));
+			c.whenHandled(() -> p.knowsHost = true);
 		}
 		if (unheard && !holdsStrangeTurns && !loading) {
 			final boolean differed = p.lastResyncTick >= 0;
@@ -2425,19 +2454,19 @@ public final class LanHost {
 			return;
 		}
 		try {
-			while (p.streamNext >= 0 && c.pendingBytes() <= LanConnection.DRAIN_LEVEL) {
-				if (p.streamNext >= this.archive.size()) {
-					p.streamNext = -1;
-					p.streamConn = null;
-					return;
-				}
+			// What is sent here waits on the link only when the loop comes to it.
+			long waiting = c.pendingBytes();
+			while (waiting <= LanConnection.DRAIN_LEVEL && p.streamNext < this.archive.size()) {
 				final LanMessages.TurnBlock block = this.archive.block(p.streamNext);
 				if (block != null) {
 					c.send(block);
+					waiting += block.packedLength();
 					p.streamNext += block.count();
 				}
 				else {
-					c.send(new LanMessages.Turn(this.archive.get(p.streamNext)));
+					final byte[] turn = LanConnection.encode(new LanMessages.Turn(this.archive.get(p.streamNext)));
+					c.sendFrame(turn);
+					waiting += turn.length;
 					p.streamNext++;
 				}
 			}
@@ -2447,14 +2476,18 @@ public final class LanHost {
 			c.close("archive unreadable");
 			return;
 		}
-		if (p.streamNext >= 0) {
-			p.streamTimer = this.loop.schedule(STREAM_RETRY_MS, new Runnable() {
-				@Override
-				public void run() {
-					streamMore(p);
-				}
-			});
+		if (p.streamNext >= this.archive.size()) {
+			p.streamNext = -1;
+			p.streamConn = null;
+			return;
 		}
+		p.streamTimer = this.loop.schedule(c.pendingBytes() <= LanConnection.DRAIN_LEVEL ? 0 : STREAM_RETRY_MS,
+				new Runnable() {
+					@Override
+					public void run() {
+						streamMore(p);
+					}
+				});
 	}
 
 	private void onDisconnected(final Participant p, final String reason) {
@@ -2557,7 +2590,7 @@ public final class LanHost {
 			if (p != null) {
 				c.name = p.name;
 				c.ready = isReady(p);
-				c.pingMs = p.conn == null ? 0 : Math.max(0, Math.min(65535, p.conn.rttMs()));
+				c.pingMs = delayOf(p);
 				c.controlScheme = p.controlScheme;
 			}
 			ls.slots.add(c);
@@ -2569,7 +2602,7 @@ public final class LanHost {
 				o.name = p.name;
 				o.role = p.role;
 				o.controlScheme = p.controlScheme;
-				o.pingMs = p.conn == null ? 0 : Math.max(0, Math.min(65535, p.conn.rttMs()));
+				o.pingMs = delayOf(p);
 				ls.observers.add(o);
 			}
 		}
@@ -2587,6 +2620,50 @@ public final class LanHost {
 		ls.map = this.config.map;
 		ls.syncWarning = this.config.syncWarning;
 		return ls;
+	}
+
+	private static int delayOf(final Participant p) {
+		return p.conn == null ? 0 : LanDelay.told(p.conn.rttMs());
+	}
+
+	private void scheduleDelays() {
+		if (this.server == null) {
+			return;
+		}
+		this.delaysTimer = this.loop.schedule(this.loop.timings().delaysMs, new Runnable() {
+			@Override
+			public void run() {
+				tellDelays();
+				scheduleDelays();
+			}
+		});
+	}
+
+	/**
+	 * The players' delays reach the others in the lobby's state, in a running game too: clients take it there for the
+	 * others' addresses, and one that knows nothing of delays leaves the rest of it alone.
+	 */
+	private void tellDelays() {
+		if (this.migrating || (this.state != LanProtocol.STATE_LOBBY && this.state != LanProtocol.STATE_IN_GAME)) {
+			return;
+		}
+		boolean news = false;
+		for (final Participant p : this.participants.values()) {
+			news |= LanDelay.changed(p.delayTold, delayOf(p)) || (p.conn != null && p.conn != p.delaysHeardOn);
+		}
+		if (!news) {
+			return;
+		}
+		for (final Participant p : this.participants.values()) {
+			p.delayTold = delayOf(p);
+			p.delaysHeardOn = p.conn;
+		}
+		if (this.state == LanProtocol.STATE_LOBBY) {
+			broadcastLobby();
+		}
+		else {
+			broadcast(lobbyState());
+		}
 	}
 
 	/** Tells everyone, but not each of many changes at once: what comes too fast is told together a moment later. */
@@ -2999,7 +3076,10 @@ public final class LanHost {
 		if (p.state != LanProtocol.PRESENCE_LEFT) {
 			setPresence(p, LanProtocol.PRESENCE_LEFT);
 		}
+		p.awaited = false;
 		c.close("left");
+		maybeFinishTakeover();
+		maybeGo();
 	}
 
 	// ------------------------------------------------------------ start and load
@@ -4067,6 +4147,9 @@ public final class LanHost {
 		}
 		if (this.turnTimer != null) {
 			this.turnTimer.cancel();
+		}
+		if (this.delaysTimer != null) {
+			this.delaysTimer.cancel();
 		}
 		if (this.countdownTimer != null) {
 			this.countdownTimer.cancel();

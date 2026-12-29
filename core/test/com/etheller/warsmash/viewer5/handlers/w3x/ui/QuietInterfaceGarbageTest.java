@@ -64,6 +64,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.Extrapolator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
@@ -179,6 +180,8 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(options, "current", options);
 
 		this.ui = TestObjects.allocate(ArenaUI.class);
+		TestObjects.set(this.ui, "heatRelief", new HeatRelief(null));
+		TestObjects.set(this.ui, "arenaExtras", new ArenaExtras());
 		this.viewer = part(War3MapViewer.class);
 		TestObjects.set(this.ui, "war3MapViewer", this.viewer);
 		makeGame();
@@ -207,9 +210,26 @@ class QuietInterfaceGarbageTest {
 			frame();
 		}
 		// what the stand-in for the keyboard and, on newer Java, the platform's strict sine ask for is not the engine's
-		final long outside = garbage(() -> MeleeUIInput.isAltDown()) + garbage(QuietInterfaceGarbageTest::cameraAngles);
+		final long outside = garbage(() -> MeleeUIInput.isAltDown()) + garbage(this::cameraAngles);
 		final long inside = garbage(this::frame) - outside;
 		assertTrue(inside <= ALLOWED, inside + " bytes in a frame");
+	}
+
+	@Test
+	void aFrameWithTheClockTheActionsAndATouchedPoint() throws ReflectiveOperationException {
+		final GameOptions options = GameOptions.get();
+		options.setShowClock(true);
+		options.setShowActions(true);
+		options.setShowTouchPoint(true);
+		TestObjects.set(this.ui, "perfIndicator", new PerfIndicator(new ActionRate()));
+		final TouchMarker marker = new TouchMarker();
+		TestObjects.set(this.ui, "touchMarker", marker);
+		this.ui.touchShown(10, 10, 10);
+		this.ui.touchShown(20, 20, 10);
+		// as long as the test takes
+		TestObjects.set(marker, "since", new long[] { Long.MAX_VALUE / 2, Long.MAX_VALUE / 2, 0, 0, 0 });
+		aFrameInWhichNothingHappens();
+		assertTrue(((boolean[]) TestObjects.get(marker, "shown"))[1], "the ring was drawn all the time");
 	}
 
 	@Test
@@ -359,9 +379,15 @@ class QuietInterfaceGarbageTest {
 
 	private static volatile double angles;
 
-	/** The four strict sines the game's camera works its place out with in a frame. */
-	private static void cameraAngles() {
-		angles = StrictMath.sin(5.3) + StrictMath.cos(5.3) + StrictMath.sin(1.57) + StrictMath.cos(1.57);
+	/**
+	 * The five strict sines the game's camera works its place and its up out with in a frame, of the same angles: how much
+	 * one asks for depends on the angle until the virtual machine has compiled it, which the tests before this one decide.
+	 */
+	private void cameraAngles() {
+		final double vertical = this.ui.cameraManager.verticalAngle;
+		final double horizontal = this.ui.cameraManager.horizontalAngle;
+		angles = StrictMath.sin(vertical) + StrictMath.cos(vertical) + StrictMath.sin(horizontal)
+				+ StrictMath.cos(horizontal) + StrictMath.sin(vertical);
 	}
 
 	/** The bytes one run asks for; the least of a hundred, as the speed indicator's text is made anew now and then. */
@@ -388,7 +414,7 @@ class QuietInterfaceGarbageTest {
 		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, args) -> {
 			final Class<?> answer = method.getReturnType();
 			return answer == boolean.class ? Boolean.FALSE
-					: answer == float.class ? second
+					: answer == float.class ? second : answer == long.class ? (Object) 0L
 							: answer == int.class ? (method.getName().endsWith("Width") ? width : height) : null;
 		}));
 	}
@@ -484,6 +510,7 @@ class QuietInterfaceGarbageTest {
 		camera.viewport(new Rectangle(0, 0, 1000, 100));
 		final Scene scene = TestObjects.allocate(WorldScene.class);
 		TestObjects.set(scene, "camera", camera);
+		TestObjects.set(scene, "covered", new com.badlogic.gdx.math.Rectangle());
 		TestObjects.set(this.viewer, "worldScene", scene);
 	}
 
@@ -506,7 +533,7 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(this.root, "skin", skin);
 		final Map<String, Texture> textures = new HashMap<>();
 		for (final String name : new String[] { "SimpleHpBarConsole", "SimpleManaBarConsole", "Textures\\Black32.blp",
-				"gold", "back", "Icons\\BTNHero.blp" }) {
+				"gold", "back", "Icons\\BTNHero.blp", ItemPickupHud.RING }) {
 			textures.put(name, TestObjects.allocate(SmallTexture.class));
 		}
 		TestObjects.set(this.root, "pathToTexture", textures);
@@ -521,6 +548,8 @@ class QuietInterfaceGarbageTest {
 			TestObjects.set(unit, "abilities", new ArrayList<>());
 			final RenderUnit render = TestObjects.allocate(RenderUnit.class);
 			TestObjects.set(render, "simulationUnit", unit);
+			TestObjects.set(render, "handleId", i + 1);
+			TestObjects.set(render, "pose", new Extrapolator.UnitPose());
 			TestObjects.set(render, "location", new float[] { i, 0, 0 });
 			units.add(render);
 			final int row = this.frame.units.addRow();
@@ -585,12 +614,15 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(this.ui, "messageLog", TestObjects.allocate(MeleeMessageLog.class));
 		TestObjects.set(this.ui, "minimapPanel", new MeleeUIMinimapPanel(this.ui));
 		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
+		TestObjects.set(this.ui, "heroPanels", new HeroPanels(this.ui));
 		TestObjects.set(this.ui, "menus", new MeleeUIMenus(this.ui));
 		TestObjects.set(this.ui, "input", new MeleeUIInput(this.ui));
 		TestObjects.set(this.ui, "originFrames", new MeleeUIOriginFrames(this.ui));
 		TestObjects.set(this.ui, "cinematics", new MeleeUICinematics(this.ui));
 		TestObjects.set(this.ui, "arenaLock", new ArenaTargetLock());
+		TestObjects.set(this.ui, "arenaLostSelection", new ArenaLostSelection<>());
 		TestObjects.set(this.ui, "arenaWriter", TestObjects.allocate(ArenaHudWriter.class));
+		TestObjects.set(this.ui, "actionRate", new ActionRate());
 		TestObjects.set(this.ui, "perfIndicator", new PerfIndicator());
 		TestObjects.set(this.ui, "musicPlayer", MusicPlayer.DO_NOTHING);
 		final MeleeUIInfoPanel infoPanel = new MeleeUIInfoPanel(this.ui);
@@ -613,6 +645,8 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(this.ui, "hovertipFrame", hidden("tip"));
 		TestObjects.set(this.ui, "cursorFrame", sprite("cursor"));
 		TestObjects.set(this.ui, "timeIndicator", sprite("time"));
+		TestObjects.set(this.ui.menus.upkeepNotice, "text", text("upkeep"));
+		TestObjects.set(this.ui, "goldIcon", hidden("gold"));
 		for (final String name : new String[] { "simpleBuildTimeIndicator", "simpleBuildingBuildTimeIndicator",
 				"simpleProgressIndicator" }) {
 			final SimpleStatusBarFrame bar = new SimpleStatusBarFrame(name, this.root, true, true, 3);
@@ -631,6 +665,7 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(alliances, "availabilityHold", (Predicate<?>) check -> true);
 		TestObjects.set(alliances, "availableShown", true);
 		TestObjects.set(alliances, "container", hidden("alliances"));
+		idle(this.ui, "questsButton", com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame.class);
 		idle(this.ui.menus, "alliesButton", com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame.class);
 		idle(this.ui, "cineFilter", CineFilter.class);
 		final MeleeQuestDialog quests = idle(this.ui, "questDialog", MeleeQuestDialog.class);

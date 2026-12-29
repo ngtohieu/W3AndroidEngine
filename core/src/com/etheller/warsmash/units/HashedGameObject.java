@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.etheller.warsmash.util.SafeParse;
+import com.etheller.warsmash.util.War3ID;
 
 public abstract class HashedGameObject implements GameObject {
 	FieldMap fields = new FieldMap();
@@ -479,7 +480,7 @@ public abstract class HashedGameObject implements GameObject {
 		final String[] listAsArray = stringList.split(",");
 		if ((listAsArray != null) && (listAsArray.length > 0)) {
 			for (final String buildingId : listAsArray) {
-				final GameObject referencedUnit = parentTable.get(buildingId);
+				final GameObject referencedUnit = parentTable.get(War3ID.listEntry(buildingId));
 				if (referencedUnit != null) {
 					fieldAsList.add(referencedUnit);
 				}

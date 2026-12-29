@@ -289,7 +289,10 @@ public final class RenderEventPlayer {
 		case RenderCallCodes.LIGHTNING_REMOVE:
 		case RenderCallCodes.COMPONENT_REMOVE: {
 			final SimulationRenderComponent component = (SimulationRenderComponent) this.proxied.remove(e.a);
-			if (component != null) {
+			if ((e.b == 1) && (component instanceof SimulationRenderComponentModel)) {
+				((SimulationRenderComponentModel) component).removeAtOnce();
+			}
+			else if (component != null) {
 				component.remove();
 			}
 			break;
@@ -431,6 +434,9 @@ public final class RenderEventPlayer {
 			break;
 		case RenderCallCodes.UNIT_REPOSITIONED:
 			this.target.unitRepositioned(unit(e.a));
+			break;
+		case RenderCallCodes.BOUNTY_EFFECT:
+			this.target.spawnBountyEffect(e.f0, e.f1, e.a);
 			break;
 		case RenderCallCodes.EFFECT_ON_UNIT:
 			this.target.spawnEffectOnUnit(unit(e.a), (String) e.o0);

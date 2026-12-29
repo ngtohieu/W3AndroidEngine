@@ -30,6 +30,7 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
 import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.UiLinearAlpha;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.handlers.blp.TextureTranscoder;
@@ -801,8 +802,10 @@ final class MapViewerPrewarm {
 	private static void prefetchInterfaceTextures(final War3MapViewer viewer, final MapLoader loader)
 			throws IOException {
 		ImageUtils.dropPrefetched();
-		final List<String> paths = ImageUtils.readUiTextureList();
-		loader.addSlices(paths, path -> ImageUtils.prefetchTexture(viewer.mapMpq, path), () -> {
+		final Map<String, Boolean> textures = ImageUtils.readUiTextureList();
+		final boolean linearAlpha = UiLinearAlpha.isFor(viewer.mapMpq);
+		loader.addSlices(new ArrayList<>(textures.keySet()),
+				path -> ImageUtils.prefetchTexture(viewer.mapMpq, path, linearAlpha && textures.get(path)), () -> {
 		});
 	}
 

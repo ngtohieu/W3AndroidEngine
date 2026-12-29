@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5;
 
+import java.util.ArrayList;
+
 import com.badlogic.gdx.math.Vector3;
 
 public class Grid {
@@ -82,17 +84,10 @@ public class Grid {
 		final float y = (upcomingY + bounds.y) - this.y;
 		final float r = bounds.r;
 		final Vector3 s = instance.worldScale;
-		int left = (int) (Math.floor((x - (r * s.x)) / this.cellWidth));
-		int right = (int) (Math.floor((x + (r * s.x)) / this.cellWidth));
-		int bottom = (int) (Math.floor((y - (r * s.y)) / this.cellDepth));
-		int top = (int) (Math.floor((y + (r * s.y)) / this.cellDepth));
-
-		// Clamp the values so they are in the grid; an instance beyond the edge stays in the nearest cells
-		// instead of dropping out of the scene.
-		left = Math.max(0, Math.min(left, this.columns - 1));
-		right = Math.max(0, Math.min(right, this.columns - 1));
-		bottom = Math.max(0, Math.min(bottom, this.rows - 1));
-		top = Math.max(0, Math.min(top, this.rows - 1));
+		final int left = cellAt(x - (r * s.x), this.cellWidth, this.columns);
+		final int right = cellAt(x + (r * s.x), this.cellWidth, this.columns);
+		final int bottom = cellAt(y - (r * s.y), this.cellDepth, this.rows);
+		final int top = cellAt(y + (r * s.y), this.cellDepth, this.rows);
 
 		// If the values actually changed, update the cells.
 		if ((left != instance.left) || (right != instance.right) || (bottom != instance.bottom)
@@ -105,6 +100,32 @@ public class Grid {
 			instance.top = top;
 
 			this.add(instance);
+		}
+	}
+
+	/**
+	 * Clamped, so that it is in the grid; an instance beyond the edge stays in the nearest cells instead of dropping
+	 * out of the scene.
+	 */
+	private static int cellAt(final float offset, final int cellSize, final int cells) {
+		return Math.max(0, Math.min((int) (Math.floor(offset / cellSize)), cells - 1));
+	}
+
+	/** Puts it into the cells its instance would be in. */
+	void add(final UnmadeInstance unmade, final Bounds bounds, final float worldX, final float worldY,
+			final float scaleX, final float scaleY) {
+		final float x = (worldX + bounds.x) - this.x;
+		final float y = (worldY + bounds.y) - this.y;
+		final int right = cellAt(x + (bounds.r * scaleX), this.cellWidth, this.columns);
+		final int top = cellAt(y + (bounds.r * scaleY), this.cellDepth, this.rows);
+		for (int row = cellAt(y - (bounds.r * scaleY), this.cellDepth, this.rows); row <= top; row++) {
+			for (int column = cellAt(x - (bounds.r * scaleX), this.cellWidth, this.columns); column <= right; column++) {
+				final GridCell cell = this.cells[(row * this.columns) + column];
+				if (cell.unmade == null) {
+					cell.unmade = new ArrayList<>();
+				}
+				cell.unmade.add(unmade);
+			}
 		}
 	}
 

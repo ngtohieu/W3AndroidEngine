@@ -179,6 +179,26 @@ class SelectionLeadTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void aUnitGoneAboardLeavesAlsoWhenTheSelectionWasMadeAnewMeanwhile() throws ReflectiveOperationException {
+		final RenderUnit lead = unit(PEASANT);
+		final RenderUnit other = unit(PEASANT);
+		final UnitFrameState units = new UnitFrameState();
+		final MeleeUI ui = selection(lead, other, units);
+		listen(ui, lead, 0);
+		final CUnitStateListener second = listen(ui, other, 1);
+		hide(units, other, UnitFrameState.CONTROL_SHARED | UnitFrameState.PAUSED);
+		second.hideStateChanged();
+		// what a unit that left just before does: every listener of the selection is let go and made again
+		final java.lang.reflect.Method dispose = second.getClass().getDeclaredMethod("dispose");
+		dispose.setAccessible(true);
+		dispose.invoke(second);
+		((List<Object>) TestObjects.get(ui.input, "multiSelectUnitStateListeners")).clear();
+		ui.runSimulationCalls();
+		assertEquals(Collections.singletonList(lead), ui.selectedUnits);
+	}
+
+	@Test
 	void aHideNoticePlayedAheadWaitsForItsFrame() {
 		final MeleeUI ui = selection(unit(PEASANT), unit(PEASANT), new UnitFrameState());
 		final SimFrame shown = ui.unitView.presentedFrame();

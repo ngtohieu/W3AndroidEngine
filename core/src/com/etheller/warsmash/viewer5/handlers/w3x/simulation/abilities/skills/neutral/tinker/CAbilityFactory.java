@@ -54,7 +54,7 @@ public class CAbilityFactory extends CAbilityPassiveSpellBase {
 			game.unitSummoned(factory, spawnedUnit);
 			spawnedUnit.add(game,
 					new CBuffTimedLife(game.getHandleIdAllocator().createId(), this.buffId, getDuration(), false));
-			final AbilityTarget rallyTarget = factory.getRallyTarget(game);
+			final AbilityTarget rallyTarget = factory.getRallyTarget(game, spawnedUnit);
 			if (rallyTarget != null) {
 				spawnedUnit.order(game, OrderIds.smart, rallyTarget);
 			}

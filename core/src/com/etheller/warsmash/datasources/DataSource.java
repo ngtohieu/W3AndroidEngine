@@ -1,13 +1,16 @@
 package com.etheller.warsmash.datasources;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import com.etheller.warsmash.util.Log;
@@ -23,6 +26,18 @@ public interface DataSource {
 	 * @throws IOException
 	 */
 	InputStream getResourceAsStream(String filepath) throws IOException;
+
+	/**
+	 * The stream of a file the data is taken to have. One that is listed and yet cannot be read (a protected or a
+	 * damaged archive) is an error that names it, where its missing stream would be a bare null.
+	 */
+	default InputStream requireStream(final String filepath) throws IOException {
+		final InputStream stream = getResourceAsStream(filepath);
+		if (stream == null) {
+			throw new FileNotFoundException(filepath + " cannot be read");
+		}
+		return stream;
+	}
 
 	/**
 	 * Inefficiently copy a file from the data source onto the Hard Drive of the
@@ -90,6 +105,54 @@ public interface DataSource {
 	 */
 	default IndependentStream.Opener opener(final String filepath) {
 		return null;
+	}
+
+	/**
+	 * Whether a file may be found here whose path begins with this folder, which ends in a separator. False only when
+	 * there is none, under an alias neither, until the {@link #revision()} changes: such a folder needs not be asked
+	 * for each of its files.
+	 */
+	default boolean mayHaveFolder(final String folder) {
+		return true;
+	}
+
+	/** Whether the path begins with the folder, in any letter case and with any of the separators. */
+	static boolean isInFolder(final String path, final String folder) {
+		final int length = folder.length();
+		if (path.length() < length) {
+			return false;
+		}
+		for (int i = 0; i < length; i++) {
+			final char a = path.charAt(i);
+			final char b = folder.charAt(i);
+			if ((a != b) && (Character.toLowerCase(a) != Character.toLowerCase(b)) && !(isSeparator(a) && isSeparator(b))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static boolean isSeparator(final char c) {
+		return (c == '\\') || (c == '/') || (c == ':');
+	}
+
+	/**
+	 * The folders that hold any of the paths, each in the form of {@link CascDataSource#normalizePath} and ending in a
+	 * separator, and "" for any path at all. Made once: a game asks for dozens of folders, and reading a whole list of
+	 * files for each of them takes seconds.
+	 */
+	static Set<String> foldersOf(final Iterable<String> paths) {
+		final Set<String> folders = new HashSet<>();
+		for (final String file : paths) {
+			folders.add("");
+			final String path = CascDataSource.normalizePath(file);
+			for (int end = path.lastIndexOf('\\'); end >= 0; end = path.lastIndexOf('\\', end - 1)) {
+				if (!folders.add(path.substring(0, end + 1))) {
+					break;
+				}
+			}
+		}
+		return folders;
 	}
 
 	/**

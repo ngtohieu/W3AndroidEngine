@@ -236,6 +236,16 @@ class SiphonManaConstantsTest {
 	}
 
 	@Test
+	void anIntervalPastTheEndOfTheStepsNeverDrains() {
+		atStep(5);
+		final CAbilitySiphonMana drain = drain(BUFFS + "DataB1=20\nDataC1=1000000000000\n", "");
+		drain.doEffect(this.game, this.caster, this.enemy);
+		final float mana = this.enemy.getMana();
+		assertTrue(tick(drain, this.enemy, 10));
+		assertEquals(mana, this.enemy.getMana(), 0f);
+	}
+
+	@Test
 	void theOwnerOfADrainedUnitIsToldEverySecond() {
 		final List<CUnit> told = new ArrayList<>();
 		TestObjects.set(this.game, "commandErrorListener", Proxy.newProxyInstance(getClass().getClassLoader(),

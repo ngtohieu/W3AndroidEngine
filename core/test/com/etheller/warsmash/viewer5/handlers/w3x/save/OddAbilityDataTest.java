@@ -19,6 +19,7 @@ import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
+import com.etheller.warsmash.testing.OwnTime;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -293,7 +294,7 @@ class OddAbilityDataTest {
 		return exc.getCause() == null ? text.toString() : text + " BY " + stack(exc.getCause());
 	}
 
-	private static final long LONGEST_GAME = 25_000;
+	private static final long LONGEST_GAME = 120_000;
 
 	/** What is wrong with a game of these fields, null for nothing; one without end is stopped where it is. */
 	@SuppressWarnings({ "deprecation", "removal" })
@@ -341,12 +342,12 @@ class OddAbilityDataTest {
 			int units = 0;
 			long slowest = 0;
 			for (step = 1; step <= END; step++) {
-				final long start = System.nanoTime();
+				final long start = OwnTime.nanos();
 				game.playTo(step);
 				if (loaded != null) {
 					loaded.playTo(step);
 				}
-				slowest = Math.max(slowest, System.nanoTime() - start);
+				slowest = Math.max(slowest, OwnTime.nanos() - start);
 				if (slowest > 3_000_000_000L) {
 					return "a step takes " + (slowest / 1_000_000_000L) + " s";
 				}

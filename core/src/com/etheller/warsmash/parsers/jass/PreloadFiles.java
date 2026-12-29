@@ -29,6 +29,12 @@ public final class PreloadFiles {
 	private PreloadFiles() {
 	}
 
+	/** The game runs only files of these two endings. */
+	static boolean isPreloadName(final String name) {
+		final String lower = name.toLowerCase(Locale.ROOT);
+		return lower.endsWith(".pld") || lower.endsWith(".txt");
+	}
+
 	/** The path below the preload folder that a name stands for, or null when the name leaves the folder. */
 	public static String path(final String name) {
 		if (name == null) {

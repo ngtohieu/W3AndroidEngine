@@ -19,6 +19,7 @@ import com.etheller.warsmash.viewer5.Texture;
  */
 public class WebGL {
 	private static final Pattern DESKTOP_VERSION = Pattern.compile("^\\s*#version\\s+(\\d+)[^\\n]*\\n");
+	private static final Pattern EXTENSIONS = Pattern.compile("^(\\s*#if[^\\n]*\\n(\\s*#extension[^\\n]*\\n)+\\s*#endif[^\\n]*\\n)+");
 	// Shared snippets such as the light system use texture2D in both GLSL 1.x and
 	// 3.x shaders; ES 3.00 only has texture.
 	private static final String ES3_SAMPLER_PRECISION = "precision highp sampler2DArray;\nprecision highp usampler2D;\n"
@@ -33,8 +34,28 @@ public class WebGL {
 	/** Stands for a texture that is not uploaded yet, so what uses it draws nothing. */
 	private final com.badlogic.gdx.graphics.Texture transparentTexture;
 	/** Stand in for a normal map and an ORM map that could not be read, made when first needed. */
-	private com.badlogic.gdx.graphics.Texture neutralNormalTexture;
-	private com.badlogic.gdx.graphics.Texture neutralOrmTexture;
+	/** What a layer takes in place of a texture there is no file for or none that can be read. */
+	public enum StandIn {
+		/** The grey that an unreadable colour map shows; for a layer that doubles what is below, no change of it. */
+		GREY(0x808080FF),
+		/** For a layer that tints what is below or the colour map: leaves it as it is. */
+		WHITE(0xFFFFFFFF),
+		/** For what is added as light, or mirrored: nothing. */
+		BLACK(0x000000FF),
+		/** Leaves the surface flat. */
+		NORMAL(0x8080FFFF),
+		/** A rough, unoccluded, non-metal surface with no team colour. */
+		ORM(0xFFCC0000);
+
+		private final int rgba8888;
+
+		StandIn(final int rgba8888) {
+			this.rgba8888 = rgba8888;
+		}
+	}
+
+	private final com.badlogic.gdx.graphics.Texture[] standIns = new com.badlogic.gdx.graphics.Texture[StandIn
+			.values().length];
 	public ANGLEInstancedArrays instancedArrays;
 
 	public WebGL(final GL20 gl) {
@@ -74,33 +95,30 @@ public class WebGL {
 		this.currentShaderProgram = null;
 		this.emptyTexture.dispose();
 		this.transparentTexture.dispose();
-		if (this.neutralNormalTexture != null) {
-			this.neutralNormalTexture.dispose();
-			this.neutralNormalTexture = null;
-		}
-		if (this.neutralOrmTexture != null) {
-			this.neutralOrmTexture.dispose();
-			this.neutralOrmTexture = null;
+		for (int i = 0; i < this.standIns.length; i++) {
+			if (this.standIns[i] != null) {
+				this.standIns[i].dispose();
+				this.standIns[i] = null;
+			}
 		}
 	}
 
-	/** Binds a normal map that leaves the surface flat, for a normal map that could not be read. */
-	public void bindNeutralNormal(final int unit) {
-		if (this.neutralNormalTexture == null) {
-			this.neutralNormalTexture = solidTexture(0x8080FFFF);
+	/** Binds a texture, or the stand-in where there is none or its file is missing or could not be read. */
+	public void bindTexture(final Texture texture, final int unit, final StandIn standIn) {
+		if ((texture != null) && !texture.isFallback()) {
+			bindTexture(texture, unit);
+			return;
 		}
-		bindPlain(this.neutralNormalTexture, unit);
-	}
-
-	/**
-	 * Binds an ORM map for a rough, unoccluded, non-metal surface with no team colour, for an ORM map that could not be
-	 * read.
-	 */
-	public void bindNeutralOrm(final int unit) {
-		if (this.neutralOrmTexture == null) {
-			this.neutralOrmTexture = solidTexture(0xFFCC0000);
+		if (texture != null) {
+			// one that the memory gave out for is read again once it is drawn
+			DrawState.activateUnit(this.gl, unit);
+			texture.markDrawn();
 		}
-		bindPlain(this.neutralOrmTexture, unit);
+		final int index = standIn.ordinal();
+		if (this.standIns[index] == null) {
+			this.standIns[index] = solidTexture(standIn.rgba8888);
+		}
+		bindPlain(this.standIns[index], unit);
 	}
 
 	/** Binds a texture of libGDX to the unit. */
@@ -188,6 +206,12 @@ public class WebGL {
 				header = "#version 300 es\n" + header + ES3_SAMPLER_PRECISION;
 			}
 			body = source.substring(versionMatcher.end());
+			final Matcher extensions = EXTENSIONS.matcher(body);
+			if (extensions.find() && (Integer.parseInt(versionMatcher.group(1)) < 300)) {
+				// they have to come before the first statement, which is the precision
+				header = extensions.group() + header;
+				body = body.substring(extensions.end());
+			}
 		}
 		return header + body;
 	}

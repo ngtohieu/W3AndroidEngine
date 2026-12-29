@@ -25,15 +25,18 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain.Splat;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.DestructableFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.WorldObjectFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidgetFilterFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
@@ -656,21 +659,16 @@ final class MapViewerSelection {
 		if (framed) {
 			// the frame on screen says whether the tree stands and is one (the simulation may be steps ahead)
 			final int row = frame == null ? -1 : treeRow(renderTree, tree, frame.trees);
-			return (row >= 0) && ((frame.trees.flags[row] & WorldObjectFrameState.DEAD) == 0)
-					&& ((frame.trees.flags[row] & WorldObjectFrameState.TREE) != 0);
+			return (row >= 0) && ((frame.trees.flags(row) & WorldObjectFrameState.DEAD) == 0)
+					&& ((frame.trees.flags(row) & WorldObjectFrameState.TREE) != 0);
 		}
 		return !tree.isDead() && tree.getDestType().getTargetedAs().contains(CTargetType.TREE);
 	}
 
 	/** The row of the tree in the frame: the row it had in the last frame, which holds while the trees stand, or a search. */
 	private static int treeRow(final RenderDestructable renderTree, final CDestructable tree,
-			final WorldObjectFrameState trees) {
-		final int hint = renderTree.treeRowHint;
-		if ((hint >= 0) && (hint < trees.count) && (trees.handle[hint] == tree.getHandleId())
-				&& (trees.serial[hint] == tree.getCreationSerial())) {
-			return hint;
-		}
-		final int row = trees.indexOf(tree.getHandleId(), tree.getCreationSerial());
+			final DestructableFrameState trees) {
+		final int row = trees.indexOf(tree.getHandleId(), tree.getCreationSerial(), renderTree.treeRowHint);
 		renderTree.treeRowHint = row;
 		return row;
 	}
@@ -899,8 +897,8 @@ final class MapViewerSelection {
 				if (row < 0) {
 					continue;
 				}
-				treeX = frame.trees.x[row];
-				treeY = frame.trees.y[row];
+				treeX = frame.trees.x(row);
+				treeY = frame.trees.y(row);
 			}
 			else {
 				treeX = tree.getX();
@@ -917,8 +915,8 @@ final class MapViewerSelection {
 				continue;
 			}
 			if (frame != null) {
-				if (((frame.trees.flags[row] & WorldObjectFrameState.DEAD) != 0)
-						|| ((frame.trees.flags[row] & WorldObjectFrameState.TREE) == 0)
+				if (((frame.trees.flags(row) & WorldObjectFrameState.DEAD) != 0)
+						|| ((frame.trees.flags(row) & WorldObjectFrameState.TREE) == 0)
 						|| !widget.getInstance().shown() || !widget.getInstance().isVisible(viewer.worldScene.camera)) {
 					continue;
 				}
@@ -938,10 +936,15 @@ final class MapViewerSelection {
 
 	/**
 	 * A fingertip covers more ground than a unit's feet, so a tap that misses every unit takes the one whose selection
-	 * circle, widened by the finger tolerance, lies nearest the touched ground point.
+	 * circle, widened by the finger tolerance, lies nearest the touched ground point. The circles are those on screen: the
+	 * simulation may be steps ahead of it.
 	 */
 	static RenderWidget pickNearestUnit(final War3MapViewer viewer, final float x, final float y,
 			final float tolerancePx, final CWidgetFilterFunction filter) {
+		final PresentationClock clock = viewer.getPresentation();
+		if ((clock != null) && (clock.frameBefore() == null)) {
+			return null;
+		}
 		if (!getClickLocation(viewer, viewer.constructionPickHeap, (int) x, (int) y, false, false)) {
 			// A point off the map has no ground to measure from; the point a pick used last would be taken instead.
 			return null;
@@ -954,19 +957,20 @@ final class MapViewerSelection {
 		RenderWidget best = null;
 		float bestGap = Float.MAX_VALUE;
 		for (final RenderWidget widget : viewer.widgets.animated) {
-			if (!(widget instanceof RenderUnit)) {
+			if (!(widget instanceof RenderUnit) && !(widget instanceof RenderItem)) {
 				continue;
 			}
-			final CUnit unit = ((RenderUnit) widget).getSimulationUnit();
+			final float dx = widget.getX() - pickX;
+			final float dy = widget.getY() - pickY;
 			final float radius = widget.getSelectionScale() / 2;
-			if (farBeyondReach(unit.getX() - pickX, unit.getY() - pickY, radius + tolerance)) {
+			if (farBeyondReach(dx, dy, radius + tolerance)) {
 				continue;
 			}
 			if (!widget.getInstance().shown() || !widget.getInstance().isVisible(viewer.worldScene.camera)) {
 				continue;
 			}
-			final float gap = (float) Math.hypot(unit.getX() - pickX, unit.getY() - pickY) - radius;
-			if ((gap <= tolerance) && (gap < bestGap) && filter.call(unit)) {
+			final float gap = (float) Math.hypot(dx, dy) - radius;
+			if ((gap <= tolerance) && (gap < bestGap) && filter.call(widget.getSimulationWidget())) {
 				best = widget;
 				bestGap = gap;
 			}

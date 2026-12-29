@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
+import java.nio.CharBuffer;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -10,12 +11,18 @@ import java.util.IdentityHashMap;
  */
 final class ArrayPool {
 	private final HashMap<IntKey, int[]> ints = new HashMap<>();
+	private final HashMap<CharBuffer, char[]> chars = new HashMap<>();
 	private final HashMap<FloatKey, float[]> floats = new HashMap<>();
 	// Where each pooled key array went in the model's key store.
 	private final IdentityHashMap<Object, Integer> stored = new IdentityHashMap<>();
 
 	int[] intern(final int[] array) {
 		final int[] existing = this.ints.putIfAbsent(new IntKey(array), array);
+		return existing == null ? array : existing;
+	}
+
+	char[] intern(final char[] array) {
+		final char[] existing = this.chars.putIfAbsent(CharBuffer.wrap(array), array);
 		return existing == null ? array : existing;
 	}
 

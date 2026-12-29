@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import com.badlogic.gdx.graphics.Camera;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
+import com.etheller.warsmash.parsers.fdf.frames.FieldViewport;
 import com.etheller.warsmash.input.touch.ScreenEdges;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 
@@ -11,12 +12,13 @@ import com.etheller.warsmash.input.touch.TouchHudGeometry;
  * what the layout code reads as the minimum world; the part really fitted to the screen is smaller by the scale. The
  * scale never takes the 4:3 design wider than the screen.
  */
-public final class HudViewport extends ExtendViewport {
+public final class HudViewport extends ExtendViewport implements FieldViewport {
 	private final float designWidth;
 	private final float designHeight;
 	private float requestedScale = 1;
 	private float scale = 1;
 	private float chosenScale = 1;
+	private float fieldZoom = 1;
 	private boolean stretched;
 	private boolean unscaled;
 	private ScreenEdges edges = ScreenEdges.NONE;
@@ -62,7 +64,6 @@ public final class HudViewport extends ExtendViewport {
 		if (this.screenWidth > 0) {
 			update(this.screenWidth, this.screenHeight, false);
 			centerOnDesign(getCamera());
-			getCamera().update();
 			if (this.scaleListener != null) {
 				this.scaleListener.run();
 			}
@@ -72,6 +73,11 @@ public final class HudViewport extends ExtendViewport {
 	/** The scale in force: the one asked for, as far as the screen is wide enough for the 4:3 design at that size. */
 	public float getScale() {
 		return this.scale;
+	}
+
+	@Override
+	public float getFieldZoom() {
+		return this.fieldZoom;
 	}
 
 	/**
@@ -103,6 +109,7 @@ public final class HudViewport extends ExtendViewport {
 		final float fits = TouchHudGeometry.fittingScale(aspect);
 		this.scale = scaleFor(this.stretched, requestedScale, fits);
 		this.chosenScale = scaleFor(false, this.requestedScale, fits);
+		this.fieldZoom = this.stretched ? 1 : (fits < 1 ? 1 : this.scale);
 		if (this.stretched) {
 			setWorldSize(this.designWidth / (1 - (2 * this.cornerShare)), this.designHeight);
 			setScreenBounds(0, 0, screenWidth, screenHeight);
@@ -142,8 +149,12 @@ public final class HudViewport extends ExtendViewport {
 		return this.cornerShare;
 	}
 
-	/** Where the camera of the interface looks: the design's middle sideways, the visible middle upwards. */
+	/**
+	 * Where the camera of the interface looks: the design's middle sideways, the visible middle upwards. Brought up to
+	 * date at once, as the models drawn beside the interface are placed by it before the next frame is.
+	 */
 	public void centerOnDesign(final Camera camera) {
 		camera.position.set(this.designWidth / 2, Math.min(this.designHeight, getWorldHeight()) / 2, 0);
+		camera.update();
 	}
 }

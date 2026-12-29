@@ -6,8 +6,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.WayGateEdge
 
 /**
  * Both stages together: the long way over the terrain, then local searches along it, each to the point some way ahead.
- * A walking unit makes the next local search on its way; {@link #findWay} makes all of them at once, for a caller
- * that wants the whole way. One is enough for all units, which search one after the other.
+ * A walking unit makes the next local search on its way (see {@link LongWay}); {@link #findWay} makes all of them at
+ * once, for a caller that wants the whole way. One is enough for all units, which search one after the other.
  */
 public final class TwoStageSearch {
 	private static final int TYPES = MovementType.values().length;
@@ -19,14 +19,10 @@ public final class TwoStageSearch {
 	private final SearchPath longWay = new SearchPath();
 	private final SearchPath localWay = new SearchPath();
 	private final SearchPath way = new SearchPath();
+	private final LongWay wholeWay = new LongWay();
 	private boolean reached;
 	private int localNodes;
 	private int mostLocalNodes;
-
-	/** Where the point ahead on the long way is: the point of the way it is on the way to, and its position. */
-	private int aheadNext;
-	private float aheadX;
-	private float aheadY;
 
 	public TwoStageSearch(final PathingGrid grid) {
 		this.grid = grid;
@@ -57,8 +53,13 @@ public final class TwoStageSearch {
 		this.longWay.add(startX, startY);
 		final int length = this.longSearch.getWayLength();
 		final int offset = wide ? PathSearchConstants.WIDE_WAY_POINT_CELL : PathSearchConstants.WAY_POINT_CELL;
-		for (int i = 1; i < (length - 1); i++) {
-			addSquarePoint(this.longSearch.getPlaceX(i), this.longSearch.getPlaceY(i), offset);
+		for (int i = 1; i < length; i++) {
+			if (this.longSearch.isThroughGate(i)) {
+				addGatePoint(terrain, gates, i, offset);
+			}
+			else if (i < (length - 1)) {
+				addSquarePoint(this.longSearch.getPlaceX(i), this.longSearch.getPlaceY(i), offset);
+			}
 		}
 		if (this.longSearch.isReached()) {
 			this.longWay.add(goalX, goalY);
@@ -69,6 +70,44 @@ public final class TwoStageSearch {
 			addSquarePoint((node % terrain.getWidth()) + half, (node / terrain.getWidth()) + half,
 					half > 0 ? offset - 1 : offset);
 		}
+	}
+
+	/** The point of a square before the gate, inside the area of the gate, that lies nearest to the point before. */
+	private void addGatePoint(final TerrainSquares terrain, final WayGateEdges gates, final int index,
+			final int offset) {
+		final int gate = this.longSearch.getGate(index);
+		final int node = this.longSearch.getWayNode(index - 1);
+		final int size = terrain.getNodeSize(node);
+		final float fromX = this.longWay.getX(this.longWay.size() - 1);
+		final float fromY = this.longWay.getY(this.longWay.size() - 1);
+		float bestX = 0;
+		float bestY = 0;
+		double nearest = Double.MAX_VALUE;
+		// a gate smaller than a square may hold none of their points; any of its cells will do then
+		for (int step = PathSearchConstants.SQUARE_CELLS; (step > 0) && (nearest == Double.MAX_VALUE); step--) {
+			final int first = step == 1 ? 0 : offset;
+			final int cellX = (node % terrain.getWidth()) * PathSearchConstants.SQUARE_CELLS;
+			final int cellY = (node / terrain.getWidth()) * PathSearchConstants.SQUARE_CELLS;
+			for (int up = first; up < ((size * PathSearchConstants.SQUARE_CELLS) + first); up += step) {
+				for (int across = first; across < ((size * PathSearchConstants.SQUARE_CELLS) + first); across += step) {
+					final float x = this.grid.getWorldX(cellX + across);
+					final float y = this.grid.getWorldY(cellY + up);
+					final double dx = x - fromX;
+					final double dy = y - fromY;
+					final double distance = (dx * dx) + (dy * dy);
+					if ((distance < nearest) && gates.isInArea(gate, x, y)) {
+						nearest = distance;
+						bestX = x;
+						bestY = y;
+					}
+				}
+			}
+		}
+		if (nearest == Double.MAX_VALUE) {
+			bestX = fromX;
+			bestY = fromY;
+		}
+		this.longWay.add(gates.point(gate, bestX, bestY));
 	}
 
 	private void addSquarePoint(final int squareX, final int squareY, final int offset) {
@@ -109,22 +148,13 @@ public final class TwoStageSearch {
 		this.localNodes = 0;
 		this.mostLocalNodes = 0;
 		findLongWay(movementType, collisionRadius, startX, startY, goalX, goalY, nodeLimit, null);
-		this.aheadNext = 1;
-		this.aheadX = startX;
-		this.aheadY = startY;
-		float x = startX;
-		float y = startY;
-		while (this.aheadNext < this.longWay.size()) {
-			goAhead(field);
-			findLocalWay(field, x, y, this.aheadX, this.aheadY);
-			this.localNodes += this.localSearch.getNodesTaken();
-			this.mostLocalNodes = Math.max(this.mostLocalNodes, this.localSearch.getNodesTaken());
-			for (int next = 1; next < this.localWay.size(); next++) {
-				next = WayStraightener.farthestInLine(this.grid, field, x, y, this.localWay, next);
-				x = this.localWay.getX(next);
-				y = this.localWay.getY(next);
-				this.way.add(x, y);
-			}
+		final LongWay ahead = this.wholeWay;
+		ahead.getPoints().copyAfterStart(this.longWay);
+		ahead.begin(this.longSearch.isReached(), startX, startY);
+		while (ahead.hasMore()) {
+			ahead.goAhead(this.grid, field);
+			final int before = this.way.size() - 1;
+			addPiece(field, this.way.getX(before), this.way.getY(before), ahead.getAheadX(), ahead.getAheadY());
 			if (this.localSearch.isAtTarget()) {
 				this.reached = true;
 				return;
@@ -136,30 +166,25 @@ public final class TwoStageSearch {
 		this.reached = this.longSearch.isReached() && this.localSearch.isReached();
 	}
 
-	/** Moves the point ahead on along the long way, and to the next bend when the unit has no room where it ends up. */
-	private void goAhead(final UnitField field) {
-		float left = PathSearchConstants.WALK_AHEAD;
-		while (this.aheadNext < this.longWay.size()) {
-			final float dx = this.longWay.getX(this.aheadNext) - this.aheadX;
-			final float dy = this.longWay.getY(this.aheadNext) - this.aheadY;
-			final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
-			if (length > left) {
-				final float x = this.aheadX + (dx * (left / length));
-				final float y = this.aheadY + (dy * (left / length));
-				if (field.isTerrainFree(this.grid.getCellX(x), this.grid.getCellY(y))) {
-					this.aheadX = x;
-					this.aheadY = y;
-					return;
-				}
-				left = 0;
-			}
-			this.aheadX = this.longWay.getX(this.aheadNext);
-			this.aheadY = this.longWay.getY(this.aheadNext);
-			this.aheadNext++;
-			left -= length;
-			if (left <= 0) {
-				return;
-			}
+	/** One local search and its way, straightened; {@link #getWay} is that way alone then, its start left out. */
+	void findPiece(final UnitField field, final float x, final float y, final float toX, final float toY) {
+		this.way.clear();
+		this.localNodes = 0;
+		addPiece(field, x, y, toX, toY);
+	}
+
+	private void addPiece(final UnitField field, final float fromX, final float fromY, final float toX,
+			final float toY) {
+		findLocalWay(field, fromX, fromY, toX, toY);
+		this.localNodes += this.localSearch.getNodesTaken();
+		this.mostLocalNodes = Math.max(this.mostLocalNodes, this.localSearch.getNodesTaken());
+		float x = fromX;
+		float y = fromY;
+		for (int next = 1; next < this.localWay.size(); next++) {
+			next = WayStraightener.farthestInLine(this.grid, field, x, y, this.localWay, next);
+			x = this.localWay.getX(next);
+			y = this.localWay.getY(next);
+			this.way.add(x, y);
 		}
 	}
 

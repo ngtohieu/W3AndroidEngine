@@ -47,12 +47,125 @@ public final class CampaignCatalog {
 	private static final String[] FORSAKEN_KINGDOM_MAPS = { "Campaign\\ForsakenKingdom\\HumanRe01.w3xd",
 		"Campaign\\ForsakenKingdom\\UndeadRe01.w3xd", "Campaign\\ForsakenKingdom\\HumanRe01.w3x",
 		"Campaign\\ForsakenKingdom\\UndeadRe01.w3x" };
+	/** Forsaken Kingdom's own campaign list, apart from the lists of the older campaigns. */
+	private static final String FORSAKEN_KINGDOM_FILE = "UI\\CampaignInfoDLC01.txt";
+	private static final String[] FORSAKEN_KINGDOM_SECTIONS = { "HumanRE", "UndeadRE" };
+	/** Where the missions of a campaign file made of Forsaken Kingdom's maps lie, in lower case. */
+	private static final String FORSAKEN_KINGDOM_FOLDER = "campaign\\forsakenkingdom\\";
 
 	/**
 	 * The number every custom campaign is known by: scripts of a custom campaign keep their progress in the
 	 * campaign's own, so no number of the game's list is taken.
 	 */
 	public static final int CUSTOM_CAMPAIGN = 1000;
+
+	/**
+	 * One of the two campaigns of Forsaken Kingdom within a campaign file of its missions: named, listed and shown as
+	 * the game's own list of them has it, played from the file's buttons.
+	 */
+	public static final class Part {
+		private final Entry look;
+		private final String section;
+		private final List<CampaignMission> missions;
+		private final int[] buttons;
+		/** The maps of all the file's buttons, by file name in lower case. */
+		private final List<String> maps;
+
+		private Part(final Entry look, final String section, final List<CampaignMission> missions, final int[] buttons,
+				final List<String> maps) {
+			this.look = look;
+			this.section = section;
+			this.missions = Collections.unmodifiableList(missions);
+			this.buttons = buttons;
+			this.maps = maps;
+		}
+
+		/** The names, cinematics and background of the part. */
+		public CampaignMenuData getData() {
+			return this.look.data;
+		}
+
+		/** What the part's pages stand in front of. */
+		public Entry getLook() {
+			return this.look;
+		}
+
+		/** The missions the game's list names, in its order; a mission played over several maps is one. */
+		public List<CampaignMission> getMissions() {
+			return this.missions;
+		}
+
+		/** The campaign file's button that starts a listed mission. */
+		public int getButton(final int listed) {
+			return this.buttons[listed];
+		}
+
+		/** The game campaign whose result banner the part's victories show. */
+		public String getBannerSection() {
+			return this.section.equalsIgnoreCase(FORSAKEN_KINGDOM_SECTIONS[0]) ? "Human" : "Undead";
+		}
+
+		private boolean holds(final int button) {
+			return (button >= 0) && (button < this.maps.size())
+					&& this.maps.get(button).startsWith(this.section.toLowerCase(Locale.ROOT));
+		}
+
+		/** The listed mission a button's map belongs to, -1 when it is not of this part. */
+		public int listedOf(final int button) {
+			int found = -1;
+			if (holds(button)) {
+				for (int i = 0; i < this.buttons.length; i++) {
+					if ((this.buttons[i] <= button) && ((found < 0) || (this.buttons[i] > this.buttons[found]))) {
+						found = i;
+					}
+				}
+			}
+			return found;
+		}
+
+		/**
+		 * Whether a button's mission has been reached: the part's first, one a map made available (the maps number the
+		 * two campaigns by their places in the game's list), one already won, or the one after a mission whose last map
+		 * has been won.
+		 */
+		private boolean isReached(final Entry entry, final int button) {
+			final int listed = listedOf(button);
+			if (listed <= 0) {
+				return listed == 0;
+			}
+			final int campaign = this.section.equalsIgnoreCase(FORSAKEN_KINGDOM_SECTIONS[0]) ? 0 : 1;
+			if (entry.customProgress.isMissionAvailable(campaign, listed) || (wonButton(entry, listed, null) >= 0)) {
+				return true;
+			}
+			return isMissionWon(entry, lastButton(listed - 1), null);
+		}
+
+		/** The button of the last of a listed mission's maps. */
+		private int lastButton(final int listed) {
+			int last = this.buttons[listed];
+			for (int i = last + 1; i < this.maps.size(); i++) {
+				if (listedOf(i) == listed) {
+					last = i;
+				}
+			}
+			return last;
+		}
+
+		/** Whether the last map of the part's last mission has been won. */
+		public boolean isCompleted(final Entry entry) {
+			return isMissionWon(entry, lastButton(this.buttons.length - 1), null);
+		}
+
+		/** The button among a listed mission's maps that has been won, -1 when none. */
+		public int wonButton(final Entry entry, final int listed, final CCampaignProgress.Snapshot progress) {
+			for (int button = this.buttons[listed]; button < this.maps.size(); button++) {
+				if ((listedOf(button) == listed) && isMissionWon(entry, button, progress)) {
+					return button;
+				}
+			}
+			return -1;
+		}
+	}
 
 	/** A campaign with the number scripts know it by. */
 	public static final class Entry {
@@ -74,6 +187,9 @@ public final class CampaignCatalog {
 		private boolean ownBackground;
 		/** The look of the chapters the campaign gives a background of their own, by the chapter's lower-case title. */
 		private Map<String, Entry> chapterLooks = Collections.emptyMap();
+		/** Whether the campaign file's missions are Forsaken Kingdom's. */
+		private boolean forsakenKingdom;
+		private List<Part> parts = Collections.emptyList();
 
 		private Entry(final CampaignMenuData data, final int number, final String section) {
 			this.data = data;
@@ -84,6 +200,26 @@ public final class CampaignCatalog {
 
 		public boolean isCustom() {
 			return this.customFile != null;
+		}
+
+		/** Whether the custom campaign is made of Forsaken Kingdom's missions, which need that game data. */
+		public boolean isForsakenKingdom() {
+			return this.forsakenKingdom;
+		}
+
+		/** The campaigns a Forsaken Kingdom campaign file is shown as; empty for every other campaign. */
+		public List<Part> getParts() {
+			return this.parts;
+		}
+
+		/** The part a button's mission belongs to; null for none. */
+		public Part partOfButton(final int button) {
+			for (final Part part : this.parts) {
+				if (part.listedOf(button) >= 0) {
+					return part;
+				}
+			}
+			return null;
 		}
 
 		/** The custom campaign's file; null for a campaign of the game's list. */
@@ -136,6 +272,15 @@ public final class CampaignCatalog {
 			return this.section;
 		}
 
+		/**
+		 * The campaign's name in a profile's progress: its section in the combined list, whatever list the data have. The
+		 * lists of the older data name the campaigns of both games alike.
+		 */
+		public String getProgressSection() {
+			return this.expansion && !this.section.toLowerCase(Locale.ROOT).endsWith("ex") ? this.section + "Ex"
+					: this.section;
+		}
+
 		/** Whether the campaign is one of The Frozen Throne's. */
 		public boolean isExpansion() {
 			return this.expansion;
@@ -154,6 +299,7 @@ public final class CampaignCatalog {
 	private final Map<Integer, String> screenModels = new HashMap<>();
 	private DataTable reforgedStrings;
 	private boolean forsakenKingdom;
+	private final List<CampaignMenuData> forsakenKingdomData = new ArrayList<>();
 
 	private CampaignCatalog(final DataTable strings, final CCampaignProgress.CampaignList list,
 			final boolean classicList, final boolean unified) {
@@ -228,6 +374,7 @@ public final class CampaignCatalog {
 	private CampaignCatalog withReforged(final DataSource dataSource) throws IOException {
 		this.dataSource = dataSource;
 		this.forsakenKingdom = hasForsakenKingdom(dataSource);
+		readForsakenKingdom(dataSource);
 		if (dataSource.has(REFORGED_FILE)) {
 			this.reforgedStrings = new DataTable(StringBundle.EMPTY);
 			try (InputStream stream = dataSource.getResourceAsStream(REFORGED_FILE)) {
@@ -419,15 +566,93 @@ public final class CampaignCatalog {
 		final Entry entry = customEntry(data, look != null ? look.section : "", campaign.getFile(), visible, progress);
 		entry.variableDifficulty = info.isVariableDifficulty();
 		entry.ownBackground = background != null;
+		entry.forsakenKingdom = isForsakenKingdomFile(missions);
+		entry.parts = entry.forsakenKingdom ? parts(entry) : Collections.emptyList();
 		entry.chapterLooks = chapterLooks(campaign, entry);
 		return entry;
+	}
+
+	private static String normalMap(final String map) {
+		return map.replace('/', '\\').toLowerCase(Locale.ROOT);
+	}
+
+	/** A map's file name without its extension, in lower case. */
+	private static String mapName(final String map) {
+		final String path = normalMap(map);
+		final String file = path.substring(path.lastIndexOf('\\') + 1);
+		final int dot = file.lastIndexOf('.');
+		return dot > 0 ? file.substring(0, dot) : file;
+	}
+
+	private static boolean isForsakenKingdomFile(final List<CampaignMission> missions) {
+		for (final CampaignMission mission : missions) {
+			if (!normalMap(mission.getMapFilename()).startsWith(FORSAKEN_KINGDOM_FOLDER)) {
+				return false;
+			}
+		}
+		return !missions.isEmpty();
+	}
+
+	/** The two campaigns of the game's Forsaken Kingdom list that the file holds missions of. */
+	private List<Part> parts(final Entry own) {
+		final List<CampaignMission> buttons = own.data.getMissions();
+		final List<String> maps = new ArrayList<>();
+		for (final CampaignMission button : buttons) {
+			maps.add(mapName(button.getMapFilename()));
+		}
+		final List<Part> parts = new ArrayList<>();
+		for (int p = 0; p < this.forsakenKingdomData.size(); p++) {
+			final CampaignMenuData data = this.forsakenKingdomData.get(p);
+			final List<CampaignMission> listed = new ArrayList<>();
+			final List<Integer> numbers = new ArrayList<>();
+			for (final CampaignMission mission : data.getMissions()) {
+				final int button = maps.indexOf(mapName(mission.getMapFilename()));
+				if (button >= 0) {
+					listed.add(new CampaignMission(mission.getHeader(), mission.getMissionName(),
+							buttons.get(button).getMapFilename()));
+					numbers.add(button);
+				}
+			}
+			if (listed.isEmpty()) {
+				continue;
+			}
+			final Entry look = new Entry(data, CUSTOM_CAMPAIGN, FORSAKEN_KINGDOM_SECTIONS[p]);
+			look.ownBackground = true;
+			parts.add(new Part(look, FORSAKEN_KINGDOM_SECTIONS[p], listed,
+					numbers.stream().mapToInt(Integer::intValue).toArray(), maps));
+		}
+		return Collections.unmodifiableList(parts);
+	}
+
+	/** The names, cinematics and backgrounds of the two Forsaken Kingdom campaigns; empty without them. */
+	public List<CampaignMenuData> getForsakenKingdomData() {
+		return Collections.unmodifiableList(this.forsakenKingdomData);
+	}
+
+	private void readForsakenKingdom(final DataSource dataSource) throws IOException {
+		if (!this.forsakenKingdom || !dataSource.has(FORSAKEN_KINGDOM_FILE)) {
+			return;
+		}
+		final DataTable table = new DataTable(StringBundle.EMPTY);
+		try (InputStream stream = dataSource.getResourceAsStream(FORSAKEN_KINGDOM_FILE)) {
+			table.readTXT(stream, true);
+		}
+		for (final String section : FORSAKEN_KINGDOM_SECTIONS) {
+			final Element element = table.get(section);
+			if (element == null) {
+				this.forsakenKingdomData.clear();
+				return;
+			}
+			this.forsakenKingdomData.add(new CampaignMenuData(element));
+		}
 	}
 
 	/** The optional member of a custom campaign that gives chapters a look of their own. */
 	public static final String CHAPTER_LOOKS_FILE = "campaignbackdrops.txt";
 
 	/**
-	 * The chapters a custom campaign gives the look of a game campaign (or a background model of the game's skin) in
+	 * The chapters a custom campaign gives the look of a game campaign, of a Forsaken Kingdom one (or a background
+	 * model of the game's skin) in
 	 * {@link #CHAPTER_LOOKS_FILE}: one "chapter title = campaign section or background field" line each; the other
 	 * chapters keep the campaign's look.
 	 */
@@ -437,7 +662,7 @@ public final class CampaignCatalog {
 		}
 		final Map<String, Entry> looks = new HashMap<>();
 		try (BufferedReader in = new BufferedReader(new InputStreamReader(
-				campaign.getContents().getResourceAsStream(CHAPTER_LOOKS_FILE), StandardCharsets.UTF_8))) {
+				campaign.getContents().requireStream(CHAPTER_LOOKS_FILE), StandardCharsets.UTF_8))) {
 			String line;
 			while ((line = in.readLine()) != null) {
 				line = line.trim();
@@ -447,7 +672,13 @@ public final class CampaignCatalog {
 				}
 				final String chapter = campaign.text(line.substring(0, equals).trim()).trim().toLowerCase(Locale.ROOT);
 				final String value = line.substring(equals + 1).trim();
-				final Entry game = entryOfSection(value);
+				Entry game = entryOfSection(value);
+				for (int p = 0; (game == null) && (p < this.forsakenKingdomData.size()); p++) {
+					if (FORSAKEN_KINGDOM_SECTIONS[p].equalsIgnoreCase(value)) {
+						game = new Entry(this.forsakenKingdomData.get(p), CUSTOM_CAMPAIGN, value);
+						game.ownBackground = true;
+					}
+				}
 				if (game != null) {
 					looks.put(chapter, game);
 				}
@@ -469,6 +700,16 @@ public final class CampaignCatalog {
 	public Entry entryOfSection(final String section) {
 		for (final Entry entry : this.entries) {
 			if (entry.section.equalsIgnoreCase(section)) {
+				return entry;
+			}
+		}
+		return null;
+	}
+
+	/** The game's campaign of a {@link Entry#getProgressSection() section of the progress}, or null. */
+	public Entry entryOfProgressSection(final String section) {
+		for (final Entry entry : this.entries) {
+			if (entry.getProgressSection().equalsIgnoreCase(section)) {
 				return entry;
 			}
 		}
@@ -568,12 +809,19 @@ public final class CampaignCatalog {
 
 	/**
 	 * In an open campaign the first mission and those a script made available; in a custom campaign the buttons shown
-	 * from the start and those its scripts showed.
+	 * from the start, those its scripts showed and the missions won, however the player came to them.
 	 */
 	public static boolean isMissionOpen(final Entry entry, final int mission, final CCampaignProgress.Snapshot progress) {
 		if (entry.isCustom()) {
+			for (final Part part : entry.parts) {
+				// The file shows every button from the start; the campaigns it is made of open mission by mission.
+				if (part.holds(mission)) {
+					return part.isReached(entry, mission);
+				}
+			}
 			return (mission >= 0) && (mission < entry.visibleFromStart.length)
-					&& (entry.visibleFromStart[mission] || entry.customProgress.isCustomCampaignButtonVisible(mission));
+					&& (entry.visibleFromStart[mission] || entry.customProgress.isCustomCampaignButtonVisible(mission)
+							|| isMissionWon(entry, mission, progress));
 		}
 		return isOpen(entry, progress) && ((mission == 0) || progress.isMissionAvailable(entry.number, mission));
 	}
@@ -630,6 +878,10 @@ public final class CampaignCatalog {
 	/** Whether the player has won the last mission of a version of the campaign maps. */
 	public static boolean isCompleted(final Entry entry, final CCampaignProgress.Snapshot progress,
 			final boolean reforged) {
+		if (!entry.getParts().isEmpty()) {
+			// One file holds two campaigns: the end of its last button is the end of only one of them.
+			return entry.getParts().stream().allMatch(part -> part.isCompleted(entry));
+		}
 		return isMissionWon(entry, entry.getMissions(reforged).size() - 1, progress, reforged);
 	}
 

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,8 +30,15 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.Texture.TextureWrap;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.input.touch.CapturedMouse;
+import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.ScreenEdges;
+import com.etheller.warsmash.launcher.TouchHudLayoutStore;
+import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.input.touch.VirtualCursorAccess;
+import com.etheller.warsmash.launcher.ArenaOptions;
+import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
@@ -44,6 +52,7 @@ import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerState;
@@ -134,6 +143,172 @@ class GameWindowsTest {
 			}
 		});
 		none(faults);
+	}
+
+	/** Every page of the options stands whole on the screen under every scheme, its rows and OK and Cancel clear of each other. */
+	@Test
+	void theOptionsFitUnderEveryScheme() throws Exception {
+		final Set<String> faults = new TreeSet<>();
+		final TouchHudLayoutStore before = TouchHudLayoutStore.Holder.get();
+		TouchHudLayoutStore.Holder.install(InterfaceStage.nothing(TouchHudLayoutStore.class));
+		final Field debugging = DebugPaths.class.getDeclaredField("available");
+		debugging.setAccessible(true);
+		final boolean debuggingBefore = DebugPaths.isAvailable();
+		DebugPaths.makeAvailable();
+		try {
+			for (final int[] screen : new int[][] { { 1600, 720 }, { 2340, 1080 }, { 1280, 800 }, { 1024, 768 } }) {
+				for (final int size : new int[] { 80, 100, 150 }) {
+					for (final TouchLayout layout : TouchLayout.values()) {
+						for (final boolean mouse : new boolean[] { false, true }) {
+							final String at = " at " + screen[0] + "x" + screen[1] + ", " + size + " %, " + layout
+									+ (mouse ? " with a mouse" : "");
+							try (GameWindows windows = new GameWindows(new HudStage(screen[0], screen[1], size,
+									HudStage.Data.WIDE, layout == TouchLayout.HERO_ARENA, 3, WindowFrames.all(SAVE_WINDOW)),
+									12, this.saves)) {
+								TouchInputRouter.installedRouter().setTouchLayout(layout);
+								CapturedMouse.setActive(mouse);
+								optionPages(windows, layout, at, faults);
+							}
+						}
+					}
+				}
+			}
+		}
+		finally {
+			CapturedMouse.setActive(false);
+			TouchHudLayoutStore.Holder.install(before);
+			debugging.setBoolean(null, debuggingBefore);
+		}
+		none(faults);
+	}
+
+	/** The axes of a mouse are turned only where the platform has its pointer captured, which a computer never has. */
+	@Test
+	void theInvertedAxesAreOfferedForACapturedMouseOnly() throws Exception {
+		final TouchHudLayoutStore before = TouchHudLayoutStore.Holder.get();
+		TouchHudLayoutStore.Holder.install(InterfaceStage.nothing(TouchHudLayoutStore.class));
+		try (GameWindows windows = new GameWindows(
+				new HudStage(1920, 1080, 100, HudStage.Data.WIDE, false, 3, WindowFrames.all(SAVE_WINDOW)), 12,
+				this.saves)) {
+			TouchInputRouter.installedRouter().setScheme(ControlScheme.MOUSE_KEYBOARD);
+			windows.menu();
+			windows.openMenu();
+			windows.press("OptionsButton");
+			for (final boolean captured : new boolean[] { false, true, false }) {
+				CapturedMouse.setActive(captured);
+				windows.press("GameplayButton");
+				for (final String frame : new String[] { "SmashMouseInvertX", "SmashMouseInvertXLabel",
+						"SmashMouseInvertY", "SmashMouseInvertYLabel" }) {
+					assertEquals(captured, windows.hud.stage.root.getFrameByName(frame, 0).isVisible(),
+							frame + ", captured: " + captured);
+				}
+				windows.press("OptionsCancelButton");
+			}
+		}
+		finally {
+			CapturedMouse.setActive(false);
+			TouchHudLayoutStore.Holder.install(before);
+		}
+	}
+
+	private static void optionPages(final GameWindows windows, final TouchLayout layout, final String at,
+			final Set<String> faults) {
+		windows.menu();
+		windows.openMenu();
+		windows.press("OptionsButton");
+		for (final String page : new String[] { "VideoButton", "SoundButton", "NetworkButton", "GameplayButton" }) {
+			final List<GameWindows.Control> controls = windows.press(page);
+			assertEquals(page.equals("NetworkButton"),
+					controls.stream().anyMatch(control -> String.valueOf(control.name).contains("DebugPaths")), page + at);
+			wholePage(windows, " behind " + page + at, faults);
+			if (!page.equals("GameplayButton")) {
+				windows.press("OptionsCancelButton");
+			}
+		}
+		if (layout == TouchLayout.HERO_ARENA) {
+			((GlueTextButtonFrame) TestObjects.get(TestObjects.get(windows.hud.stage.ui.gameMenu, "options"),
+					"arenaButton")).onClick(0);
+			for (int page = 0; page < ArenaOptions.values().length; page++) {
+				wholePage(windows, " on the page " + ArenaOptions.values()[page] + at, faults);
+				windows.press("SmashArenaNext");
+			}
+		}
+	}
+
+	private static void wholePage(final GameWindows windows, final String at, final Set<String> faults) {
+		final List<GameWindows.Control> controls = windows.menuControls();
+		usable(windows, controls, at, faults);
+		for (final String button : new String[] { "OptionsOKButton", "OptionsCancelButton" }) {
+			assertTrue(controls.stream().anyMatch(control -> button.equals(control.name)), button + at);
+		}
+		final Rectangle panel = windows.place(windows.hud.stage.root.getFrameByName("OptionsPanel", 0));
+		if (outside(windows.hud.screen(), panel) > SLACK) {
+			faults.add("the page " + panel + " off the screen" + at);
+		}
+		for (final GameWindows.Control row : windows.frames(windows.hud.stage.ui.smashEscMenu)) {
+			final boolean label = (row.name != null) && row.name.startsWith("Smash")
+					&& (row.name.endsWith("Label") || row.name.endsWith("Value"));
+			if (label && (outside(panel, row.at) > SLACK)) {
+				faults.add(row.name + " off the page" + at);
+			}
+			for (final GameWindows.Control control : controls) {
+				if (label && (Math.min(row.at.x + row.at.width, control.at.x + control.at.width)
+						- Math.max(row.at.x, control.at.x) > SLACK)
+						&& (Math.min(row.at.y + row.at.height, control.at.y + control.at.height)
+								- Math.max(row.at.y, control.at.y) > SLACK)) {
+					faults.add(row.name + " over " + control.name + at);
+				}
+			}
+		}
+		for (final GameWindows.Control control : controls) {
+			if (outside(panel, control.at) > SLACK) {
+				faults.add(control.name + " off the page" + at);
+			}
+		}
+	}
+
+	@Test
+	void theClockAndTheActionsAreChosenOnTheVideoPage() throws IOException {
+		try (GameWindows windows = windows(SHAPES[3], HudStage.Data.values()[0])) {
+			TestObjects.set(windows.hud.stage.ui, "musicPlayer", MusicPlayer.DO_NOTHING);
+			windows.menu();
+			windows.openMenu();
+			windows.press("OptionsButton");
+			for (int time = 0; time < 2; time++) {
+				windows.press("VideoButton");
+				final GameUI root = windows.hud.stage.root;
+				final CheckBoxFrame clock = (CheckBoxFrame) root.getFrameByName("SmashShowClock", 0);
+				final CheckBoxFrame actions = (CheckBoxFrame) root.getFrameByName("SmashShowActions", 0);
+				assertEquals(time == 1, clock.isChecked());
+				assertEquals(time == 1, actions.isChecked());
+				clock.onClick(0);
+				actions.onClick(0);
+				windows.press("OptionsOKButton");
+				assertEquals(time == 0, GameOptions.get().isShowClock());
+				assertEquals(time == 0, GameOptions.get().isShowActions());
+			}
+		}
+	}
+
+	@Test
+	void theHeroColorsOfTheMinimapAreChosenOnTheGameplayPage() throws IOException {
+		try (GameWindows windows = windows(SHAPES[3], HudStage.Data.values()[0])) {
+			TestObjects.set(windows.hud.stage.ui, "musicPlayer", MusicPlayer.DO_NOTHING);
+			windows.menu();
+			windows.openMenu();
+			windows.press("OptionsButton");
+			for (final int colors : new int[] { LauncherOptions.HERO_COLORS_BY_SIDE,
+				LauncherOptions.HERO_COLORS_OF_PLAYERS }) {
+				windows.press("GameplayButton");
+				windows.press("SmashHeroColorsButton");
+				windows.press("OptionsCancelButton");
+				assertEquals(1 - colors, GameOptions.get().getHeroMinimapColors());
+				windows.press("GameplayButton");
+				windows.press("SmashHeroColorsButton");
+				windows.press("OptionsOKButton");
+				assertEquals(colors, GameOptions.get().getHeroMinimapColors());
+			}
+		}
 	}
 
 	@Test
@@ -443,6 +618,30 @@ class GameWindowsTest {
 		none(faults);
 	}
 
+	@Test
+	void theSaveWindowStandsStillOverTheKeyboard() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		for (final int[] screen : SHAPES) {
+			for (final float height : new float[] { 0.288f, SAVE_WINDOW }) {
+				try (GameWindows windows = new GameWindows(new HudStage(screen[0], screen[1], 120, HudStage.Data.WIDE, false, 3,
+						WindowFrames.all(height, true)), 2, this.saves)) {
+					windows.menu();
+					windows.openMenu();
+					windows.press("SaveGameButton");
+					for (final float part : new float[] { 0.4f, 0.5f, 0.6f }) {
+						windows.keyboard(part);
+						final List<GameWindows.Control> first = windows.menuControls();
+						for (int frame = 0; frame < 3; frame++) {
+							windows.keyboard(part);
+							moved(first, windows.menuControls(), " a frame later on " + screen[0] + ", keyboard " + part, faults);
+						}
+					}
+				}
+			}
+		}
+		none(faults);
+	}
+
 	private static void moved(final List<GameWindows.Control> fresh, final List<GameWindows.Control> now, final String at,
 			final Set<String> faults) {
 		assertEquals(fresh.size(), now.size(), at);
@@ -630,6 +829,45 @@ class GameWindowsTest {
 
 	private static String text(final GameWindows windows, final String kind, final int player) {
 		return ((StringFrame) windows.hud.stage.root.getFrameByName(kind, player)).getText();
+	}
+
+	/** A part of the row of a player, who is at least 1. */
+	private static AbstractRenderableFrame delayFrame(final MeleeAllianceDialog dialog, final String part, final int player) {
+		return (AbstractRenderableFrame) TestObjects.get(((List<?>) TestObjects.get(dialog, "rows")).get(player - 1), part);
+	}
+
+	/** A LAN game's delays stand whole between the name, which makes room, and the Ally box; they follow the link. */
+	@Test
+	void theDelaysOfALanGameStandBesideTheNames() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		everywhere(4, (windows, at) -> {
+			final int[] delays = { 0, 45, 0, 1250 };
+			final MeleeAllianceDialog dialog = windows.allies();
+			for (int player = 1; player < 4; player++) {
+				windows.hud.stage.simulation.getPlayer(player).setName("A player's long name");
+			}
+			dialog.setDelays(player -> delays[player]);
+			windows.allianceWindow();
+			final GameUI root = windows.hud.stage.root;
+			assertFalse(delayFrame(dialog, "delayText", 2).isVisible(), at);
+			assertFalse(delayFrame(dialog, "delayMark", 2).isVisible(), at);
+			assertEquals("45 ms", ((StringFrame) delayFrame(dialog, "delayText", 1)).getText(), at);
+			delays[1] = 300;
+			dialog.updateDelays();
+			assertEquals("300 ms", ((StringFrame) delayFrame(dialog, "delayText", 1)).getText(), at);
+			for (final int player : new int[] { 1, 3 }) {
+				final Rectangle name = ((AbstractRenderableFrame) root.getFrameByName("PlayerNameLabel", player)).getRenderBounds();
+				final Rectangle text = delayFrame(dialog, "delayText", player).getRenderBounds();
+				final Rectangle mark = delayFrame(dialog, "delayMark", player).getRenderBounds();
+				final Rectangle ally = ((AbstractRenderableFrame) root.getFrameByName("AllyCheckBox", player)).getRenderBounds();
+				final float nameEnd = name.x + ((StringFrame) root.getFrameByName("PlayerNameLabel", player)).getPredictedViewportWidth();
+				if ((nameEnd > text.x) || ((text.x + text.width) > mark.x) || ((mark.x + mark.width) > ally.x)
+						|| (text.width <= 0) || (mark.width <= 0)) {
+					faults.add("name to " + nameEnd + ", delay " + text + ", mark " + mark + ", box " + ally + at);
+				}
+			}
+		});
+		none(faults);
 	}
 
 	/** The rows go on under a wheel and under a pressed bar, and what was set in them stays until it is accepted. */

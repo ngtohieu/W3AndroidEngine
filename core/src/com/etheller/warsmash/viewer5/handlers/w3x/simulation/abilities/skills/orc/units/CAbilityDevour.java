@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.o
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -96,7 +97,8 @@ public class CAbilityDevour extends CAbilityTargetSpellBase implements CCreepCas
 	@Override
 	public boolean tryCreepCast(final CSimulation game, final CUnit creep, final CUnit attackTarget,
 			final boolean inAttackRange) {
-		if ((getCooldownRemaining(game, creep) > 0) || (creep.getMana() < getManaCost())) {
+		if ((getCooldownRemaining(game, creep) > 0)
+				|| (creep.getMana() < CReleaseCheats.manaCost(game, creep, getManaCost()))) {
 			return false;
 		}
 		if ((this.orderId != OrderIds.creepdevour) || !inAttackRange || !creep.canReach(attackTarget, getCastRange())) {

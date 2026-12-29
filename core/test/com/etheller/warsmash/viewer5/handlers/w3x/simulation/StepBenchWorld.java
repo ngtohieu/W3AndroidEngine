@@ -21,6 +21,7 @@ import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
+import com.etheller.warsmash.testing.BehaviorsAhead;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
@@ -73,7 +74,7 @@ public class StepBenchWorld {
 	public static final War3ID ARCHER = War3ID.fromString("x002");
 	private static final War3ID SHAMAN = War3ID.fromString("x003");
 	private static final War3ID MAGE = War3ID.fromString("x004");
-	private static final War3ID WORKER = War3ID.fromString("x005");
+	static final War3ID WORKER = War3ID.fromString("x005");
 	static final War3ID HERO = War3ID.fromString("Xh01");
 	/** For maps with a script: a runner without a weapon, a tower and a flying unit a script moves as its missile. */
 	public static final War3ID RUNNER = War3ID.fromString("x006");
@@ -280,6 +281,7 @@ public class StepBenchWorld {
 		@SuppressWarnings("unchecked")
 		final Map<String, ArgbImage> known = (Map<String, ArgbImage>) TestObjects.get(textures, "textures");
 		known.put("own4", this.footprint);
+		BehaviorsAhead.handToNextWorld();
 		return new CSimulation(config, 25, 1,
 				new GameDataConstants(1, races, PLAYERS, null, false, false, false, 0, false, false), table(MISC),
 				objects(UNITS + "\n" + moreUnits), objects(""), objects(TREES), objects(ABILITIES + "\n" + moreAbilities), objects(""),

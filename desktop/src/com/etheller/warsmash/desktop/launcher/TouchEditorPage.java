@@ -103,21 +103,24 @@ final class TouchEditorPage {
 		}
 
 		final float buttonW = Math.min(b.tablet ? 460 : 300, (w - (2 * gap)) / 3);
-		final float rowW = (3 * buttonW) + (2 * gap);
+		final int buttons = this.editor.canMirror() ? 3 : 2;
+		final float rowW = (buttons * buttonW) + ((buttons - 1) * gap);
 		final float by = y0 + previewH + gap;
 		final float bx = x0 + ((w - rowW) / 2);
 		final float size = b.tablet ? 34 : 24;
-		if (g.button("touchMirror", mirror, bx, by, buttonW, buttonH, size, Gui.TONE_NORMAL)) {
+		final float resetX = bx + ((buttons - 2) * (buttonW + gap));
+		if (this.editor.canMirror()
+				&& g.button("touchMirror", mirror, bx, by, buttonW, buttonH, size, Gui.TONE_NORMAL)) {
 			click.run();
 			this.editor.mirror();
 			this.engine.setTouchHudLayout(this.editor.layout());
 		}
-		if (g.button("touchReset", reset, bx + buttonW + gap, by, buttonW, buttonH, size, Gui.TONE_NORMAL)) {
+		if (g.button("touchReset", reset, resetX, by, buttonW, buttonH, size, Gui.TONE_NORMAL)) {
 			click.run();
 			this.editor.reset();
 			this.engine.setTouchHudLayout(this.editor.layout());
 		}
-		if (g.button("touchDone", done, bx + (2 * (buttonW + gap)), by, buttonW, buttonH, size, Gui.TONE_CONFIRM)) {
+		if (g.button("touchDone", done, resetX + buttonW + gap, by, buttonW, buttonH, size, Gui.TONE_CONFIRM)) {
 			click.run();
 			this.engine.setTouchHudLayout(this.editor.layout());
 			return true;

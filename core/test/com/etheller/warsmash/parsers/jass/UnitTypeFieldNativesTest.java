@@ -88,7 +88,7 @@ class UnitTypeFieldNativesTest {
 
 	@Test
 	void realsAreReadBack() {
-		for (final String field : new String[] { "udtm", "uamn" }) {
+		for (final String field : new String[] { "udtm", "uamn", "ucpt", "ucbs" }) {
 			assertEquals(true, call("BlzSetUnitRealField", this.unit, field, RealJassValue.of(2.5f))
 					.visit(BooleanJassValueVisitor.getInstance()));
 			assertEquals(2.5f, call("BlzGetUnitRealField", this.unit, field)

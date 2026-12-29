@@ -205,9 +205,9 @@ class CreepCampStatesTest {
 	void aPausedCreepGoesOnAfterwards() throws Exception {
 		final CSimulation game = newGame(DAY);
 		final CUnit creep = onItsWayBack(game);
-		creep.setPaused(true);
+		creep.setPaused(true, game);
 		run(game, 3 * SECOND);
-		creep.setPaused(false);
+		creep.setPaused(false, game);
 		run(game, 5 * SECOND);
 		assertTrue(fromHome(creep) < HOME);
 	}

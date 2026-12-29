@@ -1,5 +1,7 @@
 package mpq;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.IntPredicate;
 
 import mpq.data.HashTableEntry;
@@ -45,6 +47,16 @@ public class HashTable {
 		if(neutral >= 0) return neutral;
 		if(first >= 0) return first;
 		throw MPQException.LOOKUP_NOT_FOUND;
+	}
+	
+	/** How many names have an entry a lookup can find: not empty, within the block table and of a usable block. */
+	public int countNames(int blockCount, IntPredicate usableBlock){
+		Set<Long> names = new HashSet<>();
+		for(Entry entry : bucketArray)
+			if(entry.blockIndex != BLOCK_EMPTY_ALWAYS && entry.blockIndex != BLOCK_EMPTY_NOW
+					&& Integer.compareUnsigned(entry.blockIndex, blockCount) < 0 && usableBlock.test(entry.blockIndex))
+				names.add(entry.getHash());
+		return names.size();
 	}
 	
 	/*public static int lookupBlock(Entry[] hashtable, byte[] file) throws FileNotFoundException{

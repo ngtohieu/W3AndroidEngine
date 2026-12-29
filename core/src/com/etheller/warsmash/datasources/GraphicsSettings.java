@@ -12,8 +12,8 @@ import com.etheller.warsmash.units.Element;
 
 /**
  * The [Graphics] section of the engine configuration, which both launchers write from their Options page: the in-game
- * graphics set of custom games and the texture size limit. A campaign mission is played with the graphics of the
- * campaign version it was started in, whatever the set. The menu skin (Classic or Reforged) is the launcher's own
+ * graphics set of custom games and custom campaigns and the texture size limit. A mission of the game's own campaigns
+ * is played with the graphics of the campaign version it was started in, whatever the set. The menu skin (Classic or Reforged) is the launcher's own
  * choice and changes only the menus.
  */
 public final class GraphicsSettings {
@@ -74,6 +74,11 @@ public final class GraphicsSettings {
 	public static GraphicsSet graphicsSet(final DataTable ini) {
 		final Element section = ini == null ? null : ini.get(SECTION);
 		return GraphicsSet.fromIniName(section == null ? null : section.getField(KEY_SET));
+	}
+
+	/** Whether the engine's menus are shown with the Reforged graphics: the set is chosen and the data has it. */
+	public static boolean isReforgedMenu(final DataSource data, final DataTable ini) {
+		return (graphicsSet(ini) == GraphicsSet.REFORGED) && GraphicsSet.REFORGED.isAvailable(data);
 	}
 
 	/** The texture size limit the configuration sets, or -1 when it sets none. */
@@ -501,9 +506,11 @@ public final class GraphicsSettings {
 
 	/**
 	 * The graphics a game is played with, its models, icons and interface alike; the menu skin has no say in them. A
-	 * campaign mission has those of its campaign version, any other map those the options set for custom games. A map
-	 * made for the Reforged graphics alone is never played in Classic, and one made for DE alone only in DE.
+	 * mission of the game's own campaigns has those of its campaign version, any other map, a custom campaign's too,
+	 * those the options set for custom games. A map made for the Reforged graphics alone is never played in Classic, and
+	 * one made for DE alone only in DE.
 	 *
+	 * @param campaignGame whether the game is of one of the game's own campaigns, which have the two versions
 	 * @param mapGraphics the graphics the map is made for alone, null when it plays in any
 	 */
 	public static GraphicsSet gameGraphics(final DataTable ini, final boolean campaignGame, final boolean reforgedCampaign,

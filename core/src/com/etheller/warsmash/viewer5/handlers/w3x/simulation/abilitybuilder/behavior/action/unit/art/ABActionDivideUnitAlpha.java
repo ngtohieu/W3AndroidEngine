@@ -17,10 +17,7 @@ public class ABActionDivideUnitAlpha implements ABSingleAction {
 	@Override
 	public void runAction(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		final CUnit targetUnit = this.unit.callback(game, caster, localStore, castId);
-		final float[] color = game.getUnitVertexColor(targetUnit);
-
-		game.changeUnitVertexColor(targetUnit, color[0], color[1], color[2],
-				color[3] / this.value.callback(game, caster, localStore, castId));
+		game.releaseUnitAlpha(targetUnit, this.value.callback(game, caster, localStore, castId));
 	}
 
 	@Override

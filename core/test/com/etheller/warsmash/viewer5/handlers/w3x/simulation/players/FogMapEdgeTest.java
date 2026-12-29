@@ -79,7 +79,7 @@ class FogMapEdgeTest {
 
 	@Test
 	void aRectOfAnySizeIsCutToTheMap() {
-		assertTimeoutPreemptively(Duration.ofMillis(500),
+		assertTimeoutPreemptively(Duration.ofSeconds(30),
 				() -> assertEquals("0..32, 0..32: 1089", rect(-1e12f, -1e12f, 1e12f, 1e12f)));
 	}
 

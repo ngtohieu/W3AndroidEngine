@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 
+import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.value.visitor.SuperTypeVisitor;
 
 public class HandleJassType implements JassType {
@@ -13,6 +14,7 @@ public class HandleJassType implements JassType {
 	private HandleJassTypeConstructor destructorNative;
 	private ToIntFunction<Object> enumValue;
 	private Map<Integer, UnknownEnumHandle> unknownEnumHandles;
+	private Map<Integer, HandleJassValue> convertedConstants;
 
 	public HandleJassType(final HandleJassType superType, final String name) {
 		this.superType = superType;
@@ -80,6 +82,15 @@ public class HandleJassType implements JassType {
 
 	public boolean isEnumZero(final Object javaValue) {
 		return (this.enumValue != null) && (javaValue != null) && (this.enumValue.applyAsInt(javaValue) == 0);
+	}
+
+	/** The constant Convert<Type>(value) gives; always the same one, as scripts compare handles by identity. */
+	public HandleJassValue getConvertedConstant(final int value) {
+		if (this.convertedConstants == null) {
+			this.convertedConstants = new HashMap<>();
+		}
+		return this.convertedConstants.computeIfAbsent(value,
+				key -> new HandleJassValue(this, new ConvertedConstant(this.name, key)));
 	}
 
 	public HandleJassValue getUnknownEnumValue(final int value) {

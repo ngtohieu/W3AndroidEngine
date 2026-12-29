@@ -32,6 +32,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityTalents;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityBackpack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
@@ -64,7 +66,7 @@ final class ItemNatives extends CommonNatives {
 	 * The loadout natives of the Reforged 3.0 item model. An item has an equipment type and a tag from its data; a
 	 * unit with an inventory has nine loadout slots (head, chest, gloves, boots, two rings, primary, offhand,
 	 * trinket) apart from its carried slots, and an item is worn in the first free slot of its type. The "bag" is the
-	 * numbered carried slots.
+	 * numbered carried slots and after them the places of a backpack, which the other inventory natives leave out.
 	 */
 	private void registerEquipment() {
 		final HandleJassType itemType = type("item");
@@ -84,7 +86,7 @@ final class ItemNatives extends CommonNatives {
 			nm.createNative(prefix + "IsItemInBag", (arguments, globalScope, triggerScope) -> {
 				final CItem item = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 				final CAbilityInventory inventory = (item == null) ? null : item.getContainedInventory();
-				return BooleanJassValue.of((inventory != null) && (inventory.getSlot(item) >= 0));
+				return BooleanJassValue.of(isBagged(inventory, item));
 			});
 			nm.createNative(prefix + "GetItemEquipmentType", (arguments, globalScope, triggerScope) -> {
 				final CItem item = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
@@ -127,7 +129,7 @@ final class ItemNatives extends CommonNatives {
 				final CAbilityInventory inventory = usableInventory(nullable(arguments, 0,
 						ObjectJassValueVisitor.<CUnit>getInstance()));
 				final CItem item = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
-				return BooleanJassValue.of((inventory != null) && (item != null) && (inventory.getSlot(item) >= 0));
+				return BooleanJassValue.of(isBagged(inventory, item));
 			});
 			nm.createNative(prefix + "UnitHasItemEquipped", (arguments, globalScope, triggerScope) -> {
 				final CAbilityInventory inventory = usableInventory(nullable(arguments, 0,
@@ -170,12 +172,13 @@ final class ItemNatives extends CommonNatives {
 				final CAbilityInventory inventory = usableInventory(nullable(arguments, 0,
 						ObjectJassValueVisitor.<CUnit>getInstance()));
 				return new HandleJassValue(itemType,
-						(inventory == null) ? null : inventory.getItemInSlot(intArg(arguments, 1)));
+						(inventory == null) ? null : itemInBag(inventory, intArg(arguments, 1)));
 			});
 			nm.createNative(prefix + "UnitExtendedInventorySize", (arguments, globalScope, triggerScope) -> {
-				final CAbilityInventory inventory = usableInventory(nullable(arguments, 0,
-						ObjectJassValueVisitor.<CUnit>getInstance()));
-				return IntegerJassValue.of((inventory == null) ? 0 : inventory.getItemCapacity());
+				final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+				final CAbilityInventory inventory = usableInventory(unit);
+				return IntegerJassValue.of((inventory == null) ? 0
+						: inventory.getItemCapacity() + CAbilityBackpack.placesOf(unit));
 			});
 		}
 		for (final String name : new String[] { "ChooseRandomItemExWithFilter",
@@ -192,6 +195,16 @@ final class ItemNatives extends CommonNatives {
 				return IntegerJassValue.of(randomItemId == null ? 0 : randomItemId.getValue());
 			});
 		}
+	}
+
+	private static boolean isBagged(final CAbilityInventory inventory, final CItem item) {
+		return (inventory != null) && (item != null)
+				&& ((inventory.getSlot(item) >= 0) || (inventory.getBackpackPlace(item) >= 0));
+	}
+
+	private static CItem itemInBag(final CAbilityInventory inventory, final int index) {
+		return index < inventory.getItemCapacity() ? inventory.getItemInSlot(index)
+				: inventory.getItemInBackpack(index - inventory.getItemCapacity());
 	}
 
 	/** The number a converted constant argument (an equipment type or a loadout slot) stands for. */
@@ -431,7 +444,7 @@ final class ItemNatives extends CommonNatives {
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
-					this.simulation.getWorldCollision().enumItemsInRect(rect, (unit) -> {
+					this.simulation.getWorldCollision().enumItemsByCells(rect, (unit) -> {
 						if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
 								|| filter.evaluate(globalScope,
 										CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
@@ -667,7 +680,7 @@ final class ItemNatives extends CommonNatives {
 					final CItem whichItem = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final int slot = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					final CAbilityInventory inventoryData = usableInventory(whichUnit);
-					if ((inventoryData == null) || (whichItem == null) || (slot < 0)
+					if (whichUnit.isScriptPaused() || (inventoryData == null) || (whichItem == null) || (slot < 0)
 							|| (slot >= inventoryData.getItemCapacity()) || (inventoryData.getSlot(whichItem) == -1)) {
 						return BooleanJassValue.FALSE;
 					}
@@ -720,7 +733,7 @@ final class ItemNatives extends CommonNatives {
 					}
 					final boolean scriptHidden = (holder == null) && whichItem.isHidden() && !whichItem.isDead();
 					if (holder != null) {
-						if (!inventoryData.hasRoomFor(this.simulation, whichItem)) {
+						if (!inventoryData.hasRoomFor(this.simulation, whichUnit, whichItem)) {
 							return BooleanJassValue.FALSE;
 						}
 						whichItem.getContainedInventory().dropItem(this.simulation, holder, whichItem,
@@ -753,8 +766,8 @@ final class ItemNatives extends CommonNatives {
 					final CItem whichItem = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final CWidget target = nullable(arguments, 2, ObjectJassValueVisitor.getInstance());
 					final CAbilityInventory inventoryData = usableInventory(whichUnit);
-					if ((inventoryData == null) || (whichItem == null) || !(target instanceof CUnit)
-							|| (inventoryData.getSlot(whichItem) == -1) || whichUnit.isIllusion()) {
+					if (whichUnit.isScriptPaused() || (inventoryData == null) || (whichItem == null) || !(target instanceof CUnit)
+							|| !inventoryData.isHeld(whichItem) || whichUnit.isIllusion()) {
 						return BooleanJassValue.FALSE;
 					}
 					this.simulation.getDefaultPlayerUnitOrderExecutor(whichUnit.getPlayerIndex())
@@ -772,7 +785,7 @@ final class ItemNatives extends CommonNatives {
 					final float x = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final CAbilityInventory inventoryData = usableInventory(whichUnit);
-					if ((inventoryData == null) || (whichItem == null) || (inventoryData.getSlot(whichItem) == -1)
+					if (whichUnit.isScriptPaused() || (inventoryData == null) || (whichItem == null) || !inventoryData.isHeld(whichItem)
 							|| whichUnit.isIllusion()) {
 						return BooleanJassValue.FALSE;
 					}
@@ -813,8 +826,7 @@ final class ItemNatives extends CommonNatives {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final CItem whichItem = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final CAbilityInventory inventoryData = usableInventory(whichUnit);
-					return BooleanJassValue.of((inventoryData != null) && (whichItem != null)
-							&& ((inventoryData.getSlot(whichItem) != -1) || (inventoryData.getLoadoutSlot(whichItem) != -1)));
+					return BooleanJassValue.of((inventoryData != null) && inventoryData.isHeld(whichItem));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("UnitInventoryCount",
 				(arguments, globalScope, triggerScope) -> {
@@ -830,8 +842,16 @@ final class ItemNatives extends CommonNatives {
 					}
 					return IntegerJassValue.of(count);
 				});
-		for (final String name : new String[] { "BlzResetUnitTalents",
-				"BlzLockHUDScale", "BlzUnlockHUDScale",
+		jassProgramVisitor.getJassNativeManager().createNative("BlzResetUnitTalents",
+				(arguments, globalScope, triggerScope) -> {
+					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					final CAbilityTalents talents = isGone(whichUnit) ? null : CAbilityTalents.of(whichUnit);
+					if (talents != null) {
+						talents.reset(this.simulation, whichUnit);
+					}
+					return null;
+				});
+		for (final String name : new String[] { "BlzLockHUDScale", "BlzUnlockHUDScale",
 				"BlzSetThematicMusicAbsoluteVolume" }) {
 			jassProgramVisitor.getJassNativeManager().createNative(name,
 					(arguments, globalScope, triggerScope) -> null);

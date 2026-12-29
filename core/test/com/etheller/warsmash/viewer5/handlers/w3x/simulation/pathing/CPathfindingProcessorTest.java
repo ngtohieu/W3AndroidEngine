@@ -124,6 +124,24 @@ class CPathfindingProcessorTest {
 		return max;
 	}
 
+	@Test
+	void aGoalBoxedByAScriptEndsOnTheSideTheSearchCameTo() throws IOException {
+		for (final float collision : new float[] { CELL_COLLISION, CORNER_COLLISION }) {
+			final PathingGrid grid = grid(new boolean[SIZE][SIZE]);
+			final float goal = (12 * CELL) + (collision == CORNER_COLLISION ? 0 : CELL / 2);
+			for (int x = -4; x <= 4; x++) {
+				for (int y = -4; y <= 4; y++) {
+					if ((Math.abs(x) >= 3) || (Math.abs(y) >= 3)) {
+						grid.setTerrainFlag(goal + (x * CELL), goal + (y * CELL), PathingFlags.UNWALKABLE, true);
+					}
+				}
+			}
+			// the four points beside the box straight from its middle are equally near; the lowest is by the start
+			final Result result = search(grid, goal, 80, goal, goal, collision);
+			assertTrue(last(result.waypoints).y < (goal - (3 * CELL)), "ended at " + last(result.waypoints).y);
+		}
+	}
+
 	/** A wall across column {@code wallX} from the bottom up to (not including) row {@code gapFromY}. */
 	private static boolean[][] wall(final int wallX, final int gapFromY) {
 		final boolean[][] blocked = new boolean[SIZE][SIZE];

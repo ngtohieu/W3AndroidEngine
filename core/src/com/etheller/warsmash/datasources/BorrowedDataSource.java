@@ -56,6 +56,11 @@ public final class BorrowedDataSource implements DataSource {
 	}
 
 	@Override
+	public boolean mayHaveFolder(final String folder) {
+		return this.data.mayHaveFolder(folder);
+	}
+
+	@Override
 	public boolean has(final String filepath) {
 		return this.data.has(filepath);
 	}

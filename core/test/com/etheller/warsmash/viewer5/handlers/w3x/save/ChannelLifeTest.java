@@ -274,6 +274,8 @@ class ChannelLifeTest extends LifeWorld {
 		this.shown.clear();
 		this.placed.clear();
 		this.beams.clear();
+		// the game lists its casters when first asked for them
+		TestObjects.call(this.world.game, "getAutocasters", new Class<?>[0]);
 		final Map<String, Integer> before = counts();
 		final StringBuilder faults = new StringBuilder();
 		final CUnit[] units = scene();

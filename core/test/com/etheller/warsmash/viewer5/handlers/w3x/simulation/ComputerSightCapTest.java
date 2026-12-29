@@ -71,6 +71,7 @@ class ComputerSightCapTest {
 		TestObjects.set(this.game, "handleIdAllocator", new HandleIdAllocator());
 		TestObjects.set(this.game, "postUpdateCallbacks", new ArrayList<>());
 		TestObjects.set(this.game, "queuedRequirementUpdates", new HashMap<>());
+		TestObjects.set(this.game, "flyHeightChanges", new HashMap<>());
 		TestObjects.set(this.game, "handleIdToAbility", new HashMap<>());
 		TestObjects.set(this.game, "simulationRenderController",
 				Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { SimulationRenderController.class },

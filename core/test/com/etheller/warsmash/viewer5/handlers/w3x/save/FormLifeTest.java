@@ -17,6 +17,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit.QueueItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -29,6 +30,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.ut
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CIllusions;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABTimedTransformationBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -851,7 +853,7 @@ class FormLifeTest extends LifeWorld {
 							final CUnit unit = place(id, 700);
 							final CUnit twin = place(id, 2100);
 							intoForm(id, unit);
-							steps(140);
+							steps(200);
 							if (fields[0].equals("UnitID") || HEROES.contains(id)) {
 								// As with a list that names nothing the mana is spent.
 								unit.setMana(twin.getMana());
@@ -1121,5 +1123,23 @@ class FormLifeTest extends LifeWorld {
 		}
 		assertEquals("", String.join("\n", faults));
 		assertTrue(cases > 100, "cases " + cases);
+	}
+
+	@Test
+	void aHeroBeingRevivedCountsAsTheTypeItComesBackAs() throws Throwable {
+		newWorld(new ArrayList<>());
+		final CSimulation game = this.world.game;
+		final CUnit hero = this.world.place("Xh02", 0, 600, 600);
+		final CUnit altar = this.world.place("x001", 0, 900, 600);
+		steps(2);
+		hero.kill(game);
+		// It died in the form Xh02, its own type is Xh01.
+		final ABTimedTransformationBuff form = TestObjects.allocate(ABTimedTransformationBuff.class);
+		TestObjects.set(form, "targetType", game.getUnitData().getUnitType(War3ID.fromString("Xh01")));
+		TestObjects.set(TestObjects.get(hero, "death"), "formUntilRevived", form);
+		altar.getBuildQueue()[0] = new War3ID(hero.getHandleId());
+		altar.getBuildQueueTypes()[0] = QueueItemType.HERO_REVIVE;
+		assertEquals(1, native_("AINatives", "playerUnitTypeCount", game, 0, War3ID.fromString("Xh01")));
+		assertEquals(0, native_("AINatives", "playerUnitTypeCount", game, 0, War3ID.fromString("Xh02")));
 	}
 }

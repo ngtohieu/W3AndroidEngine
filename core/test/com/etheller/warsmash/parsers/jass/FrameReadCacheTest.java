@@ -25,6 +25,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
@@ -229,6 +230,7 @@ class FrameReadCacheTest {
 		final GameUI gameUI = TestObjects.allocate(GameUI.class);
 		final Map<Integer, UIFrame> commandButtons = new HashMap<>();
 		final LocalUiLink link;
+		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		int crossings;
 
 		QueuedGame() throws ReflectiveOperationException {
@@ -251,7 +253,6 @@ class FrameReadCacheTest {
 					.forName("com.etheller.warsmash.viewer5.handlers.w3x.MapViewerSimThread");
 			final Object simThread = TestObjects.allocate(simThreadType);
 			TestObjects.set(simThread, "localUi", this.link);
-			final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 			TestObjects.set(viewer, "simThread", simThread);
 			TestObjects.set(viewer, "simulation", TestObjects.allocate(CSimulation.class));
 			TestObjects.set(viewer, "scriptUiState", new ScriptUiState());
@@ -382,6 +383,112 @@ class FrameReadCacheTest {
 		assertEquals(1, latest.size());
 		assertEquals(1, byContext.size());
 		assertEquals(1, stamps.size());
+	}
+
+	/** A machine of a LAN game: draws at once, or only when it is told to. */
+	private static final class Machine {
+		private static final int CLICK = 1;
+		final QueuedGame game = new QueuedGame();
+		final Trigger trigger = new Trigger();
+		private final boolean fast;
+		private final FrameNatives natives;
+
+		Machine(final boolean fast) throws Exception {
+			this.fast = fast;
+			for (final String type : new String[] { "event", "trigger", "frameeventtype" }) {
+				this.game.globals.registerHandleType(type);
+			}
+			this.natives = (FrameNatives) TestObjects.get(TestObjects.get(this.game.viewer.scriptUiState, "frameSaver"),
+					"natives");
+		}
+
+		private void draw() {
+			if (this.fast) {
+				this.game.playAll();
+			}
+		}
+
+		SimpleFrame frame(final String name, final SimpleFrame owner) {
+			final SimpleFrame frame = new SimpleFrame(name, owner == null ? this.game.gameUI : owner);
+			if (owner == null) {
+				this.game.gameUI.add(frame);
+			}
+			else {
+				owner.add(frame);
+			}
+			return frame;
+		}
+
+		int listen(final UIFrame frame) {
+			this.game.call("BlzTriggerRegisterFrameEvent",
+					new HandleJassValue(this.game.globals.getHandleType("trigger"), this.trigger), this.game.handle(frame),
+					new HandleJassValue(this.game.globals.getHandleType("frameeventtype"),
+							new ConvertedConstant("frameeventtype", CLICK)));
+			draw();
+			return ((FrameKeep) TestObjects.get(this.natives, "keep")).knownId(frame);
+		}
+
+		void destroy(final UIFrame frame) {
+			this.game.call("BlzDestroyFrame", this.game.handle(frame));
+			draw();
+		}
+
+		void clicked(final int frameId) {
+			((CSimulation) TestObjects.get(this.game.viewer, "simulation")).getFrameEventHandler().frameEvent(null, frameId,
+					CLICK, 0, "");
+		}
+	}
+
+	@Test
+	void aClickOnTheWayToADestroyedFrameIsLostOnEveryMachine() throws Exception {
+		for (final boolean fast : new boolean[] { true, false }) {
+			final Machine machine = new Machine(fast);
+			final SimpleFrame window = machine.frame("Window", null);
+			final int close = machine.listen(machine.frame("Close", window));
+			machine.game.playAll();
+			machine.clicked(close);
+			assertEquals(1, machine.trigger.getEvalCount());
+			machine.destroy(window);
+			machine.clicked(close);
+			assertEquals(1, machine.trigger.getEvalCount(), "draws at once: " + fast);
+		}
+	}
+
+	@Test
+	void theNumbersOfFramesAreTheSameOnEveryMachineAfterOneWasDestroyed() throws Exception {
+		final List<Integer> numbers = new ArrayList<>();
+		for (final boolean fast : new boolean[] { true, false }) {
+			final Machine machine = new Machine(fast);
+			final SimpleFrame window = machine.frame("Window", null);
+			machine.listen(window);
+			machine.game.playAll();
+			machine.destroy(window);
+			// A script may go on with a frame it destroyed.
+			machine.listen(window);
+			numbers.add(machine.listen(machine.frame("Next", null)));
+		}
+		assertEquals(numbers.get(0), numbers.get(1));
+	}
+
+	@Test
+	void theFrameOfAnEventGetsNoOtherNumberWhenTheScriptDestroyedIt() throws Exception {
+		final List<Integer> numbers = new ArrayList<>();
+		for (final boolean fast : new boolean[] { true, false }) {
+			final Machine machine = new Machine(fast);
+			final SimpleFrame close = machine.frame("Close", null);
+			final int number = machine.listen(close);
+			machine.game.playAll();
+			machine.trigger.addAction((arguments, globalScope, triggerScope) -> {
+				machine.destroy(close);
+				final JassValue frame = machine.game.program.getJassNativeManager().getUndeclaredNative("BlzGetTriggerFrame")
+						.call(List.of(), globalScope, triggerScope);
+				assertSame(close, ((HandleJassValue) frame).getJavaValue());
+				return null;
+			});
+			machine.clicked(number);
+			numbers.add(machine.listen(machine.frame("Next", null)));
+		}
+		assertEquals(numbers.get(0), numbers.get(1));
 	}
 
 	private static float value(final QueuedGame game, final UIFrame frame) {

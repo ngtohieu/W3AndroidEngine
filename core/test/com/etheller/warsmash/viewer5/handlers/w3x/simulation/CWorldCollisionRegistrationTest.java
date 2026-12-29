@@ -254,8 +254,8 @@ class CWorldCollisionRegistrationTest {
 	}
 
 	@Test
-	void onlyABuildingWithoutAFootprintBlocksWithItsCollisionSize() {
-		assertTrue(blocksWalkers(building(null, 64f)));
+	void noBuildingBlocksWalkersWithItsCollisionSize() {
+		assertFalse(blocksWalkers(building(null, 64f)));
 		assertFalse(blocksWalkers(building(null, 0f)));
 		assertFalse(blocksWalkers(building(new ArgbImage(0, 0, new int[0]), 64f)));
 		assertFalse(blocksWalkers(building(new ArgbImage(4, 4, new int[16]), 64f)));

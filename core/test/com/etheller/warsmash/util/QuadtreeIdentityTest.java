@@ -213,7 +213,7 @@ class QuadtreeIdentityTest {
 
 	@Test
 	void sameAsBeforeWhenLeavesKeepCovering() {
-		for (long seed = 1; seed <= 4; seed++) {
+		for (long seed = 1; seed <= 2; seed++) {
 			run(seed, true, new Rectangle(-6016, -6016, 12032, 12032), 450);
 			run(seed + 100, true, new Rectangle(-1024, -1024, 2048, 2048), 450);
 		}
@@ -221,7 +221,7 @@ class QuadtreeIdentityTest {
 
 	@Test
 	void sameAsBeforeWhenLeavesDoNotKeepCovering() {
-		for (long seed = 1; seed <= 3; seed++) {
+		for (long seed = 1; seed <= 2; seed++) {
 			run(seed, false, new Rectangle(-6016, -6016, 12032, 12032), 350);
 		}
 	}

@@ -26,7 +26,7 @@ public final class SmallCaps {
 	private SmallCaps() {
 	}
 
-	/** The text as runs of capitals and small capitals; signs that have no case belong to the run before them. */
+	/** The text as runs of capitals and small capitals; a space is full size, other signs that have no case belong to the run before them. */
 	public static List<Run> runs(final String text) {
 		final List<Run> runs = new ArrayList<>();
 		final StringBuilder run = new StringBuilder();
@@ -35,11 +35,13 @@ public final class SmallCaps {
 			final char c = text.charAt(i);
 			final boolean lower = Character.isLowerCase(c);
 			final boolean upper = Character.isUpperCase(c);
-			if ((lower || upper) && (run.length() > 0) && (lower != small)) {
+			// the lettering's space is narrow; drawn small, words run together on a phone
+			final boolean cased = lower || upper || Character.isWhitespace(c);
+			if (cased && (run.length() > 0) && (lower != small)) {
 				runs.add(new Run(run.toString(), small));
 				run.setLength(0);
 			}
-			if (lower || upper) {
+			if (cased) {
 				small = lower;
 			}
 			run.append(lower ? String.valueOf(c).toUpperCase(Locale.ROOT) : String.valueOf(c));

@@ -198,7 +198,7 @@ public class ObjectEditorFieldsTest {
 	void theReadersOfTheWorldStillNameTheirFields() throws Exception {
 		final Class<?> doodads = Class.forName("com.etheller.warsmash.viewer5.handlers.w3x.MapViewerDoodads");
 		names(doodads, "file numVar pathTex fixedRot maxPitch maxRoll defScale flyH walkable noRender portraitmodel shadow");
-		names(RenderDoodad.class, "walkable animInFog showInFog lightweight vertR vertG vertB");
+		names(RenderDoodad.class, "walkable animInFog showInFog vertR vertG vertB");
 		names(RenderDestructable.class, "texFile texID selcircsize selectable walkable colorR colorG colorB");
 		names(AbilityDataUI.class, "Buffart Bufftip Buffubertip TargetArt Targetattach Targetattach1 Targetattachcount "
 				+ "SpecialArt Specialattach EffectArt Effectattach Missileart Missilearc Missilespeed MissileHoming "

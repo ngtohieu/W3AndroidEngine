@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders;
 
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CEquipmentType;
+
 /**
  * Thanks to the Wurst guys for this list of ids, taken from this link:
  * https://github.com/wurstscript/WurstStdlib2/blob/master/wurst/_wurst/assets/Orders.wurst
@@ -55,6 +57,75 @@ public class OrderIds {
 	public static int itemUseLast(final boolean nineSlots) {
 		return nineSlots ? NineSlots.ITEMUSE05 : itemuse05;
 	}
+
+	/** The most abilities a tier of talents offers. */
+	public static final int TALENT_ENTRIES = 16;
+	// Orders of the engine's own that are no names a script may use, so not among the fields read as names.
+	private static final class OwnOrders {
+		private static final int TALENT_GAIN = 852214002;
+		private static final int RITUAL_DAGGER = 852214003;
+		private static final int EQUIP = 852215000;
+		private static final int STOW = 852216000;
+		private static final int STOW_PLACES = 1000;
+		private static final int TALENTS = 852217000;
+		private static final int TALENT_TIERS = 60;
+	}
+
+	public static int itemTalentGain() {
+		return OwnOrders.TALENT_GAIN;
+	}
+
+	public static int ritualDagger() {
+		return OwnOrders.RITUAL_DAGGER;
+	}
+
+	/** The order that wears its target, an item the unit holds, in an equipment place. */
+	public static int equipItem(final int place) {
+		return OwnOrders.EQUIP + place;
+	}
+
+	/** The equipment place an order names, or -1 if it is not such an order. */
+	public static int equipmentPlace(final int orderId) {
+		final int place = orderId - OwnOrders.EQUIP;
+		return (place >= 0) && (place < CEquipmentType.LOADOUT_SLOTS) ? place : -1;
+	}
+
+	/** The order that puts its target, an item the unit holds, into a backpack place. */
+	public static int stowItem(final int place) {
+		return OwnOrders.STOW + place;
+	}
+
+	/** The backpack place an order names, or -1 if it is not such an order. */
+	public static int backpackPlace(final int orderId) {
+		final int place = orderId - OwnOrders.STOW;
+		return (place >= 0) && (place < OwnOrders.STOW_PLACES) ? place : -1;
+	}
+
+	/** The order that chooses an entry of a tier of a hero's talents, both counted from 0. */
+	public static int talentChoice(final int tier, final int entry) {
+		return OwnOrders.TALENTS + (tier * TALENT_ENTRIES) + entry;
+	}
+
+	public static boolean isTalentChoice(final int orderId) {
+		return (orderId >= OwnOrders.TALENTS)
+				&& (orderId < (OwnOrders.TALENTS + (OwnOrders.TALENT_TIERS * TALENT_ENTRIES)));
+	}
+
+	public static int talentTier(final int orderId) {
+		return (orderId - OwnOrders.TALENTS) / TALENT_ENTRIES;
+	}
+
+	public static int talentEntry(final int orderId) {
+		return (orderId - OwnOrders.TALENTS) % TALENT_ENTRIES;
+	}
+
+	/** Whether the order is carried out where the hero is, whatever it does: a talent is chosen, an item changes places. */
+	public static boolean interruptsNothing(final int orderId) {
+		return isTalentChoice(orderId) || (equipmentPlace(orderId) != -1) || (backpackPlace(orderId) != -1)
+				|| ((orderId >= itemDragFirst(false)) && (orderId <= itemDragLast(false)))
+				|| ((orderId >= itemDragFirst(true)) && (orderId <= itemDragLast(true)));
+	}
+
 	/**
 	 * An item targeted order that move the target item to a certain inventory slot
 	 * of the ordered hero.
@@ -227,6 +298,28 @@ public class OrderIds {
 	public static final int consecration = 859001;
 	public static final int righteousfury = 859002;
 	public static final int cleansingfire = 859003;
+	public static final int valiantcharge = 859004;
+	public static final int batteringram = 859005;
+	public static final int sweepingstrike = 859006;
+	public static final int relentlesscleave = 859007;
+	public static final int holywrath = 859008;
+	public static final int heroicslash = 859009;
+	public static final int inspirecourage = 859010;
+	public static final int unyieldingguard = 859011;
+	public static final int warcry = 859012;
+	public static final int lightsmercy = 859013;
+	public static final int mindcontrol = 859014;
+	public static final int surgeoflight = 859015;
+	public static final int grimconviction = 859016;
+	public static final int undeadvengeance = 859017;
+	public static final int witheringfire = 859018;
+	public static final int soullantern = 859019;
+	public static final int unsoullantern = 859020;
+	public static final int headsplitter = 859021;
+	public static final int heroicchallenge = 859022;
+	public static final int guidinghand = 859023;
+	public static final int unguidinghand = 859024;
+	public static final int apprehend = 859025;
 	public static final int deathcoil = 852222;
 	public static final int deathpact = 852223;
 	public static final int decouple = 852509;

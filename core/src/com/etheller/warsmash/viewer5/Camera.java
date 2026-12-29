@@ -42,6 +42,7 @@ public class Camera {
 	 * View -> Clip.
 	 */
 	private final Matrix4 projectionMatrix;
+	private float below;
 	/**
 	 * World -> Clip.
 	 */
@@ -149,6 +150,7 @@ public class Camera {
 	/** Takes over another camera's viewport and projection. */
 	public void copyProjection(final Camera other) {
 		this.rect.set(other.rect);
+		this.below = other.below;
 		this.aspect = other.aspect;
 		this.fov = other.fov;
 		this.isPerspective = other.isPerspective;
@@ -164,11 +166,25 @@ public class Camera {
 	}
 
 	public void viewport(final Rectangle viewport) {
-		this.rect.set(viewport);
+		viewport(viewport, 0);
+	}
 
-		this.aspect = viewport.width / viewport.height;
+	/**
+	 * A viewport whose lowest {@code below} pixels only show more of the view: the picture above them is projected as
+	 * without them, with the same middle and the same scale.
+	 */
+	public void viewport(final Rectangle viewport, final float below) {
+		this.rect.set(viewport);
+		this.below = below;
+
+		this.aspect = viewport.width / (viewport.height - below);
 
 		this.dirty = true;
+	}
+
+	/** The pixels at the bottom of the viewport that lie under the framed picture. */
+	public float getBelow() {
+		return this.below;
 	}
 
 	public float getFov() {
@@ -237,6 +253,11 @@ public class Camera {
 			if (this.isPerspective) {
 				RenderMathUtils.perspective(projectionMatrix, this.fov, this.aspect, this.nearClipPlane,
 						this.farClipPlane);
+				if (this.below > 0) {
+					final float share = this.below / this.rect.height;
+					projectionMatrix.val[Matrix4.M11] *= 1 - share;
+					projectionMatrix.val[Matrix4.M12] = -share;
+				}
 			}
 			else {
 				RenderMathUtils.ortho(projectionMatrix, this.leftClipPlane, this.rightClipPlane, this.bottomClipPlane,

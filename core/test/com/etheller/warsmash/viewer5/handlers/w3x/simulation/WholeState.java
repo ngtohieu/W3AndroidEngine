@@ -285,8 +285,8 @@ public final class WholeState {
 					throw new UncheckedIOException(exception);
 				}
 				for (final Path file : files) {
-					final String name = Path.of(place).relativize(file).toString().replace(".class", "").replace('/',
-							'.');
+					final String name = Path.of(place).relativize(file).toString().replace(".class", "")
+							.replace(java.io.File.separatorChar, '.');
 					try {
 						for (final Field field : Class.forName(name).getDeclaredFields()) {
 							final boolean constant = Modifier.isFinal(field.getModifiers())

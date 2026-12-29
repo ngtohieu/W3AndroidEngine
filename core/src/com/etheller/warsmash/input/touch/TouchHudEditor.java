@@ -19,6 +19,9 @@ public final class TouchHudEditor {
 	private final float freeTop;
 	private final float[][] usual = new float[Element.values().length][4];
 	private final float[] rect = new float[4];
+	/** Parts the round buttons of the Hero Arena console from the groups, null where there are none. */
+	private TouchHudDivider divider;
+	private final float[] before = new float[4];
 	private Element selected;
 	private Element dragged;
 	private boolean resizing;
@@ -69,6 +72,22 @@ public final class TouchHudEditor {
 		this.layout.constrain(element, at, this.screenLeft, this.screenRight, this.freeBottom, this.freeTop);
 	}
 
+	/** The round buttons of the Hero Arena console stop at the control groups this one knows. */
+	public void setDivider(final TouchHudDivider divider) {
+		this.divider = divider;
+	}
+
+	/** Takes the round buttons' rectangle into the layout, where the divider has put them elsewhere. */
+	private void keep(final float[] at) {
+		final float[] usualRect = this.usual[Element.ABILITIES.ordinal()];
+		this.layout.set(Element.ABILITIES, (at[0] + at[2]) - (usualRect[0] + usualRect[2]), at[1] - usualRect[1],
+				at[2] / usualRect[2]);
+	}
+
+	private boolean isDivided(final Element element) {
+		return (this.divider != null) && (element == Element.ABILITIES) && !this.layout.isUsual(element);
+	}
+
 	public TouchHudLayout layout() {
 		return this.layout;
 	}
@@ -85,6 +104,9 @@ public final class TouchHudEditor {
 	public float[] rect(final Element element) {
 		this.layout.place(element, this.usual[element.ordinal()], this.screenLeft, this.screenRight, this.freeBottom,
 				this.freeTop, this.rect);
+		if (this.divider != null && element == Element.ABILITIES) {
+			this.divider.fit(this.rect);
+		}
 		return this.rect;
 	}
 
@@ -138,6 +160,9 @@ public final class TouchHudEditor {
 		final Element element = this.dragged;
 		final int at = element.ordinal();
 		final float[] usualRect = this.usual[at];
+		if (isDivided(element)) {
+			keep(rect(element));
+		}
 		if (this.resizing) {
 			final float[] now = rect(element);
 			final boolean right = element.anchorRight ^ this.layout.isMirrored(element);
@@ -152,19 +177,39 @@ public final class TouchHudEditor {
 					Math.min(size, Math.max(1, fits)));
 			// The anchor corner has to stay where it is, which clamping of the moves would otherwise shift.
 			this.layout.constrain(element, usualRect, this.screenLeft, this.screenRight, this.freeBottom, this.freeTop);
+			if (isDivided(element)) {
+				keep(rect(element));
+			}
 			return;
 		}
 		final float[] now = rect(element);
+		System.arraycopy(now, 0, this.before, 0, 4);
 		final float wantX = x - this.grabX;
 		final float wantY = y - this.grabY;
 		this.layout.set(element, this.layout.offsetX(element) + (wantX - now[0]),
 				this.layout.offsetY(element) + (wantY - now[1]), this.layout.scale(element));
 		this.layout.constrain(element, usualRect, this.screenLeft, this.screenRight, this.freeBottom, this.freeTop);
+		if (isDivided(element)) {
+			this.layout.place(element, usualRect, this.screenLeft, this.screenRight, this.freeBottom, this.freeTop,
+					this.rect);
+			this.divider.move(this.before, this.rect);
+			keep(this.rect);
+		}
 	}
 
 	public void release() {
 		this.dragged = null;
 		this.resizing = false;
+	}
+
+	/** Whether mirroring would move one of the buttons this editor edits; else it would only move hidden ones. */
+	public boolean canMirror() {
+		for (final Element element : Element.values()) {
+			if (this.editable[element.ordinal()] && element.mirrors) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public void mirror() {

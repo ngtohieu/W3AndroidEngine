@@ -472,18 +472,19 @@ final class AIMapKnowledge {
 		for (int i = 0; i < players; i++) {
 			opponents[i] = ai.isOpponent(i);
 		}
-		final int[] powers = new int[players];
+		// The script itself may play for a neutral player, whose index is past those of the others.
+		final int[] powers = new int[ai.simulation.getGameData().getMaxPlayers()];
 		for (final CUnit unit : ai.simulation.getUnits()) {
 			final int owner = unit.getPlayerIndex();
-			if ((owner < players) && !unit.isDead()) {
-				powers[owner] += power(unit, opponents[owner]);
+			if (!unit.isDead()) {
+				powers[owner] += power(unit, (owner < players) && opponents[owner]);
 			}
 		}
 		final int ours = powers[ai.playerIndex];
 		if (ours < 20) {
 			return null;
 		}
-		int friends = 0;
+		int friends = ai.playerIndex < players ? 0 : ours;
 		int enemies = 0;
 		for (int i = 0; i < players; i++) {
 			if (opponents[i]) {

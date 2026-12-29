@@ -3,13 +3,9 @@ package com.etheller.warsmash.util;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AccessDeniedException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -18,6 +14,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+
+import net.warsmash.util.FileReplace;
 
 /**
  * Replaces a file whole: the content goes to a temporary file beside it, which then takes its place. Every write has a
@@ -30,9 +28,6 @@ public final class AtomicFileWrite {
 	/** The longest file name of the usual file systems, in bytes. */
 	private static final int MAX_NAME_BYTES = 255;
 	private static final int UUID_LENGTH = 36;
-	/** A tenth of a second in all, on Windows only. */
-	private static final int REPLACE_TRIES = 20;
-	private static final long REPLACE_PAUSE_MILLIS = 5;
 	private static final Pattern UUID_TEXT = Pattern
 			.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
@@ -120,11 +115,16 @@ public final class AtomicFileWrite {
 		final long limit = System.currentTimeMillis() - LEFTOVER_MILLIS;
 		for (final File file : listed) {
 			final String name = file.getName();
-			if ((isTemporary(name, ".tmp") || isTemporary(name, ".part")) && (file.lastModified() < limit)
+			if (isTemporary(name) && (file.lastModified() < limit)
 					&& file.isFile()) {
 				file.delete();
 			}
 		}
+	}
+
+	/** Whether a file is one that is being written, or that a stopped process left. */
+	public static boolean isTemporary(final String name) {
+		return isTemporary(name, ".tmp") || isTemporary(name, ".part");
 	}
 
 	/** Whether {@link #temporary} makes such names. */
@@ -180,39 +180,8 @@ public final class AtomicFileWrite {
 		return kept;
 	}
 
-	/**
-	 * Puts a finished file of the same folder in the place of another. Without the atomic move Java deletes the target
-	 * first, and another writer or a reader finds it missing.
-	 */
+	/** See {@link FileReplace#replace}. */
 	public static void replace(final File partial, final File file) throws IOException {
-		try {
-			moveOver(partial, file);
-		}
-		catch (final AtomicMoveNotSupportedException e) {
-			Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-		}
-	}
-
-	/** Windows refuses it while anything else (a virus scanner, a list of the folder) has the target open for a moment. */
-	private static void moveOver(final File partial, final File file) throws IOException {
-		for (int left = REPLACE_TRIES - 1;; left--) {
-			try {
-				Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING,
-						StandardCopyOption.ATOMIC_MOVE);
-				return;
-			}
-			catch (final AccessDeniedException e) {
-				if ((left == 0) || (File.separatorChar != '\\') || file.isDirectory()) {
-					throw e;
-				}
-			}
-			try {
-				Thread.sleep(REPLACE_PAUSE_MILLIS);
-			}
-			catch (final InterruptedException e) {
-				Thread.currentThread().interrupt();
-				throw new InterruptedIOException(file + " was not replaced");
-			}
-		}
+		FileReplace.replace(partial, file);
 	}
 }

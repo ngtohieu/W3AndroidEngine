@@ -46,9 +46,11 @@ class CascDataSourceTest {
 
 	@Test
 	void aStorageOfArchivesReadsTheChosenLanguageThenItsOwnThenTheRest() {
-		assertEquals("dede-war3local.mpq,enus-war3local.mpq,war3.mpq",
+		assertEquals("dede-war3local.mpq,enus-war3local.mpq,war3.mpq,deprecated.mpq",
 				layers(GERMAN_FIRST, "war3.mpq\\units\\unitdata.slk"));
-		assertEquals("enus-war3local.mpq,war3.mpq", layers(ENGLISH, "War3.mpq\\Units\\UnitData.slk"));
+		assertEquals("enus-war3local.mpq,war3.mpq,deprecated.mpq", layers(ENGLISH, "War3.mpq\\Units\\UnitData.slk"));
+		assertEquals("enus-war3local.mpq,war3.mpq",
+				layers("war3.w3mod,war3.w3mod\\_locales\\enus.w3mod", "war3.mpq\\units\\unitdata.slk"));
 	}
 
 	@Test

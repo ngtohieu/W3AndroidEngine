@@ -25,7 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
  * Spell Steal (Spell Breaker): takes the newest positive buff from an enemy and gives it to the nearest friendly
  * unit around the target, or the newest negative buff from a friendly unit to the nearest enemy around it. Only
  * dispellable timed buffs move, and they start their full duration on the receiver. With no one to receive it the
- * buff is only removed.
+ * buff is only removed. Measured on 1.29: a missile flies to the receiver, and the buff changes hands when it arrives.
  */
 public class CAbilitySpellSteal extends CAbilityTargetSpellBase implements CAutocastAbility {
 	private float areaOfEffect;
@@ -65,7 +65,9 @@ public class CAbilitySpellSteal extends CAbilityTargetSpellBase implements CAuto
 				.hasAlliance(unit.getPlayerIndex(), CAllianceType.SHARED_SPELLS);
 	}
 
-	private static CBuff stealableBuff(final CSimulation game, final CUnit caster, final CUnit target) {
+	/** @param leftByOthers whether a buff that a missile is on its way with counts as taken */
+	private static CBuff stealableBuff(final CSimulation game, final CUnit caster, final CUnit target,
+			final boolean leftByOthers) {
 		final boolean neutral = isNeutralAlly(game, caster, target);
 		final boolean wantPositive = !isFriendly(game, caster, target);
 		final List<CAbility> abilities = target.getAbilities();
@@ -75,7 +77,8 @@ public class CAbilitySpellSteal extends CAbilityTargetSpellBase implements CAuto
 				final CBuff buff = (CBuff) ability;
 				if ((neutral || (buff.isPositive() == wantPositive)) && buff.isDispellable() && !buff.isAura()
 						&& !buff.isTimedLifeBar() && (buff.getDurationMax() > 0)
-						&& (buff.getDurationRemaining(game, target) > 0)) {
+						&& (buff.getDurationRemaining(game, target) > 0)
+						&& !(leftByOthers && game.isBuffBeingStolen(buff))) {
 					return buff;
 				}
 			}
@@ -109,7 +112,7 @@ public class CAbilitySpellSteal extends CAbilityTargetSpellBase implements CAuto
 	protected void innerCheckCanTargetSpell(final CSimulation game, final CUnit unit, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
 		final CUnit targetUnit = target instanceof CUnit ? (CUnit) target : null;
-		if ((targetUnit == null) || targetUnit.isBuilding() || (stealableBuff(game, unit, targetUnit) == null)) {
+		if ((targetUnit == null) || targetUnit.isBuilding() || (stealableBuff(game, unit, targetUnit, false) == null)) {
 			receiver.targetCheckFailed(
 					CommandStringErrorKeys.MUST_TARGET_AN_ENEMY_UNIT_WITH_POSITIVE_BUFFS_OR_A_SUMMONED_UNIT);
 		}
@@ -118,25 +121,33 @@ public class CAbilitySpellSteal extends CAbilityTargetSpellBase implements CAuto
 		}
 	}
 
+	/**
+	 * Measured on 1.29: an order for a buff that another Spell Steal has sent its missile for is accepted, also one of the
+	 * same step, but ends at its cast point and costs no mana.
+	 */
+	@Override
+	public boolean canTakeEffect(final CSimulation game, final CUnit caster, final AbilityTarget target) {
+		return !(target instanceof CUnit) || (stealableBuff(game, caster, (CUnit) target, true) != null);
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target instanceof CUnit ? (CUnit) target : null;
 		if ((targetUnit == null) || targetUnit.isDead()) {
 			return false;
 		}
-		final CBuff buff = stealableBuff(simulation, caster, targetUnit);
+		final CBuff buff = stealableBuff(simulation, caster, targetUnit, true);
 		final CUnit recipient = recipient(simulation, caster, targetUnit);
 		if (buff == null) {
 			return false;
 		}
-		targetUnit.remove(simulation, buff);
-		if (recipient != null) {
-			recipient.add(simulation, buff);
+		if (recipient == null) {
+			targetUnit.remove(simulation, buff);
 		}
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 		if (recipient != null) {
-			simulation.createTemporarySpellEffectOnUnit(recipient, getAlias(), CEffectType.SPECIAL);
+			simulation.createStolenBuffProjectile(targetUnit, getAlias(), recipient, buff);
 		}
 		return false;
 	}

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -16,8 +17,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldValues;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericNoIconAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.SingleOrderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemGlyph;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemHeal;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaRegain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSpellBook;
@@ -32,6 +35,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.abil
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorAbilityBuilderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorDropItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorTargetSpellBase;
@@ -50,6 +54,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 
 public class CAbilityInventory extends AbstractGenericNoIconAbility {
+	/** The place of an item the unit does not hold. */
+	public static final int NOT_HELD = Integer.MIN_VALUE;
+
 	private boolean canDropItems;
 	private boolean canGetItems;
 	private boolean canUseItems;
@@ -60,6 +67,8 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	// Worn items by loadout slot (the 3.0 equipment); null until something is equipped.
 	private CItem[] loadout;
 	private List<CAbility>[] loadoutAbilities;
+	// What lies in the backpack, by place; null until something does.
+	private CItem[] backpack;
 	private CBehaviorGetItem behaviorGetItem;
 	private CBehaviorDropItem behaviorDropItem;
 	private CBehaviorGiveItemToHero behaviorGiveItem;
@@ -68,6 +77,9 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	// Only while the events of its last drops run, so never in a save.
 	@SavedTransient
 	private transient boolean leavingUnit;
+	// Likewise only while all that is held leaves in its order, whatever goes with one of the items.
+	@SavedTransient
+	private transient boolean emptying;
 
 	public CAbilityInventory(final int handleId, final War3ID code, final War3ID alias, final boolean canDropItems,
 			final boolean canGetItems, final boolean canUseItems, final boolean dropItemsOnDeath,
@@ -126,13 +138,16 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			return;
 		}
 		this.leavingUnit = true;
+		this.emptying = true;
 		try {
 			for (int slot = slotToEmpty(); slot >= 0; slot = slotToEmpty()) {
 				dropItem(game, unit, slot, unit.getX(), unit.getY(), false);
 			}
 			dropEquipment(game, unit, false);
+			dropBackpack(game, unit);
 		}
 		finally {
+			this.emptying = false;
 			this.leavingUnit = false;
 		}
 	}
@@ -165,9 +180,20 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
 		if ((orderId >= OrderIds.itemDragFirst(nineSlots(game))) && (orderId <= OrderIds.itemDragLast(nineSlots(game)))) {
-			if (moveItemToSlot(target, orderId - OrderIds.itemDragFirst(nineSlots(game)))) {
+			final int slot = orderId - OrderIds.itemDragFirst(nineSlots(game));
+			if ((target instanceof CItem) && (getSlot((CItem) target) < 0) && isHeld((CItem) target)) {
+				moveItem(game, caster, (CItem) target, slot);
 				return false;
 			}
+			if (moveItemToSlot(target, slot)) {
+				return false;
+			}
+		}
+		else if (movePlace(orderId) != NOT_HELD) {
+			if (target instanceof CItem) {
+				moveItem(game, caster, (CItem) target, movePlace(orderId));
+			}
+			return false;
 		}
 		else if ((orderId >= OrderIds.itemUseFirst(nineSlots(game))) && (orderId <= OrderIds.itemUseLast(nineSlots(game)))) {
 			final int slot = itemUseSlot(game, orderId);
@@ -195,6 +221,8 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				}
 				// The effect may run scripts that move the item to another slot or put a new one in its place.
 				final CItem usedItem = this.itemsHeld[slot];
+				final CBehavior before = caster.getCurrentBehavior();
+				final boolean casting = isCasting(before);
 				final boolean checkResult = cAbility.checkBeforeQueue(game, caster, playerIndex, forwardedOrderId,
 						false, target);
 				if (!checkResult) {
@@ -206,11 +234,21 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					// should be failing at that point. So then we should have never called
 					// checkBeforeQueue.
 					consumePerishableCharge(game, caster, usedItem);
+					if (casting && !caster.isDead() && (caster.getCurrentBehavior() == before) && isCasting(before)) {
+						// Measured on 1.29: a potion, a scroll or an item of regeneration used during a channel ends it,
+						// whatever the ability, and the hero is left without an order. A potion used during a cast point
+						// ends the cast too, with no effect event and no mana spent.
+						caster.interruptCast(game);
+					}
 				}
 				return checkResult;
 			}
 		}
 		return super.checkBeforeQueue(game, caster, playerIndex, orderId, autoOrder, target);
+	}
+
+	private static boolean isCasting(final CBehavior behavior) {
+		return (behavior != null) && (behavior.isChanneling() || behavior.isInCastTime());
 	}
 
 	/**
@@ -279,11 +317,22 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 						&& ((CAbilityAbilityBuilderActiveFlexTarget) ability).isTargetedSpell());
 	}
 
+	/** Measured: a glyph works without an event of its being picked up. */
+	private static boolean isGlyph(final List<CAbility> abilities) {
+		for (final CAbility ability : abilities) {
+			if (ability instanceof CAbilityItemGlyph) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private void consumePerishableCharge(final CSimulation game, final CUnit caster, final CItem cItem) {
-		if ((cItem == null) || (getSlot(cItem) < 0)) {
+		// It may have been put into the backpack while its spell was on its way.
+		if ((cItem == null) || ((getSlot(cItem) < 0) && (getBackpackPlace(cItem) < 0))) {
 			return;
 		}
-		final boolean lastUse = cItem.isSpent();
+		final boolean lastUse = cItem.goesWithItsUse(game);
 		final int updatedCharges = cItem.getCharges() - 1;
 		if (updatedCharges >= 0) {
 			cItem.setCharges(updatedCharges);
@@ -292,7 +341,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		// perishable item then fires a drop event before it goes.
 		caster.fireUseItemEvents(game, cItem);
 		final boolean usedUp = ((updatedCharges == 0) && cItem.isPerishable()) || (lastUse && cItem.isSpent());
-		if (usedUp && (getSlot(cItem) >= 0)) {
+		if (usedUp && ((getSlot(cItem) >= 0) || (getBackpackPlace(cItem) >= 0))) {
 			dropItem(game, caster, cItem, caster.getX(), caster.getY(), false);
 			game.removeItem(cItem);
 		}
@@ -317,10 +366,10 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	}
 
 	/**
-	 * Whether picking this item up would succeed: a free slot, room in a stack of the same type, or a powerup that is used on
-	 * pickup and never takes a slot.
+	 * Whether picking this item up would succeed: a free slot or place in the backpack, room in a stack of the same type, or
+	 * a powerup that is used on pickup and never takes a slot.
 	 */
-	public boolean hasRoomFor(final CSimulation game, final CItem item) {
+	public boolean hasRoomFor(final CSimulation game, final CUnit hero, final CItem item) {
 		// An inventory that uses no items carries a power up like any other item.
 		if (this.canUseItems && item.isUseAutomaticallyWhenAcquired()) {
 			return true;
@@ -335,7 +384,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				return true;
 			}
 		}
-		return false;
+		return getFreeBackpackPlace(hero) >= 0;
 	}
 
 	/** Whether the unit already holds a stack of the item's type that the item's charges still fit into. */
@@ -526,7 +575,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					if (targetItem.isHidden()) {
 						receiver.orderIdNotAccepted();
 					}
-					else if (!hasRoomFor(game, targetItem)) {
+					else if (!hasRoomFor(game, unit, targetItem)) {
 						// Measured on 1.29: with no room the order is refused at once, the unit does not walk there.
 						receiver.targetCheckFailed(CommandStringErrorKeys.INVENTORY_IS_FULL);
 					}
@@ -546,12 +595,21 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			if ((orderId >= OrderIds.itemDragFirst(nineSlots(game))) && (orderId <= OrderIds.itemDragLast(nineSlots(game)))) {
 				if (target instanceof CItem) {
 					final int slot = getSlot((CItem) target);
-					if (slot != -1) {
+					if ((slot != -1) || mayMove(game, unit, (CItem) target,
+							orderId - OrderIds.itemDragFirst(nineSlots(game)))) {
 						receiver.targetOk(target);
 					}
 					else {
 						receiver.orderIdNotAccepted();
 					}
+				}
+				else {
+					receiver.orderIdNotAccepted();
+				}
+			}
+			else if (movePlace(orderId) != NOT_HELD) {
+				if ((target instanceof CItem) && mayMove(game, unit, (CItem) target, movePlace(orderId))) {
+					receiver.targetOk(target);
 				}
 				else {
 					receiver.orderIdNotAccepted();
@@ -740,7 +798,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 
 	/**
 	 * Attempts to give the hero the specified item, returning the item slot to
-	 * which the item is added or -1 if no available slot is found
+	 * which the item is added or -1 if no available slot is found; the places of a backpack count on after the slots
 	 *
 	 * @param item
 	 * @return
@@ -763,11 +821,13 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 							abilityFromItem.setIconShowing(false);
 							abilityFromItem.setItemAbility(item, -1);
 							hero.add(simulation, abilityFromItem);
+							ScriptFieldValues.takeOver(simulation, abilityFromItem, item.getGroundAbilities());
 							if (abilityFromItem instanceof SingleOrderAbility) {
 								final int baseOrderId = ((SingleOrderAbility) abilityFromItem).getBaseOrderId();
 
 								final ExternStringMsgAbilityActivationReceiver act = new ExternStringMsgAbilityActivationReceiver();
 								act.reset();
+								final CAbility actingBefore = hero.setPowerUpAbility(abilityFromItem);
 								abilityFromItem.checkCanUse(simulation, hero, hero.getPlayerIndex(), baseOrderId, false,
 										act);
 								if (act.isUseOk()) {
@@ -777,7 +837,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 									final BooleanAbilityTargetCheckReceiver<CWidget> booleanUnitTargetReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 									abilityFromItem.checkCanTarget(simulation, hero, hero.getPlayerIndex(), baseOrderId,
 											false, hero, booleanUnitTargetReceiver);
-									if (booleanUnitTargetReceiver.isTargetable()) {
+									if ((abilityFromItem instanceof CAbilityNoTargetSpellBase)
+											&& ((CAbilityNoTargetSpellBase) abilityFromItem).isActingAtTouch()) {
+										((CAbilityNoTargetSpellBase) abilityFromItem).actAtTouch(simulation, hero);
+									}
+									else if (booleanUnitTargetReceiver.isTargetable()) {
 										hero.order(simulation, new COrderTargetWidget(hero.getPlayerIndex(),
 												abilityFromItem.getHandleId(), baseOrderId, hero.getHandleId(), false),
 												false);
@@ -808,6 +872,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 												externStringKey);
 									}
 								}
+								hero.setPowerUpAbility(actingBefore);
 							}
 							else if (activelyUsed) {
 								// A power up whose ability is not an ordered one (a passive) has nothing to wait for.
@@ -816,7 +881,14 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 							addedAbilities.add(abilityFromItem);
 						}
 					}
-					hero.onPickUpItem(simulation, item, true);
+					final boolean spent = item.isDead();
+					hero.onPickUpItem(simulation, item, true, null, !isGlyph(addedAbilities));
+					final boolean used = spent || !activelyUsed || addedAbilities.isEmpty();
+					if (used && !item.isHidden() && (item.isDead() == spent)) {
+						// Measured on 1.29: a power up used at the touch is dropped after it was picked up. One that a script
+						// removed or gave on in that event is not here any more.
+						hero.fireDropItemEvents(simulation, item);
+					}
 					for (final CAbility ability : addedAbilities) {
 						hero.remove(simulation, ability);
 					}
@@ -848,11 +920,13 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 						this.itemsHeld[itemIndex] = item;
 						item.setHidden(true);
 						item.setContainedInventory(this, hero);
-						item.setGroundAbilities(null);
 						if (this.canUseItems) {
+							final List<CAbility> onTheGround = item.getGroundAbilities();
+							item.setGroundAbilities(null);
 							for (final War3ID abilityId : item.getAbilityIds()) {
 								final CAbility abilityFromItem = createItemAbility(simulation, hero, item, abilityId,
 										itemIndex);
+								ScriptFieldValues.takeOver(simulation, abilityFromItem, onTheGround);
 								if (abilityFromItem != null) {
 									this.itemsHeldAbilities[itemIndex].add(abilityFromItem);
 								}
@@ -862,6 +936,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 						hero.onPickUpItem(simulation, item, true);
 						return itemIndex;
 					}
+				}
+				final int backpackPlace = getFreeBackpackPlace(hero);
+				if (backpackPlace >= 0) {
+					stowFromGround(simulation, hero, item, backpackPlace);
+					return this.itemsHeld.length + backpackPlace;
 				}
 				if (playUserUISounds) {
 					simulation.getCommandErrorListener().showInterfaceError(hero.getPlayerIndex(),
@@ -1050,7 +1129,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 
 	public void dropItem(final CSimulation simulation, final CUnit hero, final CItem itemToDrop, final float x,
 			final float y, final boolean playUserUISounds) {
-		if (((getSlot(itemToDrop) < 0) && (getLoadoutSlot(itemToDrop) < 0)) || itemToDrop.isBeingDropped()) {
+		if (!isHeld(itemToDrop) || itemToDrop.isBeingDropped()) {
 			// Not held, or a drop event's trigger removed the item while it is being dropped: the outer drop
 			// finishes it.
 			return;
@@ -1078,6 +1157,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		// A script may have moved it to another slot, put it on or taken it off in the event.
 		final int index = getSlot(itemToDrop);
 		final int worn = (index < 0) ? getLoadoutSlot(itemToDrop) : -1;
+		final int stowed = (index < 0) && (worn < 0) ? getBackpackPlace(itemToDrop) : -1;
 		// The slot is free from here on: what a script puts into it while the abilities go has its own list.
 		final List<CAbility> itemAbilities;
 		if (index >= 0) {
@@ -1090,18 +1170,48 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			itemAbilities = this.loadoutAbilities[worn];
 			this.loadoutAbilities[worn] = null;
 		}
+		else if (stowed >= 0) {
+			this.backpack[stowed] = null;
+			itemAbilities = new ArrayList<>();
+		}
 		else {
 			return false;
 		}
 		hero.onDropItem(simulation, itemToDrop, playUserUISounds);
-		carryCooldowns(simulation, hero, itemToDrop, itemAbilities);
+		if (stowed < 0) {
+			carryCooldowns(simulation, hero, itemToDrop, itemAbilities);
+		}
 		itemToDrop.setLastHolder(hero);
 		itemToDrop.setContainedInventory(null, null);
+		keepScriptValues(simulation, itemToDrop, itemAbilities);
 		for (final CAbility ability : itemAbilities) {
 			// A new form in the event of the drop has ended them already when the inventory was on its way out.
 			hero.remove(simulation, ability);
 		}
 		return true;
+	}
+
+	/**
+	 * What a script set on the abilities of an item stays with the item: on the ground it has abilities with the same
+	 * values, which the next unit's get.
+	 */
+	private static void keepScriptValues(final CSimulation simulation, final CItem item,
+			final List<CAbility> itemAbilities) {
+		if (!ScriptFieldValues.isAnySet(itemAbilities)) {
+			return;
+		}
+		final List<CAbility> onTheGround = new ArrayList<>();
+		for (final CAbility ability : itemAbilities) {
+			final CAbilityType<?> type = simulation.getAbilityData().getAbilityType(ability.getAlias());
+			if (type != null) {
+				final CAbility made = type.createAbility(simulation.getHandleIdAllocator().createId());
+				made.setIconShowing(false);
+				made.setItemAbility(item, -1);
+				ScriptFieldValues.takeOver(simulation, made, itemAbilities);
+				onTheGround.add(made);
+			}
+		}
+		item.setGroundAbilities(onTheGround);
 	}
 
 	/**
@@ -1113,11 +1223,20 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			removeItemsOfIllusion(simulation, hero);
 			return;
 		}
-		for (int slot = slotToEmpty(); slot >= 0; slot = slotToEmpty()) {
-			removeWithUnit(simulation, hero, this.itemsHeld[slot]);
+		this.emptying = true;
+		try {
+			for (int slot = slotToEmpty(); slot >= 0; slot = slotToEmpty()) {
+				removeWithUnit(simulation, hero, this.itemsHeld[slot]);
+			}
+			for (int i = 0; (this.loadout != null) && (i < this.loadout.length); i++) {
+				removeWithUnit(simulation, hero, this.loadout[i]);
+			}
+			for (int i = 0; (this.backpack != null) && (i < this.backpack.length); i++) {
+				removeWithUnit(simulation, hero, this.backpack[i]);
+			}
 		}
-		for (int i = 0; (this.loadout != null) && (i < this.loadout.length); i++) {
-			removeWithUnit(simulation, hero, this.loadout[i]);
+		finally {
+			this.emptying = false;
 		}
 	}
 
@@ -1143,12 +1262,19 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			return;
 		}
 		if (this.dropItemsOnDeath) {
-			for (int i = 0; i < this.itemsHeld.length; i++) {
-				if (this.itemsHeld[i] != null) {
-					dropItem(game, hero, i, hero.getX(), hero.getY(), false);
+			this.emptying = true;
+			try {
+				for (int i = 0; i < this.itemsHeld.length; i++) {
+					if (this.itemsHeld[i] != null) {
+						dropItem(game, hero, i, hero.getX(), hero.getY(), false);
+					}
 				}
+				dropEquipment(game, hero, false);
+				dropBackpack(game, hero);
 			}
-			dropEquipment(game, hero, false);
+			finally {
+				this.emptying = false;
+			}
 		}
 	}
 
@@ -1181,6 +1307,309 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			if (this.loadout[i] != null) {
 				dropItem(game, hero, this.loadout[i], hero.getX(), hero.getY(), playUserUISounds);
 			}
+		}
+	}
+
+	/** What was worn goes with the ability that gave the places. */
+	void closeEquipment(final CSimulation game, final CUnit hero) {
+		if (!this.emptying) {
+			dropEquipment(game, hero, false);
+		}
+	}
+
+	/** The unit has no backpack any more: what was in it is put down. */
+	void closeBackpack(final CSimulation game, final CUnit hero) {
+		if (!this.emptying) {
+			dropBackpack(game, hero);
+		}
+	}
+
+	private void dropBackpack(final CSimulation game, final CUnit hero) {
+		for (int i = 0; (this.backpack != null) && (i < this.backpack.length); i++) {
+			if (this.backpack[i] != null) {
+				dropItem(game, hero, this.backpack[i], hero.getX(), hero.getY(), false);
+			}
+		}
+	}
+
+	/** The place of the backpack the item lies in, or -1. */
+	public int getBackpackPlace(final CItem item) {
+		for (int i = 0; (item != null) && (this.backpack != null) && (i < this.backpack.length); i++) {
+			if (this.backpack[i] == item) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	public CItem getItemInBackpack(final int place) {
+		return (this.backpack == null) || (place < 0) || (place >= this.backpack.length) ? null : this.backpack[place];
+	}
+
+	/** How far up places of the backpack may be taken; how many there are says {@link CAbilityBackpack#placesOf}. */
+	public int getBackpackSize() {
+		return this.backpack == null ? 0 : this.backpack.length;
+	}
+
+	/** The first empty place of the backpack, or -1 when it is full or the unit has none. */
+	public int getFreeBackpackPlace(final CUnit hero) {
+		final int places = CAbilityBackpack.placesOf(hero);
+		for (int i = 0; i < places; i++) {
+			if (getItemInBackpack(i) == null) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** Puts an item that lies on the ground into the given place of the backpack, or the first empty one; false if none is. */
+	public boolean giveItemToBackpack(final CSimulation game, final CUnit hero, final CItem item, final int place) {
+		if (item.isDead() || item.isHidden() || !isOpen(game, hero)) {
+			return false;
+		}
+		final int free = (place >= 0) && (place < CAbilityBackpack.placesOf(hero)) && (getItemInBackpack(place) == null)
+				? place : getFreeBackpackPlace(hero);
+		if (free < 0) {
+			return false;
+		}
+		stowFromGround(game, hero, item, free);
+		return true;
+	}
+
+	private void stowFromGround(final CSimulation game, final CUnit hero, final CItem item, final int place) {
+		setInBackpack(place, item);
+		item.setHidden(true);
+		item.setContainedInventory(this, hero);
+		hero.onPickUpItem(game, item, true);
+	}
+
+	private void setInBackpack(final int place, final CItem item) {
+		if (this.backpack == null) {
+			this.backpack = new CItem[place + 1];
+		}
+		else if (place >= this.backpack.length) {
+			this.backpack = Arrays.copyOf(this.backpack, place + 1);
+		}
+		this.backpack[place] = item;
+	}
+
+	// A place of the inventory is one number: a slot from 0 up, an equipment place below, those of the backpack below these.
+
+	/** The place number of a backpack place. */
+	public static int stowedPlace(final int backpackPlace) {
+		return -101 - backpackPlace;
+	}
+
+	/** The place an order moves its target to, or {@link #NOT_HELD} for any other order. */
+	private static int movePlace(final int orderId) {
+		if (OrderIds.equipmentPlace(orderId) >= 0) {
+			return wornPlace(OrderIds.equipmentPlace(orderId));
+		}
+		return OrderIds.backpackPlace(orderId) >= 0 ? stowedPlace(OrderIds.backpackPlace(orderId)) : NOT_HELD;
+	}
+
+	/** The place number of an equipment place. */
+	public static int wornPlace(final int loadoutSlot) {
+		return -1 - loadoutSlot;
+	}
+
+	/** The place the item is in, or {@link #NOT_HELD}. */
+	public int getPlace(final CItem item) {
+		final int slot = item == null ? -1 : getSlot(item);
+		if (slot >= 0) {
+			return slot;
+		}
+		final int worn = getLoadoutSlot(item);
+		if (worn >= 0) {
+			return wornPlace(worn);
+		}
+		final int stowed = getBackpackPlace(item);
+		return stowed >= 0 ? stowedPlace(stowed) : NOT_HELD;
+	}
+
+	public boolean isHeld(final CItem item) {
+		return getPlace(item) != NOT_HELD;
+	}
+
+	public CItem getItemAt(final int place) {
+		return isStowed(place) ? getItemInBackpack(stowedPlace(place))
+				: place >= 0 ? getItemInSlot(place) : getItemInLoadoutSlot(wornPlace(place));
+	}
+
+	/** Whether the owner's order may move the item there, and what is there now to where the item is. */
+	public boolean mayMove(final CSimulation game, final CUnit hero, final CItem item, final int place) {
+		final int from = getPlace(item);
+		if ((from == NOT_HELD) || (from == place) || item.isBeingDropped() || hero.isIllusion()
+				|| !isRequirementsMet(game, hero) || !takes(hero, item, place)
+				|| (isWorn(from) && (CAbilityEquipment.of(hero) == null))) {
+			return false;
+		}
+		final CItem other = getItemAt(place);
+		return (other == null) || (!other.isBeingDropped() && takes(hero, other, from));
+	}
+
+	private boolean takes(final CUnit hero, final CItem item, final int place) {
+		if (place >= 0) {
+			return place < this.itemsHeld.length;
+		}
+		if (isStowed(place)) {
+			return (stowedPlace(place) < CAbilityBackpack.placesOf(hero)) && isStowable(item);
+		}
+		final CAbilityEquipment equipment = CAbilityEquipment.of(hero);
+		return (equipment != null) && equipment.isOpen(hero, wornPlace(place))
+				&& item.getEquipmentType().fitsSlot(wornPlace(place));
+	}
+
+	/** Whether the held item may lie in a backpack. */
+	public boolean isStowable(final CItem item) {
+		return !givesPlaces(item);
+	}
+
+	/** The backpack itself: its places would go with it. */
+	private boolean givesPlaces(final CItem item) {
+		final List<CAbility> abilities = heldAbilities(item);
+		for (int i = 0; (abilities != null) && (i < abilities.size()); i++) {
+			if ((abilities.get(i) instanceof CAbilityBackpack) || (abilities.get(i) instanceof CAbilityEquipment)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Moves a held item to another place, the item there to where it was; false if that is not possible. */
+	public boolean moveItem(final CSimulation game, final CUnit hero, final CItem item, final int place) {
+		if (!mayMove(game, hero, item, place)) {
+			return false;
+		}
+		final int from = getPlace(item);
+		if ((from >= 0) && (place >= 0)) {
+			return moveItemToSlot(item, place);
+		}
+		final CItem other = getItemAt(place);
+		final List<CAbility> abilities = takeOut(from);
+		final List<CAbility> otherAbilities = takeOut(place);
+		putIn(place, item, abilities);
+		if (other != null) {
+			putIn(from, other, otherAbilities);
+		}
+		if (isStowed(place)) {
+			endAbilities(game, hero, item, abilities);
+			startAbilities(game, hero, other, from);
+		}
+		else if (isStowed(from)) {
+			endAbilities(game, hero, other, otherAbilities);
+			startAbilities(game, hero, item, place);
+		}
+		hero.onItemMoved();
+		// What is taken off first; a script of the one event may have moved or taken the other item.
+		if (isWorn(from)) {
+			tellMoved(game, hero, item, from, place);
+			tellMoved(game, hero, other, place, from);
+		}
+		else {
+			tellMoved(game, hero, other, place, from);
+			tellMoved(game, hero, item, from, place);
+		}
+		return true;
+	}
+
+	private List<CAbility> takeOut(final int place) {
+		final List<CAbility> abilities;
+		if (isStowed(place)) {
+			if (getItemAt(place) != null) {
+				this.backpack[stowedPlace(place)] = null;
+			}
+			return new ArrayList<>();
+		}
+		if (place >= 0) {
+			abilities = this.itemsHeldAbilities[place];
+			this.itemsHeld[place] = null;
+			this.itemsHeldAbilities[place] = new ArrayList<>();
+			return abilities;
+		}
+		if (this.loadout == null) {
+			return null;
+		}
+		abilities = this.loadoutAbilities[wornPlace(place)];
+		this.loadout[wornPlace(place)] = null;
+		this.loadoutAbilities[wornPlace(place)] = null;
+		return abilities;
+	}
+
+	/** An item put into the backpack leaves the unit's abilities as one that is dropped does. */
+	private static void endAbilities(final CSimulation game, final CUnit hero, final CItem item,
+			final List<CAbility> abilities) {
+		if ((item == null) || (abilities == null) || abilities.isEmpty()) {
+			return;
+		}
+		carryCooldowns(game, hero, item, abilities);
+		keepScriptValues(game, item, abilities);
+		for (final CAbility ability : abilities) {
+			hero.remove(game, ability);
+		}
+	}
+
+	private void startAbilities(final CSimulation game, final CUnit hero, final CItem item, final int place) {
+		if ((item == null) || !this.canUseItems || isStowed(place) || (getPlace(item) != place)) {
+			return;
+		}
+		final List<CAbility> abilities = heldAbilities(item);
+		final List<CAbility> keptValues = item.getGroundAbilities();
+		item.setGroundAbilities(null);
+		for (final War3ID abilityId : item.getAbilityIds()) {
+			final CAbility ability = createItemAbility(game, hero, item, abilityId, Math.max(place, -1));
+			ScriptFieldValues.takeOver(game, ability, keptValues);
+			if (ability != null) {
+				abilities.add(ability);
+			}
+		}
+		applyCarriedCooldowns(game, hero, item, abilities);
+	}
+
+	private void putIn(final int place, final CItem item, final List<CAbility> abilities) {
+		if (isStowed(place)) {
+			setInBackpack(stowedPlace(place), item);
+			return;
+		}
+		if (place >= 0) {
+			this.itemsHeld[place] = item;
+			this.itemsHeldAbilities[place] = abilities;
+		}
+		else {
+			makeLoadout();
+			this.loadout[wornPlace(place)] = item;
+			this.loadoutAbilities[wornPlace(place)] = abilities;
+		}
+		for (final CAbility ability : abilities) {
+			ability.setItemAbility(item, Math.max(place, -1));
+		}
+	}
+
+	private void tellMoved(final CSimulation game, final CUnit hero, final CItem item, final int from,
+			final int to) {
+		if ((item == null) || (getPlace(item) != to)) {
+			return;
+		}
+		if (isWorn(from) && !isWorn(to)) {
+			hero.onUnequipItem(game, item);
+		}
+		else if (isWorn(to) && !isWorn(from)) {
+			hero.onEquipItem(game, item);
+		}
+	}
+
+	private static boolean isWorn(final int place) {
+		return (place < 0) && (place > stowedPlace(0));
+	}
+
+	private static boolean isStowed(final int place) {
+		return (place <= stowedPlace(0)) && (place != NOT_HELD);
+	}
+
+	private void makeLoadout() {
+		if (this.loadout == null) {
+			this.loadout = new CItem[CEquipmentType.LOADOUT_SLOTS];
+			this.loadoutAbilities = new List[CEquipmentType.LOADOUT_SLOTS];
 		}
 	}
 
@@ -1265,6 +1694,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		}
 		final int carried = getSlot(item);
 		final List<CAbility> itemAbilities;
+		List<CAbility> onTheGround = null;
 		if (carried >= 0) {
 			itemAbilities = this.itemsHeldAbilities[carried];
 			this.itemsHeldAbilities[carried] = new ArrayList<>();
@@ -1277,20 +1707,21 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			itemAbilities = new ArrayList<>();
 			item.setHidden(true);
 			item.setContainedInventory(this, hero);
-			item.setGroundAbilities(null);
+			if (this.canUseItems) {
+				onTheGround = item.getGroundAbilities();
+				item.setGroundAbilities(null);
+			}
 		}
 		else {
 			return false;
 		}
-		if (this.loadout == null) {
-			this.loadout = new CItem[CEquipmentType.LOADOUT_SLOTS];
-			this.loadoutAbilities = new List[CEquipmentType.LOADOUT_SLOTS];
-		}
+		makeLoadout();
 		this.loadout[slot] = item;
 		this.loadoutAbilities[slot] = itemAbilities;
 		if ((carried < 0) && this.canUseItems) {
 			for (final War3ID abilityId : item.getAbilityIds()) {
 				final CAbility abilityFromItem = createItemAbility(simulation, hero, item, abilityId, -1);
+				ScriptFieldValues.takeOver(simulation, abilityFromItem, onTheGround);
 				if (abilityFromItem != null) {
 					itemAbilities.add(abilityFromItem);
 				}

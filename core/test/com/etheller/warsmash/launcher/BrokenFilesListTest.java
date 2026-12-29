@@ -32,6 +32,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.testing.TestArchive;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
@@ -80,9 +81,7 @@ class BrokenFilesListTest {
 	private static <T> T answer(final Consumer<Consumer<T>> question) throws InterruptedException {
 		final AtomicReference<T> answer = new AtomicReference<>();
 		question.accept(answer::set);
-		for (int i = 0; (i < 400) && (answer.get() == null); i++) {
-			Thread.sleep(25);
-		}
+		Waiting.until(() -> answer.get() != null);
 		assertNotNull(answer.get());
 		return answer.get();
 	}

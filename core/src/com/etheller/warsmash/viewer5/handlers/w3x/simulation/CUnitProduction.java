@@ -388,6 +388,7 @@ public final class CUnitProduction {
 		final boolean foodPaid = (index == 0) && production.queuedUnitFoodPaid;
 		final boolean heroToken = production.buildQueueHeroToken[index];
 		final boolean paid = production.unpaidItem != item;
+		final int levelPaid = production.buildQueueLevelPaid == null ? 0 : production.buildQueueLevelPaid[index];
 		if (index == 0) {
 			production.constructionProgress = 0.0f;
 			player.removeFoodWaiter(self);
@@ -399,7 +400,8 @@ public final class CUnitProduction {
 		case RESEARCH: {
 			if (paid) {
 				final CUpgradeType upgradeType = game.getUpgradeData().getType(item);
-				final int level = player.getTechtreeUnlocked(upgradeType.getTypeId());
+				// a script may have changed the level since it was paid for
+				final int level = levelPaid > 0 ? levelPaid - 1 : player.getTechtreeUnlocked(upgradeType.getTypeId());
 				final float refundRate = game.getGameplayConstants().getResearchRefundRate();
 				player.refund((int) (upgradeType.getGoldCost(level) * refundRate),
 						(int) (upgradeType.getLumberCost(level) * refundRate));
@@ -509,6 +511,10 @@ public final class CUnitProduction {
 			production.buildQueue[i] = production.buildQueue[i + 1];
 			production.buildQueueTypes[i] = production.buildQueueTypes[i + 1];
 			production.buildQueueHeroToken[i] = production.buildQueueHeroToken[i + 1];
+		}
+		if (production.buildQueueLevelPaid != null) {
+			System.arraycopy(production.buildQueueLevelPaid, index + 1, production.buildQueueLevelPaid, index, last - index);
+			production.buildQueueLevelPaid[last] = 0;
 		}
 		production.buildQueue[last] = null;
 		production.buildQueueTypes[last] = null;
@@ -913,7 +919,12 @@ public final class CUnitProduction {
 			// a research uses no food: nothing ran since then
 			self.production.unpaidItem = null;
 			final boolean first = self.production.buildQueue[0] == item;
-			game.getPlayer(self.playerIndex).chargeFor(game.getUpgradeData().getType(rawcode));
+			final CPlayer player = game.getPlayer(self.playerIndex);
+			if (self.production.buildQueueLevelPaid == null) {
+				self.production.buildQueueLevelPaid = new int[self.production.buildQueue.length];
+			}
+			self.production.buildQueueLevelPaid[indexInQueue(self, item)] = player.getTechtreeUnlocked(rawcode) + 1;
+			player.chargeFor(game.getUpgradeData().getType(rawcode));
 			if (first) {
 				fireOrderedQueueStartEvents(self, game, item);
 			}

@@ -21,6 +21,8 @@ class MapFilesTest {
 		assertTrue(MapFiles.isAbsolute("file:///sdcard/a.w3x"));
 		assertFalse(MapFiles.isAbsolute("Maps\\Custom\\a.w3x"));
 		assertFalse(MapFiles.isAbsolute(null));
+		// on Windows such a path begins with its drive
+		assertTrue(MapFiles.isAbsolute(new java.io.File("a.w3x").getAbsolutePath()));
 	}
 
 	@Test

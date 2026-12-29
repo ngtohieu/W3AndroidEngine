@@ -355,6 +355,10 @@ final class LanPage extends LauncherViews {
 		return view;
 	}
 
+	/** The picture of the chosen game's map, as the model has it and as it is drawn. */
+	private com.etheller.warsmash.util.ArgbImage pictureShown;
+	private android.graphics.Bitmap pictureBitmap;
+
 	private void fillSummary(final LanLauncherModel.GameRow row) {
 		this.summary.removeAllViews();
 		final LauncherBoard b = this.activity.board;
@@ -370,7 +374,13 @@ final class LanPage extends LauncherViews {
 		final ImageView minimap = new ImageView(this.activity);
 		minimap.setScaleType(ImageView.ScaleType.FIT_XY);
 		minimap.setBackground(minimapFrame(t ? 8 : 4));
-		minimap.setImageBitmap(this.activity.art.bitmap(SkinArt.MINIMAP_UNKNOWN));
+		final com.etheller.warsmash.util.ArgbImage picture = this.activity.lan().picture(row);
+		if (picture != this.pictureShown) {
+			this.pictureShown = picture;
+			this.pictureBitmap = GameCatalog.bitmap(picture);
+		}
+		minimap.setImageBitmap(this.pictureBitmap != null ? this.pictureBitmap
+				: this.activity.art.bitmap(SkinArt.MINIMAP_UNKNOWN));
 		place(panel, minimap, frame + (t ? 8 : 2), frame + (t ? 8 : 2), ms, ms);
 		final float ix = frame + (t ? 8 : 2) + ms + (t ? 36 : 14);
 		final float iw = w - ix - frame;
@@ -423,13 +433,18 @@ final class LanPage extends LauncherViews {
 		place(box, text(LanText.changeMapTitle(), t ? 52 : 30, this.activity.art.gold()), inset, t ? 40 : 20, w, -1);
 		final float buttonH = t ? 128 : 96;
 		final float top = t ? 120 : 70;
+		final float listTop = top + mapFilterHeight();
 		final RowList rows = longList(
-				scrollList(box, inset, top, w - (2 * inset), h - top - buttonH - (t ? 80 : 50)));
+				scrollList(box, inset, listTop, w - (2 * inset), h - listTop - buttonH - (t ? 80 : 50)));
 		this.changeChosen = null;
 		final LauncherKit.GlueButton ok = button(glueLabel("OK", getString(R.string.game_ok)), buttonH, t ? 36 : 26,
 				v -> changeMapTo(this.changeChosen));
 		ok.setEnabled(false);
 		fillChangeList(rows, ok, t ? 100 : 72);
+		mapFilterBar(box, this.maps, inset, top, w - (2 * inset), () -> {
+			fillChangeList(rows, ok, t ? 100 : 72);
+			toTop(rows);
+		});
 		place(box, button(glueLabel("CANCEL"), buttonH, t ? 36 : 26, v -> this.activity.dialogs.closeDialog()), inset,
 				h - buttonH - (t ? 40 : 26), t ? 420 : 300, buttonH);
 		place(box, ok, w - inset - (t ? 420 : 300), h - buttonH - (t ? 40 : 26), t ? 420 : 300, buttonH);
@@ -514,15 +529,15 @@ final class LanPage extends LauncherViews {
 		final FrameLayout listPanel = framed(content, 0, top, listW, h);
 		final float rowW = listW - (2 * frame);
 		final float rowH = t ? 100 : 72;
-		final LinearLayout rows = scrollList(listPanel, frame, frame, rowW, h - (2 * frame));
+		final float listTop = frame + mapFilterHeight();
+		final LinearLayout rows = scrollList(listPanel, frame, listTop, rowW, h - frame - listTop);
 		final String chosen = CampaignChoice.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps);
 		final RowList list = longList(rows);
-		list.reveal(fillFolderList(list, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER,
-				() -> CampaignChoice.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps), rowH,
-				entry -> mapRow(entry, rowH), entry -> {
-					this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
-					loadMapDetails(entry.path);
-				}, null));
+		list.reveal(fillCreateList(list, rowH));
+		mapFilterBar(listPanel, this.maps, frame, frame, rowW, () -> {
+			fillCreateList(list, rowH);
+			toTop(list);
+		});
 		final float rx = listW + gap;
 		final float rw = b.contentW - rx;
 		final float ms = t ? 440 : 150;
@@ -537,6 +552,15 @@ final class LanPage extends LauncherViews {
 		if (chosen != null) {
 			loadMapDetails(chosen);
 		}
+	}
+
+	private int fillCreateList(final RowList list, final float rowH) {
+		return fillFolderList(list, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER,
+				() -> CampaignChoice.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps), rowH,
+				entry -> mapRow(entry, rowH), entry -> {
+					this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
+					loadMapDetails(entry.path);
+				}, null);
 	}
 
 	private View mapRow(final GameCatalog.MapEntry entry, final float rowH) {

@@ -118,7 +118,7 @@ final class ObjectFieldNatives {
 	private static final CRegenType[] REGEN_TYPES = { CRegenType.NONE, CRegenType.ALWAYS, CRegenType.BLIGHT,
 			CRegenType.DAY, CRegenType.NIGHT };
 
-	private static int armorTypeIndex(final String armorType) {
+	static int armorTypeIndex(final String armorType) {
 		for (int i = 1; i < ARMOR_TYPES.length; i++) {
 			if (ARMOR_TYPES[i].equalsIgnoreCase(armorType)) {
 				return i;
@@ -298,7 +298,7 @@ final class ObjectFieldNatives {
 				return false;
 			}
 			color[channel] = Math.max(0, Math.min(255, v)) / 255f;
-			n.simulation.changeUnitVertexColor(u, color[0], color[1], color[2], color[3]);
+			n.simulation.setUnitScriptColor(u, color[0], color[1], color[2], color[3]);
 			return true;
 		});
 	}
@@ -455,7 +455,7 @@ final class ObjectFieldNatives {
 			u.setAcquisitionRange(v);
 			return true;
 		});
-		UNIT_REAL_GET.put(id("ufyh"), (n, u) -> u.getFlyHeight());
+		UNIT_REAL_GET.put(id("ufyh"), (n, u) -> n.simulation.getFlyHeightGoal(u));
 		UNIT_REAL_SET.put(id("ufyh"), (n, u, v) -> {
 			n.simulation.setUnitFlyHeight(u, v, 0f);
 			return true;
@@ -545,8 +545,16 @@ final class ObjectFieldNatives {
 			u.setDeathTime(v);
 			return true;
 		});
-		UNIT_REAL_GET.put(id("ucpt"), (n, u) -> u.getUnitType().getCastPoint());
-		UNIT_REAL_GET.put(id("ucbs"), (n, u) -> u.getUnitType().getCastBackswingPoint());
+		UNIT_REAL_GET.put(id("ucpt"), (n, u) -> u.getCastPoint());
+		UNIT_REAL_SET.put(id("ucpt"), (n, u, v) -> {
+			u.setCastPoint(Math.max(0, v));
+			return true;
+		});
+		UNIT_REAL_GET.put(id("ucbs"), (n, u) -> u.getCastBackswingPoint());
+		UNIT_REAL_SET.put(id("ucbs"), (n, u, v) -> {
+			u.setCastBackswingPoint(Math.max(0, v));
+			return true;
+		});
 		UNIT_REAL_GET.put(id("uamn"), (n, u) -> u.getMinimumAttackRange());
 		UNIT_REAL_SET.put(id("uamn"), (n, u, v) -> {
 			u.setMinimumAttackRange(v);

@@ -23,11 +23,14 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.AutocastType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffSpellArt;
@@ -148,6 +151,12 @@ class ComputerCastingAnswerTest {
 		private final int order;
 		private final War3ID buff;
 		private final boolean autocast;
+		int coolingTicks;
+
+		@Override
+		public float getCooldownRemainingTicks(final CSimulation game, final CUnit unit) {
+			return this.coolingTicks;
+		}
 
 		BuffSpell(final int handleId, final int order, final War3ID buff, final boolean autocast) {
 			super(handleId, SPELL, SPELL, Collections.emptyList(),
@@ -402,6 +411,17 @@ class ComputerCastingAnswerTest {
 	}
 
 	@Test
+	void twoEnemiesAreTooFewForSilence() {
+		final NotingUnit hero = caster(OrderIds.silence);
+		final NotingUnit first = unit(ENEMY, 1300, 500, 200);
+		unit(ENEMY, 1350, 500, 200);
+		unit(COMPUTER, 1050, 500, 200);
+		assertEquals(Collections.emptyList(), castsOnHit(hero, hero, first, 10));
+		unit(ENEMY, 1400, 500, 200);
+		assertEquals(Collections.singletonList(order(OrderIds.silence, first)), castsOnHit(hero, hero, first, 10));
+	}
+
+	@Test
 	void anAnswerSeesTheLifeBeforeTheHit() {
 		// Holy Light for 200: at 500 of 500 before the hit nobody is hurt yet, whatever the hit took
 		this.spellData.setField("DataA1", "200");
@@ -461,6 +481,7 @@ class ComputerCastingAnswerTest {
 	@Test
 	void aDispelIsAnsweredWithHealAndThenInnerFire() {
 		final NotingUnit priest = priest(false);
+		priest.beginsOrders = true;
 		final NotingUnit friend = unit(COMPUTER, 1150, 500, 0);
 		friend.setLife(this.game, 300);
 		friend.abilities.add(new Buff(this.nextHandleId++, INNER_FIRE));
@@ -493,7 +514,7 @@ class ComputerCastingAnswerTest {
 	}
 
 	@Test
-	void anotherAnswerOfAnOrdinaryHitStillReplacesTheWaitingOne() {
+	void anAutocastAnswerDoesNotStandInTheListOfSpells() {
 		final NotingUnit priest = priest(false);
 		final NotingUnit friend = unit(COMPUTER, 1150, 500, 0);
 		friend.setLife(this.game, 300);
@@ -501,7 +522,76 @@ class ComputerCastingAnswerTest {
 		hit(friend, enemy, 10);
 		hit(priest, enemy, 10);
 		nextSteps(80);
-		assertEquals(Collections.singletonList(order(OrderIds.innerfire, priest)), priest.orders);
+		assertEquals(Arrays.asList(order(OrderIds.heal, friend), order(OrderIds.innerfire, priest)), priest.orders);
+	}
+
+	@Test
+	void autocastAnswersDoNotWaitTheirTurn() {
+		final NotingUnit priest = priest(false);
+		final NotingUnit enemy = unit(ENEMY, 1300, 500, 200);
+		final List<NotingUnit> friends = new ArrayList<>();
+		final List<String> expected = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			final NotingUnit friend = unit(COMPUTER, 1100 + (i * 40), 500, 0);
+			friend.setLife(this.game, 300);
+			friends.add(friend);
+			expected.add(order(OrderIds.heal, friend));
+		}
+		for (final NotingUnit friend : friends) {
+			hit(friend, enemy, 10);
+		}
+		this.casting.update(this.game);
+		assertEquals(expected, priest.orders);
+	}
+
+	@Test
+	void anAutocastAnswerIsGivenOnceItHasCooledDown() {
+		final NotingUnit priest = priest(false);
+		final BuffSpell heal = (BuffSpell) priest.abilities.get(1);
+		heal.coolingTicks = 10;
+		final NotingUnit friend = unit(COMPUTER, 1150, 500, 0);
+		friend.setLife(this.game, 300);
+		final NotingUnit enemy = unit(ENEMY, 1300, 500, 200);
+		hit(friend, enemy, 10);
+		nextSteps(5);
+		assertEquals(Collections.emptyList(), priest.orders);
+		heal.coolingTicks = 0;
+		nextSteps(1);
+		assertEquals(Collections.singletonList(order(OrderIds.heal, friend)), priest.orders);
+	}
+
+	@Test
+	void aComputerTakesAMomentOverItsItems() {
+		assertEquals(60, stepsToUseAnItem(AIDifficulty.NEWBIE));
+		assertEquals(20, stepsToUseAnItem(AIDifficulty.NORMAL));
+		assertEquals(0, stepsToUseAnItem(AIDifficulty.INSANE));
+	}
+
+	/** The steps from the hit to the order that uses the item. */
+	private int stepsToUseAnItem(final AIDifficulty difficulty) {
+		TestObjects.set(this.game.getPlayer(COMPUTER), "aiDifficulty", difficulty);
+		TestObjects.set(this.game, "gameData", TestObjects.allocate(GameDataConstants.class));
+		this.spellData.setField("code", "AIda");
+		final NotingUnit hero = caster();
+		final CAbilityInventory inventory = new CAbilityInventory(this.nextHandleId++, SPELL, SPELL, true, true, true,
+				true, 6, Collections.emptyList());
+		((CItem[]) TestObjects.get(inventory, "itemsHeld"))[0] = TestObjects.allocate(CItem.class);
+		((List<CAbility>[]) TestObjects.get(inventory, "itemsHeldAbilities"))[0]
+				.add(new Spell(this.nextHandleId++, OrderIds.berserk));
+		hero.abilities.add(inventory);
+		final NotingUnit enemy = unit(ENEMY, 1300, 500, 200);
+		hit(hero, enemy, 10);
+		// Further hits do not put the item off.
+		int steps = 0;
+		this.casting.update(this.game);
+		while (hero.orders.isEmpty() && (steps < 100)) {
+			hit(hero, enemy, 1);
+			nextSteps(1);
+			steps++;
+		}
+		this.game.getWorldCollision().removeUnit(hero);
+		this.game.getWorldCollision().removeUnit(enemy);
+		return steps;
 	}
 
 	@Test

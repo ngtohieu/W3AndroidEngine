@@ -277,7 +277,7 @@ class RepairLifeTest extends SimulationTestWorld {
 			final CUnit next = create(FARM, OWNER, X + 500, Y);
 			next.setLife(this.game, 900);
 			for (final CUnit unit : this.workers) {
-				unit.setAcquisitionRange(1500);
+				TestObjects.set(unit.getUnitType(), "defaultAcquisitionRange", 1500f);
 				final AbstractCAbilityRepair repair = unit.getFirstAbilityOfType(AbstractCAbilityRepair.class);
 				assertTrue(unit.order(this.game, repair.getAutoCastOnOrderId(), null));
 				assertTrue(repair.isAutoCastOn());

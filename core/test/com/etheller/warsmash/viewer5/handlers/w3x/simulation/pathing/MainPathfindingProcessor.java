@@ -2258,9 +2258,11 @@ public class MainPathfindingProcessor {
 				}
 				final float distanceToGoal = (float) distance(currentX, currentY, job.goalX, job.goalY);
 				// Measured on 1.29: of two points equally near the goal (a unit-ringed goal has such pairs) the one
-				// on the higher row is the end of the partial path, whichever the search met first.
+				// on the higher row is the end of the partial path, whichever the search met first. Behind ground a
+				// script has changed it is the one met first (a boxed goal behind a wall: the side by the gap).
 				if ((distanceToGoal < job.bestDistance)
-						|| ((distanceToGoal == job.bestDistance) && (current > job.bestCell))) {
+						|| ((distanceToGoal == job.bestDistance) && (current > job.bestCell)
+								&& !this.pathingGrid.isTerrainScripted(job.goalX, job.goalY, SCRIPTED_GOAL_CELLS))) {
 					job.bestDistance = distanceToGoal;
 					job.bestCell = current;
 				}

@@ -104,6 +104,11 @@ public final class LanProtocol {
 	public static final int UDP_GAME_GONE = 3;
 	/** Follows a GAME_INFO; builds that do not know it drop it, so they still see the game. */
 	public static final int UDP_GAME_PORTRAIT = 4;
+	/** Asks a host for a part of its map's picture; builds that do not know it do not answer. */
+	public static final int UDP_PICTURE_REQUEST = 5;
+	public static final int UDP_PICTURE_PART = 6;
+	public static final int PICTURE_PART_BYTES = 1024;
+	public static final int MAX_PICTURE_PARTS = 24;
 
 	// reject reasons
 	public static final int REJECT_VERSION = 1;

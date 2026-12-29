@@ -90,6 +90,11 @@ public class CAbilityEatTree extends CAbilityTargetSpellBase {
 		this.ripEndTick = gameTurnTick + CTimer.wholeSteps(this.ripDelay);
 		this.eatEndTick = this.ripEndTick + CTimer.wholeSteps(this.eatDelay);
 		this.ripComplete = false;
+		// Measured on 1.29: the tree falls as the rip begins; what is eaten later does not depend on it any more.
+		final CDestructable tree = target.visit(AbilityTargetVisitor.DESTRUCTABLE);
+		if (tree != null) {
+			tree.setLife(simulation, 0);
+		}
 		return true;
 	}
 
@@ -102,7 +107,6 @@ public class CAbilityEatTree extends CAbilityTargetSpellBase {
 				if (targetDest != null) {
 					unit.add(simulation, new CBuffEatTree(simulation.getHandleIdAllocator().createId(), this.buffId,
 							1.0f, getDuration(), this.hitPointsGained));
-					targetDest.setLife(simulation, 0);
 					simulation.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.SPECIAL);
 				}
 				this.ripComplete = true;

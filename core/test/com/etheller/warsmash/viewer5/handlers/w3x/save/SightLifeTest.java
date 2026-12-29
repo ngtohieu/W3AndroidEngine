@@ -71,6 +71,9 @@ class SightLifeTest {
 		this.story.playTo(this.game.getGameTurnTick() + steps);
 	}
 
+	/** The steps a change of the sight radius runs over. */
+	private static final int GLIDE = 60;
+
 	private void update() throws IOException {
 		step(UPDATE + 1);
 	}
@@ -95,9 +98,11 @@ class SightLifeTest {
 		assertFalse(this.game.isDay());
 		assertFalse(sees(OWN, 900));
 		this.game.setGameTimeOfDay(12);
+		step(GLIDE);
 		update();
 		assertTrue(sees(OWN, 900));
 		this.game.setGameTimeOfDay(20);
+		step(GLIDE);
 		update();
 		assertFalse(sees(OWN, 900));
 		assertTrue(sees(OWN, 400));

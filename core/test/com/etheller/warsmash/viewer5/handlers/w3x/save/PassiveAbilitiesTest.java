@@ -45,6 +45,10 @@ class PassiveAbilitiesTest {
 	private static final List<String> BUILT_IN = Arrays.asList("AIat", "AIab", "AIde", "AIml", "AImm", "Assk", "Ault", "Atol",
 			"Aste", "Amgi", "ANde", "ANpi", "Apig", "Adda", "Aapl", "Apxf", "Atdg", "Atsp", "Aaab", "Asal", "ANeg", "Avul");
 
+	/** The kinds after them, last: the number of a case decides whether it is among those that are always played. */
+	private static final List<String> LATER = Arrays.asList("AUss", "AIap", "AIcr", "AIlv", "AIme", "AIsc", "AIxr", "AIss",
+			"AIsv", "AIvx", "AHes", "AHss", "Ahem", "Aoas", "Asas", "Atds");
+
 	/** What happens late, and the plain way to the same end. */
 	private enum Happening {
 		LEARNED, LEVELLED, LEVELLED_DOWN, UNLEARNED, LEARNED_AGAIN, DISABLED, ENABLED, HEXED, TYPE, TYPE_AND_BACK, GIVEN,
@@ -469,11 +473,13 @@ class PassiveAbilitiesTest {
 	private static List<String> ids() {
 		final List<String> ids = new ArrayList<>();
 		BehaviorSpells.KINDS.forEach((id, kind) -> {
-			if (kind.equals("HIDDEN") || kind.equals("PASSIVE") || kind.equals("TEMPLATE")) {
+			if (!LATER.contains(id)
+					&& (kind.equals("HIDDEN") || kind.equals("PASSIVE") || kind.equals("TEMPLATE"))) {
 				ids.add(id);
 			}
 		});
 		ids.addAll(BUILT_IN);
+		ids.addAll(LATER);
 		return ids;
 	}
 

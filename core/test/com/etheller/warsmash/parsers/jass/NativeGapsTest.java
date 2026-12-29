@@ -52,24 +52,24 @@ class NativeGapsTest {
 			// blockers, the picture between campaign missions, memory of the original's process
 			"AddCameraBlocker: null", "AutomationSetTestType: null", "AutomationTestEnd: null",
 			"AutomationTestStart: null", "AutomationTestingFinished: null", "BlzEndRecording: null",
-			"BlzSetHDWaterColor: null", "BlzSetHDWaterColorOverride: null", "BlzSetHDWaterEdgeSoftness: null",
-			"BlzSetHDWaterEmissivity: null", "BlzSetHDWaterEnvMapStrength: null", "BlzSetHDWaterMaxOpacity: null",
-			"BlzSetHDWaterMinOpacity: null", "BlzSetHDWaterReflectivity: null",
-			"BlzSetHDWaterVertexDisplacement: null", "BlzSetHDWaterWaveStrength: null", "BlzStartRecording: null",
+			"BlzStartRecording: null",
 			"CameraSetDepthOfFieldScale: null", "CameraSetFocalDistance: null", "DzSetMemory: null",
 			"EnableCameraBlocker: null", "JNMemorySetByte: null", "JNMemorySetInteger: null",
-			"JNMemorySetReal: null", "JNMemorySetString: null", "SetHDWaterParams: null", "SetHDWaterParamsEx: null",
+			"JNMemorySetReal: null", "JNMemorySetString: null",
 			"SetIntroShotModel: null", "SetIntroShotText: null",
+			// a stop for a debugger, areas of stacked sounds, a dialog that every player sees at once anyway
+			"ClearStackedSoundRect: null", "DebugBreak: null", "DialogSetAsync: null",
+			"SetStackedSoundRect: null",
 			// what they do is not known
 			"AbilityId2String: null", "AbilityId: 0", "BlzFrameCageMouse: null",
-			"BlzGetDoodadIsUsingModelAxes: FALSE", "BlzLockHUDScale: null", "BlzResetUnitTalents: null",
+			"BlzGetDoodadIsUsingModelAxes: FALSE", "BlzLockHUDScale: null",
 			"BlzSetThematicMusicAbsoluteVolume: null", "BlzUnlockHUDScale: null", "GetAbilityEffect: \"\"",
 			"GetAbilitySound: \"\"", "SyncSelections: null", "TriggerSyncStart: null",
 			// one answer is all there is
 			"DzIsWindowActive: TRUE", "GetAiPlayer: playerIndex",
 			"GetSimulationStepTime: WarsmashConstants.SIMULATION_STEP_TIME", "IsHostPlayer: TRUE",
 			// scripts of computer players
-			"DisablePathing: null", "DoAiScriptDebug: FALSE", "SetCaptainChanges: null",
+			"DoAiScriptDebug: FALSE", "SetCaptainChanges: null",
 			"SetHeroesBuyItems: null", "SetRandomPaths: null", "SetSmartArtillery: null" };
 
 	/** Arguments of natives that otherwise work and go by nothing in them; the names are of what the argument says. */
@@ -120,12 +120,12 @@ class NativeGapsTest {
 			+ "|BlzGetLocalSpecialEffect[XYZ] 0|(Destroy|Finish|Reset|Show)Ubersplat 0|SetUbersplatRender(Always)? 0"
 			+ "|MultiboardSet(Column|Row)Count 0|SyncStored\\w+ 0,1,2|UnitUseItemTarget 2");
 
-	private static final String SOURCES = "src/com/etheller/warsmash/parsers/jass";
+	static final String SOURCES = "src/com/etheller/warsmash/parsers/jass";
 	private static final Pattern NOTHING = Pattern.compile("\\(arguments, ?globalScope, ?triggerScope\\) ?-> ?"
 			+ "(?:\\{ ?return )?(null|[A-Za-z.]+\\.getNullValue\\(\\)|(?:new HandleJassValue|newHandle)\\(.*, null\\)"
 			+ "|(?:Integer|Real|Boolean|String)JassValue ?\\.(?:([A-Z_]+)|of\\(([-\\w.\"]*)\\)));? ?\\}?");
 
-	private static Path folder(final String path) {
+	static Path folder(final String path) {
 		final Path inModule = Paths.get(path);
 		return Files.exists(inModule) ? inModule : Paths.get("core").resolve(path);
 	}
@@ -164,7 +164,7 @@ class NativeGapsTest {
 	}
 
 	/** What follows each name in the sources of the natives: its code, or that of the loop over a list of names. */
-	private static Map<String, String> sources(final String folder) throws IOException {
+	static Map<String, String> sources(final String folder) throws IOException {
 		final List<Path> files;
 		try (Stream<Path> all = Files.walk(folder(folder))) {
 			files = all.filter(path -> path.toString().endsWith(".java")).sorted().collect(Collectors.toList());

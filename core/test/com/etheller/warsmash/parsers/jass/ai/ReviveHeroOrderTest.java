@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Random;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CHarmfulAreas;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAnimationListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit.QueueItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -101,6 +103,7 @@ class ReviveHeroOrderTest {
 		TestObjects.set(this.game, "simulationRenderController", silent(SimulationRenderController.class));
 		TestObjects.set(this.game, "harmfulAreas", new CHarmfulAreas());
 		TestObjects.set(this.game, "abilityData", TestObjects.allocate(NoAbilityData.class));
+		TestObjects.set(this.game, "seededRandom", new Random(1));
 		TestObjects.set(this.game, "commandEvents", new CCommandEvents());
 		TestObjects.set(this.game, "computerCasting", TestObjects.allocate(
 				Class.forName("com.etheller.warsmash.viewer5.handlers.w3x.simulation.CComputerCasting")));
@@ -138,6 +141,7 @@ class ReviveHeroOrderTest {
 		final int handleId = 100 + this.made++;
 		final CUnit unit = new CUnit(handleId, 0, 0f, 0f, 100f, typeId, 0f, 50f, 100, 1f, 50, 270, 522, 0, type);
 		TestObjects.set(unit, "abilities", new ArrayList<>(List.of(ability)));
+		unit.setUnitAnimationListener(CUnitAnimationListener.NONE);
 		this.game.getUnits().add(unit);
 		map("handleIdToUnit").put(handleId, unit);
 		map("handleIdToAbility").put(ability.getHandleId(), ability);

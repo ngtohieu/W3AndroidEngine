@@ -35,6 +35,12 @@ public class CAbilityAreaDetection extends CAbilityPointTargetSpellBase {
 		return this.baseOrderId;
 	}
 
+	/** Measured on 1.29: the effect of a Flare comes after 0.8 s, its delay in the data, whatever the caster's cast point. */
+	@Override
+	public float getCastPoint(final CUnit caster) {
+		return this.hasEffectDelay ? this.effectDelay : super.getCastPoint(caster);
+	}
+
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
@@ -63,7 +69,8 @@ public class CAbilityAreaDetection extends CAbilityPointTargetSpellBase {
 		final float y = target.getY();
 		final int playerIndex = caster.getPlayerIndex();
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
-		if (this.effectDelay > 0) {
+		if ((this.effectDelay > 0) && (getItem() != null)) {
+			// The spell of an item has no cast point.
 			final CTimer delay = new CTimer() {
 				@Override
 				public void onFire(final CSimulation game) {

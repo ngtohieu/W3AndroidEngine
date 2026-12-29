@@ -56,6 +56,22 @@ class LanPlayTest {
 		return new LanPlay(setup, me, this.timings, this.votes::add, () -> this.now);
 	}
 
+	/** The host's link to itself says nothing: a guest sees its own link to the host beside the host's name. */
+	@Test
+	void besideTheHostStandsTheDelayOfTheOwnLinkToIt() {
+		final LanPlay guest = play(setup(1, false), 2);
+		assertEquals(0, guest.delayOf(0));
+		final java.util.Map<Integer, Integer> delays = new java.util.HashMap<Integer, Integer>();
+		delays.put(1, 1);
+		delays.put(2, 90);
+		guest.onDelays(delays);
+		assertEquals(90, guest.delayOf(0));
+		assertEquals(0, guest.delayOf(5));
+		final LanPlay host = play(setup(1, false), 1);
+		host.onDelays(delays);
+		assertEquals(90, host.delayOf(1));
+	}
+
 	private static List<LagEntry> lag(final int participant, final int waitedMs) {
 		return Arrays.asList(new LagEntry(participant, LanProtocol.LAG_LAGGING, waitedMs));
 	}

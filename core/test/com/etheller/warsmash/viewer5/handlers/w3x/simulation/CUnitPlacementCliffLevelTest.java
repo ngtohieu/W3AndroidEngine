@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -126,6 +127,48 @@ class CUnitPlacementCliffLevelTest {
 		block(144, 80);
 		assertPlace(144, 48, put(game((column, row) -> 2), 144, 80, SMALL));
 		assertPlace(176, 80, put(game((column, row) -> row <= 1 ? 1 : 2), 144, 80, SMALL));
+	}
+
+	/** A gorge two levels deep below y 64, with a bridge over it at the height of its banks from x 64 to 192. */
+	private CSimulation gorge(final float bridgeHeight) throws IOException {
+		final CSimulation game = game((column, row) -> row <= 1 ? 0 : 2);
+		game.getTerrainData().setWalkableHeights(
+				(x, y) -> (x >= 64) && (x <= 192) && (y < 200) ? bridgeHeight : Float.NEGATIVE_INFINITY);
+		return game;
+	}
+
+	@Test
+	void aBridgeLiesOnTheLevelOfItsBanks() throws IOException {
+		block(144, 80);
+		assertPlace(176, 80, put(game((column, row) -> row <= 1 ? 0 : 2), 144, 80, SMALL));
+		assertPlace(144, 48, put(gorge(0), 144, 80, SMALL));
+		// one level below them it does not
+		assertPlace(176, 80, put(gorge(-128), 144, 80, SMALL));
+	}
+
+	@Test
+	void aUnitOnABridgeIsNotPutUnderIt() throws IOException {
+		// The point is on the bridge's edge: the gorge beside it is the next cell round.
+		block(80, 16);
+		block(80, -16);
+		block(112, -16);
+		block(112, 16);
+		block(112, 48);
+		block(80, 48);
+		final CSimulation game = gorge(0);
+		assertPlace(80, -48, put(game, 80, 16, SMALL));
+	}
+
+	@Test
+	void aBridgeRaisesTheLevelByWholeLevels() throws IOException {
+		final int[] levels = new int[5];
+		final float[] heights = { -300, -200, -190, -64, 500 };
+		for (int i = 0; i < heights.length; i++) {
+			levels[i] = gorge(heights[i]).getTerrainData().getNearestLayerHeight(144, 48);
+		}
+		assertArrayEquals(new int[] { 0, 0, 1, 2, 6 }, levels);
+		assertEquals(CTerrainData.OUTSIDE_LAYER_HEIGHT,
+				gorge(0).getTerrainData().getNearestLayerHeight(144, BOTTOM - 200));
 	}
 
 	@Test

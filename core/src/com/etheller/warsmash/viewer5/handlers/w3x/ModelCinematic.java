@@ -1,10 +1,16 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 
 import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.GraphicsSet;
+import com.etheller.warsmash.datasources.LayeredDataSource;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -45,10 +51,14 @@ public final class ModelCinematic {
 
 		private Timeline(final MdxModel model, final int startTick) {
 			final List<Sequence> sequences = model.getSequences();
-			final long origin = sequences.get(0).getInterval()[0];
 			this.shotEnds = new long[sequences.size()];
+			// The shots play one after the other, wherever their frames lie: gaps between them are not shown, and
+			// frames that two of them have are shown twice.
+			long end = 0;
 			for (int i = 0; i < this.shotEnds.length; i++) {
-				this.shotEnds[i] = sequences.get(i).getInterval()[1] - origin;
+				final long[] interval = sequences.get(i).getInterval();
+				end += interval[1] - interval[0];
+				this.shotEnds[i] = end;
 			}
 			this.startTick = startTick;
 		}
@@ -95,6 +105,7 @@ public final class ModelCinematic {
 	private final Vector3 worldUp = new Vector3(0, 0, 1);
 	private final Vector3 origin = new Vector3();
 	private final Quaternion facing = new Quaternion();
+	private ModelCinematicSounds sounds;
 	private int shot;
 	private boolean started;
 	private boolean finished;
@@ -209,8 +220,11 @@ public final class ModelCinematic {
 		if (!inGame) {
 			lookedAtGround(viewer, origin);
 		}
-		return new ModelCinematic(viewer.worldScene, model, viewer.simulation.getGameTurnTick(), inGame, origin.x,
-				origin.y, origin.z, rotationDegrees);
+		final ModelCinematic cinematic = new ModelCinematic(viewer.worldScene, model,
+				viewer.simulation.getGameTurnTick(), inGame, origin.x, origin.y, origin.z, rotationDegrees);
+		cinematic.sounds = new ModelCinematicSounds(viewer.dataSource, viewer.miscData, viewer.animSoundsTable,
+				viewer.worldScene.audioContext, path);
+		return cinematic;
 	}
 
 	/**
@@ -219,6 +233,27 @@ public final class ModelCinematic {
 	 */
 	public static ModelCinematic playOnScene(final Scene scene, final MdxModel model) {
 		return new ModelCinematic(scene, model, 0, false, 0, 0, 0, 0);
+	}
+
+	/** @return as {@link #playOnScene(Scene, MdxModel)}, with the sound track the game data give the model */
+	public static ModelCinematic playOnScene(final Scene scene, final MdxModel model, final DataSource data,
+			final String path) {
+		final ModelCinematic cinematic = playOnScene(scene, model);
+		try {
+			final DataTable miscData = new DataTable(StringBundle.EMPTY);
+			try (InputStream stream = data.getResourceAsStream("UI\\MiscData.txt")) {
+				miscData.readTXT(stream, true);
+			}
+			final DataTable animSounds = new DataTable(StringBundle.EMPTY);
+			animSounds.readSLK(data, "UI\\SoundInfo\\AnimSounds.slk");
+			new DialogueLabels(data).resolve(animSounds,
+					LayeredDataSource.graphicsOf(data) == GraphicsSet.REFORGED);
+			cinematic.sounds = new ModelCinematicSounds(data, miscData, animSounds, scene.audioContext, path);
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.warn("The cinematic " + path + " plays without sound: " + e.getMessage());
+		}
+		return cinematic;
 	}
 
 	public MdxModel getModel() {
@@ -250,6 +285,7 @@ public final class ModelCinematic {
 		if (!this.started) {
 			this.started = true;
 			this.instance.setSequence(0);
+			startShotSound();
 			return;
 		}
 		if (!this.instance.sequenceEnded) {
@@ -258,9 +294,16 @@ public final class ModelCinematic {
 		if ((this.shot + 1) < this.model.getSequences().size()) {
 			this.shot++;
 			this.instance.setSequence(this.shot);
+			startShotSound();
 		}
 		else {
 			this.finished = true;
+		}
+	}
+
+	private void startShotSound() {
+		if (this.sounds != null) {
+			this.sounds.shotStarted(this.shot);
 		}
 	}
 
@@ -324,6 +367,9 @@ public final class ModelCinematic {
 	}
 
 	public void dispose() {
+		if (this.sounds != null) {
+			this.sounds.stop();
+		}
 		this.instance.detach();
 	}
 }

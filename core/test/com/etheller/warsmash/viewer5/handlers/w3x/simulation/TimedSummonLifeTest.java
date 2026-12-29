@@ -74,7 +74,7 @@ class TimedSummonLifeTest extends CorpseTestWorld {
 		this.holder = unit(CASTER, OWNER, X + 80, Y);
 		give(this.holder, (CAbility) new CAbilityCargoHold(nextId(), CASTER, CASTER, 5, 0.5f, 100f,
 				EnumSet.of(CTargetType.GROUND)));
-		this.corpse = corpse(FOOTMAN, OWNER, X, Y, 2);
+		this.corpse = corpse(FOOTMAN, OWNER, X, Y, (DEATH * SECOND) + 2);
 		final CUnit original = unit(KNIGHT, OWNER, X - 80, Y);
 		if (state == State.ILLUSION) {
 			this.unit = CIllusions.create(this.game, original, OWNER, X - 80, Y + 80, 0, 0, 2, TIME, TIMED_LIFE);
@@ -102,7 +102,7 @@ class TimedSummonLifeTest extends CorpseTestWorld {
 			state(StateModBuffType.INVULNERABLE);
 			break;
 		case PAUSED:
-			this.unit.setPaused(true);
+			this.unit.setPaused(true, this.game);
 			break;
 		case HIDDEN:
 			this.unit.setHidden(true);
@@ -178,7 +178,7 @@ class TimedSummonLifeTest extends CorpseTestWorld {
 				if (state == State.PAUSED) {
 					// The time stands still for it.
 					assertEquals((end == End.KILLED) || (end == End.REMOVED), this.unit.isDead() || this.unit.isRemovedFromGame(), when);
-					this.unit.setPaused(false);
+					this.unit.setPaused(false, this.game);
 					run((TIME + 1) * SECOND);
 				}
 				if ((state == State.TRANSPORTED) && !this.unit.isDead() && !this.holder.isRemovedFromGame() && !this.holder.isDead()) {

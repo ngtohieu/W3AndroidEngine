@@ -261,7 +261,7 @@ final class MapViewerUpdate {
 	static void renderSky(final War3MapViewer viewer) {
 		final Camera camera = viewer.worldScene.camera;
 		final Camera skyCamera = viewer.skyScene.camera;
-		skyCamera.viewport(camera.rect);
+		skyCamera.viewport(camera.rect, camera.getBelow());
 		skyCamera.perspective(camera.getFov(), camera.getAspect(), 16f, War3MapViewer.SKY_FAR_PLANE);
 		skyCamera.setLocation(camera.location);
 		skyCamera.setRotation(camera.rotation);
@@ -314,7 +314,7 @@ final class MapViewerUpdate {
 				continue;
 			}
 			if (over) {
-				indicator.unit.setVertexColoring(viewer, original[0], original[1], original[2]);
+				indicator.unit.setVertexColoring(viewer, original[0], original[1], original[2], original[3]);
 			}
 			else {
 				final float pulse = indicator.strength
@@ -322,7 +322,7 @@ final class MapViewerUpdate {
 				final float[] color = indicator.color;
 				indicator.unit.setVertexColoring(viewer, original[0] + ((color[0] - original[0]) * pulse),
 						original[1] + ((color[1] - original[1]) * pulse),
-						original[2] + ((color[2] - original[2]) * pulse));
+						original[2] + ((color[2] - original[2]) * pulse), original[3]);
 			}
 		}
 	}
@@ -331,7 +331,8 @@ final class MapViewerUpdate {
 	private static float[] vertexColorOf(final War3MapViewer viewer, final CUnit unit) {
 		final PresentationClock clock = viewer.getPresentation();
 		if (clock == null) {
-			return viewer.simulation.getUnitVertexColor(unit);
+			final float[] shown = unit.getShownVertexColor();
+			return shown != null ? shown : viewer.simulation.getUnitVertexColor(unit);
 		}
 		final SimFrame frame = clock.frameBefore();
 		final int row = frame == null ? -1 : frame.units.indexOf(unit.getHandleId(), unit.getCreationSerial());
@@ -342,7 +343,8 @@ final class MapViewerUpdate {
 		if (color == 0) {
 			return viewer.simulation.getUnitData().getTintingColor(new War3ID(frame.units.typeId[row]));
 		}
-		return new float[] { ((color >> 16) & 0xFF) / 255f, ((color >> 8) & 0xFF) / 255f, (color & 0xFF) / 255f };
+		return new float[] { ((color >> 16) & 0xFF) / 255f, ((color >> 8) & 0xFF) / 255f, (color & 0xFF) / 255f,
+				((color >>> 24) & 0xFF) / 255f };
 	}
 
 	static void render(final War3MapViewer viewer) {
@@ -353,7 +355,7 @@ final class MapViewerUpdate {
 			final boolean fullScreenCinematic = (viewer.modelCinematic != null) && !viewer.modelCinematic.isInGame();
 			if (viewer.modelCinematic != null) {
 				if (viewer.modelCinematic.isDone()) {
-					viewer.endModelCinematic();
+					viewer.modelCinematicOver();
 				}
 				else {
 					viewer.modelCinematic.placeWorldCamera();
@@ -394,6 +396,7 @@ final class MapViewerUpdate {
 			PerfStats.end(PerfStats.Section.OPAQUE);
 			if (!viewer.worldHidden && terrainShown && (viewer.debugDepth > 5)) {
 				viewer.terrain.renderWater(viewer.dynamicShadowManager);
+				viewer.terrain.renderWaterShadows();
 			}
 			PerfStats.end(PerfStats.Section.WATER);
 			if (!viewer.worldHidden && (viewer.debugDepth > 6)) {

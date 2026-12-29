@@ -79,6 +79,13 @@ class BlizzardRhythmTest {
 	}
 
 	@Test
+	void aPartOfAStepBetweenWavesCountsAsAWholeOne() {
+		cast(1, DATA + "DataA1=3\nCast1=0.52\n");
+		this.world.run(10);
+		assertHits(this.target, 30, 0.9, 1.45, 2.0);
+	}
+
+	@Test
 	void theWavesThatFellBeforeAStopStillHurt() {
 		final Channel channel = cast(1, DATA + "DataA1=4\nCast1=0.5\n");
 		this.world.run(0.8f);

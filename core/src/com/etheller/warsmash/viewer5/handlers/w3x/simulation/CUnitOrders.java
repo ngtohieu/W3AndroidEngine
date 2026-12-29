@@ -49,7 +49,7 @@ final class CUnitOrders {
 				self.acquisition.firstIdleAcquireScanTick = game.getGameTurnTick()
 						+ CUnitAcquisition.firstIdleAcquireScanDelay(game);
 				self.acquisition.nextIdleAcquireScanTick = self.acquisition.firstIdleAcquireScanTick;
-				CUnitAcquisition.restartAutocastLooks(self, game);
+				CUnitAcquisition.startAutocastLooks(self, game, self.autocastAbility);
 			} else {
 				if (endsOrderedCastOrFight(self.orders.currentBehavior, behavior)) {
 					CUnitAcquisition.restartAutocastLooks(self, game);
@@ -172,6 +172,13 @@ final class CUnitOrders {
 		if (self.isDead() || CAbilityMirrorImage.isHidingCaster(self)) {
 			return;
 		}
+		if (CAbilityMirrorImage.isTellingEnd(self)) {
+			if (!queue && (order != null)) {
+				self.orders.lastStartedOrder = order;
+				order.fireEvents(game, self);
+			}
+			return;
+		}
 		if (self.isChannelOrdersLocked() && !autoOrder && ((order == null) || (order.getOrderId() == OrderIds.stop))) {
 			return;
 		}
@@ -184,6 +191,9 @@ final class CUnitOrders {
 		}
 		if (!autoOrder && (order != null)) {
 			traceAiOrder(self, game, order, queue);
+			if (!queue) {
+				self.orders.orderNumber = game.nextOrderNumber();
+			}
 		}
 		if (!queue && ((order == null) || (order.getOrderId() == OrderIds.stop))) {
 			self.haltStep(game);
@@ -204,6 +214,7 @@ final class CUnitOrders {
 		final int wasGuardReturn = self.aggro.guardReturn;
 		if (!autoOrder && !self.aggro.guarding) {
 			self.aggro.postFight = false;
+			self.aggro.postLeft = false;
 			self.aggro.guardReturn = CUnit.GUARD_RETURN_NONE;
 		}
 
@@ -299,9 +310,10 @@ final class CUnitOrders {
 			self.acquisition.nextIdleAcquireScanTick = Math.max(game.getGameTurnTick(),
 					self.acquisition.firstIdleAcquireScanTick);
 			self.acquisition.idleLookHeldUntilTick = 0;
-			self.acquisition.unreachableUntilTick = 0;
+			self.acquisition.unreachableUnits = null;
 			if ((order != null)
-					&& ((order.getOrderId() == OrderIds.attack) || (order.getOrderId() == OrderIds.smart))) {
+					&& ((order.getOrderId() == OrderIds.attack) || (order.getOrderId() == OrderIds.smart)
+							|| (order.getOrderId() == OrderIds.attackonce))) {
 				final AbilityTarget orderTarget = order.getTarget(game);
 				final CUnit orderTargetUnit = (orderTarget != null) ? orderTarget.visit(AbilityTargetVisitor.UNIT)
 						: null;
@@ -427,6 +439,19 @@ final class CUnitOrders {
 		return true;
 	}
 
+	/**
+	 * An order the unit's own ability gives it: carried out like the first id, told and shown as the second.
+	 */
+	static boolean orderShownAs(final CUnit self, final CSimulation simulation, final int orderId, final int shownId,
+			final AbilityTarget target) {
+		final CAbility ability = abilityFor(self, simulation, orderId, target, false);
+		if (ability == null) {
+			return false;
+		}
+		order(self, simulation, orderFor(self, ability, shownId, target, false, true), false, false);
+		return true;
+	}
+
 	private static COrder orderFor(final CUnit self, final CAbility ability, final int orderId, final AbilityTarget target,
 			final boolean queued, final boolean autoOrder) {
 		if (target == null) {
@@ -532,6 +557,10 @@ final class CUnitOrders {
 		if (order != null) {
 			self.aggro.castInOwnFight = false;
 			nextBehavior = order.begin(game, self);
+			if ((nextBehavior == null) && !self.isDead()) {
+				// An order done at once (a cancel, a training): the unit idles after it.
+				nextBehavior = self.orders.defaultBehavior;
+			}
 		} else {
 			nextBehavior = self.orders.defaultBehavior;
 		}
@@ -588,16 +617,27 @@ final class CUnitOrders {
 		return stun;
 	}
 
-	/** Ends the order the unit is on, also one a stun interrupted; the orders waiting after it stay. */
+	/**
+	 * Ends the order the unit is on, also one a stun interrupted; the orders waiting after it stay. A unit that holds its
+	 * position goes on holding it (measured on 1.29 at the end of Hex).
+	 */
 	static void endCurrentOrder(final CUnit self, final CSimulation game) {
 		if (self.isDead()) {
 			return;
 		}
-		if (dropInterruptedOrder(self, game)) {
+		final CBehavior hold = self.holdPositionBehavior;
+		if (self.orders.interruptedBehavior != null) {
+			final boolean holds = (hold != null) && (self.orders.interruptedDefaultBehavior == hold);
+			dropInterruptedOrder(self, game);
+			if (holds) {
+				self.orders.interruptedDefaultBehavior = hold;
+			}
 			self.stateNotifier.ordersChanged();
 		}
 		else if ((self.orders.currentBehavior != null) && self.orders.currentBehavior.interruptable()) {
-			self.setDefaultBehavior(self.stopBehavior);
+			if ((hold == null) || (self.orders.defaultBehavior != hold)) {
+				self.setDefaultBehavior(self.stopBehavior);
+			}
 			self.performDefaultBehavior(game);
 		}
 	}

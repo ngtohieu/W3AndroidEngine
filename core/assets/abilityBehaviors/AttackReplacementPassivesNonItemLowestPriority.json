@@ -360,6 +360,8 @@
 									"type": "getAttackedUnit"
 								}
 							}
+						},{
+							"type": "raiseHitBuffEvent"
 						}]
 					}]
 				},{
@@ -420,6 +422,20 @@
 						}]
 					},
 					"iterationActions": [{
+						"type": "if",
+						"condition": {
+							"type": "isUnitEqual",
+							"unit1": {
+								"type": "getEnumUnit"
+							},
+							"unit2": {
+								"type": "getAttackedUnit"
+							}
+						},
+						"thenActions": [{
+							"type": "raiseHitBuffEvent"
+						}]
+					},{
 						"type": "addSlowBuff",
 						"unit": {
 							"type": "getEnumUnit"

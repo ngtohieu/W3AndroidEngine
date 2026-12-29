@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -268,6 +269,57 @@ class BuildingsToTheEndTest {
 			playUntil(() -> sites() == 2);
 			play(5);
 			assertPaidFor(2, race);
+		}
+	}
+
+	private List<Integer> spellEvents() {
+		final List<Integer> events = new ArrayList<>();
+		for (final String line : this.story.said) {
+			final String[] words = line.split(" ");
+			if (words[1].equals("event") && SpellStage.OF_A_CAST.contains(Integer.parseInt(words[2]))
+					&& words[4].equals(String.valueOf(this.yard.worker.getHandleId()))) {
+				events.add(Integer.parseInt(words[2]));
+			}
+		}
+		this.story.said.clear();
+		return events;
+	}
+
+	@Test
+	void aPeasantCastsItsRepairOnTheBuildingItStarts() throws Exception {
+		start("human");
+		orderSite(1024, 2048);
+		playUntil(() -> sites() == 1);
+		play(5);
+		assertEquals(List.of(SpellStage.CHANNEL, SpellStage.CAST, SpellStage.EFFECT), spellEvents(), "started");
+		play(80);
+		assertFalse(site().isConstructing());
+		assertEquals(List.of(SpellStage.FINISH, SpellStage.ENDCAST), spellEvents(), "built");
+
+		orderSite(1536, 2048);
+		playUntil(() -> sites() == 2);
+		play(5);
+		spellEvents();
+		this.yard.worker.order(this.story.game, OrderIds.stop, null);
+		play(5);
+		assertEquals(List.of(SpellStage.ENDCAST), spellEvents(), "stopped");
+		// Who comes back to a building or repairs one does so without a spell.
+		this.yard.worker.order(this.story.game, OrderIds.repair, living(SITE).get(1));
+		play(100);
+		assertFalse(living(SITE).get(1).isConstructing());
+		assertEquals(List.of(), spellEvents(), "gone on");
+
+		for (final int event : SpellStage.OF_A_CAST.subList(0, 3)) {
+			start("human");
+			this.yard.actsAt = event;
+			this.yard.act = () -> this.yard.worker.order(this.story.game, OrderIds.move, new AbilityPointTarget(300, 300));
+			orderSite(1024, 2048);
+			playUntil(() -> sites() == 1);
+			play(5);
+			final List<Integer> heard = spellEvents();
+			assertEquals(SpellStage.OF_A_CAST.indexOf(event) + 2, heard.size(), heard.toString());
+			assertTrue(heard.contains(SpellStage.ENDCAST), heard.toString());
+			assertNull(site().getWorker());
 		}
 	}
 

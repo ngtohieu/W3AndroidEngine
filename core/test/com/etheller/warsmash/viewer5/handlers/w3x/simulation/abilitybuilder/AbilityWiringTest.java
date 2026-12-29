@@ -74,6 +74,16 @@ class AbilityWiringTest {
 		assertEquals(speed, this.target.getSpeed(), 1f);
 	}
 
+	@Test
+	void onlyTheHitOfAShadowStrikeIsAnswered() {
+		this.bench.ability("AEsh", 0, 3, "10", "0.5", "0.4", "3", "75");
+		target(this.target);
+		this.bench.run(this.bench.config.getOnEndCasting(), this.caster);
+		tick(this.target, 100);
+		assertEquals(List.of(75f, 10f, 10f), this.target.damages);
+		assertEquals(List.of(false, true, true), this.target.unanswered);
+	}
+
 	private static long damageListeners(final BenchUnit unit) {
 		return ((List<?>) TestObjects.get(unit, "damageTakenListeners")).stream()
 				.filter(ABDamageTakenListener.class::isInstance).count();
@@ -127,6 +137,7 @@ class AbilityWiringTest {
 	void unitsOfTheSecondVengeanceTypeDieWhenTheirTimeIsUp() {
 		this.bench.ability("Avng", 0, 3, "1", "1", "hfoo", "hfoo", "0", "0");
 		target(this.target);
+		this.bench.run(this.bench.config.getOnAddDisabledAbility(), this.caster);
 		this.bench.run(this.bench.config.getOnAddAbility(), this.caster);
 		this.bench.run(this.bench.config.getOnEndCasting(), this.caster);
 		assertEquals(2, this.bench.created.size());
@@ -142,6 +153,7 @@ class AbilityWiringTest {
 		this.bench.ability(id, 0, 3, "1", "1", "hfoo", "hfoo", allowed, "0");
 		this.bench.created.clear();
 		target(this.target);
+		this.bench.run(this.bench.config.getOnAddDisabledAbility(), this.caster);
 		this.bench.run(this.bench.config.getOnAddAbility(), this.caster);
 		this.bench.run(this.bench.config.getOnEndCasting(), this.caster);
 		return this.bench.created.stream().filter(unit -> !unit.killed).count();
@@ -204,10 +216,10 @@ class AbilityWiringTest {
 			tick(unit, 60);
 			this.bench.run(this.bench.config.getOnEndCasting(), unit);
 			assertEquals(1, ((List<?>) TestObjects.get(unit, "behaviorChangeListeners")).size(), id);
-			assertEquals(0.5f, unit.getVertexColor()[3], id);
+			assertEquals(0.5f, unit.getShownVertexColor()[3], id);
 			tick(unit, 600);
 			assertEquals(0, stateMods(unit), id);
-			assertEquals(1f, unit.getVertexColor()[3], id);
+			assertEquals(1f, unit.getShownVertexColor()[3], id);
 			assertEquals(0, ((List<?>) TestObjects.get(unit, "behaviorChangeListeners")).size(), id);
 		}
 	}

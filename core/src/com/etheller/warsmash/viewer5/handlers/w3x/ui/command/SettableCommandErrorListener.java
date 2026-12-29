@@ -21,6 +21,11 @@ public class SettableCommandErrorListener implements CommandErrorListener {
 	}
 
 	@Override
+	public void showStructureCompleteAlert(final int playerIndex, final War3ID typeId) {
+		this.delegate.showStructureCompleteAlert(playerIndex, typeId);
+	}
+
+	@Override
 	public void showUpgradeCompleteAlert(int playerIndex, War3ID queuedRawcode, int level) {
 		this.delegate.showUpgradeCompleteAlert(playerIndex, queuedRawcode, level);
 	}

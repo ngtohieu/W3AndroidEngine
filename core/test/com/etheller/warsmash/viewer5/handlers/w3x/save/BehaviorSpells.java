@@ -374,6 +374,8 @@ class BehaviorSpells extends ContinuedGame.Story {
 		for (final CAbility ability : unit.getAbilities()) {
 			abilities.add(ability.getAlias() + (ability.isDisabled() ? "-" : "") + (ability.isIconShowing() ? "" : "."));
 		}
+		// what is left of the changes of the sight radius that have run
+		state.remove("visibility.sightGlides");
 		state.put("abilities", abilities.toString());
 		state.putIfAbsent("vertexColor", "none");
 		if (state.get("vertexColor").equals("[1.0, 1.0, 1.0, 1.0]") || state.get("vertexColor").equals("null")) {
@@ -423,7 +425,8 @@ class BehaviorSpells extends ContinuedGame.Story {
 					}
 					state.put(name, "size " + size);
 				}
-				else if (value.getClass().getSimpleName().matches("CUnit\\w*State|CUnitStats|CUnit\\w*Buffs")) {
+				else if (PARTS.computeIfAbsent(value.getClass(),
+						type -> type.getSimpleName().matches("CUnit\\w*State|CUnitStats|CUnit\\w*Buffs"))) {
 					values(value, name + ".", state);
 				}
 			}
@@ -434,6 +437,8 @@ class BehaviorSpells extends ContinuedGame.Story {
 	}
 
 	private static final Map<Class<?>, List<Field>> FIELDS = new HashMap<>();
+	/** Whether an object of the class is a part of a unit whose fields are looked at as well. */
+	private static final Map<Class<?>, Boolean> PARTS = new HashMap<>();
 
 	/** All that a unit keeps for itself, apart from what changes in the course of any game. */
 	private static List<Field> fields(final Class<?> owner) {
@@ -451,5 +456,5 @@ class BehaviorSpells extends ContinuedGame.Story {
 	}
 
 	private static final String PASSING = "\\w*[tT]ick|drawnFacing|life\\w*Regen|manaRegenGiven|manaAfterRegen|mana|lifeRegenGiven|life|x|y|facing"
-			+ "|enumStamp|drawnTurnVelocity|creationSerial|spellOwnerChangeStep|visionStamp|lastStep[XY]|cooldownEndTime|seenByPlayers|castOrderId|rawcode\\w*|fadeHoldGeneration|lastStartedOrder|\\w*queuedUnitFoodPaid|\\w*workerInside";
+			+ "|enumStamp|drawnTurnVelocity|creationSerial|spellOwnerChangeStep|visionStamp|lastStep[XY]|cooldownEndTime|seenByPlayers|castOrderId|rawcode\\w*|fadeHoldGeneration|lastStartedOrder|orderNumber|\\w*queuedUnitFoodPaid|\\w*workerInside";
 }

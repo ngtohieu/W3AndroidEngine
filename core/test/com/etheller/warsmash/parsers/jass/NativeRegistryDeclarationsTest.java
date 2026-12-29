@@ -301,7 +301,9 @@ class NativeRegistryDeclarationsTest {
 	@Test
 	void everyNativeOfTheSupplementHasCode() throws Exception {
 		// Made by ConfigNatives from the map's settings, which this test does not have.
-		assertEquals(setOf("SetEnemyStartLocPrio", "SetEnemyStartLocPrioCount", "SetPlayerRaceSkin"),
+		assertEquals(setOf("GetBJMaxPlayerSlots", "GetBJMaxPlayers", "GetBJPlayerNeutralExtra",
+				"GetBJPlayerNeutralVictim", "GetPlayerNeutralAggressive", "GetPlayerNeutralPassive",
+				"SetEnemyStartLocPrio", "SetEnemyStartLocPrioCount", "SetPlayerRaceSkin"),
 				withoutCode(NativeNullHandlesTest.registerNatives(), supplementDeclarations()));
 	}
 

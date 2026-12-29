@@ -8,6 +8,9 @@ public abstract class CBaseDamageFlags implements CDamageFlags {
 	private static final int SUMMON = 0b10000;
 	private static final int NONLETHAL = 0b100000;
 	private static final int PASSLIMITEDMAGICIMMUNE = 0b1000000;
+	private static final int UNANSWERED = 0b10000000;
+	private static final int HELPCALLED = 0b100000000;
+	private static final int SPELL = 0b1000000000;
 
 	private int flags = 0;
 
@@ -83,5 +86,35 @@ public abstract class CBaseDamageFlags implements CDamageFlags {
 	public void setPassLimitedMagicImmune(boolean passLimitedMagicImmune) {
 		this.flags = passLimitedMagicImmune ? this.flags | PASSLIMITEDMAGICIMMUNE
 				: this.flags & ~PASSLIMITEDMAGICIMMUNE;
+	}
+
+	@Override
+	public boolean isUnanswered() {
+		return (this.flags & UNANSWERED) != 0;
+	}
+
+	@Override
+	public void setUnanswered(boolean unanswered) {
+		this.flags = unanswered ? this.flags | UNANSWERED : this.flags & ~UNANSWERED;
+	}
+
+	@Override
+	public boolean isHelpCalledUnanswered() {
+		return (this.flags & HELPCALLED) != 0;
+	}
+
+	@Override
+	public void setHelpCalledUnanswered(boolean helpCalled) {
+		this.flags = helpCalled ? this.flags | HELPCALLED : this.flags & ~HELPCALLED;
+	}
+
+	@Override
+	public boolean isSpell() {
+		return (this.flags & SPELL) != 0;
+	}
+
+	@Override
+	public void setSpell(boolean spell) {
+		this.flags = spell ? this.flags | SPELL : this.flags & ~SPELL;
 	}
 }

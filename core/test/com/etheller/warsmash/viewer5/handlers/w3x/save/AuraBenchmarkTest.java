@@ -102,6 +102,12 @@ class AuraBenchmarkTest {
 		for (final boolean all : new boolean[] { false, true }) {
 			try (Army first = new Army(40, all); Army second = new Army(40, all)) {
 				int most = 0;
+				// The healing aura is only on who lacks life.
+				for (final Army army : List.of(first, second)) {
+					for (final CUnit unit : army.units) {
+						unit.setLife(army.game.game, 1);
+					}
+				}
 				for (int i = 0; i < 160; i++) {
 					first.step();
 					second.step();

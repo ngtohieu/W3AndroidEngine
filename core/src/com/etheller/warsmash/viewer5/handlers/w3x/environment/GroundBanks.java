@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 
 import com.badlogic.gdx.graphics.GL30;
 import com.etheller.warsmash.util.ImageUtils.RgbaImage;
@@ -24,10 +25,17 @@ final class GroundBanks {
 	static final int NO_IMAGE = 63;
 	static final int MAX_SLOTS = Math.min(SLOTS_PER_BANK * MAX_BANKS, NO_IMAGE);
 	private static final int DEFAULT_TILE_SIZE = 64;
+	private static final String HOLE_TILE = "Maph";
 
 	private final int[] banks = new int[MAX_BANKS];
 	private int tileSize;
 	private int slotCount;
+
+	/** @return the image of the see-through tile type, with which a Reforged map cuts holes in its ground, or -1 */
+	static int holeImage(final Map<String, Integer> imageByTile) {
+		final Integer image = imageByTile.get(HOLE_TILE);
+		return image == null ? -1 : image;
+	}
 
 	/** @return the slot of the next image, or -1 when the arrays are full */
 	int allocateSlot() {

@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
@@ -87,7 +88,8 @@ public class CAbilityAnimateDead extends CAbilityNoTargetSpellBase implements CC
 	@Override
 	public boolean tryCreepCast(final CSimulation game, final CUnit creep, final CUnit attackTarget,
 			final boolean inAttackRange) {
-		if ((getCooldownRemaining(game, creep) > 0) || (creep.getMana() < getManaCost())) {
+		if ((getCooldownRemaining(game, creep) > 0)
+				|| (creep.getMana() < CReleaseCheats.manaCost(game, creep, getManaCost()))) {
 			return false;
 		}
 		if ((this.orderId != OrderIds.creepanimatedead) || !inAttackRange) {
@@ -101,10 +103,20 @@ public class CAbilityAnimateDead extends CAbilityNoTargetSpellBase implements CC
 		return creep.order(game, this.orderId, null, true);
 	}
 
+	/** Measured on 1.29: the dead stand up at the touch of the rune. */
+	@Override
+	public boolean isActingAtTouch() {
+		return true;
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final List<CUnit> corpses = findCorpses(simulation, caster);
 		for (final CUnit corpse : corpses) {
+			if (!corpse.isDead() || corpse.isRemovedFromGame()) {
+				// a script did it in the events of another one
+				continue;
+			}
 			corpse.resurrectAsAnimatedCorpse(simulation);
 			if (corpse.getPlayerIndex() != caster.getPlayerIndex()) {
 				corpse.setPlayerIndex(simulation, caster.getPlayerIndex(), true);
@@ -116,6 +128,7 @@ public class CAbilityAnimateDead extends CAbilityNoTargetSpellBase implements CC
 			corpse.add(simulation, new CBuffTimedLife(simulation.getHandleIdAllocator().createId(), this.buffId,
 					getDuration(), false));
 			simulation.createTemporarySpellEffectOnUnit(corpse, getAlias(), CEffectType.SPECIAL);
+			simulation.unitRaised(caster, corpse);
 		}
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		return false;

@@ -29,6 +29,13 @@ final class SavedEffectModel implements SimulationRenderComponentModel {
 	}
 
 	@Override
+	public void removeAtOnce() {
+		for (final SavedEffect effect : this.effects) {
+			effect.removeWithoutDeath();
+		}
+	}
+
+	@Override
 	public void setHeight(final float height) {
 		for (final SavedEffect effect : this.effects) {
 			effect.setHeight(this.baseHeight + height);

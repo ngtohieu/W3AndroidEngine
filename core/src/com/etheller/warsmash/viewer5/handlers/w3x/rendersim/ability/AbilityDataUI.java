@@ -190,7 +190,8 @@ public class AbilityDataUI {
 		}
 		for (final String alias : unitData.keySet()) {
 			final GameObject abilityTypeData = unitData.get(alias);
-			final String iconNormalPath = gameUI.trySkinField(abilityTypeData.getFieldAsString(UNIT_ICON_NORMAL, 0));
+			final String iconNormalPath = orTemp(
+					gameUI.trySkinField(abilityTypeData.getFieldAsString(UNIT_ICON_NORMAL, 0)));
 			final int iconNormalX = abilityTypeData.getFieldAsInteger(UNIT_ICON_NORMAL_XY, 0);
 			final int iconNormalY = abilityTypeData.getFieldAsInteger(UNIT_ICON_NORMAL_XY, 1);
 			final String iconTip = retip(abilityTypeData, UNIT_HOTKEY, 0, abilityTypeData.getFieldAsString(UNIT_TIP, 0));
@@ -202,13 +203,14 @@ public class AbilityDataUI {
 			final IconTexture iconNormalDisabled = new IconTexture(gameUI, disable(iconNormalPath, this.disabledPrefix));
 			final UnitIconUI unitUI = new UnitIconUI(iconNormal, iconNormalDisabled, iconNormalX, iconNormalY, iconTip,
 					iconUberTip, uberTipParser(iconUberTip), iconHotkey, reviveTip, awakenTip);
-			unitUI.withShared(abilityTypeData.getClassic().getFieldAsString(UNIT_ICON_NORMAL, 0),
+			unitUI.withShared(orTemp(abilityTypeData.getClassic().getFieldAsString(UNIT_ICON_NORMAL, 0)),
 					abilityTypeData.getFieldAsString(UNIT_TIP, 0), dataHotkey(abilityTypeData, UNIT_HOTKEY, iconHotkey));
 			this.rawcodeToUnitUI.put(War3ID.fromString(alias), unitUI);
 		}
 		for (final String alias : itemData.keySet()) {
 			final GameObject abilityTypeData = itemData.get(alias);
-			final String iconNormalPath = gameUI.trySkinField(abilityTypeData.getFieldAsString(ITEM_ICON_NORMAL, 0));
+			final String iconNormalPath = orTemp(
+					gameUI.trySkinField(abilityTypeData.getFieldAsString(ITEM_ICON_NORMAL, 0)));
 			final int iconNormalX = abilityTypeData.getFieldAsInteger(ITEM_ICON_NORMAL_XY, 0);
 			final int iconNormalY = abilityTypeData.getFieldAsInteger(ITEM_ICON_NORMAL_XY, 1);
 			final String iconTip = retip(abilityTypeData, ITEM_HOTKEY, 0, abilityTypeData.getFieldAsString(ITEM_TIP, 0));
@@ -226,7 +228,7 @@ public class AbilityDataUI {
 									new IconUI(iconNormal, iconNormalDisabled, iconNormalX, iconNormalY, iconTip,
 											iconUberTip, uberTipParser(iconUberTip), iconHotkey)
 											.withShared(
-													abilityTypeData.getClassic().getFieldAsString(ITEM_ICON_NORMAL, 0),
+													orTemp(abilityTypeData.getClassic().getFieldAsString(ITEM_ICON_NORMAL, 0)),
 													abilityTypeData.getFieldAsString(ITEM_TIP, 0),
 													dataHotkey(abilityTypeData, ITEM_HOTKEY, iconHotkey)),
 									abilityTypeData.getName(), iconDescription, iconNormalPath));
@@ -243,8 +245,8 @@ public class AbilityDataUI {
 				final String iconTip = retip(upgradeTypeData, UPGRADE_HOTKEY, upgradeLevelValue,
 						upgradeTypeData.getFieldAsString(UPGRADE_TIP, upgradeLevelValue));
 				final String iconUberTip = upgradeTypeData.getFieldAsString(UPGRADE_UBER_TIP, upgradeLevelValue);
-				final String iconNormalPath = gameUI
-						.trySkinField(upgradeTypeData.getFieldAsString(UPGRADE_ICON_NORMAL, upgradeLevelValue));
+				final String iconNormalPath = orTemp(gameUI
+						.trySkinField(upgradeTypeData.getFieldAsString(UPGRADE_ICON_NORMAL, upgradeLevelValue)));
 				final char iconHotkey = getHotkey(upgradeTypeData, UPGRADE_HOTKEY, upgradeLevelValue);
 				final IconTexture iconNormal = new IconTexture(gameUI, iconNormalPath);
 				final IconTexture iconNormalDisabled = new IconTexture(gameUI, disable(iconNormalPath, this.disabledPrefix));
@@ -274,8 +276,11 @@ public class AbilityDataUI {
 		this.neutralInteractUI = getUI(War3ID.fromString(NEUTRAL_INTERACT)).getOnIconUI(0);
 	}
 
-	/** Measured: a command button whose ability names no icon shows the game's placeholder icon. */
-	private static String orTemp(final String iconPath) {
+	/**
+	 * Measured: a command button whose ability names no icon shows the game's placeholder icon; units, items and
+	 * upgrades without one show it too. A buff without an icon stays out of the status row.
+	 */
+	static String orTemp(final String iconPath) {
 		return iconPath.isEmpty() ? ImageUtils.DEFAULT_ICON_PATH : iconPath;
 	}
 

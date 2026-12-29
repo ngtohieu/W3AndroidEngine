@@ -43,6 +43,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityTalents;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -74,6 +75,11 @@ public final class SimulationChecksum {
 	private static final String COMMAND_LINE_DETAIL = System.getProperty(DETAIL_PROPERTY);
 	private static final String[] CATEGORIES = { "units", "order", "players", "items", "destructables",
 			"projectiles", "timers", "random", "handles", "pathing", "jass", "ai", "tick" };
+	/**
+	 * The map script's variables have a sum of their own but do not count in the total: a script may keep in one what is
+	 * each player's own (GetLocalPlayer), and what it makes of it in the game shows in the other parts.
+	 */
+	private static final int SCRIPT_VARIABLES = 10;
 
 	private static boolean enabled = notEmpty(COMMAND_LINE_FILE);
 	private static String fileName = COMMAND_LINE_FILE;
@@ -89,13 +95,6 @@ public final class SimulationChecksum {
 
 	/** Lines per cached block; a block with one changed line is hashed again line by line. */
 	private static final int BLOCK = 64;
-	/**
-	 * What seldom changes (script globals, destructables) is kept hashed in blocks of lines, by the object: a block
-	 * whose values are all the same is joined to the checksum by its own checksum, without hashing its lines again.
-	 * Most of a game's lines are script constants and trees. The blocks hold the game's own objects, which reach the
-	 * game again, so they are let go when the game is closed rather than by a weak key that would never be cleared.
-	 */
-	private static final Map<CSimulation, GameLines> GAME_LINES = new HashMap<>();
 
 	final int[] crcs = new int[CATEGORIES.length];
 	int total;
@@ -262,14 +261,15 @@ public final class SimulationChecksum {
 		if (ended == simulation) {
 			ended = null;
 		}
-		synchronized (GAME_LINES) {
-			GAME_LINES.remove(simulation);
-		}
 	}
 
 	private static GameLines gameLines(final CSimulation simulation) {
-		synchronized (GAME_LINES) {
-			return GAME_LINES.computeIfAbsent(simulation, key -> new GameLines());
+		// the slices of one checksum are made on several threads
+		synchronized (GameLines.class) {
+			if (simulation.checksumLines == null) {
+				simulation.checksumLines = new GameLines();
+			}
+			return simulation.checksumLines;
 		}
 	}
 
@@ -311,7 +311,7 @@ public final class SimulationChecksum {
 		begin(8, "handles", "next").i("next", handles.getNextId()).i("handle", handles.getNextHandleId())
 				.i("free", handles.getFreeHandleIdCount()).end();
 		hashPathing(simulation);
-		hashJass(10, "jass", simulation, simulation.getGlobalScope());
+		hashJass(SCRIPT_VARIABLES, "jass", simulation, simulation.getGlobalScope());
 		for (final CPlayer player : simulation.getPlayers()) {
 			final JassAIEnvironment ai = player.getAiScript();
 			if (ai != null) {
@@ -367,7 +367,7 @@ public final class SimulationChecksum {
 			begin(12, "tick", "tick").i("tick", simulation.getGameTurnTick()).end();
 			break;
 		case 6:
-			hashJass(10, "jass", simulation, simulation.getGlobalScope());
+			hashJass(SCRIPT_VARIABLES, "jass", simulation, simulation.getGlobalScope());
 			break;
 		default:
 			if (phase < NON_UNIT_PHASES) {
@@ -702,6 +702,13 @@ public final class SimulationChecksum {
 		final CAbilityHero hero = unit.getHeroData();
 		if (hero != null) {
 			i("level", hero.getHeroLevel()).i("xp", hero.getXp());
+			final CAbilityTalents talents = CAbilityTalents.of(unit);
+			if (talents != null) {
+				i("talentPoints", talents.getPoints());
+				for (int tier = 0; talents.getChoice(tier) >= 0; tier++) {
+					name("talent", tier, "").value(talents.getChoice(tier));
+				}
+			}
 		}
 		final CAbilityInventory inventory = unit.getInventoryData();
 		if (inventory != null) {
@@ -713,6 +720,12 @@ public final class SimulationChecksum {
 				final CItem worn = inventory.getItemInLoadoutSlot(slot);
 				if (worn != null) {
 					name("worn", slot, "").value(worn.getHandleId());
+				}
+			}
+			for (int place = 0; place < inventory.getBackpackSize(); place++) {
+				final CItem stowed = inventory.getItemInBackpack(place);
+				if (stowed != null) {
+					name("stowed", place, "").value(stowed.getHandleId());
 				}
 			}
 		}
@@ -855,7 +868,13 @@ public final class SimulationChecksum {
 				.f("x", destructable.getX()).f("y", destructable.getY()).f("life", destructable.getLife());
 	}
 
-	private static final class GameLines {
+	/**
+	 * What seldom changes (script globals, destructables) is kept hashed in blocks of lines, by the object: a block
+	 * whose values are all the same is joined to the checksum by its own checksum, without hashing its lines again.
+	 * Most of a game's lines are script constants and trees. The game has its lines, so that they go with it: the
+	 * blocks hold the game's own objects, which reach the game again.
+	 */
+	static final class GameLines {
 		private DestructableLines destructables;
 		private RowCache units;
 		private final Map<GlobalScope, ScopeLines> scopes = new HashMap<>();
@@ -1140,6 +1159,10 @@ public final class SimulationChecksum {
 				index++;
 			}
 			end();
+		}
+		final CPathfindingProcessor.SharedGraph graph = simulation.getPathfindingGraph();
+		if ((graph != null) && (graph.getFirstPlayer() != 0)) {
+			begin(9, "pathing", "turn").i("first", graph.getFirstPlayer()).end();
 		}
 	}
 
@@ -1554,7 +1577,9 @@ public final class SimulationChecksum {
 			return;
 		}
 		this.crcs[category] = combine(this.crcs[category], crc, shift);
-		this.total = combine(this.total, crc, shift);
+		if (category != SCRIPT_VARIABLES) {
+			this.total = combine(this.total, crc, shift);
+		}
 		if (this.capturing) {
 			this.capturedCrc = combine(this.capturedCrc, crc, shift);
 			this.capturedLength += length;

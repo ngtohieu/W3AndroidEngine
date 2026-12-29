@@ -1,5 +1,6 @@
 package com.etheller.warsmash.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -109,7 +110,7 @@ class AndroidStringKeepTest {
 			names.add(ArenaOptions.unit(setting));
 		}
 		names.addAll(literals(read(root.resolve("core/src/com/etheller/warsmash/launcher/lan/LanText.java")),
-				"\\bt\\(\"([a-z0-9_]+)\""));
+				"\\b(?:t|inGame)\\(\"([a-z0-9_]+)\""));
 		final String editor = read(root.resolve("android/src/com/etheller/warsmash/android/HotkeyEditorPage.java"));
 		final Matcher words = Pattern.compile("WORDS = \\{([^}]*)\\}").matcher(editor);
 		assertTrue(words.find(), "the hotkey editor's word list is gone");
@@ -122,14 +123,26 @@ class AndroidStringKeepTest {
 				names.add(issue.tag);
 			}
 		}
+		names.add(MapSources.FEATURE_OFF_REASON);
+		names.add("mapdl_unavailable_source");
+		for (final MapSources.Why why : MapSources.Why.values()) {
+			names.add(why.text);
+		}
 		for (final DataContentCheck.Problem problem : DataContentCheck.Problem.values()) {
 			names.add(problem.message);
+		}
+		for (final PlayerBackup.Problem problem : PlayerBackup.Problem.values()) {
+			names.add(problem.text);
+		}
+		for (final CustomContent.Problem problem : CustomContent.Problem.values()) {
+			names.add(problem.mapText);
+			names.add(problem.campaignText);
 		}
 		try (java.util.stream.Stream<Path> sources = java.util.stream.Stream.concat(
 				Files.walk(root.resolve("core/src/com/etheller/warsmash")),
 				Files.walk(root.resolve("android/src/com/etheller/warsmash/android")))) {
 			for (final Path source : (Iterable<Path>) sources.filter(file -> file.toString().endsWith(".java"))::iterator) {
-				names.addAll(literals(read(source), "\\b(?:LauncherText\\.get|stringNamed|stringId)\\(\"([a-z][a-z0-9_]+)\"(?!\\s*\\+)"));
+				names.addAll(literals(read(source), "\\b(?:LauncherText\\.get|LauncherText\\.inGame|words\\.get|stringNamed|stringId)\\(\"([a-z][a-z0-9_]+)\"(?!\\s*\\+)"));
 			}
 		}
 		for (final String file : new String[] { "OptionsPage", "HotkeyEditorPage", "LanPage", "LobbyPage" }) {
@@ -159,5 +172,19 @@ class AndroidStringKeepTest {
 		}
 		assertTrue(missing.isEmpty(), "looked up by name but not defined in the Android strings: " + missing);
 		assertTrue(dropped.isEmpty(), "looked up by name but not kept by launcher_keep.xml: " + dropped);
+	}
+
+	/** The update window shows the strings of the app, never the words of an exception or of Android's installer. */
+	@Test
+	void whatStopsAnInstallIsToldInTheLaunchersWords() throws IOException {
+		final Matcher told = Pattern.compile("\\bproblem = ([^;]*);")
+				.matcher(read(root().resolve("android/src/com/etheller/warsmash/android/UpdatePrompt.java")));
+		int count = 0;
+		while (told.find()) {
+			count++;
+			assertFalse(told.group(1).contains("getMessage") || told.group(1).contains("getStringExtra"),
+					told.group(1));
+		}
+		assertTrue(count > 3, "the places that say what went wrong were not found");
 	}
 }

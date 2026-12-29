@@ -34,8 +34,7 @@ import com.etheller.warsmash.input.touch.SliderHost;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.datasources.BorrowedDataSource;
 import com.etheller.warsmash.datasources.DataSource;
-import com.etheller.warsmash.datasources.GraphicsSet;
-import com.etheller.warsmash.datasources.LayeredDataSource;
+import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.networking.uberserver.GamingNetworkConnectionImpl;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.jass.Jass2.RootFrameListener;
@@ -494,7 +493,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		}
 		if (fogSettings != null) {
 			this.scene.fogSettings.takeSceneFog(fogSettings,
-					LayeredDataSource.graphicsOf(this.viewer.dataSource) == GraphicsSet.REFORGED);
+					GraphicsSettings.isReforgedMenu(this.viewer.dataSource, this.warsmashIni));
 		}
 
 	}
@@ -605,7 +604,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		this.scene.fogSettings.style = FogStyle.NONE;
 		this.menuUI.hide();
 		this.uiScene.show = false;
-		beginModelMission(ModelCinematic.playOnScene(this.scene, model));
+		beginModelMission(ModelCinematic.playOnScene(this.scene, model, this.viewer.dataSource, path));
 		this.missionPath = path;
 		this.missionCampaign = campaign;
 		this.missionName = missionName;
@@ -1263,6 +1262,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	public GameEndListener getGameEndListener() {
 		return this.gameEndListener;
+	}
+
+	DataTable getConfiguration() {
+		return this.warsmashIni;
 	}
 
 	/** Whether the launcher shows the game's result on its own page, as it does for a campaign mission. */

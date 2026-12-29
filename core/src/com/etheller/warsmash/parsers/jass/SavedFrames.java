@@ -5,9 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -19,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.etheller.interpreter.ast.function.ConvertedConstant;
+import com.etheller.interpreter.ast.util.JassStrings;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
@@ -36,6 +35,7 @@ import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.FramePointAssignment;
 import com.etheller.warsmash.parsers.fdf.frames.PopupMenuFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ScriptPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleCheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -80,6 +80,10 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 	private static final int POINT_FILLED = 2;
 	private static final int POINT_SCREEN = 3;
 
+	private static final int SHOWN = 1;
+	/** By the script, before it took the frame into its own. */
+	private static final int SHOWN_HIDDEN_BEFORE = 2;
+
 	private static final int VALUE_NULL = 0;
 	private static final int VALUE_INTEGER = 1;
 	private static final int VALUE_REAL = 2;
@@ -107,7 +111,7 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 			out.writeInt(-1);
 			return;
 		}
-		final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+		final byte[] bytes = JassStrings.toBytes(text);
 		out.writeInt(bytes.length);
 		out.write(bytes);
 	}
@@ -122,17 +126,7 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 		}
 		final byte[] bytes = new byte[length];
 		in.readFully(bytes);
-		return new String(bytes, StandardCharsets.UTF_8);
-	}
-
-	/** The children by which a frame is told from its siblings: those laid out in it and those a button keeps. */
-	private static Set<UIFrame> childrenOf(final UIFrame frame) {
-		final Set<UIFrame> children = new LinkedHashSet<>();
-		if (frame instanceof AbstractUIFrame) {
-			children.addAll(((AbstractUIFrame) frame).getChildFrames());
-		}
-		children.addAll(FrameNatives.scriptChildren(frame));
-		return children;
+		return JassStrings.fromBytes(bytes, 0, length);
 	}
 
 	@Override
@@ -154,6 +148,11 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 	@Override
 	public UIFrame frameOf(final int id) {
 		return this.natives.keep().frameOf(id);
+	}
+
+	@Override
+	public List<Object> registrations() {
+		return this.natives.keep().allRegistrations();
 	}
 
 	@Override
@@ -242,11 +241,13 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				ref = writeRoute(route);
 			}
 			else {
-				final UIFrame parent = frame.getParent();
+				final UIFrame first = this.keep.journal.firstParent.get(frame);
+				final UIFrame parent = first == null ? frame.getParent() : first;
 				final int parentRef = parent == null ? -1 : ref(parent);
 				if (parentRef > 0) {
 					int index = 0;
-					for (final UIFrame child : childrenOf(parent)) {
+					for (final UIFrame child : first == null ? this.keep.journal.gameChildrenOf(parent)
+							: this.keep.journal.firstChildren.get(first)) {
 						if (child == frame) {
 							this.routes.writeByte(ROUTE_CHILD);
 							this.routes.writeInt(parentRef);
@@ -255,7 +256,7 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 							ref = REF_FIRST + this.routeCount++;
 							break;
 						}
-						if (!this.keep.scriptFrames.contains(child) && Objects.equals(child.getName(), frame.getName())) {
+						if (Objects.equals(child.getName(), frame.getName())) {
 							index++;
 						}
 					}
@@ -291,10 +292,13 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				writeString(step, frame.type);
 				writeString(step, frame.name);
 				// An owner that is gone while the frame is not: the script had moved the frame away from it.
-				step.writeInt(Math.max(REF_NONE, ref(frame.owner)));
+				step.writeInt(this.keep.isGone(frame.owner) ? REF_NONE : Math.max(REF_NONE, ref(frame.owner)));
 				writeString(step, frame.inherits);
 				step.writeInt(frame.createContext);
 				steps.put(frame.order, bytes.toByteArray());
+				if (frame.goneOrder != 0) {
+					steps.put(frame.goneOrder, goneStep(frame));
+				}
 			}
 			for (final UIFrame frame : this.set) {
 				final FrameSettings settings = this.keep.journal.settings.get(frame);
@@ -315,8 +319,12 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				}
 			}
 			for (final Destroyed destroyed : this.keep.journal.destroyed) {
-				final int ref = destroyed.route != null ? writeRoute(destroyed.route)
-						: this.parts.containsKey(destroyed.frame) ? ref(destroyed.frame) : -1;
+				if ((destroyed.made != null) && (destroyed.made.goneOrder != 0)
+						&& (destroyed.made.goneOrder < destroyed.order)) {
+					// It goes with what it was made with.
+					continue;
+				}
+				final int ref = destroyed.route != null ? writeRoute(destroyed.route) : ref(destroyed.frame);
 				if (ref >= 0) {
 					final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 					final DataOutputStream step = new DataOutputStream(bytes);
@@ -332,6 +340,25 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				out.write(step);
 			}
 			out.writeByte(STEP_END);
+		}
+
+		/** The parts the script had taken out stay; of their moves only the last is kept, which may come later. */
+		private byte[] goneStep(final Made made) throws IOException {
+			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+			final DataOutputStream step = new DataOutputStream(bytes);
+			for (final UIFrame part : made.parts) {
+				if ((this.keep.journal.partOf.get(part) == made)
+						&& this.keep.journal.isMovedAfter(part, made.goneOrder)) {
+					step.writeByte(STEP_SET);
+					writeString(step, Setting.PARENT.name());
+					step.writeInt(ref(part));
+					step.writeByte(1);
+					writeValue(step, null);
+				}
+			}
+			step.writeByte(STEP_DESTROY);
+			step.writeInt(ref(made.parts[0]));
+			return bytes.toByteArray();
 		}
 
 		/** The texts a player types or chooses are kept as they are; the game may have written over the others. */
@@ -450,9 +477,13 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				if (this.keep.journal.settings.get(frame).shown && (frame instanceof AbstractRenderableFrame)) {
 					final AbstractRenderableFrame shown = (AbstractRenderableFrame) frame;
 					out.writeInt(ref(frame));
-					out.writeBoolean(SavedFrames.this.natives.isScriptOwned(frame)
-							? shown.isShownByGame() && (frame != this.keep.hoveredTooltip)
-							: !shown.isScriptHidden());
+					if (SavedFrames.this.natives.isScriptOwned(frame)) {
+						out.writeByte((shown.isShownByGame() && (frame != this.keep.hoveredTooltip) ? SHOWN : 0)
+								| (shown.isScriptHidden() ? SHOWN_HIDDEN_BEFORE : 0));
+					}
+					else {
+						out.writeByte(shown.isScriptHidden() ? 0 : SHOWN);
+					}
 				}
 			}
 			out.writeInt(REF_NONE);
@@ -462,7 +493,11 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 		private void writeInput(final DataOutputStream out, final List<Made> made) throws IOException {
 			final Set<UIFrame> frames = new LinkedHashSet<>();
 			for (final Made frame : made) {
-				Collections.addAll(frames, frame.parts);
+				for (final UIFrame part : frame.parts) {
+					if (this.keep.journal.partOf.containsKey(part)) {
+						frames.add(part);
+					}
+				}
 			}
 			final List<UIFrame> own = new ArrayList<>();
 			for (final Set<UIFrame> with : java.util.Arrays.asList(this.keep.ranges.keySet(), this.keep.values.keySet())) {
@@ -634,9 +669,8 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 			final UIFrame parent = frame(route[1]);
 			int index = 0;
 			if (parent != null) {
-				for (final UIFrame child : childrenOf(parent)) {
-					if (!this.keep.scriptFrames.contains(child) && Objects.equals(child.getName(), name)
-							&& (index++ == route[2])) {
+				for (final UIFrame child : this.keep.journal.gameChildrenOf(parent)) {
+					if (Objects.equals(child.getName(), name) && (index++ == route[2])) {
 						return child;
 					}
 				}
@@ -801,8 +835,12 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 			else if (kind != POINT_KEPT) {
 				final UIFrame other = frame(this.in.readInt());
 				final FramePoint otherPoint = FramePoint.values()[this.in.readByte()];
-				final SetPoint place = new SetPoint(point, other, otherPoint, this.in.readFloat(), this.in.readFloat());
-				if ((frame != null) && (other != null)) {
+				final float x = this.in.readFloat();
+				final float y = this.in.readFloat();
+				// A point the frame was made with stays the game's own; any other one is one the script set.
+				if ((frame != null) && (other != null) && !frame.hasSetPoint(point, other, otherPoint, x, y)) {
+					final SetPoint place = new ScriptPoint(point, other, otherPoint, x, y);
+					this.natives.placedOnScreen();
 					if (kind == POINT_FILLED) {
 						frame.addFilledPoint(place);
 					}
@@ -816,9 +854,12 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 		private void readShown() throws IOException {
 			for (int ref = this.in.readInt(); ref != REF_NONE; ref = this.in.readInt()) {
 				final UIFrame frame = frame(ref);
-				final boolean shown = this.in.readBoolean();
+				final int shown = this.in.readByte();
 				if (frame != null) {
-					this.natives.show(frame, shown);
+					this.natives.show(frame, (shown & SHOWN) != 0);
+					if ((shown & SHOWN_HIDDEN_BEFORE) != 0) {
+						((AbstractRenderableFrame) frame).setScriptHidden(true);
+					}
 				}
 			}
 		}

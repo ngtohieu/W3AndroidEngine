@@ -253,7 +253,7 @@ class FolderDataSourceTest {
 	@Test
 	void aFolderChangedAMomentAgoIsWalkedOnceMoreWhenItHasSettledNotAtEveryCall() throws Exception {
 		walksOf(this.game);
-		FolderSignature.settleMillis = 600;
+		FolderSignature.settleMillis = 600_000;
 		write(this.game, "units/u3/fresh.txt");
 		FolderDataSource.forgetIndexes();
 		final int before = FolderDataSource.WALKS.get();
@@ -262,12 +262,12 @@ class FolderDataSourceTest {
 			assertTrue(source.getListfile().contains("units" + BACK + "u3" + BACK + "fresh.txt"));
 		}
 		assertEquals(1, FolderDataSource.WALKS.get() - before);
-		Thread.sleep(700);
+		// as when that time has passed
+		FolderSignature.settleMillis = 0;
 		for (int i = 0; i < 5; i++) {
 			source.getListfile();
 		}
 		assertEquals(2, FolderDataSource.WALKS.get() - before);
-		Thread.sleep(700);
 		source.getListfile();
 		assertEquals(2, FolderDataSource.WALKS.get() - before);
 	}

@@ -26,7 +26,7 @@ class TenGamesTest {
 	private static final int GAMES = 10;
 	/** Those of the process and of the test run, each started when a game first has work for it. */
 	private static final Pattern HELPERS = Pattern
-			.compile("(model|texture|ability)-prepare|texture-cache-writer|scene-update-[0-9]+|/.* workers.*|process reaper");
+			.compile("(model|texture|ability)-prepare|Texture prefetch|texture-cache-writer|scene-update-[0-9]+|/.* workers.*|process reaper");
 
 	private final Map<String, WeakReference<Object>> parts = new LinkedHashMap<>();
 
@@ -87,7 +87,7 @@ class TenGamesTest {
 				game.viewer.dataSource }) {
 			this.parts.put(part.getClass().getSimpleName() + " " + number, new WeakReference<>(part));
 		}
-		game.viewer.dispose();
+		game.dispose();
 	}
 
 	private static List<String> threads() {

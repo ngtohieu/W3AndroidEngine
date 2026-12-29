@@ -83,6 +83,26 @@ public final class BlpDecoder {
 		}
 	}
 
+	/**
+	 * The width and height {@link #decode(ByteBuffer, int, boolean)} gives the top level, from the header alone.
+	 *
+	 * @param header the file or its start, for which {@link #isBlp} holds
+	 * @return null for a size no picture has
+	 */
+	public static int[] sizeOf(final ByteBuffer header, final int maxSize) {
+		final ByteBuffer data = header.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+		final boolean blp1 = data.getInt(0) == MAGIC_BLP1;
+		final int headerSize = blp1 ? BLP1_HEADER_SIZE : BLP2_HEADER_SIZE;
+		final int width = data.getInt(12);
+		final int height = data.getInt(16);
+		if ((width <= 0) || (height <= 0)) {
+			return null;
+		}
+		final int first = MipLevels.firstWithin(width, height, maxSize,
+				storedLevels(data, blp1, headerSize, width, height, Long.MAX_VALUE));
+		return new int[] { MipLevels.size(width, first), MipLevels.size(height, first) };
+	}
+
 	/** The top level only, at its full size. */
 	public static BlpDecoder decode(final ByteBuffer file) throws IOException {
 		return decode(file, 0, false);
@@ -105,18 +125,7 @@ public final class BlpDecoder {
 		if ((width <= 0) || (height <= 0) || (((long) width * height) > (1 << 24))) {
 			throw new IOException("Bad BLP dimensions " + width + "x" + height);
 		}
-		final boolean hasMips = blp1 ? data.getInt(24) != 0 : data.get(11) != 0;
-		// Only levels the file holds count: a chain may stop before one pixel, and a level cut short by the end of
-		// the file is used only as the top level.
-		int storedLevels = 1;
-		if (hasMips) {
-			final int fullChain = Math.min(MAX_LEVELS, MipLevels.levelCount(width, height));
-			while ((storedLevels < fullChain) && (mipOffset(data, headerSize, storedLevels) > 0)
-					&& (mipSize(data, headerSize, storedLevels) > 0) && ((mipOffset(data, headerSize, storedLevels)
-							+ (long) mipSize(data, headerSize, storedLevels)) <= data.limit())) {
-				storedLevels++;
-			}
-		}
+		final int storedLevels = storedLevels(data, blp1, headerSize, width, height, data.limit());
 		final int first = MipLevels.firstWithin(width, height, maxSize, storedLevels);
 		final MipLevels levels = new MipLevels();
 		for (int level = first; level < (mips ? storedLevels : first + 1); level++) {
@@ -126,6 +135,25 @@ public final class BlpDecoder {
 					mipOffset(data, headerSize, level), mipSize(data, headerSize, level)));
 		}
 		return new BlpDecoder(levels);
+	}
+
+	/**
+	 * Only levels the file holds count: a chain may stop before one pixel, and a level cut short by the end of the file
+	 * is used only as the top level.
+	 */
+	private static int storedLevels(final ByteBuffer data, final boolean blp1, final int headerSize, final int width,
+			final int height, final long fileLength) {
+		final boolean hasMips = blp1 ? data.getInt(24) != 0 : data.get(11) != 0;
+		int storedLevels = 1;
+		if (hasMips) {
+			final int fullChain = Math.min(MAX_LEVELS, MipLevels.levelCount(width, height));
+			while ((storedLevels < fullChain) && (mipOffset(data, headerSize, storedLevels) > 0)
+					&& (mipSize(data, headerSize, storedLevels) > 0) && ((mipOffset(data, headerSize, storedLevels)
+							+ (long) mipSize(data, headerSize, storedLevels)) <= fileLength)) {
+				storedLevels++;
+			}
+		}
+		return storedLevels;
 	}
 
 	private static int mipOffset(final ByteBuffer data, final int headerSize, final int level) {

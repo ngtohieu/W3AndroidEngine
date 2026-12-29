@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityC
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityBuildInProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.sappers.CAbilityKaboom;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorFinishTransformation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.CPausedTickingBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -38,6 +39,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceTy
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
@@ -56,6 +59,15 @@ final class CUnitUpdate {
 		return isFight(self.orders.currentBehavior);
 	}
 
+	/** Measured on 1.29: a unit in a fight with the target of an attack order casts nothing by itself. */
+	private static boolean isOrderedOntoItsTarget(final CUnit self) {
+		final COrder order = self.orders.lastStartedOrder;
+		return (order instanceof COrderTargetWidget)
+				&& ((order.getOrderId() == OrderIds.attack) || (order.getOrderId() == OrderIds.attackonce)
+						|| (order.getOrderId() == OrderIds.smart))
+				&& !self.aggro.postFight;
+	}
+
 	static boolean isFight(final CBehavior current) {
 		return (current instanceof CBehaviorAttack)
 				|| ((current instanceof CBehaviorMove) && (((CBehaviorMove) current).getRangedBehavior() instanceof CBehaviorAttack));
@@ -67,8 +79,11 @@ final class CUnitUpdate {
 	static final double DRAWN_FACING_TIME_RESOLUTION = 1e-4;
 
 	static final float DRAWN_FACING_SNAP = 0.1f;
-	/** How long a dead illusion, unseen already, is still a dead unit to scripts before it is gone. */
-	private static final float DEAD_ILLUSION_TIME = 1f;
+	/**
+	 * How long a dead illusion, unseen already, is still a dead unit to scripts before it is gone. Measured on 1.29: at
+	 * least this long.
+	 */
+	private static final float DEAD_ILLUSION_TIME = 2.4f;
 
 	static int drawnFacingTick(final double time) {
 		return (int) StrictMath.floor((StrictMath.rint(time / DRAWN_FACING_TIME_RESOLUTION)
@@ -241,13 +256,18 @@ final class CUnitUpdate {
 						}
 						if (!self.unitType.isHero()) {
 							// Measured: a mine raised on top of a gold mine (the Haunted Gold Mine) leaves no ruin;
-							// it is gone when its death animation ends, where other buildings decay.
-							if (!self.isDecays() || (self.getFirstAbilityOfType(CAbilityOverlayedMine.class) != null)) {
+							// it is gone when its death animation ends, where other buildings decay. So is a unit that can blow
+							// itself up (a Clockwerk Goblin), whatever killed it, where another machine (a Steam Tank) decays.
+							if (!self.isDecays() || (self.getFirstAbilityOfType(CAbilityOverlayedMine.class) != null)
+									|| (self.getFirstAbilityOfType(CAbilityKaboom.class) != null)) {
 								// if we dont raise AND dont decay, then now that death anim is over
 								// we just delete the unit
 								return true;
 							}
-							CUnitDeath.fireDecayEvents(self, game);
+							// Measured on 1.29: machines, buildings and others without flesh never tell of a decay.
+							if (self.isRaisable()) {
+								CUnitDeath.fireDecayEvents(self, game);
+							}
 						} else {
 							game.heroDeathEvent(self);
 						}
@@ -419,7 +439,7 @@ final class CUnitUpdate {
 								player.scoreUnitGained(trainedUnitType);
 								trainedUnit.placeTrainedUnit(game, self, self.production.rallyPoint);
 								// Measured on 1.29: the rally order is given before the train-finish event runs.
-								final AbilityTarget rallyTarget = self.getRallyTarget(game);
+								final AbilityTarget rallyTarget = self.getRallyTarget(game, trainedUnit);
 								if (rallyTarget != null) {
 									final int rallyOrderId = OrderIds.smart;
 									rallyTarget.visit(UseAbilityOnTargetByIdVisitor.INSTANCE.reset(game,
@@ -449,7 +469,7 @@ final class CUnitUpdate {
 								player.scoreUnitGained(trainedUnitType);
 								trainedUnit.placeTrainedUnit(game, self, self.production.rallyPoint);
 								// Measured on 1.29: the rally order is given before the train-finish event runs.
-								final AbilityTarget rallyTarget = self.getRallyTarget(game);
+								final AbilityTarget rallyTarget = self.getRallyTarget(game, trainedUnit);
 								if (rallyTarget != null) {
 									final int rallyOrderId = OrderIds.smart;
 									rallyTarget.visit(UseAbilityOnTargetByIdVisitor.INSTANCE.reset(game,
@@ -484,7 +504,7 @@ final class CUnitUpdate {
 								// NOTE: Dont "add techtree unlocked" here, because hero doesn't lose that
 								// status upon death
 								game.heroReviveEvent(self, revivingHero);
-								final AbilityTarget rallyTarget = self.getRallyTarget(game);
+								final AbilityTarget rallyTarget = self.getRallyTarget(game, revivingHero);
 								if (rallyTarget != null) {
 									final int rallyOrderId = OrderIds.smart;
 									rallyTarget.visit(UseAbilityOnTargetByIdVisitor.INSTANCE.reset(game,
@@ -530,7 +550,8 @@ final class CUnitUpdate {
 					if (isInFight(self)) {
 						if (self.auto.autoCast && (self.autocastAbility != null)
 								&& (self.autocastAbility.autocastsWhenCalledIntoFight() || !self.aggro.fightFromHelpCall)
-								&& (game.getGameTurnTick() >= self.acquisition.nextIdleAutocastScanTick)) {
+								&& CUnitAcquisition.isAutocastLookDue(self, game)
+								&& !isOrderedOntoItsTarget(self)) {
 							CUnitAcquisition.lookForAutocastTarget(self, game, self.movement.moveDisabled);
 						}
 					}
@@ -866,7 +887,8 @@ final class CUnitUpdate {
 	private static boolean mayFallAsleep(final CUnit self, final CSimulation game) {
 		return game.isNight() && self.isIdleForAttack() && !(self.orders.currentBehavior instanceof CBehaviorAttackMove)
 				&& (self.aggro.pendingAttackBackSource == null) && ((game.getGameTurnTick()
-						- self.acquisition.lastWakeTick) >= CTimer.wholeSteps(CUnit.SLEEP_AFTER_WAKE_SECONDS));
+						- self.acquisition.lastWakeTick) >= CTimer.wholeSteps(CUnit.SLEEP_AFTER_WAKE_SECONDS))
+				&& !CUnitAcquisition.waitsForUnreachable(self, game);
 	}
 
 	/**

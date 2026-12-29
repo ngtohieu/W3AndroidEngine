@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohold.CBehaviorBoard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohold.CBehaviorLoad;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
@@ -137,6 +138,12 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 		receiver.orderIdNotAccepted();
 	}
 
+	/** Measured: ordered without a target, it is accepted and does nothing. */
+	@Override
+	public boolean isTargetOrder(final int orderId) {
+		return orderId == getBaseOrderId();
+	}
+
 	@Override
 	protected void innerCheckCanTargetNoTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityTargetCheckReceiver<Void> receiver) {
@@ -163,7 +170,14 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 		if ((footprint != null) && (footprint.getWidth() > 0)) {
 			return passenger.isBesideBuilding(transport);
 		}
-		return transport.canReach(passenger, transport.getCargoData().getCastRange());
+		// From the passenger too, for a transport with a footprint: its walk ends at that.
+		return transport.canReach(passenger, transport.getCargoData().getCastRange())
+				|| passenger.canReach(transport, transport.getCargoData().getCastRange());
+	}
+
+	/** The unit the transport went for last, null before the first. */
+	public CUnit getLastFetched() {
+		return (CUnit) this.behaviorLoad.getTarget();
 	}
 
 	/** A transport that moves (ship, zeppelin) meets the unit boarding it; one that cannot is walked up to. */
@@ -180,7 +194,9 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 		final CAbilityCargoHold cargoData = transport.getCargoData();
 		if (cargoData.isDisabled() || !cargoData.hasCapacity(passenger.getUnitType().getCargoSize())) {
 			game.getCommandErrorListener().showInterfaceError(transport.getPlayerIndex(),
-					CommandStringErrorKeys.UNABLE_TO_LOAD_TARGET);
+					(cargoData instanceof CAbilityCargoHoldEntangledMine) && !cargoData.isDisabled()
+							? CommandStringErrorKeys.THAT_GOLD_MINE_CANT_SUPPORT_ANY_MORE_WISPS
+							: CommandStringErrorKeys.UNABLE_TO_LOAD_TARGET);
 			return false;
 		}
 		// Taken up where it stands beside a transport that moves, a unit has no boarding to end but still its own order.
@@ -192,7 +208,13 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 		if (ordered) {
 			passenger.order(game, OrderIds.stop, null);
 		}
-		passenger.setPaused(true);
+		// Measured on 1.29: a unit that goes aboard has the event of a stop order before that of the loading.
+		passenger.fireOrderEvents(game, new COrderNoTarget(passenger.getPlayerIndex(), 0, OrderIds.stop, false));
+		if (passenger.getLoadedIn() != transport) {
+			// A script of that event took it out again.
+			return true;
+		}
+		passenger.setPaused(true, game);
 		passenger.fireLoadedEvents(game, transport);
 		return true;
 	}

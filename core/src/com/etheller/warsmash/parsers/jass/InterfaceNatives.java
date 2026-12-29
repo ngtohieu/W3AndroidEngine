@@ -33,7 +33,7 @@ import java.util.List;
  * Text tags, messages, interface and cinematic state, preloading and game end.
  */
 final class InterfaceNatives extends CommonNatives {
-	/** The original game cuts a Preload line to this many characters in the file PreloadGenEnd writes. */
+	/** The original game cuts a Preload line at this many characters written into the file of PreloadGenEnd. */
 	private static final int PRELOAD_LINE_LIMIT = 259;
 	private List<String> preloadGenLines;
 	/**
@@ -260,8 +260,7 @@ final class InterfaceNatives extends CommonNatives {
 				// Preload lists also name sounds and Reforged-only formats (.tif, .pkfx) that
 				// have no viewer handler; sounds are loaded on demand when played.
 				if ((filename != null) && (InterfaceNatives.this.preloadGenLines != null)) {
-					InterfaceNatives.this.preloadGenLines.add(filename.length() > PRELOAD_LINE_LIMIT
-							? filename.substring(0, PRELOAD_LINE_LIMIT) : filename);
+					InterfaceNatives.this.preloadGenLines.add(filename);
 				}
 				if (filename != null) {
 					InterfaceNatives.this.link.send(RenderEvent.FRAME_COMMAND, () -> ScriptPreload.load(war3MapViewer, filename));
@@ -306,7 +305,8 @@ final class InterfaceNatives extends CommonNatives {
 						return null;
 					}
 					war3MapViewer.noteScriptEndGame();
-					meleeUI.endGame(arguments.get(0).visit(BooleanJassValueVisitor.getInstance()));
+					final boolean showScoreScreen = arguments.get(0).visit(BooleanJassValueVisitor.getInstance());
+					war3MapViewer.runAfterFullScreenCinematic(() -> meleeUI.endGame(showScoreScreen));
 					return null;
 				});
 		createRenderNative("RestartGame",
@@ -336,7 +336,7 @@ final class InterfaceNatives extends CommonNatives {
 					final String filename = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					// Campaign maps name .pld files the game data does not ship (NightElfX05); a preload list
 					// only warms the cache.
-					if (filename == null) {
+					if ((filename == null) || !PreloadFiles.isPreloadName(filename)) {
 						return null;
 					}
 					final byte[] playersFile = PreloadFiles.playersFile(dataSource, war3MapViewer, filename);
@@ -529,12 +529,28 @@ final class InterfaceNatives extends CommonNatives {
 		final StringBuilder text = new StringBuilder();
 		text.append("function PreloadFiles takes nothing returns nothing\n\r\n");
 		for (final String line : lines) {
-			// Measured: the game doubles a backslash, so that Preloader reads the line back as it was given.
-			text.append("\tcall Preload( \"").append(line.replace("\\", "\\\\")).append("\" )\r\n");
+			text.append("\tcall Preload( \"");
+			appendPreloadLine(text, line);
+			text.append("\" )\r\n");
 		}
 		text.append("\tcall PreloadEnd( 0.0 )\r\n\nendfunction\n\n\r\n");
 		if (!PreloadFiles.writeInBackground(filename, text.toString())) {
 			Log.error("PreloadGenEnd(\"" + filename + "\") names a file outside the preload folder");
+		}
+	}
+
+	/**
+	 * Measured on 1.29: the game writes a quote as it is and doubles a backslash, so that Preloader reads the line back as
+	 * it was given, and cuts only what it has written; a pair that begins inside the limit stays whole.
+	 */
+	private static void appendPreloadLine(final StringBuilder text, final String line) {
+		final int end = text.length() + PRELOAD_LINE_LIMIT;
+		for (int i = 0; (i < line.length()) && (text.length() < end); i++) {
+			final char c = line.charAt(i);
+			text.append(c);
+			if (c == '\\') {
+				text.append(c);
+			}
 		}
 	}
 

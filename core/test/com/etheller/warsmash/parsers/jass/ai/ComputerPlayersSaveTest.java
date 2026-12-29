@@ -258,7 +258,7 @@ class ComputerPlayersSaveTest {
 		final ComputerPlayersEconomyTest.Match match = new ComputerPlayersEconomyTest.Match(1, true);
 		final Map<String, ComputerPlayersEconomyTest.Match> loaded = new TreeMap<>();
 		final Map<String, Integer> since = new HashMap<>();
-		for (int step = 0; (step < (900 * 20)) && !(open.isEmpty() && loaded.isEmpty()); step++) {
+		for (int step = 0; (step < (1800 * 20)) && !(open.isEmpty() && loaded.isEmpty()); step++) {
 			if (step % 37 == 0) {
 				for (final ComputerPlayersEconomyTest.Side side : match.sides) {
 					final String plan = economyPlanOf(match, side);

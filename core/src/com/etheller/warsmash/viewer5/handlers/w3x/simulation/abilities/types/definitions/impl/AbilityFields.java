@@ -11,6 +11,17 @@ public interface AbilityFields {
 	public static final String DATA_G = "DataG";
 	public static final String DATA_H = "DataH";
 	public static final String DATA_I = "DataI";
+	public static final String DATA_J = "DataJ";
+	public static final String DATA_K = "DataK";
+	public static final String DATA_L = "DataL";
+	public static final String DATA_M = "DataM";
+	public static final String DATA_N = "DataN";
+	public static final String DATA_O = "DataO";
+	public static final String DATA_P = "DataP";
+	public static final String DATA_Q = "DataQ";
+	public static final String DATA_R = "DataR";
+	public static final String DATA_S = "DataS";
+	public static final String DATA_T = "DataT";
 	public static final String UNIT_ID = "UnitID";
 	public static final String TARGETS_ALLOWED = "targs"; // replaced from 'atar'
 	public static final String LEVELS = "levels"; // replaced from 'alev'

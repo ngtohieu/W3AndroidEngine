@@ -46,6 +46,9 @@ public final class ScriptUiState {
 
 		void restore(byte[] saved) throws IOException;
 
+		/** The frame event registrations, in the order a loaded game has to take them. */
+		List<Object> registrations();
+
 		/** The number by which a save names a frame a script holds, or 0 for a frame no script has. */
 		int idOf(UIFrame frame);
 
@@ -153,6 +156,11 @@ public final class ScriptUiState {
 	/** Where a loaded game hands the frame event registrations of its script back to the Frame API. */
 	public void setFrameRegistrationRestore(final Consumer<List<Object>> frameRegistrationRestore) {
 		this.frameRegistrationRestore = frameRegistrationRestore;
+	}
+
+	/** What a saved game keeps of the frame event registrations; null in a game without the Frame API. */
+	public List<Object> captureFrameRegistrations() {
+		return this.frameSaver == null ? null : this.frameSaver.registrations();
 	}
 
 	public void restoreFrameRegistrations(final List<Object> registrations) {

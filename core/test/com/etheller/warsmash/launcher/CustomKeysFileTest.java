@@ -91,4 +91,41 @@ class CustomKeysFileTest {
 		CustomKeys.setEarlierFile(null);
 		assertTrue(shared.isFile());
 	}
+
+	@Test
+	void aResetLeavesNoKeysBehindInTheSecondPlace() throws IOException {
+		final File shared = this.temp.resolve("shared/CustomKeys.txt").toFile();
+		final File own = this.temp.resolve("own/CustomKeys.txt").toFile();
+		shared.getParentFile().mkdirs();
+		own.getParentFile().mkdirs();
+		CustomKeys.setTwinFile(own);
+		try {
+			final CustomKeys keys = CustomKeys.read(shared, false);
+			keys.set("CmdMove", CustomKeys.HOTKEY, "G");
+			keys.write(shared);
+			assertEquals("G", CustomKeys.read(own, false).key("CmdMove", CustomKeys.HOTKEY, "CmdMove", 0, 0));
+			keys.clear();
+			keys.write(shared);
+			assertFalse(shared.isFile());
+			assertFalse(own.isFile(), "turning the folder off would bring the keys back");
+		}
+		finally {
+			CustomKeys.setTwinFile(null);
+		}
+	}
+
+	@Test
+	void aMoveLeavesTheOtherPlaceAsTheOneInUse() throws IOException {
+		final File from = this.temp.resolve("from/CustomKeys.txt").toFile();
+		final File to = this.temp.resolve("to/CustomKeys.txt").toFile();
+		final File apart = this.temp.resolve("apart").toFile();
+		from.getParentFile().mkdirs();
+		to.getParentFile().mkdirs();
+		final CustomKeys old = CustomKeys.read(to, false);
+		old.set("CmdMove", CustomKeys.HOTKEY, "H");
+		old.write(to);
+		assertTrue(CustomKeys.takeOver(from, to, apart));
+		assertFalse(to.isFile(), "keys that were reset do not come back");
+		assertTrue(new File(apart, "CustomKeys.txt").isFile(), "and are not lost");
+	}
 }

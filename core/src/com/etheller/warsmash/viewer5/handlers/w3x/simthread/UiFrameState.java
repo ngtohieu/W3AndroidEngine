@@ -5,6 +5,7 @@ import java.util.Arrays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.FlagsModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.HeroSystemsModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ItemPickupModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.PlayerPanelState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.SelectedUnitModel;
@@ -106,6 +107,8 @@ public final class UiFrameState {
 	public final PlayerPanelState panel = new PlayerPanelState();
 	/** The rally point and waypoint flags of the active unit. */
 	public final FlagsModel flags = new FlagsModel();
+	/** The talents, the equipment and the backpack of the active unit. */
+	public final HeroSystemsModel heroSystems = new HeroSystemsModel();
 	/** What the pick-up buttons over items need, written only while they can be shown. */
 	public final ItemPickupModel itemPickup = new ItemPickupModel();
 	/** What the Hero Arena console draws, written only while the console is on. */
@@ -147,6 +150,7 @@ public final class UiFrameState {
 		commandCard.clear();
 		panel.clear();
 		flags.clear();
+		heroSystems.clear();
 		itemPickup.clear();
 		arena.clear();
 	}
@@ -192,6 +196,7 @@ public final class UiFrameState {
 		commandCard.copyFrom(other.commandCard);
 		panel.copyFrom(other.panel);
 		flags.copyFrom(other.flags);
+		heroSystems.copyFrom(other.heroSystems);
 		itemPickup.copyFrom(other.itemPickup);
 		arena.copyFrom(other.arena);
 	}

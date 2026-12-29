@@ -48,6 +48,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerComm
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandRecorder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerScore;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderExecutor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.RaceSkins;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
@@ -743,6 +744,7 @@ public class CReplayTest {
 		human.setColor(6);
 		human.setStartLocationIndex(3);
 		human.setHandicap(0.8f);
+		human.setRaceSkin(RaceSkins.skin(128));
 		final CBasePlayer computer = config.getPlayer(1);
 		computer.setController(CMapControl.COMPUTER);
 		computer.setSlotState(CPlayerSlotState.PLAYING);
@@ -769,7 +771,7 @@ public class CReplayTest {
 
 		final War3MapConfig again = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
 		again.getPlayer(0).setStartLocationIndex(7);
-		read.applyTo(again, WarsmashConstants.RACE_MANAGER);
+		read.applyTo(again);
 		assertEquals(CMapDifficulty.HARD, again.getGameDifficulty());
 		final CBasePlayer human2 = again.getPlayer(0);
 		assertEquals("Profile Name", human2.getName());
@@ -780,6 +782,7 @@ public class CReplayTest {
 		assertEquals(6, human2.getColor());
 		assertEquals(3, human2.getStartLocationIndex());
 		assertEquals(0.8f, human2.getHandicap());
+		assertEquals(128, human2.getRaceSkin().getBitMaskValue());
 		assertEquals(AIDifficulty.INSANE, again.getPlayer(1).getAIDifficulty());
 		assertEquals(0, again.getPlayer(1).getStartLocationIndex());
 		assertEquals(CMapControl.NEUTRAL, again.getPlayer(WarsmashConstants.MAX_PLAYERS - 1).getController());

@@ -228,19 +228,39 @@ public final class ProgramLock implements Closeable {
 	private void unlockFile() {
 		if (this.channel != null) {
 			final boolean interrupted = Thread.interrupted();
+			boolean removed = false;
 			try {
 				mark(this.channel, 0);
-				this.file.toFile().delete();
+				removed = this.file.toFile().delete();
 			}
 			catch (final IOException e) {
 				// Not removed, it holds nothing; whoever takes the lock next removes it.
 				Log.warn("A lock file was not removed: " + e);
 			}
-			close(this.channel);
+			if (removed) {
+				closeRemoved(this.channel);
+			}
+			else {
+				close(this.channel);
+			}
 			this.channel = null;
 			if (interrupted) {
 				Thread.currentThread().interrupt();
 			}
+		}
+	}
+
+	/**
+	 * Android's shared storage answers the close of a removed file with an input/output error, every time; the
+	 * descriptor and the lock are let go of all the same, and nothing that was written is of use any more. The file must
+	 * be removed while it is still locked, so the two cannot change places.
+	 */
+	private static void closeRemoved(final FileChannel channel) {
+		try {
+			channel.close();
+		}
+		catch (final IOException e) {
+			// As above: there is nothing to tell.
 		}
 	}
 

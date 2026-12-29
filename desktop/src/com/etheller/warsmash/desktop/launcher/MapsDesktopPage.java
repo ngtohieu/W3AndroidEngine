@@ -288,6 +288,11 @@ final class MapsDesktopPage {
 		}
 	}
 
+	/** Whether a map from the Downloads folder is being put in its place. */
+	boolean isInstalling() {
+		return this.installing;
+	}
+
 	private void openInBrowser(final String address) {
 		Gdx.net.openURI(address);
 		final File downloads = DownloadsWatcher.userDownloads();
@@ -330,10 +335,8 @@ final class MapsDesktopPage {
 			}
 			catch (final CustomContent.ImportException e) {
 				problem = e.problem == CustomContent.Problem.NO_SPACE ? this.screen.noSpaceText(file.getName(), e)
-						: this.screen.s(e.problem == CustomContent.Problem.UNREADABLE ? "game_import_unreadable"
-								: e.problem == CustomContent.Problem.NO_INFORMATION ? "game_import_no_information"
-										: e.problem == CustomContent.Problem.NOT_A_MAP_NAME ? "mapdl_not_a_map"
-												: "game_import_failed", file.getName());
+						: this.screen.s(e.problem == CustomContent.Problem.NOT_A_MAP_NAME ? "mapdl_not_a_map"
+								: e.problem.mapText, file.getName());
 				LauncherLog.w("The saved map was not installed: " + file, e);
 			}
 			catch (final IOException | RuntimeException e) {

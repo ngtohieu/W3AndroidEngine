@@ -3,6 +3,10 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABBuffSlow;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -42,7 +46,7 @@ class BuffLifeTest extends LifeWorld {
 	/** They have no time limit: Mind Rot lasts as long as there is mana to burn, Shadow Sight as long as the unit lives. */
 	private static final Set<String> LASTING = new HashSet<>(Arrays.asList("ANmr", "Ashs"));
 	/** The ability itself works on its unit, also after a script took the buff that shows it, until it ends. */
-	private static final Set<String> ONLY_SHOWN = new HashSet<>(Arrays.asList("AIas", "AIms", "AIrm", "ANms", "AUts",
+	private static final Set<String> ONLY_SHOWN = new HashSet<>(Arrays.asList("AHsl", "AIas", "AIms", "AIrm", "ANms", "AUts", "AUss",
 			"Amfl", "Amls", "Apiv", "Apsh", "Arel"));
 	/** Those they are done with to the end have a new owner. */
 	private static final Set<String> CHANGES_OWNER = new HashSet<>(Arrays.asList("Apos", "Aps2"));
@@ -330,7 +334,8 @@ class BuffLifeTest extends LifeWorld {
 					one.setMana(100);
 				}
 			}
-			if (!row[i].isRemovedFromGame()) {
+			// The caster of a possession dies of it.
+			if (!row[i].isRemovedFromGame() && !((i == 0) && row[0].isDead() && CHANGES_OWNER.contains(id))) {
 				left += difference(look(twins[i]), look(row[i]));
 			}
 		}
@@ -572,6 +577,81 @@ class BuffLifeTest extends LifeWorld {
 		return clear(left.isEmpty() ? "" : first + "+" + second + " without " + (secondGoes ? second : first) + left);
 	}
 
+	/** A spell's part of the color and the one a script gives do not undo each other. */
+	@Test
+	void aSpellsPartOfTheColorStaysApart() throws Throwable {
+		newWorld(new ArrayList<>());
+		final CSimulation game = this.world.game;
+		final CUnit unit = this.world.place("x001", 0, 0, 0);
+		game.holdUnitAlpha(unit, 0.5f);
+		unit.setTypeId(game, War3ID.fromString("x002"), true);
+		assertShown(unit, 1, 0.5f);
+		game.changeUnitVertexColor(unit, 1, 1, 1, 0.5f);
+		assertShown(unit, 1, 0.25f);
+		game.holdUnitAlpha(unit, 0);
+		assertShown(unit, 1, 0);
+		game.releaseUnitAlpha(unit, 0.5f);
+		assertShown(unit, 1, 0);
+		game.releaseUnitAlpha(unit, 0);
+		assertShown(unit, 1, 0.5f);
+
+		// A game saved while the spell's part was still in the color itself.
+		game.releaseUnitAlpha(unit, 0.5f);
+		assertShown(unit, 1, 1);
+		game.releaseUnitAlpha(unit, 0.5f);
+		assertShown(unit, 1, 1);
+
+		final ABBuffSlow slow = new ABBuffSlow(game.getHandleIdAllocator().createId(), null, new HashMap<>(), null,
+				unit, 30, 0.5f, 0.5f, false);
+		unit.add(game, slow);
+		unit.setTypeId(game, War3ID.fromString("x001"), true);
+		assertShown(unit, 0.6f, 1);
+		unit.remove(game, slow);
+		assertShown(unit, 1, 1);
+
+		// The ethereal look lies on the script's color and leaves it behind.
+		game.changeUnitVertexColor(unit, 0.8f, 1, 1, 1);
+		final StateModBuff ethereal = new StateModBuff(StateModBuffType.ETHEREAL, 1);
+		unit.addStateModBuff(ethereal);
+		unit.computeUnitState(game, StateModBuffType.ETHEREAL);
+		assertShown(unit, 0.6f, 0.5f);
+		unit.removeStateModBuff(ethereal);
+		unit.computeUnitState(game, StateModBuffType.ETHEREAL);
+		assertShown(unit, 0.8f, 1);
+
+		// A script's color stays through a change of type, its alpha does not.
+		game.setUnitScriptColor(unit, 0.7f, 0.5f, 0.25f, 0.5f);
+		unit.setTypeId(game, War3ID.fromString("x001"), true);
+		assertShown(unit, 0.7f, 1);
+
+		// Turning invisible and being seen again both leave the unit its color at full alpha.
+		final StateModBuff invisible = new StateModBuff(StateModBuffType.INVISIBLE, 1);
+		game.setUnitScriptColor(unit, 0.7f, 0.5f, 0.25f, 0.5f);
+		unit.addStateModBuff(invisible);
+		unit.computeUnitState(game, StateModBuffType.INVISIBLE);
+		assertShown(unit, 0.7f, 1);
+		game.changeUnitVertexColor(unit, 0.7f, 0.5f, 0.25f, 0.5f);
+		unit.removeStateModBuff(invisible);
+		unit.computeUnitState(game, StateModBuffType.INVISIBLE);
+		assertShown(unit, 0.7f, 1);
+
+		// A pause shows a unit whose invisibility a pause breaks, and its end hides it again; both change its look.
+		unit.addStateModBuff(
+				new StateModBuff(StateModBuffType.INVISIBLE, 1 | StateModBuff.INVISIBLE_UNLESS_PAUSED));
+		unit.computeUnitState(game, StateModBuffType.INVISIBLE);
+		for (final boolean paused : new boolean[] { true, false }) {
+			game.changeUnitVertexColor(unit, 0.7f, 0.5f, 0.25f, 0.5f);
+			unit.pauseByScript(paused, game);
+			assertShown(unit, 0.7f, 1);
+		}
+	}
+
+	private static void assertShown(final CUnit unit, final float red, final float alpha) {
+		final float[] color = unit.getShownVertexColor();
+		assertEquals(red, color[0], 0.001f);
+		assertEquals(alpha, color[3], 0.001f);
+	}
+
 	@Test
 	void twoBuffsOfDifferentKindsEndInEitherOrder() throws Throwable {
 		final List<String> ids = Arrays.asList("AEer", "AEsh", "AHbn", "AHtb", "AIsa", "ANab", "ANcp", "ANdh", "ANsi",
@@ -605,6 +685,10 @@ class BuffLifeTest extends LifeWorld {
 				this.world.game.getRegionManager());
 	}
 
+	private static boolean channels(final CUnit unit) {
+		return (unit.getCurrentBehavior() != null) && unit.getCurrentBehavior().isChanneling();
+	}
+
 	/** What a unit keeps of an area it is no longer in while the area goes on, or null if the ability gives nothing. */
 	private String keptOf(final String id, final Move move) throws Throwable {
 		final CSimulation game = this.world.game;
@@ -634,6 +718,7 @@ class BuffLifeTest extends LifeWorld {
 		final CUnit twin = twins[at];
 		final boolean aura = buffs(unit).get(0).isAura();
 		final String within = lookNow(unit);
+		final boolean channeled = channels(second);
 		// Nobody follows the other one out of the area.
 		for (final CUnit fighter : new CUnit[] { unit, twin, row[0], twins[0], second, secondTwin }) {
 			if ((fighter.getCurrentBehavior() != null) && !fighter.getCurrentBehavior().isChanneling()) {
@@ -654,7 +739,8 @@ class BuffLifeTest extends LifeWorld {
 			game.removeUnit(row[0]);
 			game.removeUnit(twins[0]);
 			steps(100);
-			if (aura) {
+			// An area whose spell has run out by itself holds nobody.
+			if (aura && (channels(second) || !channeled)) {
 				// One entry less in the lists, the same speeds and values.
 				left = difference(within.replaceAll("(?m)^.*nonStacking.*$\n", ""),
 						lookNow(unit).replaceAll("(?m)^.*nonStacking.*$\n", ""));

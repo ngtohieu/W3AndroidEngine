@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.LayeredDataSource;
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.testing.Waiting;
 
 /** The "Import your game" flow: the plan, pauses, cancelling, the runner and the originals. */
 class GameImportTest {
@@ -202,10 +204,51 @@ class GameImportTest {
 	}
 
 	private static void waitFor(final GameImport flow, final GameImport.Phase phase) throws InterruptedException {
-		for (int i = 0; (i < 500) && (flow.phase() != phase); i++) {
-			Thread.sleep(10);
-		}
+		Waiting.until(() -> flow.phase() == phase);
 		assertEquals(phase, flow.phase());
+	}
+
+	/** Waits until the runner's work so far has come to its end. */
+	private static void waitForThread(final GameImportRunner runner) throws InterruptedException {
+		final Thread thread = (Thread) TestObjects.get(runner, "thread");
+		assertTrue(Waiting.until(() -> !thread.isAlive()));
+	}
+
+	@Test
+	void aBuildAskedForWhileThePlansThreadStillEndsIsStarted() throws Exception {
+		for (final boolean cancelled : new boolean[] { false, true }) {
+			final FakeBackend backend = new FakeBackend();
+			final GameImport flow = new GameImport(true);
+			final GameImportRunner runner = new GameImportRunner(flow, backend, new File(this.temp, "data"),
+					() -> 6 * GB, null);
+			final CountDownLatch end = new CountDownLatch(1);
+			runner.plan(new File(this.temp, "game"));
+			waitFor(flow, GameImport.Phase.PLANNED);
+			waitForThread(runner);
+			final Thread plan = new Thread(() -> {
+				try {
+					end.await();
+				}
+				catch (final InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			});
+			plan.start();
+			TestObjects.set(runner, "thread", plan);
+			assertTrue(runner.startIfClear());
+			runner.build();
+			assertEquals(0, backend.writes.get(), "the plan still holds the target");
+			if (cancelled) {
+				runner.cancel();
+			}
+			else {
+				backend.release.countDown();
+			}
+			end.countDown();
+			waitForThread(runner);
+			assertEquals(cancelled ? GameImport.Phase.CANCELLED : GameImport.Phase.DONE, flow.phase());
+			assertEquals(cancelled ? 0 : 1, backend.writes.get());
+		}
 	}
 
 	@Test
@@ -223,14 +266,14 @@ class GameImportTest {
 		waitFor(flow, GameImport.Phase.PLANNED);
 		flow.start();
 		runner.build();
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		assertFalse(UpdateCheck.mayInstall(flow, false, false));
 		runner.device(45, false, 80);
 		assertEquals(GameImport.Phase.PAUSED, flow.phase());
 		assertFalse(UpdateCheck.mayInstall(flow, false, false));
 		backend.started = new CountDownLatch(1);
 		runner.device(35, false, 80);
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		backend.release.countDown();
 		waitFor(flow, GameImport.Phase.DONE);
 		assertTrue(UpdateCheck.mayInstall(flow, false, false));
@@ -249,14 +292,14 @@ class GameImportTest {
 		assertEquals(2, flow.workers());
 		flow.start();
 		runner.build();
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		runner.tick();
 		assertEquals(10, flow.progress().files);
 		backend.started = new CountDownLatch(1);
 		runner.device(45, false, 80);
 		assertEquals(GameImport.Phase.PAUSED, flow.phase());
 		runner.device(35, false, 80);
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals(2, backend.writes.get());
 		backend.release.countDown();
 		waitFor(flow, GameImport.Phase.DONE);
@@ -276,7 +319,7 @@ class GameImportTest {
 		runner.plan(new File(this.temp, "other"));
 		assertEquals(GameImport.Phase.RUNNING, flow.phase());
 		runner.build();
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		backend.release.countDown();
 		waitFor(flow, GameImport.Phase.DONE);
 	}
@@ -290,7 +333,7 @@ class GameImportTest {
 		runner.plan(new File(this.temp, "game"));
 		waitFor(flow, GameImport.Phase.PLANNED);
 		assertTrue(runner.startIfClear());
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals(GameImport.Phase.RUNNING, flow.phase());
 		assertFalse(runner.startIfClear());
 		backend.release.countDown();
@@ -324,10 +367,10 @@ class GameImportTest {
 		waitFor(flow, GameImport.Phase.PLANNED);
 		flow.start();
 		runner.build();
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		runner.cancel();
 		assertEquals(GameImport.Phase.CANCELLED, flow.phase());
-		Thread.sleep(100);
+		waitForThread(runner);
 		assertEquals(0, backend.commits.get());
 		assertEquals(new File(this.temp, "game").getAbsoluteFile(), GameImport.stoppedBuild(target));
 		GameImport.forget(target, true);
@@ -346,9 +389,9 @@ class GameImportTest {
 		waitFor(flow, GameImport.Phase.PLANNED);
 		flow.start();
 		runner.build();
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		runner.cancel();
-		Thread.sleep(100);
+		waitForThread(runner);
 		assertNull(GameImport.stoppedBuild(target));
 		assertEquals("content://provider/tree/primary%3AGames", GameImport.stoppedBuildReference(target));
 		GameImport.rememberSource(target, new File(this.temp, "game"));
@@ -380,11 +423,9 @@ class GameImportTest {
 		flow.reset();
 		// The same names and sizes: only the time tells.
 		game(1_000_000_100_000L);
-		for (int i = 0; (i < 100) && (flow.phase() != GameImport.Phase.PLANNED); i++) {
-			runner.plan(game);
-			Thread.sleep(10);
-		}
-		assertEquals(GameImport.Phase.PLANNED, flow.phase());
+		waitForThread(runner);
+		runner.plan(game);
+		waitFor(flow, GameImport.Phase.PLANNED);
 		assertFalse(staging.exists());
 	}
 
@@ -400,7 +441,7 @@ class GameImportTest {
 		waitFor(flow, GameImport.Phase.PLANNED);
 		flow.start();
 		runner.build();
-		assertTrue(backend.started.await(5, TimeUnit.SECONDS));
+		assertTrue(backend.started.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 		game(1_000_000_100_000L);
 		backend.release.countDown();
 		waitFor(flow, GameImport.Phase.FAILED);
@@ -417,8 +458,10 @@ class GameImportTest {
 		// There was room when the plan was made.
 		flow.planned(mpqPlan(1L << 60), 1L << 61, 6 * GB, 2);
 		flow.start();
-		new GameImportRunner(flow, backend, new File(this.temp, "data"), () -> 6 * GB, null).build();
+		final GameImportRunner runner = new GameImportRunner(flow, backend, new File(this.temp, "data"), () -> 6 * GB, null);
+		runner.build();
 		waitFor(flow, GameImport.Phase.FAILED);
+		waitForThread(runner);
 		assertEquals(GameImport.Failure.NO_SPACE, flow.failure());
 		assertTrue(flow.freeBytes() < (1L << 60));
 		assertEquals(0, backend.writes.get());
@@ -437,7 +480,7 @@ class GameImportTest {
 			new GameImportRunner(flow, backend, target, () -> 6 * GB, null).build();
 			waitFor(flow, GameImport.Phase.FAILED);
 		}
-		assertEquals(GameImport.Failure.IO, flow.failure());
+		assertEquals(GameImport.Failure.TARGET_BUSY, flow.failure());
 		assertEquals(0, backend.writes.get());
 	}
 

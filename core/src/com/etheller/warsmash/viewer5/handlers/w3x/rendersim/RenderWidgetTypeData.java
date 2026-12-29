@@ -35,6 +35,16 @@ public abstract class RenderWidgetTypeData<T> {
 		return this.unitIdToTypeData.get(key);
 	}
 
+	/** The id a type made here was asked for by. */
+	public final War3ID idOf(final T type) {
+		for (final Map.Entry<War3ID, T> made : this.unitIdToTypeData.entrySet()) {
+			if (made.getValue() == type) {
+				return made.getKey();
+			}
+		}
+		throw new IllegalArgumentException("Not a type of these data: " + type);
+	}
+
 	public final T get(War3ID key) {
 		T unitTypeData = this.unitIdToTypeData.get(key);
 		if (unitTypeData != null) {

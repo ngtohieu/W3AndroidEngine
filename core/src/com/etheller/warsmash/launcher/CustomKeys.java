@@ -3,6 +3,7 @@ package com.etheller.warsmash.launcher;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
@@ -39,6 +40,7 @@ public final class CustomKeys {
 	/** All keys of the file go before the changes. */
 	private boolean cleared;
 	private static volatile File earlier;
+	private static volatile File twin;
 	private boolean grid;
 
 	public CustomKeys(final boolean grid) {
@@ -102,6 +104,7 @@ public final class CustomKeys {
 		try {
 			KeptFile.writeText(file, (grid ? LAYOUT_GRID : LAYOUT_CLASSIC).getBytes(StandardCharsets.UTF_8),
 					CustomKeys::isLayout);
+			followWith(keysFile);
 			return true;
 		}
 		catch (final IOException e) {
@@ -116,6 +119,67 @@ public final class CustomKeys {
 	 */
 	public static void setEarlierFile(final File file) {
 		earlier = file;
+	}
+
+	/**
+	 * A second place of the keys that is kept like the one written: the application's own storage while the keys are in
+	 * the player's folder, so that no older keys are found there once the folder is left. Null for none.
+	 */
+	public static void setTwinFile(final File file) {
+		twin = file;
+	}
+
+	/** A copy the twin cannot take costs no key: the file written is the one that is read. */
+	private static void followWith(final File written) {
+		final File follower = twin;
+		if ((follower != null) && !follower.getAbsoluteFile().equals(written.getAbsoluteFile())) {
+			try {
+				replaceText(written, follower);
+				replaceText(layoutFile(written), layoutFile(follower));
+			}
+			catch (final IOException e) {
+				LauncherLog.w("Unable to write " + follower, e);
+			}
+		}
+	}
+
+	/**
+	 * Makes the keys and the layout of one folder those of another, a missing file included: the keys were reset there.
+	 * What is replaced or removed is first kept in the conflicts folder.
+	 *
+	 * @return false when not all of it could be done; nothing is lost then
+	 */
+	public static boolean takeOver(final File from, final File to, final File conflicts) {
+		boolean ok = takeOverText(from, to, new File(conflicts, FILE));
+		ok &= takeOverText(layoutFile(from), layoutFile(to), new File(conflicts, LAYOUT_FILE));
+		return ok;
+	}
+
+	private static boolean takeOverText(final File from, final File to, final File apart) {
+		if (to.isFile() && !Arrays.equals(KeptFile.readText(to), KeptFile.readText(from))
+				&& !ProfileStorage.copyOne(to, apart, apart).ok()) {
+			return false;
+		}
+		try {
+			replaceText(from, to);
+			return true;
+		}
+		catch (final IOException e) {
+			LauncherLog.w("Unable to write " + to, e);
+			return false;
+		}
+	}
+
+	private static void replaceText(final File from, final File to) throws IOException {
+		final byte[] bytes = KeptFile.readText(from);
+		if (bytes == null) {
+			if (to.isFile() && !KeptFile.deleteText(to)) {
+				throw new IOException("Unable to delete " + to);
+			}
+		}
+		else if (!Arrays.equals(bytes, KeptFile.readText(to))) {
+			KeptFile.writeText(to, bytes);
+		}
 	}
 
 	private static File source(final File file) {
@@ -169,6 +233,7 @@ public final class CustomKeys {
 			this.changes.clear();
 			this.sections.clear();
 			take(text);
+			followWith(file);
 		}
 	}
 

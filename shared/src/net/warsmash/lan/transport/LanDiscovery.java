@@ -30,11 +30,17 @@ public final class LanDiscovery implements LanLoop.Handler {
 		public final GameInfo info;
 		/** Address of the announcing host; the game is reachable at this address and {@code info.tcpPort}. */
 		public final InetAddress address;
+		/**
+		 * The picture of the game's map ({@link net.warsmash.lan.maps.MapPicture}) once {@link #requestPicture} has
+		 * brought it whole; empty when the host has none, null until then.
+		 */
+		public final byte[] picture;
 		long lastSeen;
 
-		Found(final GameInfo info, final InetAddress address, final long lastSeen) {
+		Found(final GameInfo info, final InetAddress address, final byte[] picture, final long lastSeen) {
 			this.info = info;
 			this.address = address;
+			this.picture = picture;
 			this.lastSeen = lastSeen;
 		}
 	}
@@ -44,6 +50,21 @@ public final class LanDiscovery implements LanLoop.Handler {
 		void onGameFound(Found game);
 
 		void onGameLost(long gameId);
+	}
+
+	/** A picture on its way from a host. */
+	private static final class Fetch {
+		final int mapCrc32;
+		int pictureCrc32;
+		/** Null until the first part tells how many there are. */
+		byte[][] parts;
+		int missing;
+		/** Rounds of questions without an answer. */
+		int silent;
+
+		Fetch(final int mapCrc32) {
+			this.mapCrc32 = mapCrc32;
+		}
 	}
 
 	/** Called on the loop thread. */
@@ -67,6 +88,14 @@ public final class LanDiscovery implements LanLoop.Handler {
 	private final Map<Long, Found> gone = new LinkedHashMap<Long, Found>();
 	/** Searches still answered: an answer is longer than the question, and goes to whoever the question names. */
 	private final Allowance answers = new Allowance(50, 50);
+	/** The same for the parts of a picture, so that those who ask for them do not take the answers to searches. */
+	private final Allowance pictureAnswers = new Allowance(48, 100);
+	/** Pictures asked for; those that were given up stay, so that a host that does not know the question is left alone. */
+	private final Map<Long, Fetch> fetches = new HashMap<Long, Fetch>();
+	private volatile Picture picture;
+	/** The last address {@link #isThisMachine} was asked about, and what it said. */
+	private InetAddress lastAsked;
+	private boolean lastIsHere;
 	private DatagramChannel channel;
 	private SelectionKey key;
 	private Listener listener;
@@ -80,6 +109,30 @@ public final class LanDiscovery implements LanLoop.Handler {
 	private int boundRevision;
 	private volatile int binds;
 
+	private static final int PICTURE_PARTS_AT_ONCE = 8;
+	private static final int FIRST_PART_MS = 500;
+	private static final int NEXT_PARTS_MS = 100;
+	private static final int MAX_SILENT = 20;
+
+	/** The picture of the map announced here. */
+	private static final class Picture {
+		final int mapCrc32;
+		final int crc32;
+		final byte[] bytes;
+
+		Picture(final int mapCrc32, final byte[] bytes) {
+			this.mapCrc32 = mapCrc32;
+			this.bytes = bytes;
+			this.crc32 = crcOf(bytes);
+		}
+	}
+
+	private static int crcOf(final byte[] bytes) {
+		final java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+		crc.update(bytes, 0, bytes.length);
+		return (int) crc.getValue();
+	}
+
 	public LanDiscovery(final LanLoop loop, final LanNetwork network, final int bindPort, final int targetPort) {
 		this.loop = loop;
 		this.network = network;
@@ -88,7 +141,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 	}
 
 	public LanDiscovery(final LanLoop loop, final LanNetwork network) {
-		this(loop, network, LanProtocol.DEFAULT_PORT, LanProtocol.DEFAULT_PORT);
+		this(loop, network, network.discoveryPort(), network.discoveryPort());
 	}
 
 	public void setListener(final Listener listener) {
@@ -255,6 +308,144 @@ public final class LanDiscovery implements LanLoop.Handler {
 		});
 	}
 
+	/**
+	 * The picture of the map with this sum, for those who ask while that map is announced; empty when it has none.
+	 */
+	public void setPicture(final int mapCrc32, final byte[] bytes) {
+		if (bytes.length > LanProtocol.MAX_PICTURE_PARTS * LanProtocol.PICTURE_PART_BYTES) {
+			throw new IllegalArgumentException("picture of " + bytes.length + " bytes");
+		}
+		this.picture = new Picture(mapCrc32, bytes);
+	}
+
+	/** Asks the host of a known game for its map's picture, once for each map; see {@link Found#picture}. */
+	public void requestPicture(final long gameId) {
+		this.loop.run(new Runnable() {
+			@Override
+			public void run() {
+				final Found f = LanDiscovery.this.games.get(gameId);
+				if (f == null || f.picture != null) {
+					return;
+				}
+				final Fetch before = LanDiscovery.this.fetches.get(gameId);
+				if (before == null || before.mapCrc32 != f.info.mapCrc32) {
+					final Fetch fetch = new Fetch(f.info.mapCrc32);
+					LanDiscovery.this.fetches.put(gameId, fetch);
+					askForParts(gameId, fetch);
+				}
+			}
+		});
+	}
+
+	private void askForParts(final long gameId, final Fetch fetch) {
+		final Found f = this.games.get(gameId);
+		if (!this.opened || f == null || this.fetches.get(gameId) != fetch || f.picture != null
+				|| ++fetch.silent > MAX_SILENT) {
+			return;
+		}
+		int asked = 0;
+		final int parts = fetch.parts == null ? 1 : fetch.parts.length;
+		for (int i = 0; i < parts && asked < PICTURE_PARTS_AT_ONCE; i++) {
+			if ((fetch.parts == null || fetch.parts[i] == null) && this.channel != null) {
+				asked++;
+				send(new LanCodec.PictureRequest(gameId, i), new InetSocketAddress(f.address, this.targetPort));
+			}
+		}
+		this.loop.schedule(fetch.parts == null ? FIRST_PART_MS : NEXT_PARTS_MS, new Runnable() {
+			@Override
+			public void run() {
+				askForParts(gameId, fetch);
+			}
+		});
+	}
+
+	private void send(final LanCodec.Datagram d, final InetSocketAddress to) {
+		if (isThisMachine(to.getAddress())) {
+			// Host and searcher share the port here, and only one of them gets what is sent to the address alone.
+			sendToAll(d);
+			return;
+		}
+		try {
+			sendTo(LanCodec.encodeDatagram(d), to);
+		}
+		catch (final LanProtocolException e) {
+			LanLog.warn("cannot encode datagram", e);
+		}
+	}
+
+	private boolean isThisMachine(final InetAddress address) {
+		if (!address.equals(this.lastAsked)) {
+			this.lastAsked = address;
+			try {
+				this.lastIsHere = java.net.NetworkInterface.getByInetAddress(address) != null;
+			}
+			catch (final java.net.SocketException e) {
+				this.lastIsHere = false;
+			}
+		}
+		return this.lastIsHere;
+	}
+
+	private void answerPictureRequest(final LanCodec.PictureRequest request, final InetSocketAddress from) {
+		final Picture p = this.picture;
+		if (this.announced == null || request.gameId != this.announced.gameId || p == null
+				|| p.mapCrc32 != this.announced.mapCrc32) {
+			return;
+		}
+		final int parts = (p.bytes.length + LanProtocol.PICTURE_PART_BYTES - 1) / LanProtocol.PICTURE_PART_BYTES;
+		if (request.part >= Math.max(1, parts) || !this.pictureAnswers.take()) {
+			return;
+		}
+		final int start = request.part * LanProtocol.PICTURE_PART_BYTES;
+		send(new LanCodec.PicturePart(request.gameId, p.mapCrc32, p.crc32, request.part, parts, java.util.Arrays
+				.copyOfRange(p.bytes, start, Math.min(p.bytes.length, start + LanProtocol.PICTURE_PART_BYTES))), from);
+	}
+
+	private void takePicturePart(final LanCodec.PicturePart p, final InetAddress from) {
+		final Found f = this.games.get(p.gameId);
+		final Fetch fetch = this.fetches.get(p.gameId);
+		if (f == null || f.picture != null || fetch == null || !f.address.equals(from)
+				|| p.mapCrc32 != fetch.mapCrc32 || p.part >= Math.max(1, p.parts)) {
+			return;
+		}
+		if (p.parts == 0) {
+			pictureCame(f, new byte[0]);
+			return;
+		}
+		if (p.part < p.parts - 1 ? p.bytes.length != LanProtocol.PICTURE_PART_BYTES : p.bytes.length == 0) {
+			return;
+		}
+		if (fetch.parts == null || fetch.parts.length != p.parts || fetch.pictureCrc32 != p.pictureCrc32) {
+			fetch.parts = new byte[p.parts][];
+			fetch.missing = p.parts;
+			fetch.pictureCrc32 = p.pictureCrc32;
+		}
+		if (fetch.parts[p.part] != null) {
+			return;
+		}
+		fetch.parts[p.part] = p.bytes;
+		fetch.silent = 0;
+		if (--fetch.missing > 0) {
+			return;
+		}
+		final java.io.ByteArrayOutputStream whole = new java.io.ByteArrayOutputStream();
+		for (final byte[] part : fetch.parts) {
+			whole.write(part, 0, part.length);
+		}
+		final byte[] bytes = whole.toByteArray();
+		// what does not add up is as good as no picture
+		pictureCame(f, crcOf(bytes) == fetch.pictureCrc32 ? bytes : new byte[0]);
+	}
+
+	private void pictureCame(final Found f, final byte[] bytes) {
+		this.fetches.remove(f.info.gameId);
+		final Found shown = new Found(f.info, f.address, bytes, f.lastSeen);
+		this.games.put(f.info.gameId, shown);
+		if (this.listener != null) {
+			this.listener.onGameFound(shown);
+		}
+	}
+
 	public void stopAnnouncing() {
 		this.loop.run(new Runnable() {
 			@Override
@@ -329,10 +520,15 @@ public final class LanDiscovery implements LanLoop.Handler {
 		releaseLock();
 		this.games.clear();
 		this.gone.clear();
+		this.fetches.clear();
 	}
 
 	private void broadcast(final LanCodec.Datagram d) {
 		rebindIfNetworkChanged();
+		sendToAll(d);
+	}
+
+	private void sendToAll(final LanCodec.Datagram d) {
 		if (this.channel == null) {
 			return;
 		}
@@ -417,7 +613,8 @@ public final class LanDiscovery implements LanLoop.Handler {
 				// the portrait travels in its own datagram; keep what it told us between announcements
 				info.portrait = known.info.portrait;
 			}
-			final Found f = new Found(info, from.getAddress(), LanLoop.nowMs());
+			final byte[] shown = known != null && known.info.mapCrc32 == info.mapCrc32 ? known.picture : null;
+			final Found f = new Found(info, from.getAddress(), shown, LanLoop.nowMs());
 			this.games.put(info.gameId, f);
 			if (this.listener != null) {
 				this.listener.onGameFound(f);
@@ -430,12 +627,18 @@ public final class LanDiscovery implements LanLoop.Handler {
 				// the listener holds the old Found; hand it a new one instead of changing it under the reader
 				final GameInfo updated = f.info.copy();
 				updated.portrait = p.portrait;
-				final Found nf = new Found(updated, f.address, f.lastSeen);
+				final Found nf = new Found(updated, f.address, f.picture, f.lastSeen);
 				this.games.put(p.gameId, nf);
 				if (this.listener != null) {
 					this.listener.onGameFound(nf);
 				}
 			}
+		}
+		else if (d instanceof LanCodec.PictureRequest) {
+			answerPictureRequest((LanCodec.PictureRequest) d, from);
+		}
+		else if (d instanceof LanCodec.PicturePart) {
+			takePicturePart((LanCodec.PicturePart) d, from.getAddress());
 		}
 		else if (d instanceof LanCodec.GameGone) {
 			final long id = ((LanCodec.GameGone) d).gameId;
@@ -445,8 +648,9 @@ public final class LanDiscovery implements LanLoop.Handler {
 				return;
 			}
 			this.games.remove(id);
+			this.fetches.remove(id);
 			this.gone.remove(id);
-			this.gone.put(id, new Found(f.info, f.address, LanLoop.nowMs()));
+			this.gone.put(id, new Found(f.info, f.address, null, LanLoop.nowMs()));
 			if (this.gone.size() > MAX_GAMES) {
 				this.gone.remove(this.gone.keySet().iterator().next());
 			}
@@ -482,6 +686,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 			final Map.Entry<Long, Found> e = it.next();
 			if (e.getValue().lastSeen < limit) {
 				it.remove();
+				this.fetches.remove(e.getKey());
 				if (this.listener != null) {
 					this.listener.onGameLost(e.getKey());
 				}

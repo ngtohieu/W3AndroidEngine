@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -49,6 +50,8 @@ public class CAbilityHero extends AbstractCAbility {
 	private int nameIndex;
 	private String properName;
 	private boolean awaitingRevive;
+	/** Only while the price of an awaken is taken, within one call. */
+	private transient boolean awakenBeingPaid;
 	private boolean reviving;
 
 	public CAbilityHero(final int handleId, final List<War3ID> skillsAvailable) {
@@ -76,6 +79,31 @@ public class CAbilityHero extends AbstractCAbility {
 			this.nameIndex = properNamesCount > 0 ? game.getSeededRandom().nextInt(properNamesCount) : 0;
 
 			setHeroName(unitType);
+			if (properNamesCount > 0) {
+				takeUnusedName(game, unit);
+			}
+		}
+	}
+
+	/** Measured on 1.29: a name another hero of the game has is not given again while the type has others left. */
+	private void takeUnusedName(final CSimulation game, final CUnit unit) {
+		final Set<String> used = new HashSet<>();
+		for (final CUnit other : game.viewUnitsIncludingNew()) {
+			final CAbilityHero hero = other == unit ? null : other.getFirstAbilityOfType(CAbilityHero.class);
+			if (hero != null) {
+				used.add(hero.properName);
+			}
+		}
+		final int drawn = this.nameIndex;
+		final int names = Math.min(unit.getUnitType().getHeroProperNames().size(),
+				unit.getUnitType().getProperNamesCount());
+		for (int i = 1; (i < names) && used.contains(this.properName); i++) {
+			this.nameIndex = (drawn + i) % names;
+			setHeroName(unit.getUnitType());
+		}
+		if (used.contains(this.properName)) {
+			this.nameIndex = drawn;
+			setHeroName(unit.getUnitType());
 		}
 	}
 
@@ -206,7 +234,6 @@ public class CAbilityHero extends AbstractCAbility {
 	public void setXpQuiet(final CSimulation game, final CUnit unit, final int xp) {
 		this.xp = xp;
 		levelUpHero(game, unit, false, false);
-		clampXpAtLevelCap(game);
 		calculateDerivatedFields(game, unit);
 		unit.internalPublishHeroStatsChanged();
 	}
@@ -445,6 +472,10 @@ public class CAbilityHero extends AbstractCAbility {
 	}
 
 	public void selectHeroSkill(final CSimulation game, final CUnit caster, final War3ID skillId) {
+		// A skill the hero does not have among its own is not learned; computer scripts ask for every one in turn.
+		if (!offersSkill(caster, skillId)) {
+			return;
+		}
 		if (!CAbilityEngineeringUpgrade.resolve(caster, skillId).equals(skillId)) {
 			// An upgraded ability stands in for this one: only that one can be learned (measured on 1.29).
 			return;
@@ -600,6 +631,14 @@ public class CAbilityHero extends AbstractCAbility {
 		this.awaitingRevive = awaitingRevive;
 	}
 
+	public boolean isAwakenBeingPaid() {
+		return this.awakenBeingPaid;
+	}
+
+	public void setAwakenBeingPaid(final boolean awakenBeingPaid) {
+		this.awakenBeingPaid = awakenBeingPaid;
+	}
+
 	public boolean isAwaitingRevive() {
 		return this.awaitingRevive;
 	}
@@ -651,9 +690,14 @@ public class CAbilityHero extends AbstractCAbility {
 		unit.internalPublishHeroStatsChanged();
 	}
 
+	/**
+	 * Measured on 1.29 with the natives, tomes and level items: there is one pair of level events for each gain, however
+	 * many levels it is, and they read the level, the experience and the skill points the hero ends with.
+	 */
 	private void levelUpHero(final CSimulation simulation, final CUnit unit, final boolean showEffect,
 			final boolean fillMaximumGain) {
 		final CGameplayConstants gameplayConstants = simulation.getGameplayConstants();
+		final int levelBefore = this.heroLevel;
 		while ((this.heroLevel < gameplayConstants.getMaxHeroLevel())
 				&& (this.xp >= gameplayConstants.getNeedHeroXPSum(this.heroLevel))) {
 			this.heroLevel++;
@@ -671,6 +715,9 @@ public class CAbilityHero extends AbstractCAbility {
 			else {
 				calculateDerivatedFields(simulation, unit);
 			}
+		}
+		clampXpAtLevelCap(simulation);
+		if (this.heroLevel > levelBefore) {
 			simulation.unitGainLevelEvent(unit, showEffect);
 		}
 	}
@@ -685,8 +732,11 @@ public class CAbilityHero extends AbstractCAbility {
 	 * handicap, which only scales what the hero earns.
 	 */
 	public void addXpUnscaled(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEffect) {
-		final long sum = (long) this.xp + xp;
-		changeXp(simulation, unit, (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, sum)), showEffect);
+		changeXp(simulation, unit, xpWith(xp), showEffect);
+	}
+
+	private int xpWith(final int gained) {
+		return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, (long) this.xp + gained));
 	}
 
 	private void changeXp(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEffect) {
@@ -694,7 +744,6 @@ public class CAbilityHero extends AbstractCAbility {
 		this.xp = xp;
 		simulation.getPlayer(unit.getPlayerIndex()).addExperienceGained(this.xp - before);
 		levelUpHero(simulation, unit, showEffect, true);
-		clampXpAtLevelCap(simulation);
 		unit.internalPublishHeroStatsChanged();
 	}
 
@@ -716,6 +765,14 @@ public class CAbilityHero extends AbstractCAbility {
 	public void setXp(final CSimulation simulation, final CUnit unit, final int xp, final boolean showEyeCandy) {
 		if (xp > this.xp) {
 			changeXp(simulation, unit, xp, showEyeCandy);
+		}
+	}
+
+	/** SetHeroLevel. Measured on 1.29: a hero whose experience is suspended does not change at all. */
+	public void setHeroLevelByScript(final CSimulation simulation, final CUnit unit, final int level,
+			final boolean showEffect) {
+		if (!this.xpSuspended) {
+			setHeroLevel(simulation, unit, level, showEffect);
 		}
 	}
 
@@ -832,13 +889,7 @@ public class CAbilityHero extends AbstractCAbility {
 		final float oldLife = unit.getLife();
 		// The attribute bonus goes into the base maximum: the buffs on top (Metamorphosis) are not counted twice.
 		unit.setMaximumLife(unit.getBaseMaximumLife() + hitPointIncrease);
-		if ((oldMaximumLife <= 0) && !unit.hasEverDied()) {
-			// A type without hit points of its own has only those of its Strength, all of them.
-			unit.setLife(game, unit.getMaximumLife());
-		}
-		else {
-			unit.keepLifeShare(game, oldLife, oldMaximumLife);
-		}
+		unit.keepLifeShare(game, oldLife, oldMaximumLife);
 
 		final int manaPointIncrease = Math.round(gameplayConstants.getIntManaBonus() * currentIntelligence)
 				- Math.round(gameplayConstants.getIntManaBonus() * prevIntelligence);

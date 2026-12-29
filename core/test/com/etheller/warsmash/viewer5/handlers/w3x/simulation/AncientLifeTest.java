@@ -491,7 +491,9 @@ class AncientLifeTest extends SimulationTestWorld {
 	@Test
 	void theGroundFollowsItsFateWhileItTakesRoot() throws IOException {
 		for (int fate = 0; fate < 3; fate++) {
-			this.tree = create(TREE, OWNER, X, Y + (fate * 1024));
+			if (fate > 0) {
+				this.tree = create(TREE, OWNER, X, Y + (fate * 1024));
+			}
 			run(1);
 			assertTrue(this.tree.order(this.game, OrderIds.unroot, null));
 			run(CHANGE + 2);

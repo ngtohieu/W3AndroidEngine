@@ -62,13 +62,32 @@ class MeleeUIInputKeyTest {
 		final int[] sixSlots = { Input.Keys.NUMPAD_7, Input.Keys.NUMPAD_8, Input.Keys.NUMPAD_4, Input.Keys.NUMPAD_5,
 				Input.Keys.NUMPAD_1, Input.Keys.NUMPAD_2 };
 		for (int slot = 0; slot < sixSlots.length; slot++) {
-			assertEquals(slot, MeleeUIInput.inventorySlotOfKey(sixSlots[slot], 2));
+			assertEquals(slot, KeyUse.inventorySlot(sixSlots[slot], 2));
 		}
 		for (final int key : new int[] { Input.Keys.NUMPAD_0, Input.Keys.NUMPAD_3, Input.Keys.NUMPAD_6,
 				Input.Keys.NUMPAD_9, Input.Keys.NUM_7, Input.Keys.A }) {
-			assertEquals(-1, MeleeUIInput.inventorySlotOfKey(key, 2));
+			assertEquals(-1, KeyUse.inventorySlot(key, 2));
 		}
-		assertEquals(2, MeleeUIInput.inventorySlotOfKey(Input.Keys.NUMPAD_9, 3));
-		assertEquals(8, MeleeUIInput.inventorySlotOfKey(Input.Keys.NUMPAD_3, 3));
+		assertEquals(2, KeyUse.inventorySlot(Input.Keys.NUMPAD_9, 3));
+		assertEquals(8, KeyUse.inventorySlot(Input.Keys.NUMPAD_3, 3));
+	}
+
+	@Test
+	void controlAndShiftKeepADigitForItsGroup() {
+		for (int key = Input.Keys.NUM_0; key <= Input.Keys.NUM_9; key++) {
+			assertEquals(KeyUse.CONTROL_GROUP, KeyUse.of(key, 2, false, false, false));
+			assertEquals(KeyUse.COMMAND, KeyUse.of(key, 2, false, false, true));
+			assertEquals(KeyUse.CONTROL_GROUP, KeyUse.of(key, 2, false, true, true));
+			assertEquals(KeyUse.CONTROL_GROUP, KeyUse.of(key, 2, true, false, true));
+		}
+	}
+
+	@Test
+	void theNumericPadIsTheInventorysWhereItHasASlot() {
+		assertEquals(KeyUse.INVENTORY, KeyUse.of(Input.Keys.NUMPAD_7, 2, false, false, true));
+		assertEquals(KeyUse.COMMAND, KeyUse.of(Input.Keys.NUMPAD_9, 2, false, false, true));
+		assertEquals(KeyUse.INVENTORY, KeyUse.of(Input.Keys.NUMPAD_9, 3, false, false, true));
+		assertEquals(KeyUse.COMMAND, KeyUse.of(Input.Keys.NUMPAD_7, 0, false, false, true));
+		assertEquals('7', MeleeUIInput.keyLetter(Input.Keys.NUMPAD_7));
 	}
 }

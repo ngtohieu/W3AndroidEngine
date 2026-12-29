@@ -63,7 +63,7 @@ class InterruptedAttackTest {
 				+ "MissileHoming=1"),
 		TOWER(BUILDING + SHOOTS + "weapTp1=missile"),
 		TOWER_MANY_TARGETS(BUILDING + SHOOTS + "weapTp1=missile\nabilList=Azro"),
-		BURROW(BUILDING + SHOOTS + "weapTp1=missile\ncool1=2.8\nabilList=Azbu,Azsd"),
+		BURROW(BUILDING + SHOOTS + "weapTp1=missile\ncool1=4.2\nabilList=Azbu,Azsd"),
 		ORB(SHOOTS + "weapTp1=missile\nabilList=Azfb"),
 		CRITICAL_BLOW("abilList=Azcr"),
 		CRITICAL_SHOT(SHOOTS + "weapTp1=missile\nabilList=Azcr"),
@@ -192,17 +192,19 @@ class InterruptedAttackTest {
 				test -> test.attacker.pauseByScript(false, test.world.game)));
 		all.put("loaded", new Interruption(test -> {
 			test.attacker.setHidden(true);
-			test.attacker.setPaused(true);
+			test.attacker.setPaused(true, test.world.game);
 			test.attacker.setLoadedIn(test.target);
 		}, test -> {
 			test.attacker.setLoadedIn(null);
 			test.attacker.setPointAndCheckUnstuck(test.attacker.getX(), test.attacker.getY(), test.world.game);
 			test.attacker.setHidden(false);
-			test.attacker.setPaused(false);
+			test.attacker.setPaused(false, test.world.game);
 		}));
 		all.put("other owner", new Interruption(test -> test.attacker.changeOwner(test.world.game, 2, true),
 				test -> test.attacker.changeOwner(test.world.game, 0, true)));
-		all.put("short cooldown", weapon(attack -> attack.setCooldownTime(0.5f), nothing));
+		// two Peons shoot three times as fast, and the swings are told apart by half a second
+		final float shortCooldown = weapon == Weapon.BURROW ? 1.5f : 0.5f;
+		all.put("short cooldown", weapon(attack -> attack.setCooldownTime(shortCooldown), nothing));
 		all.put("long cooldown", weapon(attack -> attack.setCooldownTime(2.5f), nothing));
 		all.put("late damage point", weapon(attack -> attack.setAnimationDamagePoint(1f), nothing));
 		all.put("other targets",

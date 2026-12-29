@@ -104,7 +104,9 @@ final class ArtPictures {
 	/** The pictures on their way are let go when they arrive; the window does not wait for them. */
 	void close() {
 		this.closed = true;
-		this.readers.shutdownNow();
+		// Not interrupted: that closes the game data's files under everyone who reads them.
+		this.readers.getQueue().clear();
+		this.readers.shutdown();
 		letGo();
 	}
 

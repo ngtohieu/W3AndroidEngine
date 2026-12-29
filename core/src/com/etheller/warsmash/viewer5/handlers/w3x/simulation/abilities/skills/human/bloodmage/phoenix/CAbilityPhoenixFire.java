@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.bloodmage.phoenix;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
@@ -22,6 +23,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
@@ -29,6 +32,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetC
 public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 
 	private static final CSpellDamageFlags SPELL_FLAGS = new CSpellDamageFlags();
+
+	static {
+		// Measured on 1.29: the unit hit gets no order of its own, so it neither runs nor strikes back.
+		SPELL_FLAGS.setUnanswered(true);
+	}
 
 	private float initialDamage;
 	private float damagePerSecond;
@@ -46,7 +54,7 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 	// Reused every tick; the search state lives only for the duration of one enumeration.
 	private CUnit searchUnit;
 	private CSimulation searchGame;
-	private CUnit searchChosen;
+	private List<CUnit> searchFound;
 	// A saved game drops lambdas, so the callback is made on first use and not in a field initializer.
 	private CUnitEnumFunction searchCallback;
 
@@ -91,13 +99,8 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 		if (gameTurnTick < this.nextFireTick) {
 			return;
 		}
-		// Measured: the fire is the unit's own attack; with its attack removed the unit sends none.
-		final List<CUnitAttack> attacks = unit.getCurrentAttacks();
-		if (attacks.isEmpty() || (unit.getAttackBehavior() == null)) {
-			return;
-		}
-		// One missile per interval, at the first unit in range that is not already burning; the interval does not
-		// follow the per-unit cooldown override.
+		// One missile per interval, at any one of the units in range that are not already burning; the interval does
+		// not follow the per-unit cooldown override.
 		this.searchRect.set(unit.getX() - this.areaOfEffect, unit.getY() - this.areaOfEffect, this.areaOfEffect * 2,
 				this.areaOfEffect * 2);
 		this.searchUnit = unit;
@@ -107,21 +110,33 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 				if (this.searchUnit.canReach(enumUnit, this.areaOfEffect)
 						&& enumUnit.canBeTargetedBy(this.searchGame, this.searchUnit, this.targetsAllowed)
 						&& !isBurning(enumUnit)) {
-					this.searchChosen = enumUnit;
-					return true;
+					this.searchFound.add(enumUnit);
 				}
 				return false;
 			};
 		}
+		if (this.searchFound == null) {
+			this.searchFound = new ArrayList<>();
+		}
 		game.getWorldCollision().enumUnitsInRect(this.searchRect, this.searchCallback);
-		final CUnit target = this.searchChosen;
-		this.searchChosen = null;
+		final int found = this.searchFound.size();
+		final CUnit target = found == 0 ? null
+				: this.searchFound.get(found == 1 ? 0 : game.getSeededRandom().nextInt(found));
+		this.searchFound.clear();
 		this.searchUnit = null;
 		this.searchGame = null;
 		if (target == null) {
 			return;
 		}
 		this.nextFireTick = gameTurnTick + CTimer.wholeSteps(this.cooldown);
+		// The fire looks like the unit's own attack, also when that is taken away; a unit without one sends the
+		// ability's missile.
+		final List<CUnitAttack> attacks = unit.getCurrentAttacks().isEmpty() ? unit.getUnitSpecificAttacks()
+				: unit.getCurrentAttacks();
+		if (attacks.isEmpty()) {
+			launchOwnMissile(game, unit, target);
+			return;
+		}
 		missileFor(attacks.get(0)).launch(game, unit, target, 0f, new CUnitAttackListener() {
 			@Override
 			public void onLaunch() {
@@ -134,6 +149,24 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 				}
 			}
 		});
+	}
+
+	private void launchOwnMissile(final CSimulation game, final CUnit unit, final CUnit target) {
+		game.createProjectile(unit, getAlias(), unit.getX(), unit.getY(), (float) unit.angleTo(target), null, null,
+				target, new CAbilityProjectileListener() {
+					@Override
+					public void onLaunch(final CSimulation game, final CProjectile projectile,
+							final AbilityTarget target) {
+					}
+
+					@Override
+					public void onHit(final CSimulation game, final CProjectile projectile,
+							final AbilityTarget hit) {
+						if (!target.isDead()) {
+							ignite(game, unit, target);
+						}
+					}
+				});
 	}
 
 	// The fire is a single-target missile; the unit's splash would add damage events on its neighbours.

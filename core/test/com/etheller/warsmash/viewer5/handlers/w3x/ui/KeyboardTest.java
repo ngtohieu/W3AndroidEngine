@@ -42,6 +42,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.ModelCinematic;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
@@ -640,6 +641,45 @@ class KeyboardTest {
 		tap(Keys.F12);
 		assertTrue(this.ui.messageLog.isVisible() || this.ui.chat.isDialogVisible());
 		assertEquals("[]", down());
+	}
+
+	/** Back presses that come close together are one press for the game's screen, so each has a screen of its own. */
+	private void back() {
+		screen().keyDown(Keys.BACK);
+		this.ui.keyUp(Keys.BACK);
+	}
+
+	private long cinematicsSkipped() {
+		return keyCommands().stream().filter(command -> command.startsWith("issueGuiPlayerEvent")).count();
+	}
+
+	@Test
+	void backSkipsACinematicAndOpensTheMenuElsewhere() {
+		final List<String> opened = new ArrayList<>();
+		TestObjects.set(this.ui, "openMenuAction", (Runnable) () -> opened.add("menu"));
+		back();
+		assertEquals("[menu]", opened.toString());
+		this.ui.cinematicPanel.setVisible(true);
+		back();
+		assertEquals(1, cinematicsSkipped());
+		assertEquals("[menu]", opened.toString());
+
+		final ModelCinematic cinematic = TestObjects.allocate(ModelCinematic.class);
+		TestObjects.set(this.world.viewer, "modelCinematic", cinematic);
+		tap(Keys.ENTER);
+		assertTrue(this.ui.chat.isEntryOpen());
+		back();
+		assertFalse(this.ui.chat.isEntryOpen(), "the chat line first");
+		assertFalse(cinematic.isDone());
+		back();
+		assertTrue(cinematic.isDone());
+		assertEquals(1, cinematicsSkipped());
+		assertEquals("[menu]", opened.toString());
+
+		TestObjects.set(this.world.viewer, "modelCinematic", null);
+		TestObjects.set(this.world.viewer, "replaySession", TestObjects.allocate(ReplayPlayback.class));
+		back();
+		assertEquals("[menu, menu]", opened.toString(), "nobody skips the cinematic of a replay");
 	}
 
 	@Test

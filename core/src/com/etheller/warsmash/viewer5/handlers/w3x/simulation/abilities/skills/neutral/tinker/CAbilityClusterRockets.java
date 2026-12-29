@@ -142,8 +142,9 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 			if (this.currentWave == 1) {
 				// stun
 				for (final CUnit damageTarget : damageTargets) {
-					damageTarget.add(simulation, new CBuffStun(simulation.getHandleIdAllocator().createId(),
-							this.buffId, getDurationForTarget(damageTarget)));
+					damageTarget.raiseSpellEffectHitEvents(simulation, unit, 1);
+					damageTarget.add(simulation, new CBuffRockets(simulation.getHandleIdAllocator().createId(),
+							this.buffId, getDurationForTarget(damageTarget), this.effectDurationEndTick));
 				}
 			}
 			else {
@@ -168,6 +169,26 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 					+ CTimer.ceilSteps(this.damageInterval);
 		}
 		return gameTurnTick < this.effectDurationEndTick;
+	}
+
+	private static final class CBuffRockets extends CBuffStun {
+		private final int effectEndTick;
+
+		private CBuffRockets(final int handleId, final War3ID alias, final float duration, final int effectEndTick) {
+			super(handleId, alias, duration);
+			this.effectEndTick = effectEndTick;
+		}
+
+		/** Measured on 1.29: on a unit a script has paused it is gone too when the rockets are over. */
+		@Override
+		public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+			if (game.getGameTurnTick() >= this.effectEndTick) {
+				unit.remove(game, this);
+			}
+			else {
+				super.onTickHeldByPause(game, unit);
+			}
+		}
 	}
 
 	@Override

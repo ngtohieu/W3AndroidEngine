@@ -99,10 +99,8 @@ public class GenericObject extends AnimatedObject implements GenericIndexed {
 			final boolean rotation = this.isRotationVariant(i);
 			final boolean scale = this.isScaleVariant(i);
 
-			variants.translation[i] = translation;
-			variants.rotation[i] = rotation;
-			variants.scale[i] = scale;
-			variants.generic[i] = translation || rotation || scale;
+			variants.flags[i] = (byte) ((translation ? Variants.TRANSLATION : 0) | (rotation ? Variants.ROTATION : 0)
+					| (scale ? Variants.SCALE : 0));
 
 			hasTranslationAnim = hasTranslationAnim || translation;
 			hasRotationAnim = hasRotationAnim || rotation;
@@ -169,33 +167,30 @@ public class GenericObject extends AnimatedObject implements GenericIndexed {
 		return this.isVariant(AnimationMap.KGSC.getWar3id(), sequence);
 	}
 
+	/** What of the node a timeline moves in each sequence, a bit for each kind. */
 	public static final class Variants {
-		boolean[] translation;
-		boolean[] rotation;
-		boolean[] scale;
-		boolean[] generic;
+		static final int TRANSLATION = 1;
+		static final int ROTATION = 2;
+		static final int SCALE = 4;
 
-		void shareUnset(final MdxModel model) {
-			this.translation = shared(this.translation, model);
-			this.rotation = shared(this.rotation, model);
-			this.scale = shared(this.scale, model);
-			this.generic = shared(this.generic, model);
-		}
-
-		private static boolean[] shared(final boolean[] flags, final MdxModel model) {
-			for (final boolean flag : flags) {
-				if (flag) {
-					return flags;
-				}
-			}
-			return model.noFlags(flags.length);
-		}
+		private byte[] flags;
 
 		public Variants(final int sequencesCount) {
-			this.translation = new boolean[sequencesCount];
-			this.rotation = new boolean[sequencesCount];
-			this.scale = new boolean[sequencesCount];
-			this.generic = new boolean[sequencesCount];
+			this.flags = new byte[sequencesCount];
+		}
+
+		void shareUnset(final MdxModel model) {
+			for (final byte flag : this.flags) {
+				if (flag != 0) {
+					return;
+				}
+			}
+			this.flags = model.noVariants(this.flags.length);
+		}
+
+		/** The kinds that vary in the sequence, 0 for none. */
+		int of(final int sequence) {
+			return this.flags[sequence];
 		}
 	}
 

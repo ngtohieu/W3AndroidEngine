@@ -191,6 +191,57 @@ class MusicPlayerTest {
 		assertNull(this.player.getPlace());
 	}
 
+	@Test
+	void thematicMusicPlaysOnceAndTheMusicGoesOn() {
+		this.player.playMusicEx("a.mp3", false, 0, 0, -1);
+		last().position = 40;
+		this.player.playThematicMusic("shout.mp3", 0);
+		this.player.playThematicMusic("boss.mp3", 0);
+		assertEquals(0, this.player.getPlace().index);
+		this.player.update();
+		assertTrue(last().path.endsWith("boss.mp3"), last().path);
+		last().playing = false;
+		// past the half second a playing track goes unasked
+		TestObjects.set(this.player, "nextPlayingCheckNanos", System.nanoTime());
+		this.player.update();
+		assertTrue(last().path.endsWith("a.mp3"), last().path);
+		assertTrue(last().playing);
+		assertEquals(40, last().position);
+		assertEquals(4, this.tracks.size());
+	}
+
+	@Test
+	void theMusicGoesOnWhenTheDataLackTheThematicTrack() {
+		final MusicPlayer player = new MusicPlayerLibGDX((DataSource) Proxy.newProxyInstance(getClass().getClassLoader(),
+				new Class<?>[] { DataSource.class }, (proxy, method, arguments) -> method.getName().equals("has")
+						? (Object) !((String) arguments[0]).contains("lacking") : null),
+				new DataTable(null));
+		player.playMusicEx("a.mp3", false, 0, 0, -1);
+		last().position = 40;
+		player.playThematicMusic("lacking.mp3", 0);
+		player.update();
+		assertTrue(last().path.endsWith("a.mp3"), last().path);
+		assertTrue(last().playing);
+		assertEquals(40, last().position);
+	}
+
+	@Test
+	void endedThematicMusicGivesTheMusicBackAndNothingElseIsEnded() {
+		this.player.playMusicEx("a.mp3", false, 0, 0, -1);
+		this.player.endThematicMusic();
+		assertEquals(1, this.tracks.size());
+		this.player.playThematicMusic("boss.mp3", 0);
+		this.player.endThematicMusic();
+		assertTrue(last().path.endsWith("a.mp3"), last().path);
+		assertTrue(last().playing);
+		this.player.setDefaultMusic("map.mp3", false, 0);
+		final MusicPlayer quiet = newPlayer();
+		quiet.setDefaultMusic("map.mp3", false, 0);
+		quiet.playThematicMusic("boss.mp3", 0);
+		quiet.endThematicMusic();
+		assertTrue(last().path.endsWith("map.mp3"), last().path);
+	}
+
 	/** A closed game's music is quiet however often its screen is still drawn. */
 	@Test
 	void stoppedMusicStartsNoOther() {

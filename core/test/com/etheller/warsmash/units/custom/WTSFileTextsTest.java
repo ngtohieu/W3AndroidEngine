@@ -3,13 +3,16 @@ package com.etheller.warsmash.units.custom;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +56,44 @@ class WTSFileTextsTest {
 		assertEquals(lines.toString(), strings.get(2));
 	}
 
+	/** A big map's table has millions of letters, and is read several times on the way into the game. */
+	@Test
+	void theTableIsReadInBlocks() throws IOException {
+		final StringBuilder table = new StringBuilder();
+		for (int i = 0; i < 2000; i++) {
+			table.append("STRING ").append(i).append("\r\n{\r\nText ").append(i).append("\r\nmore\r\n}\r\n\r\n");
+		}
+		final AtomicInteger reads = new AtomicInteger();
+		final WTSFile strings = new WTSFile(new StringReader(table.toString()) {
+			@Override
+			public int read() throws IOException {
+				reads.incrementAndGet();
+				return super.read();
+			}
+
+			@Override
+			public int read(final char[] into, final int offset, final int length) throws IOException {
+				reads.incrementAndGet();
+				return super.read(into, offset, length);
+			}
+		});
+		// wherever a block ends, inside a text or between the two letters of a line end
+		for (int i = 0; i < 2000; i++) {
+			assertEquals("Text " + i + "\r\nmore", strings.get(i));
+		}
+		assertTrue(reads.get() < 20, reads + " reads");
+	}
+
+	@Test
+	void aTableEndsWithOrWithoutALineEnd() throws IOException {
+		for (final String end : new String[] { "", "\n", "\r", "\r\n", "\n\n" }) {
+			assertEquals("One", parse("STRING 1\n{\nOne\n}" + end).get(1));
+		}
+		for (final String empty : new String[] { "", "\uFEFF", "\n" }) {
+			assertNull(parse(empty).get(1));
+		}
+	}
+
 	@Test
 	void lineEndsOfAnyKindAndAByteOrderMarkMakeNoDifference() throws IOException {
 		final String table = "STRING 0\n{\nFirst\n}\n\nSTRING 1\n// a remark\n{\nTwo\n\nlines\n}\n";
@@ -60,7 +101,7 @@ class WTSFileTextsTest {
 			for (final String end : new String[] { "\n", "\r\n", "\r" }) {
 				final WTSFile strings = parse(mark + table.replace("\n", end));
 				assertEquals("First", strings.get(0));
-				assertEquals("Two\n\nlines", strings.get(1));
+				assertEquals("Two\n\nlines".replace("\n", end), strings.get(1));
 			}
 		}
 	}

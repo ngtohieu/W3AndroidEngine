@@ -4,7 +4,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.archmage.CAbilityBlizzard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActivePointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
@@ -76,16 +79,16 @@ public class COrderTargetWidget implements COrder {
 			ability.checkCanTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, target, targetReceiver.reset());
 			final CWidget checkedTarget = targetReceiver.getTarget();
 			if (checkedTarget != null) {
-				if ((this.orderId == OrderIds.attack) && (checkedTarget instanceof CUnit)
-						&& ((CUnit) checkedTarget).isInvulnerable()) {
+				if ((ability instanceof AbstractCAbilityBuild) || ((this.orderId == OrderIds.attack)
+						&& (checkedTarget instanceof CUnit) && ((CUnit) checkedTarget).isInvulnerable())) {
 					// Measured: a script attack order on an invulnerable unit is reported as an attack order at the
-					// unit's spot.
+					// unit's spot, and the order to haunt a gold mine as a build order at the mine's.
 					caster.fireOrderEvents(game, new COrderTargetPoint(this.playerIndex, this.abilityHandleId,
 							this.orderId, new AbilityPointTarget(checkedTarget.getX(), checkedTarget.getY()),
 							this.queued, this.autoOrder));
 				}
 				else {
-					caster.fireOrderEvents(game, this);
+					fireEventsFor(game, caster, ability, checkedTarget);
 				}
 				if (!caster.goesOnWithOrder(this, ability)) {
 					return caster.pollNextOrderBehavior(game);
@@ -146,6 +149,18 @@ public class COrderTargetWidget implements COrder {
 
 	@Override
 	public void fireEvents(final CSimulation game, final CUnit unit) {
-		unit.fireOrderEvents(game, this);
+		fireEventsFor(game, unit, game.getAbility(this.abilityHandleId), getTarget(game));
+	}
+
+	/** Measured: a point spell ordered at a unit tells of an order at the place where the unit stands. */
+	private void fireEventsFor(final CSimulation game, final CUnit unit, final CAbility ability, final CWidget target) {
+		if ((target != null) && ((ability instanceof CAbilityAbilityBuilderActivePointTarget)
+				|| (ability instanceof CAbilityBlizzard))) {
+			unit.fireOrderEvents(game, new COrderTargetPoint(this.playerIndex, this.abilityHandleId, this.orderId,
+					new AbilityPointTarget(target.getX(), target.getY()), this.queued, this.autoOrder));
+		}
+		else {
+			unit.fireOrderEvents(game, this);
+		}
 	}
 }

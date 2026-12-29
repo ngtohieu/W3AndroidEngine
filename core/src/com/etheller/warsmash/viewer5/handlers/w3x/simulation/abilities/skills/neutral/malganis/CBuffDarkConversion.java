@@ -32,7 +32,7 @@ public class CBuffDarkConversion extends CBuffTimed {
 
 	@Override
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
-		this.convertTick = game.getGameTurnTick() + CTimer.wholeSteps(this.duration);
+		this.convertTick = game.getGameTurnTick() + CTimer.wholeSteps(getDurationMax());
 		unit.addStateModBuff(this.stunBuff);
 		unit.computeUnitState(game, StateModBuffType.STUN);
 	}

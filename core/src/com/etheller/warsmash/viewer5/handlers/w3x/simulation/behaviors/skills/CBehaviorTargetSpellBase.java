@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
@@ -9,6 +8,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
@@ -46,6 +46,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	 */
 	private boolean throughFog = false;
 	private boolean castEventsFired = false;
+	private int orderedTick;
 	private int castEventTick = -1;
 	private final CExactExpiry castPoint = new CExactExpiry();
 	/** Null in games saved before the backswing ended at its exact time; those end on whole steps. */
@@ -65,6 +66,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 		this.reachSlack = autoOrder ? AUTO_CAST_REACH_SLACK : 0;
 		this.autoOrder = autoOrder;
 		this.throughFog = game.isScriptTargetOrder() && this.unit.isHidden();
+		this.orderedTick = game.getGameTurnTick();
 		this.castStartTick = 0;
 		this.castPoint.cancel(game);
 		cancelBackswing(game);
@@ -78,6 +80,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 
 	public CBehavior reset(CSimulation game, final AbilityPointTarget target) {
 		this.autoOrder = false;
+		this.orderedTick = game.getGameTurnTick();
 		this.castStartTick = 0;
 		this.castPoint.cancel(game);
 		cancelBackswing(game);
@@ -104,6 +107,21 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	}
 
 	@Override
+	public boolean isInCastTime() {
+		return (this.castStartTick != 0) && !this.doneEffect;
+	}
+
+	@Override
+	public boolean isTakenUp(final CSimulation game) {
+		return game.getGameTurnTick() > this.orderedTick;
+	}
+
+	@Override
+	public boolean isAboutToCast() {
+		return (this.castStartTick == 0) && !this.doneEffect;
+	}
+
+	@Override
 	public boolean isInBackswing() {
 		return this.doneEffect && !this.channeling;
 	}
@@ -120,11 +138,12 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 			// during the cast point or the effect moved it out of range (a teleport).
 			return true;
 		}
-		return reaches(simulation, this.ability.getCastRange() + this.reachSlack);
+		// The slack is that of a caster that begins where it stands; one that follows its target judges by its readings.
+		return reaches(simulation, this.ability.getCastRange() + (isFollowingTarget() ? 0 : this.reachSlack));
 	}
 
 	private boolean reaches(final CSimulation simulation, final float castRange) {
-		return this.unit.canCastReach(this.target, castRange) || ((this.ability.getCastRange() <= 0)
+		return reachesTarget(simulation, castRange) || ((this.ability.getCastRange() <= 0)
 				&& (this.target instanceof CUnit)
 				&& this.unit.canReachByFootprint((CUnit) this.target, simulation.getPathingGrid(), 0f));
 	}
@@ -175,7 +194,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 					return this.unit.pollNextOrderBehavior(simulation);
 				}
 				final int castingTicks = this.ability.isCastingTimeBeforeCast()
-						? Math.round(this.ability.getCastingTime() / WarsmashConstants.SIMULATION_STEP_TIME)
+						? CTimer.wholeSteps(this.ability.getCastingTime())
 						: 0;
 				if (castingTicks > 0) {
 					this.castEventTick = this.castStartTick + castingTicks;
@@ -288,7 +307,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 		if (!this.ability.hasCastBackswing()) {
 			return this.ability.getCastPoint(this.unit);
 		}
-		return this.ability.getCastPoint(this.unit) + this.unit.getUnitType().getCastBackswingPoint();
+		return this.ability.getCastPoint(this.unit) + this.unit.getCastBackswingPoint();
 	}
 
 	/**
@@ -311,7 +330,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 	private boolean backswingOver(final CSimulation simulation) {
 		if (this.backswing == null) {
 			return (simulation.getGameTurnTick() - this.castStartTick) >= CTimer.wholeSteps(
-					this.ability.getCastPoint(this.unit) + this.unit.getUnitType().getCastBackswingPoint());
+					this.ability.getCastPoint(this.unit) + this.unit.getCastBackswingPoint());
 		}
 		return this.backswing.isDue(simulation) && this.backswing.check(simulation, this::endBackswingInStep);
 	}
@@ -365,6 +384,9 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 					return dropped;
 				}
 			}
+			if (!this.ability.canTakeEffect(simulation, this.unit, this.target)) {
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
 			this.doneEffect = true;
 			if (!hasMana(simulation)) {
 				return endForLackOfMana(simulation);
@@ -372,7 +394,8 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 			final int manaCost = CReleaseCheats.manaCost(simulation, this.unit, this.ability.getManaCost());
 			// The effect may take the ability from the unit or use its item up.
 			final War3ID cooldownKey = this.ability.getCooldownKey();
-			final float cooldown = this.ability.getCooldown();
+			final float cooldown = CUnitBonuses.cooldown(this.unit, this.ability,
+					this.ability.getCooldown());
 			// 1.29: the effect event still sees the mana from before the cast and no cooldown; the cost is paid after it,
 			// and the cooldown starts after the effect and the item charge.
 			// Taken before the event: an order given in it may use another item.
@@ -417,6 +440,10 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 			}
 			if (!goesOn) {
 				checkEndChannel(simulation, false);
+				if (this.ability.isCastOverWithChannel(simulation, this.unit, this.target)) {
+					endWalk(simulation);
+					return this.unit.pollNextOrderBehavior(simulation);
+				}
 			}
 		}
 		return null;

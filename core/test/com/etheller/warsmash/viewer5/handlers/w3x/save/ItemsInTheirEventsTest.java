@@ -58,7 +58,7 @@ class ItemsInTheirEventsTest {
 
 		@Override
 		String misc() {
-			return "ItemStackingEnabled=1\nPawnItemRange=300\nPawnItemRate=0.5";
+			return "ItemStackingEnabled=1\nPawnItemRange=300\nPawnItemRate=0.5\nGiveItemRange=150";
 		}
 
 		@Override
@@ -124,6 +124,7 @@ class ItemsInTheirEventsTest {
 		private final JassGameEventsWar3 event;
 		private final List<String> wrong = new ArrayList<>();
 		private final List<String> heard = new ArrayList<>();
+		private final List<Integer> gold = new ArrayList<>();
 		private boolean acted;
 		private final Set<String> dropped = new HashSet<>();
 
@@ -141,6 +142,7 @@ class ItemsInTheirEventsTest {
 			final String[] said = what.split(" ");
 			this.heard.add(said[0].substring(18) + (said[1].equals("" + this.hero.getHandleId()) ? " hero" : " other")
 					+ (said[2].equals("" + this.item.getHandleId()) ? " it" : " another"));
+			this.gold.add(game.game.getPlayer(0).getGold());
 			if (!said[0].endsWith("DROP_ITEM")) {
 				this.dropped.remove(said[2]);
 			}
@@ -536,7 +538,7 @@ class ItemsInTheirEventsTest {
 				for (int i = 0; i < 5; i++) {
 					game.place("Xh01", 0, 1000 + (i * 300), 1000);
 				}
-				game.place("x0p1", PASSIVE, 2200, 700);
+				game.place("x0p1", PASSIVE, 2200, 750);
 				game.place("x0z1", 0, 1600, 1400);
 				give(game, game.unit("Xh01", 0, 0), "xi01", "xi05", "xi05", "xi06", "xi02", "xi08");
 				give(game, game.unit("Xh01", 0, 1), "xi05", "xi06", "xi07");
@@ -683,6 +685,20 @@ class ItemsInTheirEventsTest {
 			}
 		}
 		return null;
+	}
+
+	@Test
+	void anItemIsPawnedBeforeItIsDroppedAndPaidForLast() throws IOException {
+		final Scene scene = new Scene(Start.SELL, JassGameEventsWar3.EVENT_PLAYER_UNIT_PAWN_ITEM, Act.NOTHING);
+		final ContinuedGame game = new ContinuedGame(scene);
+		game.playTo(4);
+		final int before = game.game.getPlayer(0).getGold();
+		game.playTo(40);
+		assertEquals(List.of("PAWN_ITEM hero it", "DROP_ITEM hero it"), scene.heard);
+		assertEquals(List.of(before, before), scene.gold);
+		assertTrue(game.game.getPlayer(0).getGold() > before);
+		assertTrue(scene.item.isRemoved());
+		game.close();
 	}
 
 	@Test

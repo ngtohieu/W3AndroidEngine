@@ -3,6 +3,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.lis
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
@@ -27,7 +29,11 @@ public class CUnitDefaultLifestealListener implements CUnitAttackPostDamageListe
 				&& (!simulation.getGameplayConstants().isMagicImmuneResistsLeech()
 						|| !tarU.isUnitType(CUnitTypeJass.MAGIC_IMMUNE))
 				&& CIllusionRules.canRestoreLife(simulation, attacker)) {
-			attacker.heal(simulation, damage * this.amount);
+			final float bonus = CUnitBonuses.get(attacker, CUnitBonus.ATTACK_LIFE_STEAL_SHARE);
+			attacker.heal(simulation, damage * (this.amount + bonus));
+			if ((bonus > 0) && (damage > 0)) {
+				CUnitBonuses.showArt(simulation, attacker, CUnitBonus.ATTACK_LIFE_STEAL_SHARE);
+			}
 		}
 	}
 	

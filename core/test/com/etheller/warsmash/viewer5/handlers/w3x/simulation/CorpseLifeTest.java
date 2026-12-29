@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerEvent;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
@@ -227,6 +230,27 @@ class CorpseLifeTest extends CorpseTestWorld {
 			assertTrue(this.unit.isRemovedFromGame(), "kind " + kind);
 			assertEquals(List.of(), found());
 			assertEquals("", books(), "kind " + kind);
+		}
+	}
+
+	/** Measured on 1.29: the decay event is for what has flesh; machines and buildings fall apart without it. */
+	@Test
+	void onlyACorpseWithFleshTellsOfItsDecay() throws IOException {
+		for (final War3ID type : new War3ID[] { KNIGHT, SKELETON }) {
+			newGame();
+			final List<CUnit> told = new ArrayList<>();
+			player(OWNER).addEvent(new CPlayerEvent(null, player(OWNER), null, JassGameEventsWar3.EVENT_PLAYER_UNIT_DECAY, null) {
+				@Override
+				public void fire(final CUnit decaying, final TriggerExecutionScope scope) {
+					told.add(decaying);
+				}
+			});
+			this.unit = unit(type, OWNER, X, Y);
+			run(1);
+			this.unit.kill(this.game);
+			run(GONE);
+			assertTrue(this.unit.isRemovedFromGame());
+			assertEquals(type == KNIGHT ? List.of(this.unit) : List.of(), told);
 		}
 	}
 

@@ -144,11 +144,18 @@ class AwakenHeroOrderTest {
 	}
 
 	@Test
-	void aSecondOrderFromInsideIsRefusedAndNotPaid() {
-		this.whenGoldChanges = this::awaken;
+	void aSecondOrderFromTheGoldChangeIsAcceptedAndPaidAgain() {
+		this.whenGoldChanges = () -> {
+			this.whenGoldChanges = () -> {
+			};
+			awaken();
+		};
 		awaken();
 		assertEquals(1, this.log.stream().filter(line -> line.startsWith("revived")).count());
-		assertEquals("600/900", resources());
+		assertEquals(2, this.log.stream().filter(line -> line.startsWith("finish event")).count());
+		assertEquals("200/800", resources());
+		awaken();
+		assertEquals("200/800", resources(), "afterwards the living hero is refused again");
 	}
 
 	@Test

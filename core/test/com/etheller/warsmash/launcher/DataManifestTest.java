@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.testing.Waiting;
+
 /** The package manifest (format 2), the old marker, and the check of a package against its files. */
 class DataManifestTest {
 	@TempDir
@@ -273,7 +275,7 @@ class DataManifestTest {
 			return false;
 		}));
 		removal.start();
-		assertTrue(inside.await(5, java.util.concurrent.TimeUnit.SECONDS));
+		assertTrue(inside.await(Waiting.LIMIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS));
 		final boolean[] passed = new boolean[1];
 		final Thread planning = new Thread(() -> {
 			DataManifest.awaitRemoval();
@@ -283,8 +285,8 @@ class DataManifestTest {
 		planning.join(300);
 		assertFalse(passed[0]);
 		release.countDown();
-		planning.join(5000);
-		removal.join(5000);
+		planning.join();
+		removal.join();
 		assertTrue(passed[0]);
 	}
 }

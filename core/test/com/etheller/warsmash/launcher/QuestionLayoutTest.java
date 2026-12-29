@@ -99,6 +99,9 @@ class QuestionLayoutTest {
 		questions.add(new String[] { s.get("game_delete_save", map), "", no, yes });
 		questions.add(new String[] { s.get("replay_overwrite"), "", no, yes });
 		questions.add(new String[] { s.get("game_import_replace_question", map), "", no, yes });
+		questions.add(new String[] { s.get("backup_ask_dated", "2 de noviembre de 2026, 12:34"), s.get("backup_ask_line"), no,
+			yes });
+		questions.add(new String[] { s.get("backup_not_restored"), s.get("backup_not_now"), s.get("game_ok") });
 		questions.add(new String[] { s.get("session_logs_title"), NamedPlaces.sessionLogQuestion("Capturar un error"),
 			s.get("crash_logs_cancel"), s.get("crash_logs_turn_on") });
 		questions.add(new String[] { s.get("session_logs_notice_title"), NamedPlaces.sessionLogNotice(s.get("glue_key_options")),
@@ -118,6 +121,11 @@ class QuestionLayoutTest {
 		questions.add(new String[] { s.get("game_not_started"),
 			NamedPlaces.gameFilesNotFound(s.get("glue_key_options")) + "\n\nThe map " + map + " needs a file that is not in the game data",
 			s.get("game_ok"), s.get("options_report") });
+		final GameResult failed = new GameResult();
+		failed.map = "Maps\\Download\\" + map + ".w3x";
+		failed.reason = "IllegalStateException: Unable to read the terrain of the map";
+		questions.add(new String[] { s.get("game_not_started"),
+			NamedPlaces.failedStart(failed, s.get("glue_key_options")), s.get("game_ok"), s.get("options_report") });
 		for (final MapIssue issue : MapIssue.values()) {
 			if (issue != MapIssue.NONE) {
 				questions.add(new String[] { s.get("game_not_started"), s.get(issue.message), s.get("game_ok") });

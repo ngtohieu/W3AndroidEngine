@@ -120,4 +120,44 @@ public class ArenaCastWheelTest {
 		assertTrue(ArenaCastGuide.isLine(War3ID.fromString("AUcs")));
 		assertFalse(ArenaCastGuide.isLine(War3ID.fromString("AHbz")));
 	}
+
+	@Test
+	void backOnTheButtonCallsTheAimOff() {
+		this.wheel.cancelZone(60);
+		this.wheel.move(1800 + 100, 400);
+		assertFalse(this.wheel.isBack());
+		assertTrue(this.wheel.pushX() > 0);
+		this.wheel.move(1800 + 50, 400);
+		assertTrue(this.wheel.isBack(), "within the button");
+		assertEquals(0, push(), 0);
+		this.wheel.move(1800, 400);
+		assertTrue(this.wheel.isBack());
+	}
+
+	@Test
+	void theRangeStartsAtTheButtonsEdgeAndEndsAtTheRim() {
+		this.wheel.cancelZone(60);
+		this.wheel.move(1800, 400 + 61);
+		assertEquals(1f / (RADIUS - 60), this.wheel.pushY(), 1e-4);
+		this.wheel.move(1800, 400 + RADIUS);
+		assertEquals(1, this.wheel.pushY(), 1e-5);
+	}
+
+	@Test
+	void atTheScreensEdgeTheWholeRangeIsStillWithinReach() {
+		this.wheel.down(2300, 400, RADIUS, SLOP, 2300, 400);
+		this.wheel.cancelZone(60);
+		this.wheel.move(2400, 400);
+		assertFalse(this.wheel.isBack());
+		assertEquals(1, this.wheel.pushX(), 1e-5);
+	}
+
+	@Test
+	void aTapOnTheButtonIsNoCallingOff() {
+		this.wheel.cancelZone(60);
+		this.wheel.move(1810 + 5, 390);
+		assertFalse(this.wheel.isBack());
+		assertFalse(this.wheel.isDragging());
+	}
+
 }

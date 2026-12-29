@@ -4,6 +4,7 @@ import java.util.List;
 import com.etheller.warsmash.parsers.jass.scope.CDamageEvent;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.listeners.CUnitAbilityEffectReactionListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -53,6 +54,9 @@ final class CUnitDamage {
 			}
 			finally {
 				walk.finish(first);
+			}
+			if (!miss && (self.bonusSources != null)) {
+				miss = CUnitBonuses.evades(simulation, self);
 			}
 		}
 		return miss;
@@ -348,6 +352,9 @@ final class CUnitDamage {
 	 * damage.
 	 */
 	private static boolean isAnswered(final CDamageFlags flags, final CAttackType attackType, final float damage) {
+		if ((flags != null) && flags.isUnanswered()) {
+			return false;
+		}
 		return (damage > 0) || ((damage == 0) && (attackType != CAttackType.SPELLS)
 				&& !(flags instanceof CSpellDamageFlags));
 	}
@@ -389,6 +396,11 @@ final class CUnitDamage {
 				&& simulation.getGameplayConstants().isInvulnerableSummonsTakeDispelDamage()
 				&& self.isUnitType(CUnitTypeJass.SUMMONED))))) {
 
+			final boolean raisedSpell = (source != null) && (source != self) && (source.bonusSources != null)
+					&& (damage > 0) && CUnitBonuses.isSpellDamage(flags, attackType);
+			if (raisedSpell) {
+				damage = CWidget.finiteDamage(CUnitBonuses.spellDamage(simulation, source, damage));
+			}
 			// The damaging event runs before armor and resistance: its triggers may change the amount and the types.
 			final CDamageEvent damagingEvent = fireDamagingEvents(self, simulation, source, flags, attackType,
 					damageType, weaponSoundType, damage + bonusDamage);
@@ -419,7 +431,11 @@ final class CUnitDamage {
 			} else {
 				damageRatioFromDefense = simulation.getGameplayConstants().getDamageRatioFromDefense(defense);
 			}
-			final float unreducedDamage = CWidget.finiteDamage(result.computeFinalDamage());
+			float unreducedDamage = CWidget.finiteDamage(result.computeFinalDamage());
+			// As the item ability that reduces spell damage, it goes by the attack type.
+			if ((self.bonusSources != null) && (attackType == CAttackType.SPELLS) && (unreducedDamage > 0)) {
+				unreducedDamage *= CUnitBonuses.spellDamageTakenFactor(self);
+			}
 			trueDamage = damageRatioFromArmorClass * damageRatioFromDefense * unreducedDamage;
 			final CListenerWalk walk = simulation.getListenerWalk();
 			final int firstModifier = walk.start(self.damageTakenModificationListeners);
@@ -519,6 +535,9 @@ final class CUnitDamage {
 				killed = self.isDead();
 				self.stateNotifier.lifeChanged();
 				CUnitStats.checkStateEvents(self, false);
+				if (raisedSpell && (trueDamage > 0)) {
+					CUnitBonuses.stealLifeBySpell(simulation, source, trueDamage);
+				}
 			}
 		}
 		final CListenerWalk takenWalk = simulation.getListenerWalk();
@@ -564,7 +583,12 @@ final class CUnitDamage {
 			}
 			self.aggro.lastCombatTick = simulation.getGameTurnTick();
 			self.aggro.lastHurtTick = self.aggro.lastCombatTick;
+			if ((source != null) && (source != self) && (flags != null) && flags.isAttack()) {
+				self.aggro.lastAttackHitTick = self.aggro.lastCombatTick;
+				CUnitAcquisition.callHealers(self, simulation, source);
+			}
 			if ((source != null) && (source != self)) {
+				self.aggro.lastHitterId = source.getHandleId();
 				CUnitAggro.noteHit(self, simulation, source);
 				if (trueDamage > 0) {
 					CUnitFlight.onHit(self, simulation, source);
@@ -573,10 +597,20 @@ final class CUnitDamage {
 			if (source != null) {
 				source.aggro.lastCombatTick = self.aggro.lastCombatTick;
 			}
-			CUnitAggro.callForHelp(self, simulation, source);
+			// Measured on 1.29: a hit that draws no answer (the later ticks of Acid Bomb and Breath of Fire) calls no
+			// friends either; those of Shadow Strike do.
+			if ((flags == null) || !flags.isUnanswered() || flags.isHelpCalledUnanswered()) {
+				CUnitAggro.callForHelp(self, simulation, source);
+			}
 			simulation.getComputerCasting().onHit(self, simulation, source, (flags != null) && flags.isAttack(),
 					trueDamage);
-			CCreepCasting.onHit(self, simulation, source, trueDamage);
+			CCreepCasting.onHit(self, simulation, source, (flags != null) && flags.isAttack(), trueDamage);
+			if (self.hasEventCasts() && (source != null) && (source != self) && (trueDamage > 0)) {
+				CAbilityCastOnEvent.onDamageTaken(simulation, self, source,
+						(flags != null) && flags.isAttack() ? CAbilityCastOnEvent.DamageKind.ATTACK
+								: CUnitBonuses.isSpellDamage(flags, attackType) ? CAbilityCastOnEvent.DamageKind.SPELL
+										: CAbilityCastOnEvent.DamageKind.ANY);
+			}
 		}
 		return trueDamage;
 	}

@@ -1,6 +1,5 @@
 package com.etheller.warsmash.android;
 
-import static com.etheller.warsmash.launcher.LauncherKeys.KEY_SKIN;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -273,21 +272,12 @@ final class PrepPage extends LauncherViews {
 
 	/** The one transition of the launcher: Prep darkens to black and the next page lights up from it. */
 	private void prepared() {
-		// Game data without the Reforged interface cannot give that skin; the classic one takes over.
-		if (this.activity.cache.reforged() && !this.activity.cache.file(SkinArt.REFORGED).isFile()) {
-			this.activity.preferences.edit().remove(KEY_SKIN).apply();
-			this.activity.cache = SkinCache.forConfiguration(this.activity, this.activity.ini, SkinArt.CLASSIC_SKIN);
-			if (!this.activity.cache.isCurrent()) {
-				this.prepDone = 0;
-				this.prepTotal = 0;
-				showPrep();
-				return;
-			}
-		}
-		// The first preparation of new data runs with the classic art and finds out whether the data has the Reforged
-		// interface; a player who never chose a skin then gets the Reforged one.
-		else if (!this.activity.cache.reforged() && SkinArt.REFORGED_SKIN.equals(this.activity.chosenSkin())) {
-			this.activity.cache = SkinCache.forConfiguration(this.activity, this.activity.ini, SkinArt.REFORGED_SKIN);
+		// The first preparation of new data runs with the classic art and finds out what the data holds; the skin is
+		// then the one the player chose as far as the data can draw it, else the one that goes with the data. The
+		// stored choice is kept, for data that can draw it again.
+		final String chosen = this.activity.chosenSkin();
+		if (!this.activity.cache.skin().equals(chosen)) {
+			this.activity.cache = SkinCache.forConfiguration(this.activity, this.activity.ini, chosen);
 			if (!this.activity.cache.isCurrent()) {
 				this.prepDone = 0;
 				this.prepTotal = 0;

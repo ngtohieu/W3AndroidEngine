@@ -171,6 +171,41 @@ class UnseenLookTest extends WorldFrameRig {
 
 	/** What goes to another scene is not hidden there by the fog of this one. */
 	@Test
+	void anEffectOnAUnitNeverInViewIsNotDrawnInTheMiddleOfTheMap() throws Exception {
+		final MdxModel spell = spell();
+		final MdxComplexInstance unit = cast(spell, false);
+		unit.setLocation(1000000, 1000000, 0);
+		final MdxComplexInstance effect = cast(spell, false);
+		// the unit's points are asked for without the scene ever working it out, as putting art on one does
+		final java.lang.reflect.Method skeleton = MdxComplexInstance.class.getDeclaredMethod("ensureSkeleton");
+		skeleton.setAccessible(true);
+		skeleton.invoke(unit);
+		effect.setParent(unit.nodes[0]);
+		play(3);
+		assertFalse(this.map.worldScene.instances.contains(effect));
+		unit.setLocation(0, 0, 0);
+		play(3);
+		assertTrue(this.map.worldScene.instances.contains(effect));
+	}
+
+	@Test
+	void anEffectOnAUnitThatLeftTheViewIsNotDrawnWhereItWasLastSeen() throws Exception {
+		final MdxModel spell = spell();
+		final MdxComplexInstance unit = cast(spell, false);
+		final MdxComplexInstance effect = cast(spell, false);
+		play(1);
+		effect.setParent(unit.nodes[0]);
+		play(3);
+		assertTrue(this.map.worldScene.instances.contains(effect));
+		unit.setLocation(1000000, 1000000, 0);
+		play(3);
+		assertFalse(this.map.worldScene.instances.contains(effect));
+		unit.setLocation(0, 0, 0);
+		play(3);
+		assertTrue(this.map.worldScene.instances.contains(effect));
+	}
+
+	@Test
 	void anEffectTakenOutOfTheFogIsReadAgain() throws Exception {
 		this.map.worldScene.fogFilter = (x, y) -> !this.foggy;
 		final MdxModel spell = spell();

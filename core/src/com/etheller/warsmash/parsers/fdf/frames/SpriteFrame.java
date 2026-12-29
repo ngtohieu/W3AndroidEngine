@@ -222,6 +222,12 @@ public class SpriteFrame extends AbstractUIFrame {
 				alpha *= holder.getRenderAlpha();
 			}
 		}
+		if (isOnField()) {
+			final float unscaled = x;
+			x = toHudX(this, unscaled);
+			y = toHudY(this, y);
+			scale *= toHudX(this, unscaled + 1) - x;
+		}
 		final float locationX = GameUI.unconvertX(viewport, x) - (this.modelMinX * scale);
 		final float locationY = GameUI.unconvertY(viewport, y) - (this.modelMinY * scale);
 		if ((locationX != this.appliedX) || (locationY != this.appliedY)) {

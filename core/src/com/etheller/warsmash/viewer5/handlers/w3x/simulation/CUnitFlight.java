@@ -32,7 +32,7 @@ final class CUnitFlight {
 	private static final int LAST_CLOSE_STEP_LIFE = 200;
 	private static final int LAST_STEP_LIFE = 600;
 	private static final float STEP_WIDTH = 10f;
-	// Below these lives a hero runs its own way out, which is not known yet; the captain sends it home.
+	// A hero this low steps back after every hit, as a unit below LOW_LIFE does, and stays in its group.
 	private static final float HERO_LOW_LIFE = 200f;
 	private static final float HERO_LOW_LIFE_SHARE = 1f / 3;
 
@@ -44,13 +44,18 @@ final class CUnitFlight {
 		return !game.isNeutralAggressive(unit.getPlayerIndex()) && (player.getController() == CMapControl.COMPUTER);
 	}
 
+	/** How far a unit runs that is no critter and that nothing else tells how far. */
+	static float commonDistance(final CUnit unit) {
+		return unit.getHeroData() != null ? CUnitAggro.HERO_FLEE_DISTANCE : CUnitAggro.FLEE_DISTANCE;
+	}
+
 	/** How far a computer player's unit runs from the source of its hurt, counted from where it stands. */
 	static float computerDistance(final CSimulation game, final CUnit unit, final CUnit source) {
 		if (isSamePlace(unit, source)) {
-			return CUnitAggro.FLEE_DISTANCE;
+			return commonDistance(unit);
 		}
 		final CUnitAttack attack = attackAgainst(game, source, unit);
-		return attack == null ? CUnitAggro.FLEE_DISTANCE : (attack.getRange() + BEYOND_REACH);
+		return attack == null ? commonDistance(unit) : (attack.getRange() + BEYOND_REACH);
 	}
 
 	/** The angle to run at, in radians: straight away from the source, or ahead when both stand on one spot. */
@@ -99,7 +104,7 @@ final class CUnitFlight {
 		final float life = self.getLife();
 		if (hero) {
 			if ((life < HERO_LOW_LIFE) || (life < (self.getMaxLife() * HERO_LOW_LIFE_SHARE))) {
-				return false;
+				return true;
 			}
 			if ((source.getHeroData() != null) && (own.getRange() > LONG_RANGE) && (others.getRange() < LONG_RANGE)) {
 				return true;
@@ -164,6 +169,10 @@ final class CUnitFlight {
 		if (work instanceof final AbstractCBehaviorRepair repair) {
 			// Not its current order: a worker that started the building itself still has the one to place it.
 			final CAbility ability = self.getFirstAbilityOfType(AbstractCAbilityRepair.class);
+			if (ability == null) {
+				// a script took it away; the repair under way goes on, but cannot be ordered again
+				return null;
+			}
 			return new COrderTargetWidget(self.getPlayerIndex(), ability.getHandleId(), repair.getHighlightOrderId(),
 					((CWidget) repair.getTarget()).getHandleId(), false, repair.isAutoOrder());
 		}
@@ -186,8 +195,9 @@ final class CUnitFlight {
 			self.order(game, OrderIds.returnresources, null);
 			return;
 		}
+		// none when a script has given the worker its harvest anew since
 		CWidget target = harvest.getLastHarvestTarget();
-		if (target.isDead() && (target instanceof CDestructable)) {
+		if ((target != null) && target.isDead() && (target instanceof CDestructable)) {
 			target = CBehaviorReturnResources.findNearestTree(self, harvest, game, target);
 		}
 		if (target != null) {

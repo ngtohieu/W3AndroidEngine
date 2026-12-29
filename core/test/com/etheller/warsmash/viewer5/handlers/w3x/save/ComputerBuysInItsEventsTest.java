@@ -111,12 +111,13 @@ class ComputerBuysInItsEventsTest {
 		void whileSaid(final String what, final ContinuedGame game) {
 			final String[] said = what.split(" ");
 			if (said[0].equals("event")
-					&& (Integer.parseInt(said[1]) == JassGameEventsWar3.EVENT_PLAYER_UNIT_SELL.getEventId())) {
+					&& (Integer.parseInt(said[1]) == JassGameEventsWar3.EVENT_PLAYER_UNIT_SELL.getHandleId())) {
 				this.sold++;
 			}
 			final boolean first = game.game.getGameTurnTick() < SECOND;
 			final boolean now = said[0].equals("event")
-					? this.moment.equals(JassGameEventsWar3.getByEventId(Integer.parseInt(said[1])).name())
+					? this.moment.startsWith("EVENT_")
+							&& (Integer.parseInt(said[1]) == JassGameEventsWar3.valueOf(this.moment).getHandleId())
 							&& (Integer.parseInt(said[2]) == this.shop.getHandleId())
 					: said[0].equals(this.moment) && (game.game.getGameTurnTick() > 1);
 			if (now && first && !this.acted) {

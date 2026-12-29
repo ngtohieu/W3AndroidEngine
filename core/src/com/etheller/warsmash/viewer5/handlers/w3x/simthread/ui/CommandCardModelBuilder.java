@@ -20,6 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.Comma
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
@@ -57,6 +58,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityQueue;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityRally;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityReviveHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CAbilityShadowmeld;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CAbilityDropCorpses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.upgrade.CAbilityUpgrade;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
@@ -505,6 +508,9 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 			}
 			return null;
 		}
+		if ((ability instanceof CAbilityDropCorpses) && !CAbilityDropCorpses.hasCorpses(this.unit)) {
+			return null;
+		}
 		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
 			final AbilityUI ui = this.abilityDataUI.getUI(ability.getAlias());
 			if (ui == null) {
@@ -525,11 +531,6 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 
 	@Override
 	public Void accept(final GenericSingleIconPassiveAbility ability) {
-		// Passives that wait for a research (Pillage, research indicators) stay hidden until it is done.
-		if ((ability instanceof AbstractCAbility)
-				&& ((AbstractCAbility) ability).isDisabled(CAbilityDisableType.REQUIREMENTS)) {
-			return null;
-		}
 		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
 			final AbilityUI abilityUI = this.abilityDataUI.getUI(ability.getAlias());
 			// A passive whose data names no place on the card (Item Life Regeneration, a map's helper aura) has no button.
@@ -762,6 +763,9 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 			}
 		}
 		ability.checkCanUse(this.game, this.unit, this.localPlayerIndex, orderId, false, this.previewCallback.reset());
+		if ((ability instanceof CAbilityShadowmeld) && !((CAbilityShadowmeld) ability).isDark(this.game)) {
+			this.previewCallback.disabled();
+		}
 		if (!this.previewCallback.isOmitIconEntirely()) {
 			if (requiresPatron) {
 				this.previewCallback.missingRequirement(this.templates.getDecoratedString("REQUIRESNEARPATRON"));
@@ -769,6 +773,9 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 			final boolean active = (this.unit.getCurrentBehavior() != null)
 					&& (orderId == this.unit.getCurrentBehavior().getHighlightOrderId());
 			final boolean disabled = ((ability != null) && ability.isDisabled()) || this.previewCallback.isDisabled();
+			// Measured on 1.29 (Web, Abolish Magic): no frame of the autocast while the research is missing.
+			final int autoCastShown = (ability instanceof AbstractCAbility)
+					&& ((AbstractCAbility) ability).isDisabled(CAbilityDisableType.REQUIREMENTS) ? 0 : autoCastOrderId;
 			final boolean clickDisabled = ((ability != null) && ability.isClickDisabled())
 					|| this.previewCallback.isDisabled();
 			final float cooldownRemaining = this.previewCallback.getCooldownRemaining();
@@ -780,6 +787,7 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 				foodCost = 0;
 				manaCost = 0;
 			}
+			manaCost = CUnitBonuses.manaCost(this.unit, manaCost);
 			int bodyVersion = (Objects.hashCode(uberTip) * 31) + this.previewCallback.getRequirementsVersion();
 			if (this.previewCallback.isOutOfStock()) {
 				bodyVersion = ~bodyVersion;
@@ -789,7 +797,7 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 			if (this.previewCallback.isShowingRequirements()) {
 				uberTip = this.previewCallback.getRequirementsText() + "|r" + uberTip;
 			}
-			place(ability, handleId, iconPath, buttonPosX, buttonPosY, orderId, autoCastOrderId, active, autoCastActive,
+			place(ability, handleId, iconPath, buttonPosX, buttonPosY, orderId, autoCastShown, active, autoCastActive,
 					menuButton, toolTip, uberTip, bodyVersion, hotkey, goldCost, lumberCost, foodCost, manaCost, cooldownRemaining,
 					cooldownMax, numberOverlay, disabled || clickDisabled);
 		}

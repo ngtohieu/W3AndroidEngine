@@ -216,8 +216,34 @@ public enum JassGameEventsWar3 implements CHandle {
 		return null;
 	}
 
+	/**
+	 * Measured on 1.29: the events of sales, new owners and spells, of a unit and of a player's units, have handle ids
+	 * three above the numbers common.j makes them of.
+	 */
 	@Override
 	public int getHandleId() {
-		return getEventId();
+		switch (this) {
+		case EVENT_PLAYER_UNIT_SELL:
+		case EVENT_PLAYER_UNIT_CHANGE_OWNER:
+		case EVENT_PLAYER_UNIT_SELL_ITEM:
+		case EVENT_PLAYER_UNIT_SPELL_CHANNEL:
+		case EVENT_PLAYER_UNIT_SPELL_CAST:
+		case EVENT_PLAYER_UNIT_SPELL_EFFECT:
+		case EVENT_PLAYER_UNIT_SPELL_FINISH:
+		case EVENT_PLAYER_UNIT_SPELL_ENDCAST:
+		case EVENT_PLAYER_UNIT_PAWN_ITEM:
+		case EVENT_UNIT_SELL:
+		case EVENT_UNIT_CHANGE_OWNER:
+		case EVENT_UNIT_SELL_ITEM:
+		case EVENT_UNIT_SPELL_CHANNEL:
+		case EVENT_UNIT_SPELL_CAST:
+		case EVENT_UNIT_SPELL_EFFECT:
+		case EVENT_UNIT_SPELL_FINISH:
+		case EVENT_UNIT_SPELL_ENDCAST:
+		case EVENT_UNIT_PAWN_ITEM:
+			return getEventId() + 3;
+		default:
+			return getEventId();
+		}
 	}
 }

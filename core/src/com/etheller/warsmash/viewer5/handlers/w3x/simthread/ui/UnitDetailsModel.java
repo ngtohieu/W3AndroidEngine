@@ -52,6 +52,7 @@ public final class UnitDetailsModel {
 	/** Whether the unit's owner gives the local player shared control. */
 	public boolean controlShared;
 	public boolean building;
+	public boolean invulnerable;
 	public boolean illusion;
 	public boolean constructing;
 	public boolean upgrading;
@@ -87,6 +88,8 @@ public final class UnitDetailsModel {
 	public String rankName;
 	public String rankArt;
 	public int foodMade;
+	/** The gold left in a gold mine, -1 for anything else. */
+	public int mineGold = -1;
 	public int buffCount;
 	public final int[] buffIds = new int[MAX_BUFFS];
 	public final float[] buffRemaining = new float[MAX_BUFFS];
@@ -127,6 +130,8 @@ public final class UnitDetailsModel {
 	public final boolean[] cargoHasMana = new boolean[MAX_CARGO];
 	/** The first entry of the queue is being worked on and the local player may see the queue. */
 	public boolean queueShown;
+	/** Whether the local player may take something out of the queue, as the owner or with its control. */
+	public boolean queueControlled;
 	public int queueCount;
 	public final int[] queueTypeIds = new int[MAX_QUEUE];
 	public final int[] queueKinds = new int[MAX_QUEUE];
@@ -135,6 +140,8 @@ public final class UnitDetailsModel {
 	public final String[] queueUberTips = new String[MAX_QUEUE];
 	/** Progress of the first queue entry, 0..1. */
 	public float queueProgress;
+	/** The seconds the first queue entry takes yet at the rate its progress has, 0 while it stands. */
+	public float queueSecondsLeft;
 	/** Icon path of the worker inside a building under construction, null for none. */
 	public String workerIconPath;
 	/** Handle of the worker inside a building under construction, 0 for none. */
@@ -162,6 +169,7 @@ public final class UnitDetailsModel {
 		paused = false;
 		controlShared = false;
 		building = false;
+		invulnerable = false;
 		illusion = false;
 		constructing = false;
 		upgrading = false;
@@ -193,6 +201,7 @@ public final class UnitDetailsModel {
 		rankName = null;
 		rankArt = null;
 		foodMade = 0;
+		mineGold = -1;
 		buffCount = 0;
 		timedLifeLabel = null;
 		timedLifeRemaining = 0;
@@ -216,8 +225,10 @@ public final class UnitDetailsModel {
 		cargoCapacity = 0;
 		cargoCount = 0;
 		queueShown = false;
+		queueControlled = false;
 		queueCount = 0;
 		queueProgress = 0;
+		queueSecondsLeft = 0;
 		workerIconPath = null;
 		workerHandle = 0;
 	}
@@ -257,6 +268,7 @@ public final class UnitDetailsModel {
 		paused = other.paused;
 		controlShared = other.controlShared;
 		building = other.building;
+		invulnerable = other.invulnerable;
 		illusion = other.illusion;
 		constructing = other.constructing;
 		upgrading = other.upgrading;
@@ -288,6 +300,7 @@ public final class UnitDetailsModel {
 		rankName = other.rankName;
 		rankArt = other.rankArt;
 		foodMade = other.foodMade;
+		mineGold = other.mineGold;
 		buffCount = other.buffCount;
 		System.arraycopy(other.buffIds, 0, buffIds, 0, MAX_BUFFS);
 		System.arraycopy(other.buffRemaining, 0, buffRemaining, 0, MAX_BUFFS);
@@ -324,6 +337,7 @@ public final class UnitDetailsModel {
 		System.arraycopy(other.cargoMana, 0, cargoMana, 0, MAX_CARGO);
 		System.arraycopy(other.cargoHasMana, 0, cargoHasMana, 0, MAX_CARGO);
 		queueShown = other.queueShown;
+		queueControlled = other.queueControlled;
 		queueCount = other.queueCount;
 		System.arraycopy(other.queueTypeIds, 0, queueTypeIds, 0, MAX_QUEUE);
 		System.arraycopy(other.queueKinds, 0, queueKinds, 0, MAX_QUEUE);
@@ -331,6 +345,7 @@ public final class UnitDetailsModel {
 		System.arraycopy(other.queueTips, 0, queueTips, 0, MAX_QUEUE);
 		System.arraycopy(other.queueUberTips, 0, queueUberTips, 0, MAX_QUEUE);
 		queueProgress = other.queueProgress;
+		queueSecondsLeft = other.queueSecondsLeft;
 		workerIconPath = other.workerIconPath;
 		workerHandle = other.workerHandle;
 	}

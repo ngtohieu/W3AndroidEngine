@@ -291,7 +291,7 @@ abstract class CommonNatives {
 	}
 
 	HandleJassValue newFogModifier(final HandleJassType fogmodifierType, final CFogModifierJass modifier) {
-		modifier.applyNow(this.simulation);
+		modifier.show(this.simulation);
 		return newHandle(fogmodifierType, modifier);
 	}
 

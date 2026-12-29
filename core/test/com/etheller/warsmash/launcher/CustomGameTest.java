@@ -177,6 +177,19 @@ class CustomGameTest {
 	}
 
 	@Test
+	void aColorOfAnotherPlayerCannotBeChosen() {
+		final GameCatalog.MapDetails details = map(false, 1, 1, 1);
+		final CustomGame lobby = new CustomGame();
+		lobby.chooseSlots(details);
+		lobby.setType(details, 1, CustomGame.SLOT_COMPUTER_NORMAL);
+		final int own = lobby.colorOf(details, 1);
+		lobby.chooseColor(details, 1, lobby.colorOf(details, 0));
+		assertEquals(own, lobby.colorOf(details, 1));
+		lobby.chooseColor(details, 1, 7);
+		assertEquals(7, lobby.colorOf(details, 1));
+	}
+
+	@Test
 	void movingThePlayerToASlotWhoseColorIsTakenGivesAFreeColor() {
 		final GameCatalog.MapDetails details = map(false, 1, 1, 1);
 		final CustomGame lobby = new CustomGame();

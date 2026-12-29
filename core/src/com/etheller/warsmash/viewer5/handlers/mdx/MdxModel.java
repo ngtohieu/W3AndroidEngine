@@ -20,6 +20,7 @@ import com.etheller.warsmash.util.SafeParse;
 import com.etheller.warsmash.util.StreamBytes;
 
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.Model;
 import com.etheller.warsmash.viewer5.ModelLoadFault;
 import com.etheller.warsmash.viewer5.ModelInstance;
@@ -27,6 +28,7 @@ import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.gl.DrawState;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxAttachment;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxCamera;
@@ -60,8 +62,6 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	private KeyStore keyStore;
 	private byte[] noVariants = new byte[0];
 
-	private boolean[] noFlags = new boolean[0];
-
 	private synchronized void sealKeys() {
 		if (this.keyStore != null) {
 			this.keyStore.seal();
@@ -76,13 +76,6 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	}
 
 	/** The flags of an object that varies in no sequence are only read: they share one array of the model. */
-	synchronized boolean[] noFlags(final int length) {
-		if (this.noFlags.length != length) {
-			this.noFlags = new boolean[length];
-		}
-		return this.noFlags;
-	}
-
 	synchronized byte[] noVariants(final int length) {
 		if (this.noVariants.length != length) {
 			this.noVariants = new byte[length];
@@ -173,6 +166,8 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	public List<Integer> hierarchy = new ArrayList<>();
 	public List<GenericGroup> opaqueGroups = new ArrayList<>();
 	public List<GenericGroup> translucentGroups = new ArrayList<>();
+	/** Set for a model whose translucent order depends on the view, see {@link TranslucentDepthOrder}. */
+	TranslucentDepthOrder depthOrder;
 	public List<GenericGroup> simpleGroups = new ArrayList<>();
 	private int[] nodeIndexByObjectId = new int[0];
 	public int arrayBuffer;
@@ -181,8 +176,51 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	private final boolean[] shadowMeshBuilt = new boolean[2];
 	/** The same meshes from the model's helper, kept until the first is asked for; null when it was to make none. */
 	private FutureTask<ShadowMesh.Prepared> shadowPreparation;
-	/** Of missiles and effects that are over, see {@link MdxSkeleton}. */
+	/** Of missiles and effects that are over and of what is out of view, see {@link MdxSkeleton}. */
 	private final List<MdxSkeleton> spareSkeletons = new ArrayList<>(0);
+
+	private static final int KEPT_TEXTURE_SETS = 16;
+	/** The last sets of replaceable textures made for instances, which those with the same textures share. */
+	private Texture[][] textureSets;
+	private int nextTextureSet;
+
+	/**
+	 * The set of replaceable textures that differs from another by two of them. No set is ever written to: a forest or
+	 * the doodads of a map are thousands of instances with the same few textures.
+	 */
+	Texture[] textureSet(final Texture[] from, final int id, final Texture texture, final int otherId,
+			final Texture otherTexture) {
+		if ((from[id] == texture) && (from[otherId] == otherTexture)) {
+			return from;
+		}
+		if (this.textureSets == null) {
+			this.textureSets = new Texture[KEPT_TEXTURE_SETS][];
+		}
+		for (final Texture[] set : this.textureSets) {
+			if ((set != null) && (set[id] == texture) && (set[otherId] == otherTexture)
+					&& isSameBut(set, from, id, otherId)) {
+				return set;
+			}
+		}
+		final Texture[] made = from.clone();
+		made[id] = texture;
+		made[otherId] = otherTexture;
+		this.textureSets[this.nextTextureSet] = made;
+		this.nextTextureSet = (this.nextTextureSet + 1) % KEPT_TEXTURE_SETS;
+		return made;
+	}
+
+	private static boolean isSameBut(final Texture[] set, final Texture[] other, final int id, final int otherId) {
+		if (set.length != other.length) {
+			return false;
+		}
+		for (int i = 0; i < set.length; i++) {
+			if ((set[i] != other[i]) && (i != id) && (i != otherId)) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	boolean keepsSpareSkeletons() {
 		return this.spareSkeletons.size() < MdxSkeleton.KEPT_PER_MODEL;
@@ -190,12 +228,23 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 
 	void keepSpareSkeleton(final MdxSkeleton skeleton) {
 		this.spareSkeletons.add(skeleton);
+		((MdxHandler) this.handler).spareSkeletons.add(skeleton);
+	}
+
+	void dropSpareSkeleton(final MdxSkeleton skeleton) {
+		this.spareSkeletons.remove(skeleton);
+		((MdxHandler) this.handler).spareSkeletons.remove(skeleton);
 	}
 
 	/** One that is as good as new, or null for none. */
 	MdxSkeleton takeSpareSkeleton() {
 		final int count = this.spareSkeletons.size();
-		return count == 0 ? null : this.spareSkeletons.remove(count - 1);
+		if (count == 0) {
+			return null;
+		}
+		final MdxSkeleton skeleton = this.spareSkeletons.remove(count - 1);
+		((MdxHandler) this.handler).spareSkeletons.remove(skeleton);
+		return skeleton;
 	}
 
 	/**
@@ -262,7 +311,10 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 
 	@Override
 	public void dispose() {
-		this.spareSkeletons.clear();
+		this.textureSets = null;
+		while (takeSpareSkeleton() != null) {
+			// what all models keep together counts them too
+		}
 		dropShadowPreparation();
 		for (final ShadowMesh mesh : this.shadowMeshes) {
 			if (mesh != null) {
@@ -529,7 +581,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				});
 			}
 			final SetupGeosets.Prepared geometry = SetupGeosets.prepare(parser.getGeosets(), parser.getMaterials(),
-					parser.getBones().size() >= 256);
+					parser.getBones().size() >= 256, parser.getBones().isEmpty());
 			if (this.discarded) {
 				geometry.dispose();
 			}
@@ -722,6 +774,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		this.hierarchy = new ArrayList<>();
 		this.opaqueGroups = new ArrayList<>();
 		this.translucentGroups = new ArrayList<>();
+		this.depthOrder = null;
 		this.simpleGroups = new ArrayList<>();
 		this.nodeIndexByObjectId = new int[0];
 		this.standingPoints = null;
@@ -942,10 +995,39 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 					}
 				}
 				model.bounds.fromExtents(min, max, extent.getBoundsRadius());
+				// A few files stretch the extent of the model over an effect that flies far off (a dissipating hero),
+				// which would cull the unit while it stands in view.
+				final Bounds bounds = model.bounds;
+				final float r = bounds.r;
+				if (((bounds.x * bounds.x) + (bounds.y * bounds.y) + (bounds.z * bounds.z)) > (r * r)) {
+					for (final MdlxSequence sequence : parser.getSequences()) {
+						if (sequence.getName().startsWith("Stand")) {
+							final MdlxExtent stand = sequence.getExtent();
+							if ((stand.getBoundsRadius() > 0) && (r > (8 * stand.getBoundsRadius()))) {
+								bounds.fromExtents(stand.getMin(), stand.getMax(), stand.getBoundsRadius());
+							}
+							break;
+						}
+					}
+				}
 
 				// Sequences
 				for (final MdlxSequence sequence : parser.getSequences()) {
 					model.sequences.add(new Sequence(sequence));
+				}
+				// A walk named as a stand too ("Walk Stand Alternate") is a stand only where the model has no other with
+				// those tags: the rooted Ancients of the Reforged files have their own and walked in place.
+				for (final Sequence walk : model.sequences) {
+					if (walk.getPrimaryTags().contains(PrimaryTag.WALK) && walk.getPrimaryTags().contains(PrimaryTag.STAND)) {
+						for (final Sequence stand : model.sequences) {
+							if (stand.getPrimaryTags().contains(PrimaryTag.STAND)
+									&& !stand.getPrimaryTags().contains(PrimaryTag.WALK)
+									&& stand.getSecondaryTags().equals(walk.getSecondaryTags())) {
+								walk.getPrimaryTags().remove(PrimaryTag.STAND);
+								break;
+							}
+						}
+					}
 				}
 
 				// Global sequences
@@ -1079,7 +1161,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				final List<MdlxGeoset> geosets = this.parser.getGeosets();
 				if (this.geometry == null) {
 					this.geometry = SetupGeosets.prepare(geosets, this.parser.getMaterials(),
-							this.parser.getBones().size() >= 256);
+							this.parser.getBones().size() >= 256, this.parser.getBones().isEmpty());
 				}
 				this.upload = new SetupGeosets.Upload(model, geosets, this.geometry);
 				this.geometry = null;

@@ -124,6 +124,48 @@ class LuaHandleReleaseTest {
 		}
 	}
 
+	/** The numbers of the destroyed ones stay taken, nothing else of them does: a long game makes millions. */
+	@Test
+	void aDestroyedObjectNobodyHasAnyMoreLeavesOnlyItsNumber() {
+		final HandleJassType type = new GlobalScope().registerHandleType("unit");
+		final LuaHandles handles = new LuaHandles();
+		final Unit kept = new Unit();
+		kept.setHandleId(0x100000);
+		final long keptNumber = handles.idOf(new HandleJassValue(type, kept));
+		handles.release(kept);
+		final int count = 200_000;
+		final long before = usedMemory();
+		for (int i = 1; i <= count; i++) {
+			final Unit made = new Unit();
+			made.setHandleId(0x100000 + i);
+			assertEquals(i + 1, handles.idOf(new HandleJassValue(type, made)));
+			handles.release(made);
+			if ((i % 20_000) == 0) {
+				System.gc();
+			}
+		}
+		final long perObject = (usedMemory() - before) / count;
+		System.out.println("bytes kept for each destroyed object: " + perObject);
+		assertTrue(perObject < 70, perObject + " bytes for each");
+		assertEquals(keptNumber, handles.idOf(new HandleJassValue(type, kept)));
+		assertEquals(kept, handles.objectOf(keptNumber));
+		assertEquals(0x100001 + (count / 2), handles.releasedHandleId(2 + (count / 2)));
+	}
+
+	private static long usedMemory() {
+		for (int i = 0; i < 4; i++) {
+			System.gc();
+			try {
+				// The collector hands the objects it found on by a thread of its own.
+				Thread.sleep(50);
+			}
+			catch (final InterruptedException e) {
+				throw new IllegalStateException(e);
+			}
+		}
+		return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+	}
+
 	@Test
 	void objectsTheGameDestroysOnItsOwnAreReleasedToo() throws Exception {
 		try (LuaEnvironment lua = environment()) {

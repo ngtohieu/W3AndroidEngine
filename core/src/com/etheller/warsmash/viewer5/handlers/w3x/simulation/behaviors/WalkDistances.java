@@ -20,6 +20,8 @@ final class WalkDistances {
 	private final int firstY;
 	private final int side;
 	private final int[] costs;
+	/** How many units have been given a place on or beside each cell, null while nobody asks. */
+	private int[] taken;
 	private final MovementType movementType;
 	private final float collisionSize;
 
@@ -126,28 +128,102 @@ final class WalkDistances {
 		return (x < 0) || (y < 0) || (x >= this.side) || (y >= this.side) ? UNREACHED : this.costs[(y * this.side) + x];
 	}
 
-	/** The middle of the cell in reach that lies nearest to the point. */
+	/** The middle of the cell in reach that lies nearest to the point, the first one row by row of several. */
 	float[] nearestReached(final float x, final float y) {
-		final float[] nearest = new float[2];
+		final int pointX = this.grid.getCellX(x) - this.firstX;
+		final int pointY = this.grid.getCellY(y) - this.firstY;
+		int nearest = -1;
 		double nearestDistance = Double.POSITIVE_INFINITY;
-		for (int cy = 0; cy < this.side; cy++) {
-			for (int cx = 0; cx < this.side; cx++) {
-				if (cost(cx, cy) == UNREACHED) {
-					continue;
+		// the middle of a cell of a ring is at least so many cells away, less the half cell the point may be off its own
+		for (int ring = 0; ((ring - 0.5) * (ring - 0.5) * 1024 <= nearestDistance) || (ring == 0); ring++) {
+			final int toY = Math.min(this.side - 1, pointY + ring);
+			for (int cy = Math.max(0, pointY - ring); cy <= toY; cy++) {
+				final int step = (Math.abs(cy - pointY) == ring) || (ring == 0) ? 1 : 2 * ring;
+				for (int cx = pointX - ring; cx <= (pointX + ring); cx += step) {
+					if (cost(cx, cy) == UNREACHED) {
+						continue;
+					}
+					final double deltaX = this.grid.getWorldX(this.firstX + cx) - x;
+					final double deltaY = this.grid.getWorldY(this.firstY + cy) - y;
+					final double distance = (deltaX * deltaX) + (deltaY * deltaY);
+					final int cell = (cy * this.side) + cx;
+					if ((distance < nearestDistance) || ((distance == nearestDistance) && (cell < nearest))) {
+						nearestDistance = distance;
+						nearest = cell;
+					}
 				}
-				final float worldX = this.grid.getWorldX(this.firstX + cx);
-				final float worldY = this.grid.getWorldY(this.firstY + cy);
-				final double deltaX = worldX - x;
-				final double deltaY = worldY - y;
-				final double distance = (deltaX * deltaX) + (deltaY * deltaY);
-				if (distance < nearestDistance) {
-					nearestDistance = distance;
-					nearest[0] = worldX;
-					nearest[1] = worldY;
+			}
+		}
+		return new float[] { this.grid.getWorldX(this.firstX + (nearest % this.side)),
+				this.grid.getWorldY(this.firstY + (nearest / this.side)) };
+	}
+
+	float getCollisionSize() {
+		return this.collisionSize;
+	}
+
+	/** Counts one more, or one less, that takes the cells whose middle is less than this far from the point on both axes. */
+	void take(final float x, final float y, final float apart, final int more) {
+		if (this.taken == null) {
+			this.taken = new int[this.costs.length];
+		}
+		final int toX = Math.min(this.side - 1, this.grid.getCellX(x + apart) - this.firstX);
+		final int toY = Math.min(this.side - 1, this.grid.getCellY(y + apart) - this.firstY);
+		for (int cy = Math.max(0, this.grid.getCellY(y - apart) - this.firstY); cy <= toY; cy++) {
+			for (int cx = Math.max(0, this.grid.getCellX(x - apart) - this.firstX); cx <= toX; cx++) {
+				if ((Math.abs(this.grid.getWorldX(this.firstX + cx) - x) < apart)
+						&& (Math.abs(this.grid.getWorldY(this.firstY + cy) - y) < apart)) {
+					this.taken[(cy * this.side) + cx] += more;
+				}
+			}
+		}
+	}
+
+	/** The place, or the nearest one in reach that is not taken with nothing in the way there when there is one. */
+	float[] nearestFree(final float[] place) {
+		final int placeX = this.grid.getCellX(place[0]) - this.firstX;
+		final int placeY = this.grid.getCellY(place[1]) - this.firstY;
+		if (this.taken[(placeY * this.side) + placeX] == 0) {
+			return place;
+		}
+		// the nearest one is nearly always in sight, which spares looking along the line to each that is nearer than the last
+		int nearest = nearestFree(place, placeX, placeY, false);
+		if ((nearest >= 0) && !isInSight(place, nearest)) {
+			nearest = nearestFree(place, placeX, placeY, true);
+		}
+		return nearest < 0 ? place
+				: new float[] { this.grid.getWorldX(this.firstX + (nearest % this.side)),
+						this.grid.getWorldY(this.firstY + (nearest / this.side)) };
+	}
+
+	private int nearestFree(final float[] place, final int placeX, final int placeY, final boolean inSight) {
+		int nearest = -1;
+		int nearestDistance = Integer.MAX_VALUE;
+		for (int ring = 1; (ring < this.side) && ((ring * ring) < nearestDistance); ring++) {
+			final int toY = Math.min(this.side - 1, placeY + ring);
+			final int toX = Math.min(this.side - 1, placeX + ring);
+			for (int y = Math.max(0, placeY - ring); y <= toY; y++) {
+				final int step = Math.abs(y - placeY) == ring ? 1 : 2 * ring;
+				for (int x = (step == 1) || (placeX >= ring) ? Math.max(0, placeX - ring) : placeX + ring; x <= toX; x += step) {
+					final int cell = (y * this.side) + x;
+					if ((this.taken[cell] != 0) || (this.costs[cell] == UNREACHED)) {
+						continue;
+					}
+					final int distance = ((x - placeX) * (x - placeX)) + ((y - placeY) * (y - placeY));
+					if ((distance < nearestDistance) && (!inSight || isInSight(place, cell))) {
+						nearestDistance = distance;
+						nearest = cell;
+					}
 				}
 			}
 		}
 		return nearest;
+	}
+
+	private boolean isInSight(final float[] place, final int cell) {
+		return isLineFree(this.grid, this.movementType, this.collisionSize, place[0], place[1],
+				this.grid.getWorldX(this.firstX + (cell % this.side)),
+				this.grid.getWorldY(this.firstY + (cell / this.side)));
 	}
 
 	/** Whether nothing is in the way on the straight line. */

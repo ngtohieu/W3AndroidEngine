@@ -303,7 +303,7 @@
 	},{
 		"ids": [{"id":"AOsf", "castId": "spiritwolf"},{"id":"AIsh", "castId": "spirittroll"}],
 		"type": "NORMAL_NOTARGET",
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 			"type": "createUnitGroup",
 			"name": "summons"
 		}],
@@ -559,6 +559,12 @@
 	},{
 		"ids": [{"id":"AIpm", "castId": "itemplacemine"}],
 		"type": "NORMAL_POINTTARGET",
+		"extraTargetConditions": [{
+			"type": "isLocationTerrainWalkable",
+			"location": {
+				"type": "getTargetedLocation"
+			}
+		}],
 		"onEndCasting": [{
 				"type": "createTemporarySpellEffectOnUnit",
 				"target": {
@@ -597,6 +603,12 @@
 	},{
 		"ids": [{"id":"Ahwd", "castId": "healingward"}],
 		"type": "NORMAL_POINTTARGET",
+		"extraTargetConditions": [{
+			"type": "isLocationTerrainWalkable",
+			"location": {
+				"type": "getTargetedLocation"
+			}
+		}],
 		"onEndCasting": [{
 				"type": "createTemporarySpellEffectOnUnit",
 				"target": {
@@ -659,6 +671,12 @@
 	},{
 		"ids": [{"id":"AOwd", "castId": "ward"}],
 		"type": "NORMAL_POINTTARGET",
+		"extraTargetConditions": [{
+			"type": "isLocationTerrainWalkable",
+			"location": {
+				"type": "getTargetedLocation"
+			}
+		}],
 		"onEndCasting": [{
 				"type": "createTemporarySpellEffectOnUnit",
 				"target": {
@@ -728,6 +746,12 @@
 	},{
 		"ids": [{"id":"Aeye", "castId": "evileye"}],
 		"type": "NORMAL_POINTTARGET",
+		"extraTargetConditions": [{
+			"type": "isLocationTerrainWalkable",
+			"location": {
+				"type": "getTargetedLocation"
+			}
+		}],
 		"onAddDisabledAbility": [{
 			"type": "createStateModBuff",
 			"buffType": "INVISIBLE"
@@ -802,6 +826,12 @@
 	},{
 		"ids": [{"id":"Asta", "castId": "stasistrap"}],
 		"type": "NORMAL_POINTTARGET",
+		"extraTargetConditions": [{
+			"type": "isLocationTerrainWalkable",
+			"location": {
+				"type": "getTargetedLocation"
+			}
+		}],
 		"onAddDisabledAbility": [{
 			"type": "createStateModBuff",
 			"buffType": "INVISIBLE"
@@ -1134,9 +1164,69 @@
 							}]
 						}]
 					},{
+						"type": "createUnit",
+						"id": {
+							"type": "getAbilityUnitId"
+						},
+						"loc": {
+							"type": "getStoredLocationByKey",
+							"key": {
+								"type": "rawString",
+								"value": "targetLoc"
+							}
+						}
+					},{
+						"type": "storeValueLocally",
+						"key": {
+							"type": "rawString",
+							"value": "infernal"
+						},
+						"valueToStore": {
+							"type": "getLastCreatedUnit"
+						}
+					},{
+						"type": "if",
+						"condition": {
+							"type": "f>0",
+							"value": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "B"
+							}
+						},
+						"thenActions": [{
+								"type": "createTimedLifeBuff",
+								"buffId": {
+									"type": "getFirstBuffId",
+									"defaultId": {
+										"type": "getWar3IDFromString",
+										"id": "BNin"
+									}
+								},
+								"duration": {
+									"type": "getAbilityDataAsFloat",
+									"dataField": "B"
+								},
+								"explode": {
+									"type": "rawBoolean",
+									"value": "false"
+								}
+							},{
+								"type": "addBuff",
+								"target": {
+									"type": "getLastCreatedUnit"
+								},
+								"buff": {
+									"type": "getLastCreatedBuff"
+								}
+						}]
+					},{
 						"type": "damageArea",
 						"source": {
-							"type": "getCastingUnit"
+							"type": "getStoredUnitByKey",
+							"key": {
+								"type": "rawString",
+								"value": "infernal"
+							}
 						},
 						"target": {
 							"type": "getStoredLocationByKey",
@@ -1197,57 +1287,16 @@
 						},
 						"iterationActions": []
 					},{
-						"type": "createUnit",
-						"id": {
-							"type": "getAbilityUnitId"
-						},
-						"loc": {
-							"type": "getStoredLocationByKey",
-							"key": {
-								"type": "rawString",
-								"value": "targetLoc"
-							}
-						}
-					},{
-						"type": "if",
-						"condition": {
-							"type": "f>0",
-							"value": {
-								"type": "getAbilityDataAsFloat",
-								"dataField": "B"
-							}
-						},
-						"thenActions": [{
-								"type": "createTimedLifeBuff",
-								"buffId": {
-									"type": "getFirstBuffId",
-									"defaultId": {
-										"type": "getWar3IDFromString",
-										"id": "BNin"
-									}
-								},
-								"duration": {
-									"type": "getAbilityDataAsFloat",
-									"dataField": "B"
-								},
-								"explode": {
-									"type": "rawBoolean",
-									"value": "false"
-								}
-							},{
-								"type": "addBuff",
-								"target": {
-									"type": "getLastCreatedUnit"
-								},
-								"buff": {
-									"type": "getLastCreatedBuff"
-								}
-						}]
-					},{
 						"type": "deleteStoredValue",
 						"key": {
 							"type": "rawString",
 							"value": "targetLoc"
+						}
+					},{
+						"type": "deleteStoredValue",
+						"key": {
+							"type": "rawString",
+							"value": "infernal"
 						}
 				}]
 			}]

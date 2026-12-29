@@ -85,7 +85,8 @@ public final class InterfaceStage implements AutoCloseable {
 			"}", //
 			"Frame \"GLUETEXTBUTTON\" \"ScriptDialogButton\" { Width 0.24, Height 0.034,", //
 			"  ButtonText \"ScriptDialogButtonText\",", //
-			"  Frame \"TEXT\" \"ScriptDialogButtonText\" { FrameFont \"MasterFont\", 0.013, \"\", } }", //
+			"  Frame \"TEXT\" \"ScriptDialogButtonText\" { FrameFont \"MasterFont\", 0.013, \"\",", //
+			"    FontColor 0.99 0.827 0.0705 1.0, FontHighlightColor 1.0 1.0 1.0 1.0, } }", //
 			"Frame \"FRAME\" \"QuestDialog\" { Width 0.48, Height 0.46,", //
 			"  Frame \"BACKDROP\" \"QuestBackdrop\" { SetAllPoints, }", //
 			"  Frame \"TEXT\" \"QuestTitleValue\" { FrameFont \"MasterFont\", 0.011, \"\", }", //
@@ -196,7 +197,9 @@ public final class InterfaceStage implements AutoCloseable {
 		((Viewer) this.viewer).done = new ArrayList<>();
 		((Viewer) this.viewer).things = new LinkedHashMap<>();
 		((Viewer) this.viewer).chosen = new ArrayList<>();
+		((Viewer) this.viewer).lit = new ArrayList<>();
 		this.viewer.simulation = this.simulation;
+		TestObjects.set(this.ui, "heatRelief", new HeatRelief(null));
 		TestObjects.set(this.ui, "rootFrame", this.root);
 		TestObjects.set(this.ui, "uiViewport", this.viewport);
 		TestObjects.set(this.ui, "war3MapViewer", this.viewer);
@@ -204,6 +207,7 @@ public final class InterfaceStage implements AutoCloseable {
 		TestObjects.set(this.ui, "messages", this.messages);
 		TestObjects.set(this.ui, "multiboard", this.multiboard);
 		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
+		TestObjects.set(this.ui, "heroPanels", new HeroPanels(this.ui));
 		TestObjects.set(this.ui, "teamResources", new MeleeUITeamResources(this.ui));
 		TestObjects.set(this.ui, "timerDialogs", this.timerDialogs);
 		TestObjects.set(this.ui, "timerDialogSlots", new HashMap<>());
@@ -296,6 +300,8 @@ public final class InterfaceStage implements AutoCloseable {
 		Map<RenderWidget, Vector2> things;
 		/** What was selected last, as the world shows it. */
 		List<RenderWidget> chosen;
+		/** What has the circle of the pointer over it. */
+		List<RenderWidget> lit;
 
 		private Viewer() {
 			super(null, null, null, null);
@@ -332,12 +338,22 @@ public final class InterfaceStage implements AutoCloseable {
 
 		/** The thing at the point; the game's own picking, by its models, is not needed to tell what a press does. */
 		private RenderWidget thing(final float x, final float y, final float reach, final CWidgetFilterFunction filter) {
+			RenderWidget nearest = null;
+			float nearestDistance = Float.MAX_VALUE;
 			for (final Map.Entry<RenderWidget, Vector2> thing : this.things.entrySet()) {
-				if ((thing.getValue().dst(x, y) <= reach) && filter.call(thing.getKey().getSimulationWidget())) {
-					return thing.getKey();
+				final float distance = thing.getValue().dst(x, y);
+				if ((distance <= reach) && (distance < nearestDistance)
+						&& filter.call(thing.getKey().getSimulationWidget())) {
+					nearest = thing.getKey();
+					nearestDistance = distance;
 				}
 			}
-			return null;
+			return nearest;
+		}
+
+		@Override
+		public RenderWidget rayPickUnit(final float x, final float y) {
+			return rayPickUnit(x, y, CWidgetFilterFunction.ACCEPT_ALL);
 		}
 
 		@Override
@@ -354,7 +370,7 @@ public final class InterfaceStage implements AutoCloseable {
 		@Override
 		public RenderWidget pickNearestUnit(final float x, final float y, final float tolerancePx,
 				final CWidgetFilterFunction filter) {
-			return null;
+			return thing(x, y, 20 + tolerancePx, filter);
 		}
 
 		@Override
@@ -378,10 +394,12 @@ public final class InterfaceStage implements AutoCloseable {
 
 		@Override
 		public void showUnitMouseOverHighlight(final RenderWidget unit) {
+			this.lit.add(unit);
 		}
 
 		@Override
 		public void clearUnitMouseOverHighlight(final RenderWidget unit) {
+			this.lit.remove(unit);
 		}
 
 		@Override
@@ -404,6 +422,7 @@ public final class InterfaceStage implements AutoCloseable {
 
 		@Override
 		public void clearUnitMouseOverHighlight() {
+			this.lit.clear();
 		}
 	}
 

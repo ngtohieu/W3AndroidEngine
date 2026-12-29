@@ -9,6 +9,7 @@ public class ParticleEmitter2 extends MdxEmitter<MdxComplexInstance, ParticleEmi
 
 	protected final MdxNode node;
 	private int lastEmissionKey;
+	private float lastSquirtRate;
 	private BirthSource birthSource;
 
 	public ParticleEmitter2(final MdxComplexInstance instance, final ParticleEmitter2Object emitterObject) {
@@ -23,10 +24,27 @@ public class ParticleEmitter2 extends MdxEmitter<MdxComplexInstance, ParticleEmi
 		this.instance = null;
 		this.currentEmission = 0;
 		this.lastEmissionKey = -1;
+		this.lastSquirtRate = 0;
 		this.birthSource = null;
 		for (int i = 0, n = this.objects.size(); i < n; i++) {
 			this.objects.get(i).renew();
 		}
+	}
+
+	/** How many values {@link #keepEmission} writes. */
+	static final int EMISSION_VALUES = 3;
+
+	/** Writes where the emission is, for the emitter that goes on in its place. */
+	void keepEmission(final float[] values, final int offset) {
+		values[offset] = this.currentEmission;
+		values[offset + 1] = this.lastEmissionKey;
+		values[offset + 2] = this.lastSquirtRate;
+	}
+
+	void resumeEmission(final float[] values, final int offset) {
+		this.currentEmission = values[offset];
+		this.lastEmissionKey = (int) values[offset + 1];
+		this.lastSquirtRate = values[offset + 2];
 	}
 
 	/** Decides the births of a frame, and where each is, in place of the model's emission rate and place. */
@@ -64,7 +82,16 @@ public class ParticleEmitter2 extends MdxEmitter<MdxComplexInstance, ParticleEmi
 			final int keyframe = emitterObject.getEmissionRate(emissionRateHeap, instance.sequence, instance.frame,
 					instance.counter);
 
-			if (emitterObject.squirt != 0) {
+			if (emitterObject.steppedSquirt) {
+				// Measured on 1.29: all at once when the rate rises above zero, not again at later keys while it stays
+				// there; a negative rate counts as zero.
+				if ((emissionRateHeap[0] > 0) && (this.lastSquirtRate <= 0)) {
+					this.currentEmission += emissionRateHeap[0];
+				}
+
+				this.lastSquirtRate = emissionRateHeap[0];
+			}
+			else if (emitterObject.squirt != 0) {
 				if (keyframe != this.lastEmissionKey) {
 					this.currentEmission += emissionRateHeap[0];
 				}

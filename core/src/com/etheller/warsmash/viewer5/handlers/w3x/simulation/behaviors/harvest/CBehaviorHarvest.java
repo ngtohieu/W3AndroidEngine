@@ -23,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
@@ -294,6 +295,31 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 			}
 		}
 		return this.unit.pollNextOrderBehavior(simulation);
+	}
+
+	/**
+	 * The tree it was sent to cannot be walked up to: a worker that stopped where another tree is in reach cuts that
+	 * one. None is walked to from here, so that a worker shut off from the trees does not search again and again.
+	 */
+	@Override
+	public void onWalkGivenUp(final CSimulation game) {
+		final CDestructable tree = otherTreeInReach(game);
+		if (tree != null) {
+			this.unit.order(game, new COrderTargetWidget(this.unit.getPlayerIndex(), this.abilityHarvest.getHandleId(),
+					OrderIds.harvest, tree.getHandleId(), true), true);
+		}
+	}
+
+	/** Another tree than the one it was sent to that can be cut from where the worker stands, or null. */
+	public CDestructable otherTreeInReach(final CSimulation game) {
+		if (!(this.target instanceof CDestructable) || this.abilityHarvest.isLost()
+				|| !this.unit.getOrderQueue().isEmpty()) {
+			return null;
+		}
+		final CDestructable tree = CBehaviorReturnResources.findNearestTree(this.unit, this.abilityHarvest, game,
+				this.unit);
+		return (tree != null) && (tree != this.target)
+				&& this.unit.canReach(tree, this.abilityHarvest.getTreeAttack().getRange()) ? tree : null;
 	}
 
 	@Override

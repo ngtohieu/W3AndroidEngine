@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -109,6 +110,16 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 	}
 
 	@Override
+	public boolean isInCastTime() {
+		return (this.castStartTick != 0) && !this.doneEffect;
+	}
+
+	@Override
+	public boolean isAboutToCast() {
+		return (this.castStartTick == 0) && !this.doneEffect;
+	}
+
+	@Override
 	public boolean isInBackswing() {
 		return this.doneEffect && !this.channeling;
 	}
@@ -148,7 +159,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
+				+ CTimer.wholeSteps(this.unit.getCastBackswingPoint());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = this.unit.getPlayerIndex();
 		this.orderId = this.ability.getBaseOrderId();
@@ -171,7 +182,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
+				+ CTimer.wholeSteps(this.unit.getCastBackswingPoint());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = issuingPlayerIndex;
 		this.orderId = orderId;
@@ -308,11 +319,11 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		if (this.backswing == null) {
 			this.backswing = new CExactExpiry();
 		}
-		this.backswing.start(game, getCastPoint() + this.unit.getUnitType().getCastBackswingPoint());
+		this.backswing.start(game, getCastPoint() + this.unit.getCastBackswingPoint());
 	}
 
 	private float getCastPoint() {
-		return this.effectAtCastStart ? 0 : this.unit.getUnitType().getCastPoint();
+		return this.effectAtCastStart ? 0 : this.unit.getCastPoint();
 	}
 
 	private boolean backswingOver(final CSimulation game, final int ticksSinceCast) {
@@ -460,7 +471,8 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 			final int manaCost = CReleaseCheats.manaCost(game, this.unit, this.ability.getChargedManaCost());
 			// The effect may take the ability from the unit, change its numbers or use its item up.
 			final War3ID cooldownKey = CBehaviorAbilityBuilderBase.cooldownKey(this.ability);
-			final float cooldown = this.ability.getCooldown();
+			final float cooldown = CUnitBonuses.cooldown(this.unit, this.ability,
+					this.ability.getCooldown());
 			if (this.channeling) {
 				game.unitLoopSoundEffectEvent(this.unit, this.ability.getAlias());
 			} else {

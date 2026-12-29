@@ -5,6 +5,7 @@ import static com.etheller.warsmash.parsers.jass.ai.AIUnits.distance;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
@@ -33,22 +34,23 @@ final class AITowns {
 		float[] start = ai.player.getStartLocation();
 		// A map can found a player's first town away from its start location (and next to another player's mine);
 		// the town is where its hall stands.
-		final CUnit hall = findOwnHallNear(ai, start[0], start[1]);
+		final List<CUnit> units = ai.simulation.viewUnitsIncludingNew();
+		final CUnit hall = findOwnHallNear(ai, units, start[0], start[1]);
 		if (hall != null) {
 			start = new float[] { hall.getX(), hall.getY() };
 		}
-		final CUnit mine = findGoldMineNear(ai, start[0], start[1], 1600f);
+		final CUnit mine = findGoldMineNear(units, start[0], start[1], 1600f);
 		ai.towns.add(new AITown(0, start[0], start[1], mine));
-		refreshTowns(ai);
+		refreshTowns(ai, units);
 		if (!ai.attackCaptain.isHomeSet()) {
 			AIAttack.resetCaptainLocations(ai);
 		}
 	}
 
-	private static CUnit findGoldMineNear(final AIController ai, final float x, final float y, final float radius) {
+	private static CUnit findGoldMineNear(final List<CUnit> units, final float x, final float y, final float radius) {
 		CUnit best = null;
 		float bestDistance = radius;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : units) {
 			if (!unit.isDead() && (unit.getGoldMineData() != null) && (unit.getOverlayedGoldMineData() == null)) {
 				final float d = distance(x, y, unit.getX(), unit.getY());
 				if (d < bestDistance) {
@@ -60,10 +62,11 @@ final class AITowns {
 		return best;
 	}
 
-	private static CUnit findOwnHallNear(final AIController ai, final float x, final float y) {
+	private static CUnit findOwnHallNear(final AIController ai, final List<CUnit> units, final float x,
+			final float y) {
 		CUnit best = null;
 		float bestDistance = Float.MAX_VALUE;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : units) {
 			if (ai.isOurs(unit) && unit.isBuilding() && !unit.isDead()
 					&& unit.getClassifications().contains(CUnitClassification.TOWNHALL)) {
 				final float d = distance(x, y, unit.getX(), unit.getY());
@@ -90,10 +93,19 @@ final class AITowns {
 	}
 
 	static void refreshTowns(final AIController ai) {
+		refreshTowns(ai, ai.simulation.getUnits());
+	}
+
+	/** Also with the units made in this very step, which a script may have placed just before it asks. */
+	static void refreshTownsNow(final AIController ai) {
+		refreshTowns(ai, ai.simulation.viewUnitsIncludingNew());
+	}
+
+	private static void refreshTowns(final AIController ai, final List<CUnit> units) {
 		// The few units the towns ask for, found in one pass over the match's units rather than two for each town.
 		final List<CUnit> overlays = new ArrayList<>(0);
 		final List<CUnit> halls = new ArrayList<>(0);
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : units) {
 			if (unit.getOverlayedGoldMineData() != null) {
 				overlays.add(unit);
 			}
@@ -104,13 +116,13 @@ final class AITowns {
 		for (final AITown town : ai.towns) {
 			CUnit mine = town.getMine();
 			if ((mine == null) || ai.isGone(mine)) {
-				mine = findGoldMineNear(ai, town.getX(), town.getY(), town.getId() == 0 ? 1600f : 400f);
+				mine = findGoldMineNear(units, town.getX(), town.getY(), town.getId() == 0 ? 1600f : 400f);
 				town.setMine(mine);
 			}
 			town.setOverlay(findOverlayOn(overlays, mine));
 			town.setHall(findHallNear(halls, town));
 		}
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : units) {
 			if (!ai.isOurs(unit) || !unit.isBuilding()) {
 				continue;
 			}
@@ -120,7 +132,7 @@ final class AITowns {
 				continue;
 			}
 			final CUnit mine = overlay ? unit.getOverlayedGoldMineData().getParentGoldMineUnit()
-					: findGoldMineNear(ai, unit.getX(), unit.getY(), 1000f);
+					: findGoldMineNear(units, unit.getX(), unit.getY(), 1000f);
 			if (mine == null) {
 				continue;
 			}
@@ -377,13 +389,19 @@ final class AITowns {
 			return null;
 		}
 		final AITown town = ai.pendingExpansion;
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (ai.isEnemy(unit) && !unit.isInvulnerable()
-					&& (distance(town.getX(), town.getY(), unit.getX(), unit.getY()) <= EXPANSION_FOE_RADIUS)) {
-				return unit;
-			}
-		}
-		return null;
+		// The first in the order of a search of the place, not the oldest unit.
+		final CUnit[] found = { null };
+		ai.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(new Rectangle(town.getX() - EXPANSION_FOE_RADIUS,
+				town.getY() - EXPANSION_FOE_RADIUS, EXPANSION_FOE_RADIUS * 2, EXPANSION_FOE_RADIUS * 2), (unit) -> {
+					if (!unit.isDead() && !unit.isHidden() && ai.isEnemy(unit) && !unit.isInvulnerable()
+							&& (distance(town.getX(), town.getY(), unit.getX(),
+									unit.getY()) <= EXPANSION_FOE_RADIUS)) {
+						found[0] = unit;
+						return true;
+					}
+					return false;
+				});
+		return found[0];
 	}
 
 	static CUnit getExpansionPeon(final AIController ai) {

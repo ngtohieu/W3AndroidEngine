@@ -3,7 +3,6 @@ package com.etheller.warsmash.launcher.lan;
 import java.io.IOException;
 import java.util.List;
 
-import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanTimings;
 import net.warsmash.lan.transport.LanDiscovery;
 import net.warsmash.lan.transport.LanLoop;
@@ -19,7 +18,7 @@ public final class LanBrowser {
 	private long lastSearch;
 
 	public LanBrowser(final LanNetwork network, final LanTimings timings) throws IOException {
-		this(network, timings, LanProtocol.DEFAULT_PORT, LanProtocol.DEFAULT_PORT);
+		this(network, timings, network.discoveryPort(), network.discoveryPort());
 	}
 
 	public LanBrowser(final LanNetwork network, final LanTimings timings, final int bindPort, final int targetPort)
@@ -56,6 +55,11 @@ public final class LanBrowser {
 			this.lastSearch = now;
 			this.discovery.search();
 		}
+	}
+
+	/** Asks the game's host for the picture of its map; it comes as {@link LanDiscovery.Found#picture}. */
+	public void requestPicture(final long gameId) {
+		this.discovery.requestPicture(gameId);
 	}
 
 	public List<LanDiscovery.Found> games() {

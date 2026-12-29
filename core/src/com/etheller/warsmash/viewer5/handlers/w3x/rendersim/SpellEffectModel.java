@@ -32,6 +32,13 @@ public final class SpellEffectModel implements SimulationRenderComponentModel {
 	}
 
 	@Override
+	public void removeAtOnce() {
+		for (final RenderSpellEffect effect : this.effects) {
+			effect.removeAtOnce();
+		}
+	}
+
+	@Override
 	public boolean isOver() {
 		for (final RenderSpellEffect effect : this.effects) {
 			if (effect.getModelInstance() != null) {

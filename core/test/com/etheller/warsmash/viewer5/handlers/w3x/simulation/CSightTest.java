@@ -11,12 +11,15 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.TestObjects;
@@ -323,6 +326,7 @@ class CSightTest {
 		final ArgbImage pathing = new ArgbImage(4, 4, pixels);
 		final CSimulation game = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(game, "pathingGrid", this.grid);
+		standAlone(game);
 		final CUnitType type = TestObjects.allocate(CUnitType.class);
 		final CUnit structure = TestObjects.allocate(CUnit.class);
 		TestObjects.set(structure, "unitType", type);
@@ -341,9 +345,18 @@ class CSightTest {
 		assertFalse(seenFrom(AT, AT, 9, false)[AT][AT + 5]);
 	}
 
+	/** What making a structure asks of the game besides its pathing. */
+	private static void standAlone(final CSimulation game) {
+		TestObjects.set(game, "worldCollision", new CWorldCollision(new Rectangle(-100000, -100000, 200000, 200000), 1000f));
+		TestObjects.set(game, "removedUnits", new ArrayList<CUnit>());
+		TestObjects.set(game, "units", new ArrayList<CUnit>());
+		TestObjects.set(game, "newUnits", new ArrayList<CUnit>());
+	}
+
 	/** A structure three cells of the fog of war wide and high, in the middle of the map. */
 	private CUnit wideStructure(final CSimulation game, final float occluderHeight) throws IOException {
 		TestObjects.set(game, "pathingGrid", this.grid);
+		standAlone(game);
 		TestObjects.set(game, "terrainData", terrain());
 		TestObjects.set(game, "daytime", true);
 		final CGameplayConstants constants = TestObjects.allocate(CGameplayConstants.class);
@@ -436,6 +449,7 @@ class CSightTest {
 	void aLoadedGameWorksTheHeightsOutAgain() throws IOException {
 		final CSimulation game = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(game, "pathingGrid", this.grid);
+		standAlone(game);
 		TestObjects.set(game, "terrainData", terrain());
 		final CSightHeights before = game.getSightHeights();
 		assertTrue(before == game.getSightHeights());
@@ -497,8 +511,20 @@ class CSightTest {
 		int level;
 		int radius;
 		boolean flying;
+		/** Each cell asks two others: without the answers kept a far one would ask the near ones millions of times. */
+		private final Map<Integer, Boolean> known = new HashMap<>();
 
 		boolean hidden(final int dx, final int dy) {
+			final Integer cell = (dx * 1000) + dy;
+			Boolean hidden = this.known.get(cell);
+			if (hidden == null) {
+				hidden = isHidden(dx, dy);
+				this.known.put(cell, hidden);
+			}
+			return hidden;
+		}
+
+		private boolean isHidden(final int dx, final int dy) {
 			final int x = this.viewerX + dx;
 			final int y = this.viewerY + dy;
 			if ((x < 0) || (y < 0) || (x >= TILES) || (y >= TILES)) {

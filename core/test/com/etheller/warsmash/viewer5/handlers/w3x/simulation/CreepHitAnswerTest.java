@@ -33,6 +33,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelUnitTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveNoTarget;
@@ -50,6 +51,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CGenericDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CRegenType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
@@ -61,6 +63,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPla
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegionManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 
 /** The spells with which creeps answer a hit on themselves or on a friend. */
@@ -104,6 +108,7 @@ class CreepHitAnswerTest {
 		TestObjects.set(this.game, "timerFiringExactTime", Double.NaN);
 		TestObjects.set(this.game, "addedTimers", new ArrayList<>());
 		TestObjects.set(this.game, "units", new ArrayList<CUnit>());
+		TestObjects.set(this.game, "newUnits", new ArrayList<CUnit>());
 		TestObjects.set(this.game, "postUpdateCallbacks", new ArrayList<Runnable>());
 		TestObjects.set(this.game, "gameData", TestObjects.allocate(GameDataConstants.class));
 		TestObjects.set(this.game, "eventTypeToEvents", new EnumMap<>(JassGameEventsWar3.class));
@@ -224,7 +229,7 @@ class CreepHitAnswerTest {
 		localStore.put(ABLocalStoreKeys.ABILITYEDITORDATA, new Element("Test", new DataTable(null)));
 		final War3ID id = War3ID.fromString("Atst");
 		final int handleId = this.nextHandleId++;
-		return castId.equals("roar")
+		return (castId.equals("roar") || castId.equals("windwalk"))
 				? new CAbilityAbilityBuilderActiveNoTarget(handleId, id, id, Collections.singletonList(level), config,
 						localStore)
 				: new CAbilityAbilityBuilderActiveUnitTarget(handleId, id, id, Collections.singletonList(level), config,
@@ -286,19 +291,38 @@ class CreepHitAnswerTest {
 	}
 
 	@Test
-	void hexPolymorphAndRoarAnswerNoHit() throws IOException {
-		for (final String spell : new String[] { "hex", "polymorph", "roar" }) {
-			setUp();
-			final LoggingUnit caster = caster(spell, X);
-			final LoggingUnit friend = unit(CREEPS, X - 100, 500);
-			unit(CREEPS, X - 150, 500);
-			unit(CREEPS, X - 200, 500);
-			final LoggingUnit knight = unit(0, X + 100, 835);
-			hit(caster, knight);
-			hit(friend, knight);
-			endStep();
-			assertTrue(caster.orders.isEmpty(), spell);
+	void hexGoesOnAStrongUnit() throws IOException {
+		assertEquals(0, answers("hex", 0, 420, 0, 0, false), "Footman");
+		assertEquals(1, answers("hex", 0, 835, 0, 0, false), "Knight");
+		assertEquals(0, answers("hex", 0, 835, 0, 0, true), "hero");
+		assertEquals(0, answers("hex", PASSIVE, 835, 0, 0, false), "of a neutral player");
+	}
+
+	@Test
+	void polymorphGoesOnACasterWithManaOrAStrongUnit() throws IOException {
+		assertEquals(0, answers("polymorph", 0, 420, 0, 0, false), "Footman");
+		assertEquals(1, answers("polymorph", 0, 835, 0, 0, false), "Knight");
+		assertEquals(1, answers("polymorph", 0, 290, 100, 200, false), "Priest with mana");
+		assertEquals(0, answers("polymorph", 0, 835, 99, 200, false), "a caster short of mana");
+		assertEquals(0, answers("polymorph", 0, 835, 0, 0, true), "hero");
+	}
+
+	@Test
+	void roarNeedsThreeAlliesAndAStrongEnoughAttacker() throws IOException {
+		assertEquals(0, roars(1, 420), "two allies with the caster");
+		assertEquals(1, roars(2, 420));
+		assertEquals(0, roars(2, 150), "an attacker nearly dead");
+	}
+
+	private int roars(final int friends, final float attackerLife) throws IOException {
+		setUp();
+		final LoggingUnit caster = caster("roar", X);
+		for (int i = 0; i < friends; i++) {
+			unit(CREEPS, X - (100 * (i + 1)), 500);
 		}
+		hit(caster, unit(0, X + 100, attackerLife));
+		endStep();
+		return caster.orders.size();
 	}
 
 	@Test
@@ -500,6 +524,256 @@ class CreepHitAnswerTest {
 		assertEquals(looked + 60, orderTick(healer, 0));
 	}
 
+	private List<Integer> healsOfAWoundedFriend(final boolean attackedLater) throws IOException {
+		setUp();
+		final LoggingUnit friend = unit(CREEPS, X + 200, 500);
+		TestObjects.set(friend, "life", 100f);
+		final LoggingUnit healer = caster("creepheal", X);
+		final int made = this.game.getGameTurnTick();
+		run(40);
+		if (attackedLater) {
+			final LoggingUnit attacker = unit(0, X + 300, 420);
+			((CUnit) attacker).orders.currentBehavior = new FixedAttack(attacker, friend);
+			hit(friend, attacker);
+			endStep();
+		}
+		run(100);
+		final List<Integer> heals = new ArrayList<>();
+		for (final int tick : healer.casts) {
+			heals.add(tick - made);
+		}
+		return heals;
+	}
+
+	@Test
+	void aHealerHealsAWoundedFriendWithoutAnyFight() throws IOException {
+		final List<Integer> heals = healsOfAWoundedFriend(false);
+		assertTrue(heals.get(0) <= CAST_POINT_TICKS + 3, heals.toString());
+		for (int i = 1; i < heals.size(); i++) {
+			assertEquals(CAST_POINT_TICKS + COOLDOWN_TICKS, heals.get(i) - heals.get(i - 1), 1, heals.toString());
+		}
+		assertEquals(5, heals.size(), heals.toString());
+		assertEquals(heals, healsOfAWoundedFriend(true));
+	}
+
+	/** A map can give a Channel ability the order of the Heal. */
+	@Test
+	void aChannelSpellWithTheOrderOfTheHealIsOrderedToo() {
+		TestObjects.set(this.game, "channelOrderTakesPoint", new HashMap<>());
+		final LoggingUnit healer = unit(CREEPS, X, 500);
+		final CAbilityChannelUnitTarget heal = new CAbilityChannelUnitTarget(this.nextHandleId++,
+				War3ID.fromString("Atst"));
+		TestObjects.set(heal.getChannelSpell(), "baseOrderId", OrderIds.creepheal);
+		TestObjects.set(heal, "targetsAllowed", EnumSet.noneOf(CTargetType.class));
+		TestObjects.set(heal, "castRange", 500f);
+		add(healer, heal);
+		final LoggingUnit friend = unit(CREEPS, X + 200, 500);
+		TestObjects.set(friend, "life", 200f);
+		hit(friend, unit(0, X + 300, 420));
+		endStep();
+		assertEquals(Collections.singletonList(OrderIds.creepheal + "@100"), healer.orders);
+	}
+
+	/** The unit attacks the other one, its first swing already behind it or not. */
+	private void fight(final LoggingUnit unit, final CUnit victim, final boolean swung) {
+		((CUnit) unit).orders.currentBehavior = new FixedAttack(unit, victim);
+		unit.armed = true;
+		unit.setCooldownEndTime(swung ? this.game.getGameTurnTick() + 1000 : 0);
+	}
+
+	/** Lets the creeps look at their spells, step after step, while their fights stay as they are. */
+	private void think(final int ticks) {
+		for (int i = 0; i < ticks; i++) {
+			TestObjects.set(this.game, "gameTurnTick", this.game.getGameTurnTick() + 1);
+			for (final LoggingUnit unit : this.units) {
+				if (unit.getPlayerIndex() == CREEPS) {
+					CCreepCasting.tryCreepCast(unit, this.game);
+				}
+			}
+			endStep();
+		}
+	}
+
+	/** Measured on 1.29: neither a fight nor an enemy that arrives brings a cast, only a hit after a swing of its own. */
+	@Test
+	void chainLightningAndPurgeAreCastAtHitsAfterTheFirstSwing() throws IOException {
+		for (final String spell : new String[] { "chainlightning", "purge" }) {
+			for (final boolean friend : new boolean[] { false, true }) {
+				for (final float life : new float[] { 50, 420, 2000 }) {
+					for (final boolean hero : new boolean[] { false, true }) {
+						setUp();
+						final String message = spell + " friend " + friend + " life " + life + " hero " + hero;
+						final LoggingUnit caster = caster(spell, X);
+						final LoggingUnit victim = friend ? unit(CREEPS, X + 200, 500) : caster;
+						final LoggingUnit enemy = unit(0, X + 100, life);
+						enemy.hero = hero ? TestObjects.allocate(CAbilityHero.class) : null;
+						fight(enemy, victim, true);
+						fight(caster, enemy, true);
+						think(100);
+						assertEquals(List.of(), caster.orders, message);
+						fight(caster, enemy, false);
+						hit(victim, enemy);
+						endStep();
+						assertEquals(List.of(), caster.orders, message + ", no swing yet");
+						think(60);
+						fight(caster, enemy, true);
+						hit(victim, enemy);
+						endStep();
+						assertEquals(1, caster.orders.size(), message);
+						assertEquals(this.game.getGameTurnTick(), orderTick(caster, 0), message);
+					}
+				}
+			}
+		}
+	}
+
+	/** Measured on 1.29: two casters far apart share the gate; the cast that was refused is not made up for. */
+	@Test
+	void creepsFarApartShareOneCastASecond() {
+		final LoggingUnit first = caster("chainlightning", X);
+		final LoggingUnit second = caster("chainlightning", X + 2900);
+		final LoggingUnit enemy = unit(0, X + 100, 500);
+		final LoggingUnit other = unit(0, X + 2800, 500);
+		fight(first, enemy, true);
+		fight(second, other, true);
+		hit(first, enemy);
+		hit(second, other);
+		endStep();
+		think(40);
+		assertEquals(1, first.orders.size());
+		assertEquals(List.of(), second.orders);
+		hit(second, other);
+		endStep();
+		assertEquals(List.of(OrderIds.chainlightning + "@140"), second.orders);
+	}
+
+	/** Measured on 1.29: Wind Walk comes at the hit that leaves a third of the maximum life or less. */
+	@Test
+	void windWalkIsCastAtAHitThatLeavesAThirdOfTheLife() throws IOException {
+		for (final float[] life : new float[][] { { 3000, 1006, 0 }, { 3000, 1005, 1 }, { 1200, 406, 0 }, { 1200, 405, 1 },
+				{ 3000, 300, 1 } }) {
+			setUp();
+			final LoggingUnit caster = unit(CREEPS, X, life[0]);
+			add(caster, spell("windwalk"));
+			TestObjects.set(caster, "life", life[1]);
+			final LoggingUnit friend = unit(CREEPS, X + 200, 1200);
+			TestObjects.set(friend, "life", 100f);
+			final LoggingUnit enemy = unit(0, X + 100, 500);
+			fight(caster, enemy, true);
+			hit(friend, enemy);
+			endStep();
+			think(60);
+			assertEquals(List.of(), caster.orders);
+			hit(caster, enemy);
+			endStep();
+			assertEquals((int) life[2], caster.orders.size(), Arrays.toString(life));
+		}
+	}
+
+	@Test
+	void aCreepThatGuardsNeverCastsCyclone() {
+		final LoggingUnit caster = caster("cyclone", X);
+		final LoggingUnit enemy = unit(0, X + 100, 500);
+		fight(caster, enemy, true);
+		think(60);
+		hit(caster, enemy);
+		endStep();
+		think(20);
+		assertEquals(List.of(), caster.orders);
+	}
+
+	/** Measured on 1.29: Sleep goes on the one that hit, whatever its life, when another awake one fights too. */
+	@Test
+	void sleepNeedsTwoAwakeArmedAttackers() throws IOException {
+		assertEquals(1, sleeps("fights", false));
+		assertEquals(1, sleeps("fights", true));
+		assertEquals(0, sleeps("none", false));
+		assertEquals(0, sleeps("none", true));
+		assertEquals(0, sleeps("stands", false));
+		assertEquals(0, sleeps("asleep", false));
+		assertEquals(0, sleeps("unarmed", false));
+	}
+
+	private int sleeps(final String second, final boolean friend) throws IOException {
+		setUp();
+		final LoggingUnit caster = caster("sleep", X);
+		final LoggingUnit victim = friend ? unit(CREEPS, X + 300, 500) : caster;
+		final LoggingUnit enemy = unit(0, X + 100, 420);
+		fight(enemy, victim, true);
+		if (!second.equals("none")) {
+			final LoggingUnit other = unit(0, X - 100, 420);
+			if (second.equals("stands")) {
+				other.armed = true;
+			}
+			else {
+				fight(other, victim, true);
+				other.armed = !second.equals("unarmed");
+			}
+			if (second.equals("asleep")) {
+				other.addStateModBuff(new StateModBuff(StateModBuffType.SLEEPING, 1));
+				other.computeUnitState(this.game, StateModBuffType.SLEEPING);
+				((CUnit) other).orders.currentBehavior = new FixedAttack(other, victim);
+			}
+		}
+		think(30);
+		assertEquals(List.of(), caster.orders, "nobody was hit");
+		hit(victim, enemy);
+		endStep();
+		assertEquals(caster.orders.isEmpty() ? List.of() : List.of(enemy.getHandleId()), caster.targets);
+		return caster.orders.size();
+	}
+
+	private LoggingUnit flyer(final float x) {
+		final LoggingUnit flyer = unit(0, x, 500);
+		TestObjects.set(flyer.getUnitType(), "movementType", PathingGrid.MovementType.FLY);
+		TestObjects.set(flyer, "targetedAs", EnumSet.of(CTargetType.AIR));
+		return flyer;
+	}
+
+	/** Measured on 1.29: Ensnare goes on a flyer whose attack hits the creep, in the same step, and on no other hit. */
+	@Test
+	void ensnareIsCastAtTheHitOfAFlyer() {
+		final LoggingUnit trapper = caster("ensnare", X);
+		final LoggingUnit flyer = flyer(X + 100);
+		final LoggingUnit footman = unit(0, X + 100, 500);
+		trapper.armed = true;
+		hit(trapper, flyer);
+		endStep();
+		assertEquals(List.of(), trapper.orders, "attacks nobody");
+		fight(trapper, footman, true);
+		think(60);
+		trapper.orders.clear();
+		trapper.targets.clear();
+		fight(trapper, footman, true);
+		think(60);
+		assertEquals(List.of(), trapper.orders, "a flyer that is only there");
+		hit(trapper, footman);
+		endStep();
+		assertEquals(List.of(), trapper.orders, "a unit on the ground");
+		trapper.damage(this.game, flyer, new CGenericDamageFlags(false, false), CAttackType.SPELLS, CDamageType.MAGIC,
+				null, 5f);
+		endStep();
+		assertEquals(List.of(), trapper.orders, "a spell");
+		hit(trapper, flyer);
+		endStep();
+		assertEquals(List.of(OrderIds.ensnare + "@" + this.game.getGameTurnTick()), trapper.orders);
+		assertEquals(List.of(flyer.getHandleId()), trapper.targets);
+	}
+
+	@Test
+	void theHitOfAFlyerOnAFriendAsksForNoEnsnare() {
+		final LoggingUnit trapper = caster("ensnare", X);
+		final LoggingUnit friend = unit(CREEPS, X + 200, 500);
+		final LoggingUnit footman = unit(0, X + 100, 500);
+		fight(trapper, footman, true);
+		think(60);
+		trapper.orders.clear();
+		fight(trapper, footman, true);
+		hit(friend, flyer(X + 100));
+		endStep();
+		assertEquals(List.of(), trapper.orders);
+	}
+
 	private static int orderTick(final LoggingUnit unit, final int index) {
 		return Integer.parseInt(unit.orders.get(index).split("@")[1]);
 	}
@@ -516,12 +790,19 @@ class CreepHitAnswerTest {
 		public AbilityTarget getTarget() {
 			return this.target;
 		}
+
+		@Override
+		public boolean isWithinRange(final CSimulation simulation) {
+			return true;
+		}
 	}
 
 	private static final class LoggingUnit extends CUnit {
 		private final List<String> orders = new ArrayList<>();
 		private final List<Integer> casts = new ArrayList<>();
+		private final List<Integer> targets = new ArrayList<>();
 		private CAbilityHero hero;
+		private boolean armed;
 
 		LoggingUnit(final int handleId, final int owner, final float x, final float y, final float life,
 				final CUnitType type) {
@@ -535,12 +816,18 @@ class CreepHitAnswerTest {
 		}
 
 		@Override
+		public List<CUnitAttack> getCurrentAttacks() {
+			return this.armed ? Collections.singletonList(null) : Collections.emptyList();
+		}
+
+		@Override
 		public boolean isVisible(final CSimulation simulation, final int toPlayerIndex) {
 			return true;
 		}
 
 		@Override
 		public void fireOrderEvents(final CSimulation game, final COrderTargetWidget order) {
+			this.targets.add(order.getTarget(game).getHandleId());
 			this.orders.add(order.getOrderId() + "@" + game.getGameTurnTick());
 		}
 

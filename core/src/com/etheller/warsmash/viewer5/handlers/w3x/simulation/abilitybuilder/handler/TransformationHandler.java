@@ -10,6 +10,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -44,6 +45,10 @@ public class TransformationHandler {
 			final CUnitType newType, final boolean keepRatios, final boolean addAlternateTagAfter,
 			final OnTransformationActions actions, final CAbility ability, final boolean updateArt) {
 		final CPlayer pl = game.getPlayer(unit.getPlayerIndex());
+		if ((actions != null) && actions.keepsType) {
+			switchBonuses(game, localStore, unit, addAlternateTagAfter, actions);
+			return;
+		}
 		if (actions != null) {
 			pl.setGold(Math.max(pl.getGold() - actions.goldCost, 0));
 			pl.setLumber(Math.max(pl.getLumber() - actions.lumberCost, 0));
@@ -92,6 +97,60 @@ public class TransformationHandler {
 		}
 	}
 
+	private static void switchBonuses(final CSimulation game, final Map<String, Object> localStore, final CUnit unit,
+			final boolean on, final OnTransformationActions actions) {
+		if (!on) {
+			dropBonuses(game, localStore, unit, actions.onUntransformActions, actions.castId);
+		}
+		else if ((localStore.put(ABLocalStoreKeys.FORMWITHOUTTYPE, true) == null) && (actions.onTransformActions != null)) {
+			runActions(game, localStore, unit, actions.onTransformActions, actions.castId);
+		}
+	}
+
+	/** Takes what the form gave from a unit that kept its type; false if it has nothing of the form. */
+	public static boolean dropBonuses(final CSimulation game, final Map<String, Object> localStore, final CUnit unit,
+			final List<ABAction> onUntransformActions, final int castId) {
+		if (localStore.remove(ABLocalStoreKeys.FORMWITHOUTTYPE) == null) {
+			return false;
+		}
+		if (onUntransformActions != null) {
+			runActions(game, localStore, unit, onUntransformActions, castId);
+		}
+		return true;
+	}
+
+	private static void runActions(final CSimulation game, final Map<String, Object> localStore, final CUnit unit,
+			final List<ABAction> actions, final int castId) {
+		for (final ABAction action : actions) {
+			action.runAction(game, unit, localStore, castId);
+		}
+	}
+
+	/** The type a unit has when none of its timed forms is left. */
+	public static War3ID getOwnTypeId(final CUnit unit) {
+		War3ID typeId = unit.getTypeId();
+		// Forms taken in each other may name each other as the type before.
+		for (int i = unit.getAbilities().size(); i >= 0; i--) {
+			final ABTimedTransformationBuff form = formOfType(unit, typeId);
+			if (form == null) {
+				break;
+			}
+			typeId = form.getTypeAfterForm().getTypeId();
+		}
+		return typeId;
+	}
+
+	private static ABTimedTransformationBuff formOfType(final CUnit unit, final War3ID typeId) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability instanceof ABTimedTransformationBuff)
+					&& typeId.equals(((ABTimedTransformationBuff) ability).getFormTypeId())) {
+				return (ABTimedTransformationBuff) ability;
+			}
+		}
+		final ABTimedTransformationBuff left = unit.getFormWithoutBuff();
+		return (left != null) && typeId.equals(left.getFormTypeId()) ? left : null;
+	}
+
 	/**
 	 * A trigger may have killed or removed the unit in the middle of the change: it has given its food back. One that
 	 * reincarnates still has its food.
@@ -117,9 +176,7 @@ public class TransformationHandler {
 	private static void runUntransformActions(final CSimulation game, final Map<String, Object> localStore,
 			final CUnit unit, final OnTransformationActions actions) {
 		if (actions.onUntransformActions != null) {
-			for (final ABAction action : actions.onUntransformActions) {
-				action.runAction(game, unit, localStore, actions.castId);
-			}
+			runActions(game, localStore, unit, actions.onUntransformActions, actions.castId);
 		}
 	}
 
@@ -158,9 +215,11 @@ public class TransformationHandler {
 		if (timer != null) {
 			game.unregisterTimer(timer);
 		}
-		timer = (new DelayTimerTimer(
-				new AltitudeAdjustmentTimer(game, unit, newType.getDefaultFlyingHeight(), altitudeAdjustmentDuration),
-				localStore, altitudeAdjustmentDelay));
+		game.dropFlyHeightChanges(unit);
+		final AltitudeAdjustmentTimer rise = new AltitudeAdjustmentTimer(game, unit, newType.getDefaultFlyingHeight(),
+				altitudeAdjustmentDuration);
+		unit.beginFormHeightChange(rise);
+		timer = new DelayTimerTimer(rise, localStore, altitudeAdjustmentDelay);
 		timer.start(game);
 		localStore.put(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT, timer);
 		TransformationHandler.setUnitID(game, localStore, unit, newType, keepRatios, addAlternateTagAfter, actions,
@@ -193,9 +252,12 @@ public class TransformationHandler {
 		if (timer != null) {
 			game.unregisterTimer(timer);
 		}
-		timer = new AltitudeAdjustmentTimer(game, unit, newType.getDefaultFlyingHeight(), altitudeAdjustmentDuration);
-		timer.start(game);
-		localStore.put(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT, timer);
+		game.dropFlyHeightChanges(unit);
+		final AltitudeAdjustmentTimer landing = new AltitudeAdjustmentTimer(game, unit,
+				newType.getDefaultFlyingHeight(), altitudeAdjustmentDuration);
+		unit.beginFormHeightChange(landing);
+		landing.start(game);
+		localStore.put(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT, landing);
 	}
 
 	public static void startSlowTransformation(final CSimulation game, final Map<String, Object> localStore,
@@ -206,6 +268,9 @@ public class TransformationHandler {
 		final CTimer timer = (CTimer) localStore.get(ABLocalStoreKeys.WAITING_ANIMATION);
 		if (timer != null) {
 			game.unregisterTimer(timer);
+		}
+		if (actions.keepsType) {
+			return;
 		}
 		unit.getUnitAnimationListener().queueAnimation(PrimaryTag.STAND,
 				addAlternateTagAfter ? SequenceUtils.EMPTY : EnumSet.of(SecondaryTag.ALTERNATE), true);
@@ -221,7 +286,19 @@ public class TransformationHandler {
 						immediateLanding, landingDelay, altitudeAdjustmentDuration);
 			}
 		} else {
+			// The height a hero takes comes with the new type, not when the change begins.
+			if (!unit.getUnitType().isHero()) {
+				setHeight(game, unit, newType.getStartFlyHeight());
+			}
 			TransformationHandler.playMorphAnimation(unit, addAlternateTagAfter);
+		}
+	}
+
+	/** A unit in a net stays pulled down. */
+	private static void setHeight(final CSimulation game, final CUnit unit, final float height) {
+		game.dropFlyHeightChanges(unit);
+		if (!unit.isSnared()) {
+			unit.setFlyHeight(height);
 		}
 	}
 
@@ -229,12 +306,17 @@ public class TransformationHandler {
 			final CUnit unit, final CUnitType newType, final boolean keepRatios, final OnTransformationActions actions,
 			final AbilityBuilderAbility ability, final boolean addAlternateTagAfter, final boolean permanent,
 			final boolean takingOff) {
+		final boolean landing = !takingOff && (unit.getMovementType() == MovementType.FLY)
+				&& (newType.getMovementType() != MovementType.FLY);
 		if (!takingOff) {
 			// A landing unit is brought down by its altitude timer, which may outlast the change of form.
-			final boolean landing = (unit.getMovementType() == MovementType.FLY)
-					&& (newType.getMovementType() != MovementType.FLY);
 			TransformationHandler.setUnitID(game, localStore, unit, newType, keepRatios, addAlternateTagAfter, actions,
 					ability, !landing);
+		}
+		// Measured on 1.29: the height of the form is written at the order and once more at the end, over one that a script
+		// set between the two. A unit still on its way there goes on.
+		if ((takingOff || landing) && unit.getTypeId().equals(newType.getTypeId()) && !unit.isFormHeightChanging()) {
+			setHeight(game, unit, newType.getDefaultFlyingHeight());
 		}
 		if (permanent) {
 			unit.remove(game, ability);
@@ -245,6 +327,13 @@ public class TransformationHandler {
 			final CUnit unit, final CUnitType newType, final boolean keepRatios, final OnTransformationActions actions,
 			final AbilityBuilderAbility ability, final boolean addAlternateTagAfter, final boolean permanent,
 			final boolean playMorph) {
+		if ((actions != null) && actions.keepsType) {
+			switchBonuses(game, localStore, unit, addAlternateTagAfter, actions);
+			if (permanent) {
+				unit.remove(game, ability);
+			}
+			return;
+		}
 		if (newType.getTypeId().equals(unit.getTypeId())) {
 			if (!addAlternateTagAfter && (actions != null)) {
 				// The end of another form has given the unit its type back; what this one gave goes now.
@@ -270,8 +359,32 @@ public class TransformationHandler {
 		final CTimer altitudeAdjustment = (CTimer) localStore.remove(ABLocalStoreKeys.ACTIVE_ALTITUDE_ADJUSTMENT);
 		if (altitudeAdjustment != null) {
 			game.unregisterTimer(altitudeAdjustment);
+			unit.endFormHeightChange();
 			unit.setFlyHeight(unit.getUnitType().getDefaultFlyingHeight());
 		}
+	}
+
+	/** Ends every rise or landing of the unit's abilities: it was made for the heights of a type the unit has no more. */
+	public static void dropHeightChanges(final CSimulation game, final CUnit unit) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if (ability instanceof AbilityBuilderAbility) {
+				dropHeightChange(game, ((AbilityBuilderAbility) ability).getLocalStore(), unit);
+			}
+		}
+	}
+
+	/** Ends a morph into a form that the unit does not take after all: it looks and stands as before. */
+	public static void dropMorph(final CSimulation game, final Map<String, Object> localStore, final CUnit unit,
+			final OnTransformationActions actions) {
+		if (actions.keepsType) {
+			return;
+		}
+		final CTimer timer = (CTimer) localStore.remove(ABLocalStoreKeys.WAITING_ANIMATION);
+		if (timer != null) {
+			game.unregisterTimer(timer);
+		}
+		setHeight(game, unit, unit.getUnitType().getStartFlyHeight());
+		setTags(unit, false);
 	}
 
 	/** Takes away the buff of the ability's timed form from a unit that is back in its own form already. */
@@ -328,6 +441,9 @@ public class TransformationHandler {
 		private List<ABAction> onTransformActions;
 		private List<ABAction> onUntransformActions;
 		private int castId;
+		/** Whether the unit gets only what the actions give and none of the new type. */
+		@SavedDefault("false")
+		private boolean keepsType;
 
 		public OnTransformationActions(final List<ABAction> onUntransformActions, int castId) {
 			this.onUntransformActions = onUntransformActions;
@@ -345,8 +461,18 @@ public class TransformationHandler {
 		}
 
 		public OnTransformationActions createUntransformActions() {
-			return new OnTransformationActions(-this.goldCost, -this.lumberCost,
+			final OnTransformationActions actions = new OnTransformationActions(-this.goldCost, -this.lumberCost,
 					this.foodCost != null ? -this.foodCost : null, null, this.onUntransformActions, this.castId);
+			actions.keepsType = this.keepsType;
+			return actions;
+		}
+
+		public void setKeepsType(final boolean keepsType) {
+			this.keepsType = keepsType;
+		}
+
+		public boolean isKeepsType() {
+			return this.keepsType;
 		}
 
 		public int getCastId() {

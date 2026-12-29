@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 
@@ -14,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityHumanBuild;
@@ -24,6 +26,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAb
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityLoad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.CBehaviorOrcBuild;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -400,6 +404,70 @@ class BuildOrderLifeTest extends SimulationTestWorld {
 			assertEquals(50, player(OWNER).getGold(), race + "");
 			assertEquals(2 * FOOD, player(OWNER).getFoodUsed(), race + "");
 			assertTrue(this.worker.isIdleForAttack(), race + "");
+		}
+	}
+
+	/** A late worker kept a little way from the taken site, by those that stand there, gives the order up where it is. */
+	@Test
+	void aWorkerHeldUpNearATakenSiteGivesTheOrderUp() throws IOException {
+		final int[] pixels = new int[16];
+		Arrays.fill(pixels, 0xFFFF00FF);
+		TestObjects.set(this.types.get(TOWER), "buildingPathingPixelMap", new ArgbImage(4, 4, pixels));
+		TestObjects.set(this.types.get(TOWER), "preventedPathingTypes", EnumSet.of(CBuildingPathingType.UNBUILDABLE));
+		newGame();
+		this.worker = create(Race.ORC.worker, OWNER, SITE_X, SITE_Y + 1000);
+		orderBuilding(Race.ORC, SITE_X);
+		run(1);
+		final CBehaviorOrcBuild build = (CBehaviorOrcBuild) ((CBehaviorMove) this.worker.getCurrentBehavior())
+				.getRangedBehavior();
+		this.worker.setPoint(SITE_X, SITE_Y + 160, this.game.getWorldCollision(), this.game.getRegionManager());
+		assertFalse(build.actsWhereHeldUp(this.game), "nothing stands there yet");
+		create(TOWER, OWNER, SITE_X, SITE_Y);
+		this.worker.setPoint(SITE_X, SITE_Y + 600, this.game.getWorldCollision(), this.game.getRegionManager());
+		assertFalse(build.actsWhereHeldUp(this.game), "still a long way off");
+		this.worker.setPoint(SITE_X, SITE_Y + 160, this.game.getWorldCollision(), this.game.getRegionManager());
+		assertTrue(build.actsWhereHeldUp(this.game));
+		assertTrue(build.isWithinRange(this.game));
+	}
+
+	/** The workers of a group are all charged at the order; one that comes late learns at the site that it is taken. */
+	@Test
+	void aWorkerWalksUpToASiteThatWasTakenAndIsPaidBackThere() throws IOException {
+		for (final War3ID id : new War3ID[] { TOWER, TREE }) {
+			TestObjects.set(this.types.get(id), "preventedPathingTypes", EnumSet.of(CBuildingPathingType.UNBUILDABLE));
+		}
+		for (final Race race : Race.values()) {
+			for (int saved = 0; saved < 2; saved++) {
+				final String when = race + " saved " + saved;
+				newGame();
+				final int first = create(race.worker, OWNER, SITE_X - 300, SITE_Y).getHandleId();
+				this.worker = create(race.worker, OWNER, SITE_X + 1000, SITE_Y);
+				final CUnit third = create(race.worker, OWNER, SITE_X, SITE_Y - 1000);
+				final int thirdId = third.getHandleId();
+				orderBuilding(race, SITE_X);
+				for (final CUnit unit : new CUnit[] { this.game.getUnit(first), third }) {
+					assertTrue(unit.order(this.game, race.building.getValue(), new AbilityPointTarget(SITE_X, SITE_Y)));
+				}
+				assertEquals(GOLD - (3 * COST), player(OWNER).getGold(), when);
+				while (buildings(race) == 0) {
+					run(1);
+				}
+				run(5);
+				if (saved == 1) {
+					saveAndLoadWorker();
+				}
+				assertEquals(GOLD - (3 * COST), player(OWNER).getGold(), when + " paid back on the way");
+				run(20 * SECOND);
+				assertEquals(1, buildings(race), when);
+				assertEquals(GOLD - COST, player(OWNER).getGold(), when);
+				assertEquals(FOOD, player(OWNER).getFoodUsed(), when);
+				for (final int id : new int[] { this.worker.getHandleId(), thirdId }) {
+					final CUnit late = this.game.getUnit(id);
+					assertTrue(late.isIdleForAttack(), when);
+					final double left = Math.hypot(late.getX() - SITE_X, late.getY() - SITE_Y);
+					assertTrue(left < 300, when + " stopped " + left + " from the site");
+				}
+			}
 		}
 	}
 }

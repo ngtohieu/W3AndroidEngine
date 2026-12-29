@@ -23,12 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.badlogic.gdx.Input;
-import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.launcher.CustomKeys;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
@@ -167,7 +167,132 @@ class EndedGameTest {
 
 			ui.cineFilter.setStartColor(0, 0, 0, 255);
 			ui.cineFilter.display(true);
-			TestObjects.call(ui, "renderCineFilter", new Class<?>[] { SpriteBatch.class }, new Object[] { null });
+			assertFalse(ui.isCineFilterShown());
+		}
+	}
+
+	/** Presses OK where the player sees it. */
+	private static void pressOk(final GameFingers fingers) {
+		final GameWindows.Control ok = control(fingers.windows.scoreControls(), "ScoreScreenOkButton");
+		final float[] middle = fingers.middle(ok.at);
+		fingers.down(0, middle);
+		fingers.up(0, middle);
+		fingers.pass(600);
+	}
+
+	/** Maps hide, fade and scale the frame of the whole interface, which the score screen is made under. */
+	@Test
+	void theScoreScreenStandsWhateverAScriptDidToTheInterface() throws IOException {
+		final Map<String, Consumer<GameUI>> done = new LinkedHashMap<>();
+		done.put("hidden", root -> root.setScriptHidden(true));
+		done.put("faded", root -> root.setRenderAlpha(0));
+		done.put("scaled", root -> root.setRenderScale(0.01f));
+		done.put("its frames hidden", root -> {
+			for (final UIFrame child : new ArrayList<>(root.getChildFrames())) {
+				child.setVisible(false);
+			}
+		});
+		for (final Map.Entry<String, Consumer<GameUI>> way : done.entrySet()) {
+			for (final boolean after : new boolean[] { false, true }) {
+				final int[] left = new int[1];
+				final String at = way.getKey() + (after ? " after" : " before") + " the end";
+				try (GameFingers fingers = fingers(SHAPES[1], HudStage.Data.values()[0], left)) {
+					final MeleeUI ui = fingers.ui;
+					final GameUI root = fingers.windows.hud.stage.root;
+					if (!after) {
+						way.getValue().accept(root);
+					}
+					ui.endGame(true);
+					if (after) {
+						// the step in which the script ends the game goes on
+						way.getValue().accept(root);
+					}
+					assertTrue(ui.scoreScreen.isVisible(), at);
+					ui.scoreScreen.stayAlone(ui.cursorFrame);
+					fingers.windows.hud.measure();
+					assertTrue(root.getFrameByName("ScoreScreenOkButton", 0).isVisibleOnScreen(), at);
+					assertEquals(1f, root.getRenderAlpha(), at);
+					assertEquals(1f, root.getRenderScale(), at);
+					pressOk(fingers);
+					assertEquals(1, left[0], at);
+				}
+			}
+		}
+	}
+
+	private static void withoutPart(final FrameDefinition screen, final String part) {
+		screen.getInnerFrames().removeIf(frame -> part.equals(frame.getName()));
+		for (final FrameDefinition frame : screen.getInnerFrames()) {
+			withoutPart(frame, part);
+		}
+	}
+
+	private static void partsOf(final FrameDefinition screen, final Set<String> parts) {
+		for (final FrameDefinition frame : screen.getInnerFrames()) {
+			parts.add(frame.getName());
+			partsOf(frame, parts);
+		}
+	}
+
+	private static FrameDefinition scoreScreenOf(final GameFingers fingers) {
+		return fingers.windows.hud.stage.root.getTemplates().getFrame("ScoreScreenFrame");
+	}
+
+	/** The frame files of the game's versions differ, and so may those of a data set someone put together. */
+	@Test
+	void aScoreScreenTheDataHasNotAllOfNeverHoldsThePlayer() throws IOException {
+		final Set<String> parts = new TreeSet<>();
+		try (GameFingers fingers = fingers(SHAPES[1], HudStage.Data.values()[0], new int[1])) {
+			partsOf(scoreScreenOf(fingers), parts);
+		}
+		assertTrue(parts.contains("ScoreScreenOkButton") && parts.contains("ScoreScreen5ColumnButton4"), parts.toString());
+		parts.add("ScoreScreenFrame");
+		final Set<String> shownWithout = new TreeSet<>();
+		for (final String part : parts) {
+			final int[] left = new int[1];
+			try (GameFingers fingers = fingers(SHAPES[1], HudStage.Data.values()[0], left)) {
+				TestObjects.set(fingers.ui, "exitGameRunnable", (Runnable) () -> left[0]++);
+				fingers.windows.closedScoreScreen(fingers.ui::quitMission);
+				if ("ScoreScreenFrame".equals(part)) {
+					fingers.windows.hud.stage.root.getTemplates().put(part, null);
+				}
+				else {
+					withoutPart(scoreScreenOf(fingers), part);
+				}
+				fingers.ui.endGame(true);
+				if (left[0] == 0) {
+					shownWithout.add(part);
+					fingers.windows.hud.measure();
+					pressOk(fingers);
+				}
+				assertEquals(1, left[0], "without " + part);
+			}
+		}
+		assertTrue(shownWithout.contains("ScoreScreenScrollBar") && shownWithout.contains("ScoreScreenSaveReplayButton"),
+				shownWithout.toString());
+	}
+
+	/** A game nobody is listed of, as when a script takes every player off the screen, and one of every slot. */
+	@Test
+	void theScoreScreenOfNoPlayersAndOfAllLetsThePlayerGoOn() throws IOException {
+		for (final int players : new int[] { 0, 1, 2, 24 }) {
+			for (final boolean back : new boolean[] { false, true }) {
+				final int[] left = new int[1];
+				try (GameFingers fingers = fingers(SHAPES[1], HudStage.Data.values()[0], left, Math.max(1, players))) {
+					if (players == 0) {
+						fingers.windows.hud.stage.simulation.getPlayer(0).setSlotState(CPlayerSlotState.EMPTY);
+					}
+					fingers.ui.endGame(true);
+					fingers.windows.hud.measure();
+					if (back) {
+						fingers.ui.keyDown(Input.Keys.BACK);
+					}
+					else {
+						pressOk(fingers);
+					}
+					assertEquals(1, left[0], players + " players, back " + back);
+				}
+			}
 		}
 	}
 

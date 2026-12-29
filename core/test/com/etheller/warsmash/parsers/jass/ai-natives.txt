@@ -1,0 +1,83 @@
+AddAssault 2 integer integer
+AddDefenders 2 integer integer
+AddGuardPost 3 integer real real
+AttackMoveKill 1 unit
+AttackMoveXY 2 integer integer
+CaptainAtGoal 0
+CaptainAttack 2 real real
+CaptainGoHome 0
+CaptainGroupSize 0
+CaptainInCombat 1 boolean
+CaptainIsEmpty 0
+CaptainIsFull 0
+CaptainIsHome 0
+CaptainReadiness 0
+CaptainRetreating 0
+ClearCaptainTargets 0
+ClearHarvestAI 0
+CommandsWaiting 0
+CreateCaptains 0
+FillGuardPosts 0
+GetAiPlayer 0
+GetBuilding 1 player
+GetCreepCamp 3 integer integer boolean
+GetEnemyBase 0
+GetEnemyExpansion 0
+GetExpansionFoe 0
+GetExpansionPeon 0
+GetHeroLevelAI 0
+GetLastCommand 0
+GetLastData 0
+GetMegaTarget 0
+GetMinesOwned 0
+GetNextExpansion 0
+GetTownUnitCount 3 integer integer boolean
+GetUnitCount 1 integer
+GetUnitCountDone 1 integer
+GetUnitGoldCost 1 integer
+GetUnitWoodCost 1 integer
+GetUpgradeGoldCost 1 integer
+GetUpgradeLevel 1 integer
+GroupTimedLife 1 boolean
+HarvestGold 2 integer integer
+HarvestWood 2 integer integer
+IgnoredUnits 1 integer
+InitAssault 0
+MeleeDifficulty 0
+PopLastCommand 0
+PurchaseZeppelin 0
+RemoveInjuries 0
+ResetCaptainLocs 0
+ReturnGuardPosts 0
+SetCampaignAI 0
+SetCaptainHome 3 integer real real
+SetExpansion 2 unit integer
+SetGroupsFlee 1 boolean
+SetHeroLevels 1 code
+SetHeroesFlee 1 boolean
+SetHeroesTakeItems 1 boolean
+SetIgnoreInjured 1 boolean
+SetMeleeAI 0
+SetNewHeroes 1 boolean
+SetPeonsRepair 1 boolean
+SetProduce 3 integer integer integer
+SetReplacementCount 1 integer
+SetSlowChopping 1 boolean
+SetTargetHeroes 1 boolean
+SetUnitsFlee 1 boolean
+SetUpgrade 1 integer
+SetWatchMegaTargets 1 boolean
+ShiftTownSpot 2 real real
+StartGetEnemyBase 0
+StartThread 1 code
+StopGathering 0
+SuicidePlayer 2 player boolean
+SuicidePlayerUnits 2 player boolean
+SuicideUnit 2 integer integer
+SuicideUnitEx 3 integer integer integer
+TeleportCaptain 2 real real
+TownHasHall 1 integer
+TownHasMine 1 integer
+TownThreatened 0
+UnitAlive 1 unit
+WaitGetEnemyBase 0

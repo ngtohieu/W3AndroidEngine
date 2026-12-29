@@ -238,10 +238,14 @@ class BoundaryTilesTest {
 
 	/** Runs the shaders' own text: the arithmetic of this function reads the same in Lua. */
 	private static float brightness(final float shadow, final float mark, final float fog) {
+		return brightness(shadow, mark, fog, 0);
+	}
+
+	private static float brightness(final float shadow, final float mark, final float fog, final int overlay) {
 		final Matcher matcher = FUNCTION.matcher(Shaders.GROUND_SHADE);
 		assertTrue(matcher.find());
 		try (LuaState state = new LuaState()) {
-			state.run("max = math.max "
+			state.run("max = math.max u_fogOverlay = " + overlay + " "
 					+ "function clamp(v, low, high) return math.min(math.max(v, low), high) end "
 					+ "function mix(a, b, t) return a * (1 - t) + b * t end "
 					+ "function groundShade(shadow, fog) " + matcher.group(1).replace("float ", "local ") + " end "
@@ -272,6 +276,10 @@ class BoundaryTilesTest {
 
 	/** The colour laid over the ground, from the shaders' own text like the brightness. */
 	private static float[] tint(final float mark, final float fog, final float maskShade) {
+		return tint(mark, fog, maskShade, 0);
+	}
+
+	private static float[] tint(final float mark, final float fog, final float maskShade, final int overlay) {
 		final Matcher matcher = Pattern.compile("vec3 groundTint\\(vec2 shadow, float fog\\) \\{(.*?)\\}", Pattern.DOTALL)
 				.matcher(Shaders.GROUND_SHADE);
 		assertTrue(matcher.find());
@@ -281,7 +289,7 @@ class BoundaryTilesTest {
 					+ "local scaled = {} scaled.__mul = function(c, s) return setmetatable({c[1] * s, c[2] * s, c[3] * s}, scaled) end "
 					+ "scaled.__div = function(c, s) return c * (1 / s) end "
 					+ "function vec3(r, g, b) return setmetatable({r, g, b}, scaled) end "
-					+ "u_maskShade = " + maskShade + " "
+					+ "u_maskShade = " + maskShade + " u_fogOverlay = " + overlay + " u_noMaskTint = 0 "
 					+ "function groundTint(shadow, fog) " + matcher.group(1).replace("float ", "local ") + " end "
 					+ "red, green, blue = table.unpack(groundTint({r = 0, g = " + mark + "}, " + fog + "))", "=tint");
 			final float[] color = new float[3];
@@ -295,12 +303,12 @@ class BoundaryTilesTest {
 	}
 
 	@Test
-	void fogTintsTheBoundaryTilesOnly() {
+	void fogTintsBoundaryTilesAndOtherGroundAlike() {
 		for (final float maskShade : new float[] { MASKED, 1 }) {
 			assertArrayEquals(new float[] { 10.67f, 10.67f, 21.33f }, tint(1, FOGGED, maskShade), 0.01f);
 			assertArrayEquals(new float[3], tint(1, 0, maskShade), 0.01f);
 			assertArrayEquals(new float[3], tint(1, maskShade, maskShade), 0.01f);
-			assertArrayEquals(new float[3], tint(0, FOGGED, maskShade), 0.01f);
+			assertArrayEquals(new float[] { 10.67f, 10.67f, 21.33f }, tint(0, FOGGED, maskShade), 0.01f);
 			// halfway the colour is half that of fog and the cover halfway between the two
 			assertArrayEquals(new float[] { 6.27f, 6.27f, 12.55f }, tint(1, FOGGED / 2, maskShade), 0.01f);
 			final float half = (FOGGED + maskShade) / 2;
@@ -309,6 +317,44 @@ class BoundaryTilesTest {
 		// a white picture in fog
 		assertEquals(96, (brightness(0, 1, FOGGED) * 255) + tint(1, FOGGED, 1)[0], 0.5f);
 		assertEquals(106, (brightness(0, 1, FOGGED) * 255) + tint(1, FOGGED, 1)[2], 0.5f);
+	}
+
+	@Test
+	void theFogOfTheReforgedGraphicsIsLaidOverTheFinishedGround() {
+		assertEquals(1, brightness(0, 0, 0, 1), 0.0001f);
+		assertEquals(0.75f, brightness(0.25f, 0, 0, 1), 0.0001f);
+		assertEquals(170 / 255f, brightness(0, 0, FOGGED / 2, 1), 0.0001f);
+		assertEquals(85 / 255f, brightness(0, 0, FOGGED, 1), 0.0001f);
+		// a shadow in the fog still shows instead of adding up to black
+		assertEquals(42.5f / 255f, brightness(0.5f, 0, FOGGED, 1), 0.0001f);
+		assertEquals(0, brightness(0.5f, 0, 1, 1), 0.0001f);
+		for (final float maskShade : new float[] { MASKED, 1 }) {
+			assertArrayEquals(new float[3], tint(0, 0, maskShade, 1), 0.01f);
+			assertArrayEquals(new float[] { 5.33f, 5.33f, 10.67f }, tint(0, FOGGED / 2, maskShade, 1), 0.01f);
+			assertArrayEquals(new float[] { 10.67f, 10.67f, 21.33f }, tint(0, FOGGED, maskShade, 1), 0.01f);
+			final float half = (FOGGED + maskShade) / 2;
+			assertArrayEquals(new float[] { 8 * half, 8 * half, 16 * half }, tint(0, half, maskShade, 1), 0.01f);
+			assertArrayEquals(new float[3], tint(0, maskShade, maskShade, 1), 0.01f);
+		}
+		// a white picture in fog
+		assertEquals(0.375f, brightness(0, 0, FOGGED, 1) + (tint(0, FOGGED, 1, 1)[0] / 255), 0.001f);
+		assertEquals(0.417f, brightness(0, 0, FOGGED, 1) + (tint(0, FOGGED, 1, 1)[2] / 255), 0.001f);
+	}
+
+	@Test
+	void theBoundaryTilesAreTheSameInBothGraphics() {
+		for (float fog = 0; fog <= 1; fog += 0.05f) {
+			assertEquals(brightness(0.4f, 1, fog), brightness(0.4f, 1, fog, 1), 0.0001f);
+			assertArrayEquals(tint(1, fog, 1), tint(1, fog, 1, 1), 0.0001f);
+		}
+	}
+
+	@Test
+	void waterHasTheFogOfTheGround() {
+		final String water = TerrainShaders.Water.frag;
+		assertTrue(water.contains(Shaders.GROUND_SHADE));
+		// over the finished water, after the shadows on it
+		assertTrue(water.indexOf("color.rgb += groundTint(vec2(0.0), fogOfWarData)") > water.indexOf("u_shadowMask, screen"));
 	}
 
 	@Test

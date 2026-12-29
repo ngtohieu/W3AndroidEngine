@@ -8,3 +8,6 @@ target_link_options(w3aproject PRIVATE -Wl,-z,max-page-size=16384)
 
 # The patched Lua of the scripted maps, with its JNI bridge.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../lua/native lua)
+
+# The VP9 decoder for the menu recordings a device's own decoders cannot play.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/jni/vpx vpx)

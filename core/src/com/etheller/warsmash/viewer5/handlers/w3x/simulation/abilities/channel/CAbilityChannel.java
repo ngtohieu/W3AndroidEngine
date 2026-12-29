@@ -27,6 +27,12 @@ public class CAbilityChannel extends CAbilityNoTargetSpellBase implements Channe
 		return false;
 	}
 
+	// Measured on 1.29: a Channel ability never shows its Effectart, only its Casterart.
+	@Override
+	public boolean showsEffectArt() {
+		return false;
+	}
+
 	@Override
 	public int getBaseOrderId() {
 		return this.spell.getBaseOrderId();

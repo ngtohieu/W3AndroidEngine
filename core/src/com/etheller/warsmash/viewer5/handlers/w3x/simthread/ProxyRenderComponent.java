@@ -29,6 +29,14 @@ public final class ProxyRenderComponent implements SimulationRenderComponentMode
 	}
 
 	@Override
+	public void removeAtOnce() {
+		final RenderEvent event = this.controller.begin(RenderCallCodes.COMPONENT_REMOVE);
+		event.a = this.id;
+		event.b = 1;
+		this.controller.emitPending();
+	}
+
+	@Override
 	public void setHeight(final float height) {
 		final RenderEvent event = this.controller.begin(RenderCallCodes.COMPONENT_SET_HEIGHT);
 		event.a = this.id;

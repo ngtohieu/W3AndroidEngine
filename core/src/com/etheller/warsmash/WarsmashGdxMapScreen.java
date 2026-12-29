@@ -30,6 +30,8 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.interpreter.ast.util.JassProfiler;
+import com.etheller.warsmash.input.PointerHolder;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.units.HashedGameObject;
 import com.etheller.warsmash.util.GraphicsContext;
 import com.etheller.warsmash.util.SessionResources;
@@ -105,6 +107,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameExit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.HudViewport;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.InterfaceScenes;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MeleeUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.toggle.MeleeToggleUI;
@@ -126,6 +129,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 
 	private Scene uiScene;
+	private Scene filterScene;
 	private WarsmashUI meleeUI;
 	private MeleeUI baseMeleeUI;
 	private final TouchTarget touchTarget;
@@ -134,6 +138,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	private static final int LAYER_LOWER = 0;
 	private static final int LAYER_UPPER = 1;
 	private static final int LAYER_MODAL = 2;
+	private static final int LAYER_FILTER = 3;
 	/** Under the models of a map's own frames, GameUI.SCRIPT_SPRITE_DEPTH, and over the console's models. */
 	private static final float UPPER_LAYER_DEPTH = 0.6f;
 	/** Frames a dropped game's screens need to be disposed before the next game loads. */
@@ -436,9 +441,10 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 		Log.info("Loaded");
 
-		final Scene portraitScene = this.viewer.addPortraitScene();
-		this.uiScene = this.viewer.addSimpleScene();
-		this.uiScene.alpha = true;
+		final InterfaceScenes scenes = new InterfaceScenes(this.viewer);
+		final Scene portraitScene = scenes.portrait;
+		this.filterScene = scenes.filter;
+		this.uiScene = scenes.ui;
 		if (ENABLE_AUDIO) {
 			this.uiScene.enableAudio();
 		}
@@ -576,6 +582,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 						}
 					}
 				});
+		baseMeleeUI.setConfiguration(this.menuScreen.getConfiguration());
 		baseMeleeUI.setResultShownOutside(this.menuScreen.showsResultOutside());
 		baseMeleeUI.setReforgedSkin(this.menuScreen.isReforgedLoadingScreens());
 		this.baseMeleeUI = baseMeleeUI;
@@ -602,6 +609,10 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		modalContentInstance.layer = LAYER_MODAL;
 		modalContentInstance.setLocation(0f, 0f, 0.8f);
 		modalContentInstance.setScene(this.uiScene);
+		final LibGDXContentLayerModelInstance filterContentInstance = (LibGDXContentLayerModelInstance) libgdxContentModel
+				.addInstance();
+		filterContentInstance.layer = LAYER_FILTER;
+		filterContentInstance.setScene(this.filterScene);
 	}
 
 	/**
@@ -651,7 +662,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 			Log.error(failure.getMessage());
 			this.scriptFailureIssue = MapIssue.ofFailure(this.commonEnv.getScriptError());
 			this.scriptFailureReason = this.scriptFailureIssue != MapIssue.NONE ? this.scriptFailureIssue.english
-					: failure.shown();
+					: failure.shown(LauncherText::inGame);
 			this.scriptFailed = true;
 			this.quitAtStart = true;
 		}
@@ -792,6 +803,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		// A larger interface shows the bottom of its design; a taller screen shows its middle.
 		final float uiSceneY = (yScale < 1) ? 0 : ((0.6f - uiSceneHeight) / 2);
 		this.uiScene.camera.ortho(uiSceneX, uiSceneWidth + uiSceneX, uiSceneY, uiSceneHeight + uiSceneY, -1024f, 1024);
+		this.filterScene.camera.copyProjection(this.uiScene.camera);
 	}
 
 	@Override
@@ -821,6 +833,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 			PerfStats.renderEnd();
 			return;
 		}
+		this.filterScene.show = this.meleeUI.isCineFilterShown();
 		this.viewer.updateAndRender();
 
 		WarsmashGdxGame.leaveViewerState(this.viewer.webGL);
@@ -853,6 +866,9 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		if (layer == LAYER_MODAL) {
 			this.meleeUI.renderModal(this.batch, this.glyphLayout);
 		}
+		else if (layer == LAYER_FILTER) {
+			this.meleeUI.renderCineFilter(this.batch);
+		}
 		else if (layer == LAYER_UPPER) {
 			this.meleeUI.renderUpper(this.batch, this.glyphLayout);
 		}
@@ -876,6 +892,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		recordVictory();
 		endSession();
 		DataErrors.logReport("map end");
+		DataErrors.clear();
 		PathingProfile.gameEnded();
 		JassProfiler.dump();
 		// A game whose setup was cut off has what the steps so far made, and no vertex array yet.
@@ -1165,7 +1182,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 		if ((keycode == Input.Keys.B) && Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
 				&& !this.baseMeleeUI.isTyping()) {
-			Gdx.input.setCursorCatched(!Gdx.input.isCursorCatched());
+			PointerHolder.hold(!PointerHolder.held());
 		}
 		if (keycode == Input.Keys.ENTER) {
 			if (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT)) {
@@ -1174,7 +1191,8 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 				return true;
 			}
 		}
-		if ((keycode == Input.Keys.ESCAPE) && this.viewer.skipModelCinematic()) {
+		if (((keycode == Input.Keys.ESCAPE) || ((keycode == Input.Keys.BACK) && !this.baseMeleeUI.isBackTaken()))
+				&& this.viewer.skipModelCinematic()) {
 			return true;
 		}
 		this.meleeUI.keyDown(keycode);
@@ -1332,6 +1350,16 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 
 		@Override
+		public Object followTargetAt(final int screenX, final int screenY) {
+			return WarsmashGdxMapScreen.this.meleeUI.followTargetAt(screenX, screenY);
+		}
+
+		@Override
+		public boolean isWayGateAt(final int screenX, final int screenY) {
+			return WarsmashGdxMapScreen.this.meleeUI.isWayGateAt(screenX, screenY);
+		}
+
+		@Override
 		public boolean touchScrollBounds(final float[] out) {
 			return WarsmashGdxMapScreen.this.meleeUI.touchScrollBounds(out);
 		}
@@ -1352,6 +1380,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 
 		@Override
+		public boolean touchMinimapBox(final float[] out) {
+			return WarsmashGdxMapScreen.this.meleeUI.touchMinimapBox(out);
+		}
+
+		@Override
 		public boolean touchCameraAwayFromHero() {
 			return WarsmashGdxMapScreen.this.meleeUI.touchCameraAwayFromHero();
 		}
@@ -1364,6 +1397,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		@Override
 		public int touchArenaSlotAt(final int screenX, final int screenY) {
 			return WarsmashGdxMapScreen.this.meleeUI.touchArenaSlotAt(screenX, screenY);
+		}
+
+		@Override
+		public void touchShown(final float screenX, final float screenY, final float radius) {
+			WarsmashGdxMapScreen.this.meleeUI.touchShown(screenX, screenY, radius);
 		}
 
 		@Override
@@ -1406,6 +1444,11 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		@Override
 		public boolean isOverAutocastButton(final int screenX, final int screenY) {
 			return WarsmashGdxMapScreen.this.meleeUI.isOverAutocastButton(screenX, screenY);
+		}
+
+		@Override
+		public boolean isOverAmountField(final int screenX, final int screenY) {
+			return WarsmashGdxMapScreen.this.meleeUI.isOverAmountField(screenX, screenY);
 		}
 
 		@Override
@@ -1668,6 +1711,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 					+ this.viewer.restoringTextureCount());
 		}
 		this.waitingForTextures = false;
+		this.viewer.endRestoringTextures();
 		Gdx.app.log("Warsmash", "Textures back on resume after " + (waited / 1_000_000L) + " ms");
 		endBackgroundPause();
 		return true;

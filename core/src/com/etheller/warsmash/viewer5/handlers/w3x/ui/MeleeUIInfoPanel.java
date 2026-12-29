@@ -23,6 +23,7 @@ import com.etheller.warsmash.parsers.fdf.datamodel.Vector4Definition;
 import com.etheller.warsmash.parsers.fdf.frames.FilterModeTextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
@@ -75,6 +76,8 @@ final class MeleeUIInfoPanel {
 	private final Vector2 projectionTemp2 = new Vector2();
 	private final Rectangle portraitBoundsTemp = new Rectangle();
 	private StringFrame simpleBuildingDescriptionValue;
+	private String actionWord;
+	private int actionSeconds;
 	private TextureFrame simpleBuildQueueBackdrop;
 	private final UIFrame[] cargoBackdrop = new UIFrame[WarsmashConstants.MAX_SELECTION_SIZE];
 	private final MultiSelectionIcon[] cargoUnitFrames = new MultiSelectionIcon[WarsmashConstants.MAX_SELECTION_SIZE];
@@ -100,6 +103,8 @@ final class MeleeUIInfoPanel {
 	private StringFrame rankInfoPanelIconValue;
 	private StringFrame rankInfoPanelIconLevel;
 	private StringFrame foodInfoPanelIconValue;
+	private StringFrame goldInfoPanelIconValue;
+	private int shownMineGold;
 
 	private final StringBuilder recycleStringBuilder = new StringBuilder();
 	private MultiSelectionIconListener multiSelectClickListener;
@@ -116,7 +121,7 @@ final class MeleeUIInfoPanel {
 	private int shownLayoutVersion = -1;
 	private ClickablePortrait clickablePortrait;
 	private StringFrame smashBuffStatusBar;
-	/** The "Status:" label is only drawn in front of buff icons, and only for a single non-building unit. */
+	/** The "Status:" label is only drawn for a single non-building unit, with buffs or without. */
 	private boolean buffStatusAllowed;
 	private final CommandCardActivationReceiverPreviewCallback activationReceiverPreviewCallback = new CommandCardActivationReceiverPreviewCallback();
 
@@ -146,6 +151,10 @@ final class MeleeUIInfoPanel {
 
 		this.ui.unitLifeText = (StringFrame) this.ui.rootFrame.getFrameByName("UnitPortraitHitPointText", 0);
 		this.ui.unitManaText = (StringFrame) this.ui.rootFrame.getFrameByName("UnitPortraitManaPointText", 0);
+		if ((this.ui.unitManaText != null) && !this.ui.war3MapViewer.isReforgedGraphics()) {
+			// The original writes the mana in a pale blue, the frame definition names no colour for it.
+			this.ui.unitManaText.setColor(new Color(0.8f, 0.87f, 1f, 1f));
+		}
 	}
 
 	void createInfoPanel() {
@@ -193,13 +202,15 @@ final class MeleeUIInfoPanel {
 		simpleProgressIndicatorBorder.setTexture("SimpleProgressBarBorder", this.ui.rootFrame);
 		this.ui.simpleProgressIndicator.setWidth(infoPanelUnitDetailWidth);
 		this.ui.simpleProgressIndicator.setVisible(false);
- this.smashBuffStatusBar = this.ui.rootFrame.createStringFrame("SmashBuffStatusBar", this.ui.simpleInfoPanelUnitDetail,
-		Color.WHITE, TextJustify.LEFT, TextJustify.MIDDLE, 0.01f);
+ final boolean reforgedPanel = this.ui.war3MapViewer.isReforgedGraphics();
+		this.smashBuffStatusBar = this.ui.rootFrame.createStringFrame("SmashBuffStatusBar", this.ui.simpleInfoPanelUnitDetail,
+		Color.WHITE, TextJustify.LEFT, TextJustify.MIDDLE, statusHeight(reforgedPanel));
 		this.ui.rootFrame.remove(this.smashBuffStatusBar);
 		this.ui.simpleInfoPanelUnitDetail.add(this.smashBuffStatusBar);
-		this.smashBuffStatusBar.setHeight(GameUI.convertY(this.ui.uiViewport, 0.01f));
+		this.smashBuffStatusBar.setHeight(GameUI.convertY(this.ui.uiViewport, statusHeight(reforgedPanel)));
 		this.smashBuffStatusBar.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT,
-				GameUI.convertX(this.ui.uiViewport, 0.03f), GameUI.convertY(this.ui.uiViewport, 0.012f)));
+				GameUI.convertX(this.ui.uiViewport, statusLeft(reforgedPanel)),
+				GameUI.convertY(this.ui.uiViewport, statusBottom(reforgedPanel))));
 		this.smashBuffStatusBar.setWidth(GameUI.convertX(this.ui.uiViewport, 0.035f));
 		this.ui.rootFrame.setDecoratedText(this.smashBuffStatusBar, "COLON_STATUS");
 		UIFrame buffBarPreviousFrame = this.smashBuffStatusBar;
@@ -239,6 +250,7 @@ final class MeleeUIInfoPanel {
 		this.ui.simpleBuildingBuildTimeIndicator.setWidth(buildTimeIndicatorWidth);
 		this.ui.simpleBuildingBuildTimeIndicator.setHeight(buildTimeIndicatorHeight);
 		this.ui.simpleInfoPanelBuildingDetail.setVisible(false);
+		lowerTopLines();
 		this.simpleBuildQueueBackdrop = (TextureFrame) this.ui.rootFrame.getFrameByName("SimpleBuildQueueBackdrop", 0);
 		this.simpleBuildQueueBackdrop.setWidth(infoPanelUnitDetailWidth);
 		this.simpleBuildQueueBackdrop.setHeight(infoPanelUnitDetailWidth * 0.5f);
@@ -265,6 +277,18 @@ final class MeleeUIInfoPanel {
 				.setVisible(false);
 
 		this.ui.queueIconFrames[0] = new QueueIcon("SmashBuildQueueIcon0", this.ui.smashSimpleInfoPanel, this.ui, 0);
+		final boolean reforged = this.ui.war3MapViewer.isReforgedGraphics();
+		final float queueUnitX = (infoPanelUnitDetailWidth * queueScaleX(reforged)) / 256;
+		final float queueUnitY = (infoPanelUnitDetailWidth * queueScaleY(reforged)) / 256;
+		final float queueUnitSize = (infoPanelUnitDetailWidth * queueIconScale(reforged)) / 256;
+		if (!reforged) {
+			// The slots are drawn by the backdrop, which grows with them.
+			this.simpleBuildQueueBackdrop.clearFramePointAssignments();
+			this.simpleBuildQueueBackdrop.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.smashSimpleInfoPanel,
+					FramePoint.BOTTOMLEFT, 0, 0));
+			this.simpleBuildQueueBackdrop.setWidth(queueUnitX * 256);
+			this.simpleBuildQueueBackdrop.setHeight(queueUnitY * 128);
+		}
 		final TextureFrame queueIconFrameBackdrop0 = new TextureFrame("SmashBuildQueueIcon0Backdrop",
 				this.ui.queueIconFrames[0], false, new Vector4Definition(0, 1, 0, 1));
 		queueIconFrameBackdrop0
@@ -272,8 +296,8 @@ final class MeleeUIInfoPanel {
 		this.ui.queueIconFrames[0].set(queueIconFrameBackdrop0);
 		this.ui.queueIconFrames[0]
 				.addSetPoint(new SetPoint(FramePoint.CENTER, this.ui.smashSimpleInfoPanel, FramePoint.BOTTOMLEFT,
-						(infoPanelUnitDetailWidth * (15 + 19f)) / 256, (infoPanelUnitDetailWidth * (66 + 19f)) / 256));
-		this.frontQueueIconWidth = (infoPanelUnitDetailWidth * 38) / 256;
+						queueUnitX * (15 + 19f), queueUnitY * (66 + 19f)));
+		this.frontQueueIconWidth = queueUnitSize * 38;
 		this.ui.queueIconFrames[0].setWidth(this.frontQueueIconWidth);
 		this.ui.queueIconFrames[0].setHeight(this.frontQueueIconWidth);
 		queueIconFrameBackdrop0.setWidth(this.frontQueueIconWidth);
@@ -289,9 +313,8 @@ final class MeleeUIInfoPanel {
 			queueIconFrameBackdrop
 					.addSetPoint(new SetPoint(FramePoint.CENTER, this.ui.queueIconFrames[i], FramePoint.CENTER, 0, 0));
 			this.ui.queueIconFrames[i].addSetPoint(new SetPoint(FramePoint.CENTER, this.ui.smashSimpleInfoPanel,
-					FramePoint.BOTTOMLEFT, (infoPanelUnitDetailWidth * (13 + 14.5f + (40 * (i - 1)))) / 256,
-					(infoPanelUnitDetailWidth * (24 + 14.5f)) / 256));
-			final float queueIconWidth = (infoPanelUnitDetailWidth * 29) / 256;
+					FramePoint.BOTTOMLEFT, queueUnitX * (13 + 14.5f + (40 * (i - 1))), queueUnitY * (24 + 14.5f)));
+			final float queueIconWidth = queueUnitSize * 29;
 			this.ui.queueIconFrames[i].setWidth(queueIconWidth);
 			this.ui.queueIconFrames[i].setHeight(queueIconWidth);
 			queueIconFrameBackdrop.setWidth(queueIconWidth);
@@ -563,8 +586,14 @@ final class MeleeUIInfoPanel {
 		this.ui.foodIcon = this.ui.rootFrame.createSimpleFrame("SimpleInfoPanelIconFood", foodWrapper, 0);
 		this.foodInfoPanelIconValue = (StringFrame) this.ui.rootFrame.getFrameByName("InfoPanelIconValue", 0);
 		((StringFrame) this.ui.rootFrame.getFrameByName("InfoPanelIconLevel", 0)).setVisible(false);
+		// The gold of a mine, which has neither, stands there too.
+		final SimpleFrame goldWrapper = createRightColumnWrapper("SmashSimpleInfoPanelIconGold");
+		this.ui.goldIcon = this.ui.rootFrame.createSimpleFrame("SimpleInfoPanelIconGold", goldWrapper, 0);
+		this.goldInfoPanelIconValue = (StringFrame) this.ui.rootFrame.getFrameByName("InfoPanelIconValue", 0);
+		((StringFrame) this.ui.rootFrame.getFrameByName("InfoPanelIconLevel", 0)).setVisible(false);
 		this.ui.rankIcon.setVisible(false);
 		this.ui.foodIcon.setVisible(false);
+		this.ui.goldIcon.setVisible(false);
 	}
 
 	private SimpleFrame createRightColumnWrapper(final String name) {
@@ -577,7 +606,7 @@ final class MeleeUIInfoPanel {
 		return wrapper;
 	}
 
-	private void updateRankAndFoodIcons(final UnitDetailsModel unit) {
+	private void updateRankFoodAndGoldIcons(final UnitDetailsModel unit) {
 		if (unit.rankName != null) {
 			this.ui.rankIcon.setVisible(true);
 			if (unit.rankArt != null) {
@@ -591,6 +620,15 @@ final class MeleeUIInfoPanel {
 			this.ui.foodIcon.setVisible(true);
 			this.ui.rootFrame.setText(this.foodInfoPanelIconValue, Integer.toString(unit.foodMade));
 		}
+		else if (unit.mineGold >= 0) {
+			this.ui.goldIcon.setVisible(true);
+			showMineGold(unit.mineGold);
+		}
+	}
+
+	private void showMineGold(final int gold) {
+		this.shownMineGold = gold;
+		this.ui.rootFrame.setText(this.goldInfoPanelIconValue, Integer.toString(gold));
 	}
 
 	void updateBuildTimeIndicators() {
@@ -606,14 +644,43 @@ final class MeleeUIInfoPanel {
 			this.ui.tooltips.reloadHoveredTooltip();
 		}
 		followCooldowns(state.commandCard, d);
+		if (this.ui.goldIcon.isVisible() && (d.mineGold != this.shownMineGold)) {
+			showMineGold(d.mineGold);
+		}
 		if (this.ui.simpleBuildTimeIndicator.isVisible()) {
 			this.ui.simpleBuildTimeIndicator.setValue(d.queueProgress);
+			showActionTime(this.ui.simpleBuildingActionLabel, d);
 		}
 		if (this.ui.simpleBuildingBuildTimeIndicator.isVisible()) {
 			this.ui.simpleBuildingBuildTimeIndicator.setValue(d.queueProgress);
+			showActionTime(this.ui.simpleBuildingBuildingActionLabel, d);
 		}
 		if (this.ui.simpleProgressIndicator.isVisible() && (d.timedLifeLabel != null)) {
 			this.ui.simpleProgressIndicator.setValue(TimedLifeBar.fraction(d.timedLifeRemaining, d.timedLifeMax));
+		}
+	}
+
+	/** What the building is doing, over the bar of its progress. */
+	private void showAction(final StringFrame label, final String word, final UnitDetailsModel d) {
+		this.actionWord = this.ui.rootFrame.getTemplates().getDecoratedString(word);
+		this.actionSeconds = -1;
+		showActionTime(label, d);
+	}
+
+	/** Puts the rest of the time behind the word; the word alone while the work stands. */
+	private void showActionTime(final StringFrame label, final UnitDetailsModel d) {
+		final int seconds = (int) Math.ceil(d.queueSecondsLeft);
+		if ((this.actionWord == null) || (seconds == this.actionSeconds)) {
+			return;
+		}
+		this.actionSeconds = seconds;
+		if (seconds > 0) {
+			FrameTextFit.line(this.ui.rootFrame, label, this.actionWord + " (" + seconds + "s)",
+					this.ui.simpleBuildTimeIndicator.getAssignedWidth());
+		}
+		else {
+			// The word has the place the game's own frames give it.
+			FrameTextFit.line(this.ui.rootFrame, label, this.actionWord, 0);
 		}
 	}
 
@@ -726,12 +793,17 @@ final class MeleeUIInfoPanel {
 
 		public void resetCinematicSequence() {
 			this.secondaryTags = SequenceUtils.EMPTY;
+			removeModel();
+			this.faceLockTime = 0;
+		}
+
+		/** Also for something without a model: its portrait is empty, not the one of what was selected before. */
+		private void removeModel() {
 			if (this.modelInstance != null) {
 				this.portraitScene.removeInstance(this.modelInstance);
 			}
 			this.modelInstance = null;
 			this.portraitCameraManager.setModelInstance(null, null);
-			this.faceLockTime = 0;
 		}
 
 		public void update(final float dt) {
@@ -743,7 +815,7 @@ final class MeleeUIInfoPanel {
 					this.lastUnit = null;
 					setSelectedUnit(changed);
 				}
-				showTeamColor(((RenderUnit) this.lastUnit).playerIndex);
+				showTeamColor(portraitTeamColor((RenderUnit) this.lastUnit));
 			}
 			if (this.modelInstance != null) {
 				if (this.portraitTargetDuration != 0) {
@@ -834,28 +906,22 @@ final class MeleeUIInfoPanel {
 				this.lastUnit = unit;
 				if (unit == null) {
 					this.secondaryTags = SequenceUtils.EMPTY;
-					if (this.modelInstance != null) {
-						this.portraitScene.removeInstance(this.modelInstance);
-					}
-					this.modelInstance = null;
-					this.portraitCameraManager.setModelInstance(null, null);
+					removeModel();
 				}
 				else {
 					this.secondaryTags = unit.getSecondaryAnimationTags();
 					final MdxModel portraitModel = unit.getPortraitModel();
 					this.shownModel = portraitModel;
+					removeModel();
 					if (portraitModel != null) {
-						if (this.modelInstance != null) {
-							this.portraitScene.removeInstance(this.modelInstance);
-						}
 						this.modelInstance = (MdxComplexInstance) portraitModel.addInstance();
 						this.portraitCameraManager.setModelInstance(this.modelInstance, portraitModel);
 						this.modelInstance.setBlendTime(portraitModel.blendTime);
 						this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 						this.modelInstance.setScene(this.portraitScene);
 						this.modelInstance.setVertexColor(unit.getPortraitVertexColoring());
-						this.shownTeamColor = unit.playerIndex;
-						this.modelInstance.setTeamColor(unit.playerIndex);
+						this.shownTeamColor = portraitTeamColor(unit);
+						this.modelInstance.setTeamColor(this.shownTeamColor);
 						showNewModel();
 					}
 				}
@@ -870,18 +936,12 @@ final class MeleeUIInfoPanel {
 				this.lastUnit = unit;
 				this.secondaryTags = SequenceUtils.EMPTY;
 				if (unit == null) {
-					if (this.modelInstance != null) {
-						this.portraitScene.removeInstance(this.modelInstance);
-					}
-					this.modelInstance = null;
-					this.portraitCameraManager.setModelInstance(null, null);
+					removeModel();
 				}
 				else {
 					final MdxModel portraitModel = unit.portraitModel;
+					removeModel();
 					if (portraitModel != null) {
-						if (this.modelInstance != null) {
-							this.portraitScene.removeInstance(this.modelInstance);
-						}
 						this.modelInstance = (MdxComplexInstance) portraitModel.addInstance();
 						this.portraitCameraManager.setModelInstance(this.modelInstance, portraitModel);
 						this.modelInstance.setBlendTime(portraitModel.blendTime);
@@ -902,23 +962,21 @@ final class MeleeUIInfoPanel {
 				this.lastUnit = unit;
 				this.secondaryTags = SequenceUtils.EMPTY;
 				if (unit == null) {
-					if (this.modelInstance != null) {
-						this.portraitScene.removeInstance(this.modelInstance);
-					}
-					this.modelInstance = null;
-					this.portraitCameraManager.setModelInstance(null, null);
+					removeModel();
 				}
 				else {
 					final MdxModel portraitModel = unit.getPortraitModel();
+					removeModel();
 					if (portraitModel != null) {
-						if (this.modelInstance != null) {
-							this.portraitScene.removeInstance(this.modelInstance);
-						}
 						this.modelInstance = (MdxComplexInstance) portraitModel.addInstance();
 						this.portraitCameraManager.setModelInstance(this.modelInstance, portraitModel);
 						this.modelInstance.setBlendTime(portraitModel.blendTime);
 						this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 						this.modelInstance.setScene(this.portraitScene);
+						final int teamColor = unit.getInstance().getTeamColor();
+						if (teamColor != -1) {
+							this.modelInstance.setTeamColor(teamColor);
+						}
 						showNewModel();
 					}
 				}
@@ -1070,6 +1128,11 @@ final class MeleeUIInfoPanel {
 		}
 	}
 
+	/** The panel was emptied: whatever the next frame holds has to be written again, also for the same unit. */
+	void forgetShownUnit() {
+		this.shownActiveUnit = 0;
+	}
+
 	void reloadSelectedUnitUI(final RenderUnit unit) {
 		if (unit == null) {
 			return;
@@ -1086,9 +1149,9 @@ final class MeleeUIInfoPanel {
 			showAwaitedPortrait();
 		}
 		final CUnit simulationUnit = unit.getSimulationUnit();
-		final float lifeRatioRemaining = d.hp / d.maxHp;
+		final float lifeRatioRemaining = lifeShare(d.hp, d.maxHp);
 		this.ui.rootFrame.setText(this.ui.unitLifeText,
-				FastNumberFormat.formatWholeNumber(d.hp) + " / " + FastNumberFormat.formatWholeNumber(d.maxHp));
+				lifeText(d));
 		this.ui.unitLifeText.setColor(new Color(Math.min(1.0f, 2.0f - (lifeRatioRemaining * 2)),
 				Math.min(1.0f, lifeRatioRemaining * 2), 0, 1.0f));
 		final int maximumMana = d.maxManaInt;
@@ -1115,6 +1178,7 @@ final class MeleeUIInfoPanel {
 		this.ui.simpleProgressIndicator.setVisible(false);
 		this.ui.rankIcon.setVisible(false);
 		this.ui.foodIcon.setVisible(false);
+		this.ui.goldIcon.setVisible(false);
 		if (d.queueShown && !multiSelect) {
 			for (int i = 0; i < this.ui.queueIconFrames.length; i++) {
 				if (i >= d.queueCount) {
@@ -1123,6 +1187,7 @@ final class MeleeUIInfoPanel {
 				else {
 					this.ui.queueIconFrames[i].setVisible(true);
 					this.ui.queueIconFrames[i].setShown(d.queueTypeIds[i]);
+					this.ui.queueIconFrames[i].setPressable(d.queueControlled);
 					this.ui.queueIconFrames[i].setTexture(this.ui.commands.icon(d.queueIconPaths[i]));
 					this.ui.queueIconFrames[i].setToolTip(d.queueTips[i]);
 					this.ui.queueIconFrames[i].setUberTip(d.queueUberTips[i]);
@@ -1141,21 +1206,17 @@ final class MeleeUIInfoPanel {
 			this.ui.simpleHeroLevelBar.setVisible(false);
 			final int firstKind = d.queueKinds[0];
 			if (firstKind == UnitDetailsModel.QUEUE_UNIT) {
-				this.ui.rootFrame.setText(this.ui.simpleBuildingBuildingActionLabel,
-						this.ui.rootFrame.getTemplates().getDecoratedString("TRAINING"));
+				showAction(this.ui.simpleBuildingBuildingActionLabel, "TRAINING", d);
 			}
 			else if (firstKind == UnitDetailsModel.QUEUE_SACRIFICE) {
-				this.ui.rootFrame.setText(this.ui.simpleBuildingBuildingActionLabel,
-						this.ui.rootFrame.getTemplates().getDecoratedString("TRAINING"));
+				showAction(this.ui.simpleBuildingBuildingActionLabel, "TRAINING", d);
 				this.simpleBuildQueueBackdrop.setVisible(false);
 			}
 			else if (firstKind == UnitDetailsModel.QUEUE_HERO_REVIVE) {
-				this.ui.rootFrame.setText(this.ui.simpleBuildingBuildingActionLabel,
-						this.ui.rootFrame.getTemplates().getDecoratedString("REVIVING"));
+				showAction(this.ui.simpleBuildingBuildingActionLabel, "REVIVING", d);
 			}
 			else {
-				this.ui.rootFrame.setText(this.ui.simpleBuildingBuildingActionLabel,
-						this.ui.rootFrame.getTemplates().getDecoratedString("RESEARCHING"));
+				showAction(this.ui.simpleBuildingBuildingActionLabel, "RESEARCHING", d);
 			}
 			this.ui.attack1Icon.setVisible(false);
 			this.ui.attack2Icon.setVisible(false);
@@ -1181,7 +1242,7 @@ final class MeleeUIInfoPanel {
 					this.ui.selectedUnitFrames[i].setTexture(this.ui.commands.icon(selectedUnit.iconPath));
 					this.ui.selectedUnitFrames[i].setToolTip(selectedUnit.tip);
 					this.ui.selectedUnitFrames[i].setUberTip(selectedUnit.uberTip);
-					this.ui.selectedUnitFrames[i].setLifeRatioRemaining(selectedUnit.life / selectedUnit.maxLife);
+					this.ui.selectedUnitFrames[i].setLifeRatioRemaining(lifeShare(selectedUnit.life, selectedUnit.maxLife));
 					final boolean useManaBar = selectedUnit.maxMana > 0;
 					this.ui.selectedUnitFrames[i].setManaBarVisible(useManaBar);
 					if (useManaBar) {
@@ -1363,15 +1424,15 @@ final class MeleeUIInfoPanel {
 
 				localArmorIcon.setVisible(!constructing);
 				if (!constructing && !hero && !this.ui.attack2Icon.isVisible()) {
-					updateRankAndFoodIcons(d);
+					updateRankFoodAndGoldIcons(d);
 				}
 				this.ui.simpleBuildTimeIndicator.setVisible(constructing);
 				this.ui.simpleBuildingBuildTimeIndicator.setVisible(false);
 				if (constructing) {
-					this.ui.rootFrame.setText(this.ui.simpleBuildingActionLabel,
-							this.ui.rootFrame.getTemplates().getDecoratedString("CONSTRUCTING"));
+					showAction(this.ui.simpleBuildingActionLabel, "CONSTRUCTING", d);
 					this.ui.queueIconFrames[0].setVisible(true);
 					this.ui.queueIconFrames[0].setShown(d.queueTypeIds[0]);
+					this.ui.queueIconFrames[0].setPressable(d.queueControlled);
 					this.ui.queueIconFrames[0].setTexture(this.ui.commands.icon(d.queueIconPaths[0]));
 					this.ui.queueIconFrames[0].setToolTip(d.queueTips[0]);
 					this.ui.queueIconFrames[0].setUberTip(d.queueUberTips[0]);
@@ -1467,7 +1528,7 @@ final class MeleeUIInfoPanel {
 		this.smashBuffStatusBar.setVisible(false);
 	}
 
-	/** The "Status:" label is drawn in front of the buff icons only. */
+	/** 1.29: the "Status:" label is there for a unit without buffs too, with nothing after it. */
 	void showBuffStatus() {
 		this.smashBuffStatusBar.setVisible(this.buffStatusAllowed);
 	}
@@ -1502,6 +1563,62 @@ final class MeleeUIInfoPanel {
 
 	boolean isPortraitShown() {
 		return (this.ui.portrait != null) && this.ui.portrait.portraitScene.show;
+	}
+
+	/**
+	 * The original draws the name, the bar under it and the training line lower than the FDF anchors put them; the
+	 * stats below them stand where they should, so only these move.
+	 */
+	private void lowerTopLines() {
+		final float drop = topLinesDrop(this.ui.war3MapViewer.isReforgedGraphics());
+		if (drop == 0) {
+			return;
+		}
+		hangFromTop(this.ui.simpleNameValue, FramePoint.TOP, 0, drop);
+		hangFromTop(this.ui.simpleBuildingNameValue, FramePoint.TOP, 0, drop);
+		hangFromTop(this.ui.simpleHeroLevelBar, FramePoint.TOP, 0, 0.014375f + drop);
+		hangFromTop(this.ui.simpleProgressIndicator, FramePoint.TOP, 0, 0.014375f + drop);
+		hangFromTop(this.ui.simpleBuildingBuildTimeIndicator, FramePoint.TOPLEFT, 0.06125f, 0.038125f + drop);
+		// The training line is anchored by its middle to the panel, not to its bar, in the FDF.
+		this.ui.simpleBuildingBuildingActionLabel.clearFramePointAssignments();
+		this.ui.simpleBuildingBuildingActionLabel.addSetPoint(new SetPoint(FramePoint.CENTER,
+				this.ui.simpleInfoPanelUnitDetail, FramePoint.TOPLEFT, GameUI.convertX(this.ui.uiViewport, 0.11375f),
+				-GameUI.convertY(this.ui.uiViewport, 0.029875f + drop)));
+	}
+
+	private void hangFromTop(final AbstractRenderableFrame frame, final FramePoint point, final float x, final float below) {
+		frame.clearFramePointAssignments();
+		frame.addSetPoint(new SetPoint(point, this.ui.simpleInfoPanelUnitDetail, point,
+				GameUI.convertX(this.ui.uiViewport, x), -GameUI.convertY(this.ui.uiViewport, below)));
+	}
+
+	static float topLinesDrop(final boolean reforged) {
+		return reforged ? 0f : 0.0065f;
+	}
+
+	static float statusHeight(final boolean reforged) {
+		return reforged ? 0.01f : 0.0087f;
+	}
+
+	static float statusLeft(final boolean reforged) {
+		return reforged ? 0.03f : 0.0263f;
+	}
+
+	static float statusBottom(final boolean reforged) {
+		return reforged ? 0.012f : 0.0092f;
+	}
+
+	/** The original's build queue is wider and higher than the unit detail panel it stands in. */
+	static float queueScaleX(final boolean reforged) {
+		return reforged ? 1f : 1.05f;
+	}
+
+	static float queueScaleY(final boolean reforged) {
+		return reforged ? 1f : 1.09f;
+	}
+
+	static float queueIconScale(final boolean reforged) {
+		return reforged ? 1f : 1.07f;
 	}
 
 	public void positionPortrait() {
@@ -1584,6 +1701,24 @@ final class MeleeUIInfoPanel {
 	}
 
 	/** The state of the selected unit in the frame, null when the frame has none for it yet. */
+	/** Measured: a building that cannot be hurt shows no life under its portrait; a unit or hero that cannot does. */
+	/** A unit whose data give it no life has none of it, which divided would be no number. */
+	private static float lifeShare(final float life, final float maximumLife) {
+		return maximumLife > 0 ? life / maximumLife : 0;
+	}
+
+	static String lifeText(final UnitDetailsModel d) {
+		if (d.building && d.invulnerable) {
+			return "";
+		}
+		return FastNumberFormat.formatWholeNumber(d.hp) + " / " + FastNumberFormat.formatWholeNumber(d.maxHp);
+	}
+
+	/** Measured: the portrait takes the colour the unit has in the world, so the ally colour filter's. */
+	static int portraitTeamColor(final RenderUnit unit) {
+		return unit.getShownTeamColor();
+	}
+
 	private UnitDetailsModel selectedDetails() {
 		if (this.ui.selectedUnit == null) {
 			return null;
@@ -1603,9 +1738,9 @@ final class MeleeUIInfoPanel {
 			this.ui.runSimulationDriven(this::removeSubGroupHighlightSelectedUnitFromSelection);
 		}
 		else if (!this.ui.isPanelSetHeld()) {
-			final float lifeRatioRemaining = d.hp / d.maxHp;
+			final float lifeRatioRemaining = lifeShare(d.hp, d.maxHp);
 			this.ui.rootFrame.setText(this.ui.unitLifeText,
-					FastNumberFormat.formatWholeNumber(d.hp) + " / " + FastNumberFormat.formatWholeNumber(d.maxHp));
+					lifeText(d));
 			this.ui.unitLifeText.setColor(new Color(Math.min(1.0f, 2.0f - (lifeRatioRemaining * 2)),
 					Math.min(1.0f, lifeRatioRemaining * 2), 0, 1.0f));
 		}
@@ -1696,16 +1831,12 @@ final class MeleeUIInfoPanel {
 
 		@Override
 		public void mouseDown(final GameUI gameUI, final Viewport uiViewport) {
-			if ((MeleeUIInfoPanel.this.ui.getCameraManager().getTargetControllerUnit() == null)
-					&& (MeleeUIInfoPanel.this.ui.selectedUnit != null)) {
-				MeleeUIInfoPanel.this.ui.getCameraManager().setTargetController(MeleeUIInfoPanel.this.ui.selectedUnit,
-						0, 0, false);
-			}
+			MeleeUIInfoPanel.this.ui.input.pressPortrait();
 		}
 
 		@Override
 		public void mouseUp(final GameUI gameUI, final Viewport uiViewport) {
-			MeleeUIInfoPanel.this.ui.getCameraManager().setTargetController(null, 0, 0, false);
+			MeleeUIInfoPanel.this.ui.input.releasePortrait();
 		}
 
 		@Override

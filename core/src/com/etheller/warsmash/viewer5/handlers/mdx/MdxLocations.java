@@ -37,6 +37,7 @@ final class MdxLocations {
 	final int emissiveMap;
 	final int teamColorMap;
 	final int environmentMap;
+	final int environmentLevels;
 	final int iblParams;
 	final int emissiveParams;
 	final int fresnelColor;
@@ -51,6 +52,10 @@ final class MdxLocations {
 	final int groundFogOfWarMap;
 	final int groundMapping;
 	final int fogTexel;
+	final int foggedObject;
+	final int maskedObject;
+	final int boundaryObject;
+	final int foggedBoundaryObject;
 	final int receiveMap;
 	final int receiveVP;
 	final int receiveParams;
@@ -61,8 +66,10 @@ final class MdxLocations {
 
 	/** The ground fog placement the program holds, see {@link GroundFog#bindGroundFog(int)}. */
 	float[] groundFogPlacement;
-	/** Whether the program's ground fog is on; a linked program starts with it off. */
-	boolean groundFogOn;
+	/** The u_groundFog the program holds, see {@link GroundFog#groundFogMode}; 0 is without the ground's fog, as a linked program starts. */
+	int groundFogMode;
+	/** The pass over the scene whose fog the program has. */
+	int pass;
 
 	final int position;
 	final int normal;
@@ -104,6 +111,7 @@ final class MdxLocations {
 		this.emissiveMap = uniform(shader, "u_emissiveMap");
 		this.teamColorMap = uniform(shader, "u_teamColorMap");
 		this.environmentMap = uniform(shader, "u_environmentMap");
+		this.environmentLevels = uniform(shader, "u_environmentLevels");
 		this.iblParams = uniform(shader, "u_iblParams");
 		this.emissiveParams = uniform(shader, "u_emissiveParams");
 		this.fresnelColor = uniform(shader, "u_fresnelColor");
@@ -118,6 +126,10 @@ final class MdxLocations {
 		this.groundFogOfWarMap = uniform(shader, "u_groundFogOfWarMap");
 		this.groundMapping = uniform(shader, "u_groundMapping");
 		this.fogTexel = uniform(shader, "u_fogTexel");
+		this.foggedObject = uniform(shader, "u_foggedObject");
+		this.maskedObject = uniform(shader, "u_maskedObject");
+		this.boundaryObject = uniform(shader, "u_boundaryObject");
+		this.foggedBoundaryObject = uniform(shader, "u_foggedBoundaryObject");
 		this.receiveMap = uniform(shader, "u_receiveMap");
 		this.receiveVP = uniform(shader, "u_receiveVP");
 		this.receiveParams = uniform(shader, "u_receiveParams");

@@ -12,22 +12,21 @@ import com.etheller.warsmash.viewer5.gl.ClientBuffer;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.mdx.*;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import java.nio.ShortBuffer;
 import java.util.List;
 
 public class LightningEffectBatch extends RenderBatch {
 	private static final int LIGHTNING_EFFECT_STRIDE_BYTES = 40;
-	private static final int LIGHTNING_EFFECT_INSTANCE_BYTES = LIGHTNING_EFFECT_STRIDE_BYTES * 6;
-	private static final int LIGHTNING_EFFECT_INDEX_STRIDE_BYTES = 3 * 2;
-	private static final int LIGHTNING_EFFECT_INDEX_INSTANCE_BYTES = LIGHTNING_EFFECT_INDEX_STRIDE_BYTES * 4;
 	private static final Matrix4 transposeHeap = new Matrix4();
 	protected static final Vector3 lineHeap = new Vector3();
 	private static final Vector3 crossHeap = new Vector3();
-	private static final Vector3 vertexHeap = new Vector3();
+	private static final Vector3 pointHeap = new Vector3();
+	private static final Vector3 previousHeap = new Vector3();
+	/** How many vertices the last bind put into the buffer. */
+	private int vertices;
+
 	public LightningEffectBatch(Scene scene, Model<?> model, TextureMapper textureMapper) {
 		super(scene, model, textureMapper);
 	}
@@ -35,149 +34,96 @@ public class LightningEffectBatch extends RenderBatch {
 	private void bindAndUpdateBuffer(ClientBuffer buffer) {
 		final int count = this.count;
 		final List<ModelInstance> instances = this.instances;
+		final LightningEffectModel model = (LightningEffectModel) this.model;
 
+		// The bolt of a graphics package stays the straight ribbon with short pointed ends that it was.
+		final boolean straight = (model.viewer instanceof War3MapViewer)
+				&& ((War3MapViewer) model.viewer).isPackageInterface();
+
+		// the ends are placed first, as the size of the data depends on the lengths
+		int most = 0;
+		for (int i = 0; i < count; i++) {
+			final LightningEffectNode source = ((LightningEffectNode) instances.get(i)).getSource();
+			source.refreshWorldLocation();
+			source.friend.refreshWorldLocation();
+			most += ((straight ? 4
+					: LightningShape.points(source.worldLocation.dst(source.friend.worldLocation), model.getAvgSegLen()))
+					* 2) + 2;
+		}
 		// Ensure there is enough memory for all of the instances data.
-		buffer.reserve(count * LIGHTNING_EFFECT_INSTANCE_BYTES);
+		buffer.reserve(most * LIGHTNING_EFFECT_STRIDE_BYTES);
 
 		final FloatBuffer floatView = buffer.floatView;
 
-		final LightningEffectModel model = (LightningEffectModel) this.model;
-
-		// "Copy" the instances into the buffer
+		// "Copy" the instances into the buffer, one strip for them all
+		int vertex = 0;
 		for (int i = 0; i < count; i++) {
-			final LightningEffectNode instance = (LightningEffectNode)instances.get(i);
-			LightningEffectNode source = instance.getSource();
-			LightningEffectNode target = source.friend;
-			source.refreshWorldLocation();
-			target.refreshWorldLocation();
-			final Matrix4 worldMatrix = instance.worldMatrix;
-			int offset = i * LIGHTNING_EFFECT_INSTANCE_BYTES / 4;
+			final LightningEffectNode source = ((LightningEffectNode) instances.get(i)).getSource();
+			final Vector3 from = source.worldLocation;
+			final Vector3 to = source.friend.worldLocation;
+			final float length = from.dst(to);
+			final int points = straight ? 4 : LightningShape.points(length, model.getAvgSegLen());
+			final float[] jitter = straight ? source.slideOnly() : source.animate(from, to, points);
+			final float halfWidth = Math.min(length / 2, model.getWidth());
+			final float tip = halfWidth / length;
+			final float slide = -source.textureAnimationPosition;
+			final float[] color = source.color;
 
-			lineHeap.set(target.worldLocation);
-			lineHeap.sub(source.worldLocation);
-			float length = lineHeap.len();
-			crossHeap.set(lineHeap).crs(this.scene.camera.billboardedVectors[6]);
-			crossHeap.nor();
-			float maxWidth = Math.min(length/2, model.getWidth());
-			lineHeap.nor();
-
-			float texCoordScaleOffset = source.textureAnimationPosition;
-			float texCoordUOffset = maxWidth / length;
-
-			floatView.put(offset++, source.worldLocation.x);
-			floatView.put(offset++, source.worldLocation.y);
-			floatView.put(offset++, source.worldLocation.z);
-			floatView.put(offset++, -texCoordScaleOffset); // u
-			floatView.put(offset++, 0.5f); // v
-			floatView.put(offset++, 0);
-			floatView.put(offset++, source.color[0]);
-			floatView.put(offset++, source.color[1]);
-			floatView.put(offset++, source.color[2]);
-			floatView.put(offset++, source.color[3]);
-
-			vertexHeap.set(source.worldLocation);
-			vertexHeap.mulAdd(lineHeap, maxWidth);
-			vertexHeap.mulAdd(crossHeap, maxWidth);
-
-			floatView.put(offset++, vertexHeap.x);
-			floatView.put(offset++, vertexHeap.y);
-			floatView.put(offset++, vertexHeap.z);
-			floatView.put(offset++, texCoordUOffset - texCoordScaleOffset); // u
-			floatView.put(offset++, 0); // v
-			floatView.put(offset++, maxWidth);
-			floatView.put(offset++, source.color[0]);
-			floatView.put(offset++, source.color[1]);
-			floatView.put(offset++, source.color[2]);
-			floatView.put(offset++, source.color[3]);
-
-			vertexHeap.set(source.worldLocation);
-			vertexHeap.mulAdd(lineHeap, maxWidth);
-			vertexHeap.mulAdd(crossHeap, -maxWidth);
-
-			floatView.put(offset++, vertexHeap.x);
-			floatView.put(offset++, vertexHeap.y);
-			floatView.put(offset++, vertexHeap.z);
-			floatView.put(offset++, texCoordUOffset - texCoordScaleOffset); // u
-			floatView.put(offset++, 1); // v
-			floatView.put(offset++, -maxWidth);
-			floatView.put(offset++, source.color[0]);
-			floatView.put(offset++, source.color[1]);
-			floatView.put(offset++, source.color[2]);
-			floatView.put(offset++, source.color[3]);
-
-			vertexHeap.set(target.worldLocation);
-			vertexHeap.mulAdd(lineHeap, -maxWidth);
-			vertexHeap.mulAdd(crossHeap, maxWidth);
-
-			floatView.put(offset++, vertexHeap.x);
-			floatView.put(offset++, vertexHeap.y);
-			floatView.put(offset++, vertexHeap.z);
-			floatView.put(offset++, 1 - texCoordUOffset - texCoordScaleOffset); // u
-			floatView.put(offset++, 0); // v
-			floatView.put(offset++, maxWidth);
-			floatView.put(offset++, source.color[0]);
-			floatView.put(offset++, source.color[1]);
-			floatView.put(offset++, source.color[2]);
-			floatView.put(offset++, source.color[3]);
-
-			vertexHeap.set(target.worldLocation);
-			vertexHeap.mulAdd(lineHeap, -maxWidth);
-			vertexHeap.mulAdd(crossHeap, -maxWidth);
-
-			floatView.put(offset++, vertexHeap.x);
-			floatView.put(offset++, vertexHeap.y);
-			floatView.put(offset++, vertexHeap.z);
-			floatView.put(offset++, 1 - texCoordUOffset - texCoordScaleOffset); // u
-			floatView.put(offset++, 1); // v
-			floatView.put(offset++, -maxWidth);
-			floatView.put(offset++, source.color[0]);
-			floatView.put(offset++, source.color[1]);
-			floatView.put(offset++, source.color[2]);
-			floatView.put(offset++, source.color[3]);
-
-			floatView.put(offset++, target.worldLocation.x);
-			floatView.put(offset++, target.worldLocation.y);
-			floatView.put(offset++, target.worldLocation.z);
-			floatView.put(offset++, 1 - texCoordScaleOffset); // u
-			floatView.put(offset++, 0.5f); // v
-			floatView.put(offset++, 0);
-			floatView.put(offset++, source.color[0]);
-			floatView.put(offset++, source.color[1]);
-			floatView.put(offset++, source.color[2]);
-			floatView.put(offset++, source.color[3]);
+			if (vertex != 0) {
+				// two triangles without area lead from the last bolt to this one
+				final int last = (vertex - 1) * (LIGHTNING_EFFECT_STRIDE_BYTES / 4);
+				for (int k = 0; k < (LIGHTNING_EFFECT_STRIDE_BYTES / 4); k++) {
+					floatView.put((vertex * (LIGHTNING_EFFECT_STRIDE_BYTES / 4)) + k, floatView.get(last + k));
+				}
+				vertex++;
+				put(floatView, vertex++, from, slide, 0.5f, color);
+			}
+			previousHeap.set(from);
+			for (int point = 0; point < points; point++) {
+				final float along = !straight ? (float) point / (points - 1)
+						: point == 0 ? 0 : point == 1 ? tip : point == 2 ? 1 - tip : 1;
+				pointHeap.set(to).sub(from).scl(along).add(from);
+				if (!straight) {
+					pointHeap.add(jitter[point * 3], jitter[(point * 3) + 1], jitter[(point * 3) + 2]);
+				}
+				final boolean end = (point == 0) || (point == (points - 1));
+				// both sides of an end meet at it, which gives the pointed tips
+				if (end) {
+					put(floatView, vertex++, pointHeap, (point == 0 ? 0 : 1) + slide, 0.5f, color);
+					put(floatView, vertex++, pointHeap, (point == 0 ? 0 : 1) + slide, 0.5f, color);
+				}
+				else {
+					lineHeap.set(pointHeap).sub(previousHeap);
+					crossHeap.set(lineHeap).crs(this.scene.camera.billboardedVectors[6]).nor().scl(halfWidth);
+					final float u = slide + (straight ? along : (point * 2f) / ((points * 2) - 2));
+					final float nextU = straight ? u : slide + (((point * 2f) + 1) / ((points * 2) - 2));
+					lineHeap.set(pointHeap).add(crossHeap);
+					put(floatView, vertex++, lineHeap, u, 0, color);
+					lineHeap.set(pointHeap).sub(crossHeap);
+					put(floatView, vertex++, lineHeap, nextU, 1, color);
+				}
+				previousHeap.set(pointHeap);
+			}
 		}
+		this.vertices = vertex;
 
-		GL20 gl = Gdx.gl;
-		gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
-		if (model.elementBufferLightnings < count) {
-			// The triangles depend only on the lightning's place, so they are made again only for more lightnings.
-			model.elementBufferLightnings = Math.max(count, model.elementBufferLightnings * 2);
-			uploadTriangles(gl, model.elementBufferLightnings);
-		}
 		// Update the buffer.
-		buffer.bindAndReplace(count * LIGHTNING_EFFECT_INSTANCE_BYTES);
+		buffer.bindAndReplace(vertex * LIGHTNING_EFFECT_STRIDE_BYTES);
 	}
 
-	private static void uploadTriangles(final GL20 gl, final int lightnings) {
-		final int bytes = lightnings * LIGHTNING_EFFECT_INDEX_INSTANCE_BYTES;
-		final ShortBuffer indexBuffer = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder()).asShortBuffer();
-		for (int i = 0; i < lightnings; i++) {
-			int indexBufferGroupIdx = i * 6;
-			indexBuffer.put((short) (indexBufferGroupIdx + 0));
-			indexBuffer.put((short) (indexBufferGroupIdx + 2));
-			indexBuffer.put((short) (indexBufferGroupIdx + 1));
-			indexBuffer.put((short) (indexBufferGroupIdx + 2));
-			indexBuffer.put((short) (indexBufferGroupIdx + 4));
-			indexBuffer.put((short) (indexBufferGroupIdx + 1));
-			indexBuffer.put((short) (indexBufferGroupIdx + 1));
-			indexBuffer.put((short) (indexBufferGroupIdx + 4));
-			indexBuffer.put((short) (indexBufferGroupIdx + 3));
-			indexBuffer.put((short) (indexBufferGroupIdx + 4));
-			indexBuffer.put((short) (indexBufferGroupIdx + 5));
-			indexBuffer.put((short) (indexBufferGroupIdx + 3));
-		}
-		indexBuffer.flip();
-		gl.glBufferData(GL20.GL_ELEMENT_ARRAY_BUFFER, bytes, indexBuffer, GL20.GL_STATIC_DRAW);
+	private static void put(final FloatBuffer floatView, final int vertex, final Vector3 at, final float u,
+			final float v, final float[] color) {
+		int offset = vertex * (LIGHTNING_EFFECT_STRIDE_BYTES / 4);
+		floatView.put(offset++, at.x);
+		floatView.put(offset++, at.y);
+		floatView.put(offset++, at.z);
+		floatView.put(offset++, u);
+		floatView.put(offset++, v);
+		floatView.put(offset++, 0);
+		floatView.put(offset++, color[0]);
+		floatView.put(offset++, color[1]);
+		floatView.put(offset++, color[2]);
+		floatView.put(offset, color[3]);
 	}
 
 	@Override
@@ -243,8 +189,6 @@ public class LightningEffectBatch extends RenderBatch {
 			shader.setUniformMatrix4fv("u_VP", this.scene.camera.viewProjectionMatrix.val, 0,
 					this.scene.camera.viewProjectionMatrix.val.length);
 
-			gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
-
 			shader.setUniformi("u_texture", 0);
 			viewer.webGL.bindTexture(texture, 0);
 
@@ -261,7 +205,7 @@ public class LightningEffectBatch extends RenderBatch {
 			DrawState.forget();
 
 			PerfStats.draw();
-			gl.glDrawElements(GL20.GL_TRIANGLES, count * 12, GL20.GL_UNSIGNED_SHORT, 0);
+			gl.glDrawArrays(GL20.GL_TRIANGLE_STRIP, 0, this.vertices);
 		}
 	}
 }

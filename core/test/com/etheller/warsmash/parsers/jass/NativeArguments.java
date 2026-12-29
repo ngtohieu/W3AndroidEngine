@@ -18,6 +18,7 @@ import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.CodeJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
+import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -28,6 +29,8 @@ final class NativeArguments {
 
 	final HandleJassType handle;
 	final Object[] objects = new Object[MOST_ARGUMENTS];
+	/** The class the native took the object for, null while it was not taken for any. */
+	final String[] asked = new String[MOST_ARGUMENTS];
 	final boolean[] nothing = new boolean[MOST_ARGUMENTS];
 	final int[] numbers = new int[MOST_ARGUMENTS];
 	final float[] reals = new float[MOST_ARGUMENTS];
@@ -39,6 +42,9 @@ final class NativeArguments {
 	final Set<Integer> realsRead = new TreeSet<>();
 	final Set<Integer> textsRead = new TreeSet<>();
 	final Set<Integer> codeRead = new TreeSet<>();
+	final Set<Integer> flagsRead = new TreeSet<>();
+	/** The objects read as such, where objectsRead also has those only asked for their type. */
+	final Set<Integer> handlesRead = new TreeSet<>();
 	final List<JassValue> values = new ArrayList<>();
 	int lastObject = -1;
 
@@ -75,12 +81,16 @@ final class NativeArguments {
 			return visitor.accept(new StringJassValue(this.texts[index]));
 		}
 		if (visitor instanceof BooleanJassValueVisitor) {
+			this.flagsRead.add(index);
 			return visitor.accept(BooleanJassValue.of(this.flag));
 		}
 		if (visitor instanceof CodeJassValueVisitor) {
 			this.codeRead.add(index);
 			// a function that has ended before its first instruction
 			return visitor.accept(new InstructionCodeJassValue(-1));
+		}
+		if (visitor instanceof ObjectJassValueVisitor) {
+			this.handlesRead.add(index);
 		}
 		this.objectsRead.add(index);
 		this.lastObject = index;

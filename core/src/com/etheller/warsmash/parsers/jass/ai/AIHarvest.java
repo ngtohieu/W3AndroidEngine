@@ -159,6 +159,9 @@ final class AIHarvest {
 			wanted--;
 			ai.attackCaptain.removeMember(worker);
 			ai.defenseCaptain.removeMember(worker);
+			if ((resource == GOLD) && isGathering(ai, worker) && worksAtMine(worker, aiTown)) {
+				continue;
+			}
 			if (isGathering(ai, worker) && isCarrying(worker)) {
 				stop(ai, worker);
 			}
@@ -174,7 +177,7 @@ final class AIHarvest {
 			return a.isMadeBeforeStart() ? 1 : -1;
 		}
 		return a.isMadeBeforeStart() ? Integer.compare(b.getStartCreationIndex(), a.getStartCreationIndex())
-				: Integer.compare(b.getHandleId(), a.getHandleId());
+				: CUnit.compareCreation(b, a);
 	}
 
 	/**
@@ -268,6 +271,16 @@ final class AIHarvest {
 	private static boolean isCarrying(final CUnit worker) {
 		final CAbilityHarvest harvest = worker.getFirstAbilityOfType(CAbilityHarvest.class);
 		return (harvest != null) && (harvest.getCarriedResourceAmount() > 0);
+	}
+
+	/**
+	 * On its rounds between this town's mine and the hall: on the way, waiting, inside or bringing gold home. Measured:
+	 * the calls for gold and lumber a script repeats leave it at that.
+	 */
+	private static boolean worksAtMine(final CUnit worker, final AITown town) {
+		final CAbilityHarvest harvest = worker.getFirstAbilityOfType(CAbilityHarvest.class);
+		return (harvest != null) && (town.getMine() != null) && (harvest.getLastHarvestTarget() == town.getMine())
+				&& !harvest.isCycleForgotten() && !carriesLumber(worker);
 	}
 
 	private static boolean carriesLumber(final CUnit worker) {
@@ -486,7 +499,7 @@ final class AIHarvest {
 			if (ai.isOurs(unit) && AIUnits.isReady(unit)
 					&& unit.getClassifications().contains(CUnitClassification.TOWNHALL)
 					&& (distance(unit.getX(), unit.getY(), town.getMine().getX(), town.getMine().getY()) < 1200)
-					&& !wouldUproot(unit, town.getMine())) {
+					&& !wouldWalk(unit, town.getMine())) {
 				unit.order(ai.simulation, entangleOrder, town.getMine());
 				return;
 			}
@@ -494,9 +507,9 @@ final class AIHarvest {
 	}
 
 	/** The computer's halls stay where they stand; only a player sends one to a mine out of its reach. */
-	private static boolean wouldUproot(final CUnit hall, final CUnit mine) {
+	private static boolean wouldWalk(final CUnit hall, final CUnit mine) {
 		final CAbilityEntangleGoldMine entangle = hall.getFirstAbilityOfType(CAbilityEntangleGoldMine.class);
-		return (entangle != null) && entangle.uprootsFor(hall, mine);
+		return hall.isUprooted() || ((entangle != null) && entangle.uprootsFor(hall, mine));
 	}
 
 	private static List<CDestructable> getTrees(final AIController ai, final AITown town) {

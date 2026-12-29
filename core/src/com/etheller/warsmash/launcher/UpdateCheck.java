@@ -481,6 +481,7 @@ public final class UpdateCheck {
 			return LauncherText.get("update_error_insecure");
 		}
 		HttpURLConnection connection = null;
+		boolean online = false;
 		try {
 			final File folder = target.getAbsoluteFile().getParentFile();
 			if ((folder != null) && !folder.isDirectory() && !folder.mkdirs()) {
@@ -491,6 +492,7 @@ public final class UpdateCheck {
 			}
 			long have = part.length();
 			if (have < release.apkSize) {
+				online = true;
 				connection = open(release.apkUrl, 15000);
 				if (have > 0) {
 					connection.setRequestProperty("Range", "bytes=" + have + "-");
@@ -502,13 +504,19 @@ public final class UpdateCheck {
 				if (code == HttpURLConnection.HTTP_OK) {
 					have = 0;
 				}
-				try (InputStream in = connection.getInputStream();
-						RandomAccessFile out = new RandomAccessFile(part, "rw")) {
+				final InputStream answer = connection.getInputStream();
+				online = false;
+				try (InputStream in = answer; RandomAccessFile out = new RandomAccessFile(part, "rw")) {
 					out.setLength(have);
 					out.seek(have);
 					final byte[] buffer = new byte[BUFFER];
-					int read;
-					while ((read = in.read(buffer)) != -1) {
+					while (true) {
+						online = true;
+						final int read = in.read(buffer);
+						online = false;
+						if (read == -1) {
+							break;
+						}
 						if (progress.cancelled()) {
 							return "";
 						}
@@ -539,7 +547,7 @@ public final class UpdateCheck {
 		}
 		catch (final IOException | RuntimeException e) {
 			LauncherLog.i("Update download failed: " + e);
-			return String.valueOf(e.getMessage());
+			return LauncherText.get(online ? "update_error_network" : "update_error_keep");
 		}
 		finally {
 			if (connection != null) {

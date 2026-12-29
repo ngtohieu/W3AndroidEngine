@@ -40,6 +40,9 @@ final class ScriptFiles {
 					return null;
 				}
 				try (InputStream stream = dataSource.getResourceAsStream(path)) {
+					if (stream == null) {
+						return null;
+					}
 					scripts.add(path, StreamBytes.readAll(stream));
 				}
 			}

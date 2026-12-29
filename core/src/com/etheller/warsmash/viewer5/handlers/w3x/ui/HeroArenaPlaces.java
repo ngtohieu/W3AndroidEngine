@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import com.etheller.warsmash.input.touch.TouchHudDivider;
 import com.etheller.warsmash.input.touch.TouchHudEditor;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
@@ -35,6 +36,14 @@ public final class HeroArenaPlaces {
 				((screen[7] - screen[0]) / (screen[1] - screen[0])) * widthPx);
 		block(this.layout, screen, at);
 		editor.setUsual(Element.ABILITIES, at[0], at[1], at[2], at[3]);
+		// The column of the groups at its usual size; how far larger ones reach shows only in the game.
+		final TouchHudDivider divider = new TouchHudDivider();
+		this.layout.divide(screen, at, divider);
+		final float top = TouchHudGeometry.groupColumnTop(screen[2]);
+		TouchHudGeometry.groupsFromBottom(screen[8], screen[3] + TouchHudGeometry.GROUP_GAP, top, top, at);
+		final float under = this.layout.usualTopDesign(screen, at[0], screen[8]) + TouchHudGeometry.GROUP_GAP;
+		divider.addGroups(at[0], Float.isNaN(under) ? at[1] : Math.max(at[1], under));
+		editor.setDivider(divider);
 	}
 
 	/** How many round buttons the block has: Attack, Deny and the spells of most heroes. */

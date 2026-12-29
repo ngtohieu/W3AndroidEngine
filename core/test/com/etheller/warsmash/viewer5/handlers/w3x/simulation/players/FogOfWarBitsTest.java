@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.players;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -209,6 +210,46 @@ class FogOfWarBitsTest {
 				}
 			}
 		}
+	}
+
+	/** Whoever keeps a copy of the cells makes it again only when the version or the array is another. */
+	@Test
+	void theVersionTellsWhenTheCellsChanged() throws IOException {
+		final PathingGrid grid = grid();
+		final Random random = new Random(21);
+		final CPlayerFogOfWar fog = new CPlayerFogOfWar(grid);
+		final CPlayerFogOfWar shown = new CPlayerFogOfWar(grid);
+		final PlainFog plain = new PlainFog();
+		look(random, fog, plain);
+		final byte[][] arrays = { null, null };
+		final byte[][] copies = { null, null };
+		final int[] versions = { 0, 0 };
+		int kept = 0;
+		for (int update = 0; update < 400; update++) {
+			fog.beginUpdate();
+			fog.showCells(new int[] { 5 }, new long[] { 255 }, 1);
+			if (random.nextInt(3) == 0) {
+				modify(random, grid, fog, plain);
+			}
+			if (random.nextInt(60) == 0) {
+				fog.revealAll();
+			}
+			if (random.nextInt(4) == 0) {
+				shown.showMostVisibleOf(List.of(fog));
+			}
+			for (int i = 0; i < 2; i++) {
+				final CPlayerFogOfWar asked = i == 0 ? fog : shown;
+				final byte[] cells = asked.getFogOfWarBuffer().array();
+				if ((cells == arrays[i]) && (versions[i] == asked.getCellsVersion())) {
+					assertArrayEquals(copies[i], cells, "update " + update);
+					kept += i == 0 ? 1 : 0;
+				}
+				arrays[i] = cells;
+				versions[i] = asked.getCellsVersion();
+				copies[i] = cells.clone();
+			}
+		}
+		assertTrue(kept > 100, "updates that changed nothing: " + kept);
 	}
 
 	/** What a save writes are the arrays, so they have to be up to date by then. */

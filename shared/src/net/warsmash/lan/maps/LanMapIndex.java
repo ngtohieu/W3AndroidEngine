@@ -9,8 +9,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.Charset;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -21,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.warsmash.lan.protocol.LanData;
+import net.warsmash.util.FileReplace;
 
 /**
  * Finds a map the host announced among the maps this device already has. Hashes are cached by path, size and
@@ -336,7 +335,7 @@ public final class LanMapIndex {
 					}
 				}
 			}
-			Files.move(tmp.toPath(), this.cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			FileReplace.replace(tmp, this.cacheFile);
 		}
 		catch (final IOException e) {
 			tmp.delete();

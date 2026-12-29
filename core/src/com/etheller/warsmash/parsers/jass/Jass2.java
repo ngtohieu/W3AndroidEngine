@@ -257,7 +257,7 @@ public class Jass2 {
 			Set<String> sharedWithAI = Collections.emptySet();
 			final String aiCommon = aiCommonScript(this.scripts);
 			if (this.scripts.has(aiCommon)) {
-				try (InputStream stream = this.scripts.getResourceAsStream(aiCommon)) {
+				try (InputStream stream = this.scripts.requireStream(aiCommon)) {
 					sharedWithAI = MapScriptNatives
 							.declaredIn(new String(StreamBytes.readAll(stream), StandardCharsets.UTF_8));
 				}
@@ -386,21 +386,28 @@ public class Jass2 {
 			final String jassFilePath, final byte[] knownBytes, final boolean keep) {
 		final String jassFile = jassFilePath;
 		try {
-			final boolean isCommon = jassFile.toLowerCase(Locale.US).endsWith("common.j");
+			final String name = jassFile.toLowerCase(Locale.US);
 			byte[] bytes = knownBytes;
 			if (bytes == null) {
-				try (InputStream stream = dataSource.getResourceAsStream(jassFile)) {
+				try (InputStream stream = dataSource.requireStream(jassFile)) {
 					bytes = StreamBytes.readAll(stream);
 				}
 			}
 			JassParseCache.parse(jassFile, bytes, jassProgramVisitor, keep);
-			if (isCommon) {
-				// older game data lacks what a newer editor's scripts call: those are declared after the file
-				final String missing = CommonSupplement.missingFrom(new String(bytes, StandardCharsets.ISO_8859_1));
-				if (!missing.isEmpty()) {
-					JassParseCache.parse(jassFile + "#supplement", missing.getBytes(StandardCharsets.ISO_8859_1),
-							jassProgramVisitor, keep);
-				}
+			// older game data lacks what a newer editor's scripts call: those are declared after the file
+			String missing = "";
+			if (name.endsWith("common.j")) {
+				final String common = new String(bytes, StandardCharsets.ISO_8859_1);
+				missing = CommonSupplement.missingFrom(common,
+						CommonSupplement.hasSpellFields(common) ? "" : scriptText(dataSource, "Scripts\\war3map.j"));
+			}
+			else if (name.endsWith("blizzard.j")) {
+				missing = BlizzardSupplement.missingFrom(scriptText(dataSource, "Scripts\\common.j"),
+						new String(bytes, StandardCharsets.ISO_8859_1));
+			}
+			if (!missing.isEmpty()) {
+				JassParseCache.parse(jassFile + "#supplement", missing.getBytes(StandardCharsets.ISO_8859_1),
+						jassProgramVisitor, keep);
 			}
 			return null;
 		}
@@ -408,6 +415,17 @@ public class Jass2 {
 			Log.error(e);
 			JassLog.report(e);
 			return e;
+		}
+	}
+
+	/** The text of a script, or an empty text if there is none, as of a map in Lua. */
+	private static String scriptText(final DataSource dataSource, final String file) throws IOException {
+		final String path = scriptPath(dataSource, file);
+		if (path == null) {
+			return "";
+		}
+		try (InputStream stream = dataSource.requireStream(path)) {
+			return new String(StreamBytes.readAll(stream), StandardCharsets.ISO_8859_1);
 		}
 	}
 
@@ -633,7 +651,7 @@ public class Jass2 {
 				war3MapViewer, rootFrameListener);
 		for (final String jassFile : files) {
 			try {
-				try (InputStreamReader reader = new InputStreamReader(dataSource.getResourceAsStream(jassFile),
+				try (InputStreamReader reader = new InputStreamReader(dataSource.requireStream(jassFile),
 						StandardCharsets.UTF_8)) {
 					final SmashJassParser smashJassParser = new SmashJassParser(reader);
 					smashJassParser.scanAndParse(jassFile, jassProgramVisitor);
@@ -1186,7 +1204,7 @@ public class Jass2 {
 
 	}
 
-	public static final class ConfigEnvironment {
+	public static final class ConfigEnvironment implements AutoCloseable {
 
 		private final GameUI gameUI;
 		private Element skin;
@@ -1439,6 +1457,15 @@ public class Jass2 {
 			}
 		}
 
+		/** Lua keeps its memory outside the Java heap and what it calls in it, until it is told to let go. */
+		@Override
+		public void close() {
+			if (this.luaScript != null) {
+				this.luaScript.close();
+				this.luaScript = null;
+			}
+		}
+
 	}
 
 	/** @param playersFile the bytes of the player's own file, read when the game data have none of that name */
@@ -1453,7 +1480,7 @@ public class Jass2 {
 				throw new IOException("No preload file: " + filename);
 			}
 			try (InputStreamReader reader = new InputStreamReader(
-					inData ? dataSource.graphicsIndependent().getResourceAsStream(filename)
+					inData ? dataSource.graphicsIndependent().requireStream(filename)
 							: new ByteArrayInputStream(playersFile),
 					StandardCharsets.UTF_8)) {
 				final SmashJassParser smashJassParser = new SmashJassParser(reader);
@@ -1512,7 +1539,7 @@ public class Jass2 {
 				blocks.addAll(parsed);
 			}
 		};
-		try (InputStreamReader reader = new InputStreamReader(scripts.getResourceAsStream(aiFile),
+		try (InputStreamReader reader = new InputStreamReader(scripts.requireStream(aiFile),
 				StandardCharsets.UTF_8)) {
 			new SmashJassParser(reader).scanAndParse(aiFile, collector);
 		}
@@ -1534,7 +1561,7 @@ public class Jass2 {
 		final List<String> filenames = new ArrayList<>();
 		// By line, as none of this goes over one: the text of a large map's script takes many megabytes.
 		try (BufferedReader reader = new BufferedReader(
-				new InputStreamReader(scripts.getResourceAsStream(mapScriptPath), StandardCharsets.UTF_8))) {
+				new InputStreamReader(scripts.requireStream(mapScriptPath), StandardCharsets.UTF_8))) {
 			final Matcher matcher = AI_SCRIPT_LITERAL.matcher("");
 			String line;
 			while ((line = reader.readLine()) != null) {

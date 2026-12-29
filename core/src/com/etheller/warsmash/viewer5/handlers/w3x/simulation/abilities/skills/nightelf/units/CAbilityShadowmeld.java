@@ -76,11 +76,16 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 		return game.getGameTurnTick() <= this.unseenUntilTick;
 	}
 
+	/** Whether the unit can hide now: at night, or at any time with the permanent kind. */
+	public boolean isDark(final CSimulation game) {
+		return this.permanent || game.isNight();
+	}
+
 	// Measured on 1.29: the order is refused by day.
 	@Override
 	protected void innerCheckCanTargetNoTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityTargetCheckReceiver<Void> receiver) {
-		if (this.permanent || game.isNight()) {
+		if (isDark(game)) {
 			receiver.targetOk(null);
 		}
 		else {
@@ -103,7 +108,7 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
 		// Measured: the fade starts when the order is given, not at the cast point, and takes the fade time alone,
 		// also right after moving or at the start.
-		if ((orderId == OrderIds.ambush) && (this.permanent || game.isNight()) && !this.melded) {
+		if ((orderId == OrderIds.ambush) && isDark(game) && !this.melded) {
 			this.eligible = true;
 			this.meldTick = game.getGameTurnTick() + CTimer.wholeSteps(this.fadeDuration);
 		}
@@ -125,7 +130,7 @@ public class CAbilityShadowmeld extends CAbilityNoTargetSpellBase {
 		if (isDisabled()) {
 			return;
 		}
-		final boolean dark = this.permanent || game.isNight();
+		final boolean dark = isDark(game);
 		final boolean acting = isActing(unit);
 		final boolean nowEligible = dark && !acting && !unit.isDead();
 		final int tick = game.getGameTurnTick();

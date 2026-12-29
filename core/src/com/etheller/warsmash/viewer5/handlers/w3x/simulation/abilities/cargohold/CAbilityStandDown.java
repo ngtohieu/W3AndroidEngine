@@ -96,7 +96,7 @@ public class CAbilityStandDown extends AbstractGenericSingleIconNoSmartActiveAbi
 			final CUnit firstUnit = cargoData.removeUnitAtIndex(caster, 0);
 			firstUnit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), game);
 			firstUnit.setHidden(false);
-			firstUnit.setPaused(false);
+			firstUnit.setPaused(false, game);
 			final ResourceType defaultResourceType = goldWorkers >= 5 ? ResourceType.LUMBER : ResourceType.GOLD;
 			if (firstUnit.backToWork(game, defaultResourceType) == ResourceType.GOLD) {
 				goldWorkers++;

@@ -23,14 +23,19 @@ import com.etheller.warsmash.SingleModelScreen;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.input.PointerHolder;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.launcher.CustomContent;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.launcher.ReplayProblemText;
+import com.etheller.warsmash.launcher.SavedMaps;
 import com.etheller.warsmash.input.touch.VirtualCursor;
+import com.etheller.warsmash.launcher.WordsLanguage;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -197,17 +202,7 @@ public class MenuUI {
 				Log.error(e);
 			}
 		}
-		final DataTable miscData = new DataTable(this.worldEditStrings);
-		try (InputStream miscDataTxtStream = this.dataSource.getResourceAsStream("UI\\MiscData.txt")) {
-			miscData.readTXT(miscDataTxtStream, true);
-		}
-		catch (final IOException e) {
-			Log.error(e);
-		}
-		final Element zFogElement = miscData.get("MenuZFog");
-		if (zFogElement != null) {
-			this.menuFogSettings = FogSettings.parse(zFogElement, WarsmashConstants.GAME_VERSION);
-		}
+		this.menuFogSettings = readMenuFog(dataSource, this.worldEditStrings, warsmashIni);
 
 		this.battleNet = new MenuBattleNet(this, gamingNetworkConnection);
 		this.profiles = new MenuProfiles(this, this.profileManager);
@@ -217,6 +212,21 @@ public class MenuUI {
 		this.mapStart = new MenuMapStart(this);
 		gamingNetworkConnection.addListener(new MenuBattleNetServerListener(this, this.battleNet,
 				gamingNetworkConnection, dataSource, mapDownloadDir));
+	}
+
+	/** The fog of the menu scenes for the graphics the menu is shown with, or null when the data has none. */
+	static FogSettings readMenuFog(final DataSource dataSource, final StringBundle strings,
+			final DataTable warsmashIni) {
+		final DataTable miscData = new DataTable(strings);
+		try (InputStream miscDataTxtStream = dataSource.getResourceAsStream("UI\\MiscData.txt")) {
+			miscData.readTXT(miscDataTxtStream, true);
+		}
+		catch (final IOException e) {
+			Log.error(e);
+		}
+		final Element zFogElement = FogSettings.menuFogOf(miscData,
+				GraphicsSettings.isReforgedMenu(dataSource, warsmashIni));
+		return zFogElement == null ? null : FogSettings.parseScene(zFogElement, WarsmashConstants.GAME_VERSION);
 	}
 
 	public float getHeightRatioCorrection() {
@@ -278,6 +288,7 @@ public class MenuUI {
 		catch (final IOException exc) {
 			throw new IllegalStateException("Unable to load FrameDef.toc", exc);
 		}
+		GameLanguage.noteWords(WordsLanguage.of(this.rootFrame.getTemplates()::getDecoratedString));
 		try {
 			this.rootFrame.loadTOCFile("UI\\FrameDef\\SmashFrameDef.toc");
 		}
@@ -343,7 +354,7 @@ public class MenuUI {
 		this.cursorFrame.setSequence("Normal");
 		this.cursorFrame.setZDepth(1024.0f);
 		if (WarsmashConstants.CATCH_CURSOR) {
-			Gdx.input.setCursorCatched(true);
+			PointerHolder.hold(true);
 		}
 
 		this.battleNet.createConnectDialog();
@@ -1174,6 +1185,11 @@ public class MenuUI {
 						}
 
 						@Override
+						public SavedMaps savedMaps() {
+							return new SavedMaps(MenuUI.this.dataSource, MenuUI.this.warsmashIni);
+						}
+
+						@Override
 						public void loadGame(final String name) {
 							holder.setVisible(false);
 							if (!startSavedGame(name)) {
@@ -1243,9 +1259,9 @@ public class MenuUI {
 		return names;
 	}
 
-	/** Why a replay is not played as it is, as the launcher words it, or null. */
+	/** Why a replay is not played as it is, in the words of the launcher, or null. */
 	private String replayProblem(final String name) {
-		return ReplayProblemText.ofFile(GameReplays.folder().child(name + GameReplays.EXTENSION),
+		return ReplayProblemText.ofFile(LauncherText::inGame, GameReplays.folder().child(name + GameReplays.EXTENSION),
 				this.gameData != null ? this.gameData : this.dataSource, this.warsmashIni,
 				this.rootFrame.getTemplates().getDecoratedString("REPLAY_CONFIRM_DESC"));
 	}

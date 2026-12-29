@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -23,7 +25,9 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
@@ -34,7 +38,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderParser;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAttackProjectileMissile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
@@ -60,6 +69,8 @@ class WindWalkTest {
 		TestObjects.set(this.game, "timerQueue", new CTimerQueue());
 		TestObjects.set(this.game, "addedTimers", new ArrayList<>());
 		TestObjects.set(this.game, "spellEffectListeners", new ArrayList<>());
+		TestObjects.set(this.game, "projectiles", new ArrayList<>());
+		TestObjects.set(this.game, "newProjectiles", new ArrayList<>());
 		TestObjects.set(this.game, "handleIdAllocator", new HandleIdAllocator());
 		TestObjects.set(this.game, "handleIdToUnit", new HashMap<Integer, CUnit>());
 		TestObjects.set(this.game, "timerFiringExactTime", Double.NaN);
@@ -179,6 +190,30 @@ class WindWalkTest {
 	}
 
 	@Test
+	void aHeroHitUnderItRunsNoFartherThanAnyOtherUnit() {
+		this.caster.getAbilities().add(TestObjects.allocate(CAbilityHero.class));
+		assertNotNull(this.caster.getHeroData());
+		this.caster.order(this.game, OrderIds.attack, this.enemy);
+		steps(2);
+		cast();
+		hit();
+		final float x = this.caster.getX();
+		steps(200);
+		assertEquals(0, this.caster.getCurrentOrderId());
+		assertEquals(x + 300, this.caster.getX(), 40);
+	}
+
+	@Test
+	void aHeroHitUnderItWithoutAnOrderRunsToo() {
+		this.caster.getAbilities().add(TestObjects.allocate(CAbilityHero.class));
+		cast();
+		hit();
+		final float x = this.caster.getX();
+		steps(200);
+		assertEquals(x + 285, this.caster.getX(), 20);
+	}
+
+	@Test
 	void aUnitTakenFromAFightOfItsOwnStands() {
 		hit();
 		assertTrue(this.caster.isInFightOfItsOwn());
@@ -213,5 +248,35 @@ class WindWalkTest {
 		steps(20 * 25);
 		assertTrue(this.caster.isAttackingByItself());
 		assertFalse(this.caster.aggro.castInOwnFight);
+	}
+
+	private CAttackProjectileMissile missile(final CUnit at) {
+		final CUnitAttackMissile attack = new CUnitAttackMissile(0.5f, 0.5f, CAttackType.PIERCE, 1.5f, 100, 1, 1, 0, 600,
+				250f, true, EnumSet.of(CTargetType.GROUND), "", CWeaponType.MISSILE, EnumSet.noneOf(SecondaryTag.class),
+				0f, "", true, 900);
+		final CAttackProjectileMissile missile = new CAttackProjectileMissile(X - 500, Y, 900, at, this.enemy, 100, attack,
+				0, CUnitAttackListener.DO_NOTHING, attack.initialSettings());
+		this.game.getProjectiles().add(missile);
+		return missile;
+	}
+
+	/** Measured (1.29): a shot in the air when the unit goes out of sight does not hit it. */
+	@Test
+	void aShotInTheAirMissesTheUnitThatGoesOutOfSight() {
+		cast();
+		final CAttackProjectileMissile shot = missile(this.caster);
+		final CAttackProjectileMissile other = missile(this.enemy);
+		steps(10);
+		assertSame(this.caster, shot.getTarget(), "still seen");
+		steps(4);
+		assertFalse(this.caster.getInvisLevels() == 0);
+		assertTrue(shot.getTarget() instanceof AbilityPointTarget);
+		assertSame(this.enemy, other.getTarget());
+		final float life = this.caster.getLife();
+		TestObjects.set(shot, "x", this.caster.getX());
+		TestObjects.set(shot, "y", this.caster.getY());
+		assertTrue(shot.update(this.game));
+		steps(2);
+		assertEquals(life, this.caster.getLife());
 	}
 }

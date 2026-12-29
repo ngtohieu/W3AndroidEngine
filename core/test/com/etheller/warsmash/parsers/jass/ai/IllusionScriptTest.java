@@ -413,7 +413,7 @@ class IllusionScriptTest {
 		final Noting off = givenNoting(image);
 		image.makeIllusion(this.game, 0f, 2f, BUFF);
 		assertFalse(step(image));
-		image.setPaused(true);
+		image.setPaused(true, this.game);
 		assertFalse(step(image));
 		image.kill(this.game);
 		assertEquals(List.of(), off.noted);
@@ -421,7 +421,7 @@ class IllusionScriptTest {
 	}
 
 	@Test
-	void aDeadIllusionIsDeadToScriptsUntilItIsGoneASecondLater() {
+	void aDeadIllusionIsDeadToScriptsForAtLeast2_4Seconds() {
 		final CUnit image = illusionOf(unit(FOOTMAN));
 		assertFalse(dead(image));
 		image.kill(this.game);
@@ -433,7 +433,7 @@ class IllusionScriptTest {
 			assertTrue(steps < 100);
 			assertTrue(dead(image));
 		}
-		assertEquals(21, steps);
+		assertEquals(49, steps);
 		assertFalse(dead(image));
 	}
 }

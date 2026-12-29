@@ -326,7 +326,7 @@ public final class GameReplays {
 	/** As {@link #unplayableReason(CReplay, DataSource, DataTable)}, with which problem it is. */
 	public static Unplayable unplayable(final CReplay replay, final DataSource base, final DataTable ini) {
 		final DataSource data = GraphicsSettings.gameData(base, ini,
-				playbackGraphics(base, ini, replay.getHeader().getMapPath(), replay.getHeader().isCampaignGame()));
+				playbackGraphics(base, ini, mapOf(replay.getHeader(), base), replay.getHeader().isCampaignGame()));
 		return unplayable(replay.getHeader(), data, null);
 	}
 
@@ -378,6 +378,11 @@ public final class GameReplays {
 			}
 
 			@Override
+			public String mapOf(final CReplayHeader header) {
+				return GameReplays.mapOf(header, dataSource);
+			}
+
+			@Override
 			public int data() throws IOException {
 				return dataChecksum != null ? dataChecksum : dataChecksum(dataSource);
 			}
@@ -386,6 +391,9 @@ public final class GameReplays {
 
 	/** The checksums a replay is held against, from whoever has them already. */
 	public interface Checksums {
+		/** As {@link GameReplays#mapOf}. */
+		String mapOf(CReplayHeader header);
+
 		/** Whether the map is there at all, without reading it. */
 		boolean hasMap(String mapFile);
 
@@ -402,7 +410,8 @@ public final class GameReplays {
 		if (unsupported != null) {
 			return new Unplayable(Problem.OTHER_SIMULATION, unsupported);
 		}
-		if (!checksums.hasMap(header.getMapPath())) {
+		final String mapPath = checksums.mapOf(header);
+		if (!checksums.hasMap(mapPath)) {
 			// Before the version: tried anyway, a replay of another version may play, one without its map cannot.
 			return new Unplayable(Problem.MAP_MISSING, "the map " + header.getMapPath() + " cannot be read: no such map");
 		}
@@ -416,7 +425,7 @@ public final class GameReplays {
 		}
 		final long[] map;
 		try {
-			map = checksums.map(header.getMapPath());
+			map = checksums.map(mapPath);
 		}
 		catch (final IOException | RuntimeException e) {
 			return new Unplayable(e instanceof FileNotFoundException ? Problem.MAP_MISSING : Problem.MAP_UNREADABLE,
@@ -577,6 +586,30 @@ public final class GameReplays {
 				|| (MapFiles.find(mapFile) != null);
 	}
 
+	/**
+	 * The path the replay's map is read from here. A map that was no part of the game data is named by its place on the
+	 * device it was played on; when it is not there, a map of the game data with its file name is it if it has the
+	 * same content.
+	 */
+	public static String mapOf(final CReplayHeader header, final DataSource dataSource) {
+		final String recorded = header.getMapPath();
+		if (!MapFiles.isPlaceOnADevice(recorded) || hasMap(dataSource, recorded)) {
+			return recorded;
+		}
+		for (final String path : MapFiles.sameNamed(dataSource, recorded)) {
+			try {
+				final long[] map = mapChecksum(dataSource, path);
+				if (((int) map[0] == header.getMapChecksum()) && (map[1] == header.getMapSize())) {
+					return path;
+				}
+			}
+			catch (final IOException | RuntimeException e) {
+				Log.warn("Replay: " + path + " cannot be read, it is not taken for " + recorded + ": " + e.getMessage());
+			}
+		}
+		return recorded;
+	}
+
 	private interface MapBytes {
 		void read(byte[] buffer, int length);
 	}
@@ -585,8 +618,8 @@ public final class GameReplays {
 			throws IOException {
 		long size = 0;
 		final boolean absolute = MapFiles.isAbsolute(mapFile);
-		final boolean inData = !absolute && dataSource.has(mapFile);
-		final boolean unpackedInData = !absolute && !inData && War3Map.isUnpackedMap(dataSource, mapFile);
+		final boolean unpackedInData = !absolute && War3Map.isKeptUnpacked(dataSource, mapFile);
+		final boolean inData = !absolute && !unpackedInData && dataSource.has(mapFile);
 		final File file = inData || unpackedInData ? null : MapFiles.find(mapFile);
 		if (!inData && !unpackedInData && (file == null)) {
 			throw new FileNotFoundException("no such map");

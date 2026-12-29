@@ -25,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventSink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
 
 /** The natives of a timer window with the simulation on its own thread: none of them waits for the render thread. */
@@ -100,6 +101,28 @@ class TimerDialogQueuedTest implements RenderEventSink {
 		playAll();
 		this.frame.setReplaced(true);
 		assertEquals(BooleanJassValue.TRUE, call("IsTimerDialogDisplayed"));
+	}
+
+	@Test
+	void theTimeAScriptSetsIsShownAlsoByADialogWithATimer() {
+		final CSimulation game = (CSimulation) TestObjects.allocate(CSimulation.class);
+		final CTimer timer = new CTimer() {
+			@Override
+			public void onFire(final CSimulation simulation) {
+			}
+
+			@Override
+			public float getRemaining(final CSimulation simulation) {
+				return 60;
+			}
+		};
+		TestObjects.set(game, "timerFiringExactTime", Double.NaN);
+		TestObjects.set(this.dialog, "timer", timer);
+		assertEquals(60, this.dialog.getRemainingSeconds(game));
+		call("TimerDialogSetRealTimeRemaining", RealJassValue.of(30));
+		assertEquals(30, this.dialog.getRemainingSeconds(game));
+		TestObjects.set(game, "gameTurnTick", 200);
+		assertEquals(20, this.dialog.getRemainingSeconds(game), 0.001f);
 	}
 
 	@Test

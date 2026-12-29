@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.util.TimeZone;
 
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,7 @@ import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.Array;
 import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.util.FrameSampler;
@@ -31,13 +33,13 @@ class PerfIndicatorTest {
 
 	@Test
 	void fpsModeIsOneShortLine() {
-		final String text = PerfIndicator.format(LauncherOptions.PERF_FPS, sampled(), null, new StringBuilder());
+		final String text = PerfIndicator.format(LauncherOptions.PERF_FPS, sampled(), null, new StringBuilder()).toString();
 		assertTrue(text.matches("FPS: [0-9]+"), text);
 	}
 
 	@Test
 	void fullModeAddsFrameTimesAndMemory() {
-		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), null, new StringBuilder());
+		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), null, new StringBuilder()).toString();
 		assertTrue(text.contains("Frame: 16.0 ms (max 16.0)"), text);
 		assertTrue(text.contains("Heap: "), text);
 		assertFalse(text.contains("Temp"), text);
@@ -62,7 +64,7 @@ class PerfIndicatorTest {
 				return 300L << 20;
 			}
 		};
-		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), hot, new StringBuilder());
+		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), hot, new StringBuilder()).toString();
 		assertTrue(text.contains("Temp: 41.5 C (thermal 3)"), text);
 		assertTrue(text.contains("Native: 300 MB"), text);
 	}
@@ -74,8 +76,18 @@ class PerfIndicatorTest {
 		assertEquals(792, PerfIndicator.top(800, 900, 8));
 	}
 
+	@Test
+	void textGoesBesideTheHeroButtons() {
+		final Rectangle heroes = new Rectangle(10, 500, 60, 250);
+		assertEquals(78, PerfIndicator.beside(8, 100, 752, 20, heroes, 8));
+		// over the column, at the other side of the screen, and without buttons
+		assertEquals(8, PerfIndicator.beside(8, 100, 792, 20, heroes, 8));
+		assertEquals(8, PerfIndicator.beside(8, 100, 752, 20, new Rectangle(900, 500, 60, 250), 8));
+		assertEquals(8, PerfIndicator.beside(8, 100, 752, 20, null, 8));
+	}
+
 	/** Letters ten wide; keeps where the last text was drawn. */
-	private static final class LetterFont extends BitmapFont {
+	private static class LetterFont extends BitmapFont {
 		private static int asked;
 		private float top;
 		private int draws;
@@ -170,8 +182,76 @@ class PerfIndicatorTest {
 				return -1;
 			}
 		};
-		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), unknown, new StringBuilder());
+		final String text = PerfIndicator.format(LauncherOptions.PERF_FULL, sampled(), unknown, new StringBuilder()).toString();
 		assertFalse(text.contains("Temp"), text);
 		assertEquals(-1, text.indexOf("Native"), text);
+	}
+
+	/** Writes down each text it is made to lay out. */
+	private static final class TextFont extends LetterFont {
+		private String drawn;
+
+		@Override
+		public void draw(final Batch batch, final GlyphLayout layout, final float x, final float y) {
+			final StringBuilder text = new StringBuilder();
+			for (final GlyphLayout.GlyphRun run : layout.runs) {
+				for (final Glyph glyph : run.glyphs) {
+					text.append((char) glyph.id);
+				}
+				text.append('|');
+			}
+			this.drawn = text.toString();
+		}
+	}
+
+	private static String shown(final PerfIndicator indicator, final long from) {
+		final TextFont font = new TextFont();
+		for (long now = from; now < (from + 2_000_000_000L); now += 16_000_000L) {
+			indicator.draw(null, font, now, 0, 1200, 0, Double.NaN, 8);
+		}
+		return font.drawn;
+	}
+
+	@Test
+	void theClockAndTheActionsStandInTheFrameRatesPlace() {
+		final ActionRate rate = new ActionRate();
+		final long start = 100_000_000_000L;
+		for (int i = 0; i < 12; i++) {
+			rate.acted(i, start);
+		}
+		try (OwnOptions own = new OwnOptions()) {
+			final GameOptions options = GameOptions.get();
+			assertFalse(options.isShowClock());
+			assertFalse(options.isShowActions());
+			assertTrue(shown(new PerfIndicator(rate), start).matches("FPS: *[0-9]+\\|"));
+			options.setShowClock(true);
+			options.setShowActions(true);
+			final PerfIndicator game = new PerfIndicator(rate);
+			String text = shown(game, start);
+			assertTrue(text.matches("FPS: *[0-9]+ *[0-2][0-9]:[0-5][0-9] *APM: *12\\|"), text);
+			options.setPerfIndicator(LauncherOptions.PERF_FULL);
+			text = shown(game, start + 3_000_000_000L);
+			assertTrue(text.matches("FPS.*\\|Heap.*\\|[0-2][0-9]:[0-5][0-9] *APM: *12\\|"), text);
+			options.setPerfIndicator(LauncherOptions.PERF_OFF);
+			text = shown(game, start + 6_000_000_000L);
+			assertTrue(text.matches("[0-2][0-9]:[0-5][0-9] *APM: *12\\|"), text);
+			options.setShowClock(false);
+			text = shown(game, start + 9_000_000_000L);
+			assertTrue(text.matches("APM: *12\\|"), text);
+			assertEquals(null, shown(new PerfIndicator(), start), "the menus have no actions to show");
+			options.setShowActions(false);
+			assertEquals(null, shown(game, start + 12_000_000_000L));
+		}
+	}
+
+	@Test
+	void theClockIsTheTimeOfTheZone() {
+		final long noon = 1_700_000_000_000L - (1_700_000_000_000L % 86_400_000L) + (12 * 3_600_000L);
+		assertEquals(12 * 60, PerfIndicator.minuteOfDay(noon, TimeZone.getTimeZone("UTC")));
+		assertEquals((17 * 60) + 30, PerfIndicator.minuteOfDay(noon, TimeZone.getTimeZone("GMT+5:30")));
+		assertEquals(60, PerfIndicator.minuteOfDay(noon, TimeZone.getTimeZone("GMT+13")));
+		final StringBuilder text = new StringBuilder();
+		PerfIndicator.appendExtras(text, false, 5, -1);
+		assertEquals("00:05", text.toString());
 	}
 }

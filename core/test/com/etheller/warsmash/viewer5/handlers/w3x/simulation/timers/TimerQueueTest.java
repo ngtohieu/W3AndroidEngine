@@ -314,8 +314,8 @@ class TimerQueueTest {
 	/** A script starts one that never ends to read the time from. */
 	@Test
 	void aTimerOfManyYearsStartsAtOnce() {
-		org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> {
-			for (int i = 0; i < 1000; i++) {
+		org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(30), () -> {
+			for (int i = 0; i < 10000; i++) {
 				final CTimer timer = new CTimer() {
 					@Override
 					protected boolean isExactTiming() {

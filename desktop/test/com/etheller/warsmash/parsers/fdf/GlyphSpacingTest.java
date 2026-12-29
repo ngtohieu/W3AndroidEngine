@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -23,6 +24,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeFontParameter;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.parsers.fdf.frames.TextPen;
@@ -63,7 +65,17 @@ class GlyphSpacingTest {
 				? Application.ApplicationType.HeadlessDesktop : nothing.invoke(proxy, method, arguments));
 		final Path file = this.folder.resolve("box.ttf");
 		Files.write(file, FONT.bytes());
-		this.holder = new FontGeneratorHolder("box", new UnroundedAdvanceFontGenerator(new FileHandle(file.toFile())));
+		this.holder = new FontGeneratorHolder("box", new UnroundedAdvanceFontGenerator(unmapped(file)));
+	}
+
+	/** Read instead of mapped: Windows deletes no file that is mapped, and the test's folder is to go. */
+	private static FileHandle unmapped(final Path file) {
+		return new FileHandle(file.toFile()) {
+			@Override
+			public ByteBuffer map() {
+				throw new GdxRuntimeException("not mapped");
+			}
+		};
 	}
 
 	@AfterEach
@@ -143,7 +155,7 @@ class GlyphSpacingTest {
 		for (final String language : new String[] { "koKR", "zhCN", "zhTW" }) {
 			play(language);
 			final BitmapFont font = new FontGeneratorHolder(language,
-					new UnroundedAdvanceFontGenerator(new FileHandle(this.folder.resolve("box.ttf").toFile())))
+					new UnroundedAdvanceFontGenerator(unmapped(this.folder.resolve("box.ttf"))))
 							.generateFont(parameter());
 			assertEquals(1, font.getData().getGlyph('l').xoffset);
 			assertEquals(50, inkSteps(font, "lllllllllll"));

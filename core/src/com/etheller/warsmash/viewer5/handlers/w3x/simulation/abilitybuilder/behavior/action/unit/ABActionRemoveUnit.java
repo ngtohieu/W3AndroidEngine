@@ -15,7 +15,7 @@ public class ABActionRemoveUnit implements ABSingleAction {
 	@Override
 	public void runAction(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		final CUnit targetUnit = this.unit.callback(game, caster, localStore, castId);
-		game.removeUnit(targetUnit);
+		game.removeUnitUsedUp(targetUnit);
 	}
 
 	@Override

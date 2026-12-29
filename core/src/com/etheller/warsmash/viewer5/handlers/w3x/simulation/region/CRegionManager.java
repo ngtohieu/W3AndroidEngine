@@ -7,6 +7,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.Quadtree;
 import com.etheller.warsmash.util.QuadtreeIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
@@ -33,6 +34,8 @@ public class CRegionManager {
 	@SavedTransient
 	private transient List<UnitMove> runningMoves;
 	private final PathingGrid pathingGrid;
+	@SavedDefault("0")
+	private int regionsMade;
 	private transient int enterTriggerDepth;
 	private transient CUnit silentEnterUnit;
 	private final transient java.util.List<com.etheller.interpreter.ast.scope.trigger.Trigger> firingEnterTriggers = new ArrayList<>();
@@ -41,6 +44,12 @@ public class CRegionManager {
 		this.regionTree = new Quadtree<>(entireMapBounds, true);
 		this.cellRegions = new List[pathingGrid.getHeight()][];
 		this.pathingGrid = pathingGrid;
+	}
+
+	public CRegion createRegion() {
+		final CRegion region = new CRegion();
+		region.setMadeAs(++this.regionsMade);
+		return region;
 	}
 
 	private List<CRegion> cellRegionsAt(final int y, final int x) {

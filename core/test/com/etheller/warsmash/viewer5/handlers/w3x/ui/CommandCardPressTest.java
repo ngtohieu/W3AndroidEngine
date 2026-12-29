@@ -27,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandButtonModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GestureEndTest.World;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.sound.KeyedSounds;
@@ -132,6 +133,71 @@ class CommandCardPressTest {
 		assertTrue(this.ui.keyDown(Keys.A));
 		assertEquals("[order " + ATTACK + "]", did());
 		assertEquals(1, this.clicks);
+	}
+
+	private static char keyOf(final CustomKeys keys, final String dataKey) {
+		return CustomKeys.shown(keys.key("AHhb", CustomKeys.HOTKEY, dataKey, 0, 2)).charAt(0);
+	}
+
+	/** A digit does what the card shows on it, the numeric pad beside an inventory what lies in its slot. */
+	private void assertDigitOfTheCommand(final CustomKeys keys, final String dataKey) {
+		TestObjects.set(this.world.viewer.getAbilityDataUI(), "customKeys", keys);
+		button(8, CommandButtonModel.KIND_ORDER, ATTACK, keyOf(keys, dataKey), true);
+		show();
+		this.ui.inventoryBarFrame.setVisible(true);
+		assertTrue(this.ui.keyDown(Keys.NUM_7));
+		assertEquals("[order " + ATTACK + "]", did());
+		this.ui.keyDown(Keys.NUMPAD_7);
+		assertEquals("[]", did());
+		this.ui.inventoryBarFrame.setVisible(false);
+		assertTrue(this.ui.keyDown(Keys.NUMPAD_7));
+		assertEquals("[order " + ATTACK + "]", did());
+		assertTrue(this.ui.keyDown(Keys.NUM_8));
+		assertEquals("[]", did());
+	}
+
+	@Test
+	void aDigitOfTheGameDataPressesItsCommandInTheClassicLayout() {
+		assertDigitOfTheCommand(new CustomKeys(false), "7");
+	}
+
+	@Test
+	void aDigitThePlayerChosePressesItsCommandInEitherLayout() {
+		for (final boolean grid : new boolean[] { false, true }) {
+			final CustomKeys keys = new CustomKeys(grid);
+			keys.set("AHhb", CustomKeys.HOTKEY, "7");
+			assertDigitOfTheCommand(keys, "T");
+		}
+	}
+
+	@Test
+	void aDigitChoosesItsGroupWhileSomebodyLivesInIt() {
+		TestObjects.set(this.world.viewer.getAbilityDataUI(), "customKeys", new CustomKeys(false));
+		button(8, CommandButtonModel.KIND_ORDER, ATTACK, '7', true);
+		show();
+		this.ui.groups.assignControlGroup(7, false);
+		final CUnit member = this.ui.controlGroups.get(7).get(0).getSimulationUnit();
+		TestObjects.set(member, "life", 100f);
+		TestObjects.set(member, "removedFromGame", false);
+		assertTrue(this.ui.keyDown(Keys.NUM_7));
+		assertEquals("[]", did());
+		assertEquals(1, this.ui.controlGroups.get(7).size());
+		TestObjects.set(member, "removedFromGame", true);
+		assertTrue(this.ui.keyDown(Keys.NUM_7));
+		assertEquals("[order " + ATTACK + "]", did());
+	}
+
+	@Test
+	void theGridLayoutLeavesTheDigitsToTheGroupsAndTheInventory() {
+		final CustomKeys keys = new CustomKeys(true);
+		TestObjects.set(this.world.viewer.getAbilityDataUI(), "customKeys", keys);
+		button(8, CommandButtonModel.KIND_ORDER, ATTACK, keyOf(keys, "7"), true);
+		show();
+		assertTrue(this.ui.keyDown(Keys.NUM_7));
+		this.ui.keyDown(Keys.NUMPAD_7);
+		assertEquals("[]", did());
+		this.ui.keyDown(Keys.Z);
+		assertEquals("[order " + ATTACK + "]", did());
 	}
 
 	@Test

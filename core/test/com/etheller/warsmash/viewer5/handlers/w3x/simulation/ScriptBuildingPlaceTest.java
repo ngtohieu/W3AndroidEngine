@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,6 +38,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CBuildingPathingType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
@@ -52,6 +54,8 @@ class ScriptBuildingPlaceTest {
 	private static final War3ID RETURN_LUMBER = War3ID.fromString("Arlm");
 	private static final War3ID FARM = War3ID.fromString("hhou");
 	private static final War3ID BARRACKS = War3ID.fromString("hbar");
+	private static final War3ID SHOP = War3ID.fromString("ngme");
+	private static final int PASSIVE = 27;
 	private static final War3ID TOWN_HALL = War3ID.fromString("htow");
 
 	static final class Types extends CUnitData {
@@ -115,6 +119,7 @@ class ScriptBuildingPlaceTest {
 		this.units = new ArrayList<>();
 		TestObjects.set(this.game, "units", this.units);
 		TestObjects.set(this.game, "newUnits", new ArrayList<>());
+		TestObjects.set(this.game, "players", new ArrayList<>(Collections.nCopies(PASSIVE + 1, null)));
 		TestObjects.set(this.game, "simulationRenderController", Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> {
 					if (method.getName().equals("createUnit")) {
@@ -167,8 +172,12 @@ class ScriptBuildingPlaceTest {
 
 	/** The place the building is made at; it does not stand there until the test says so. */
 	private float[] ask(final War3ID typeId, final float x, final float y) {
+		return ask(typeId, 0, x, y);
+	}
+
+	private float[] ask(final War3ID typeId, final int playerIndex, final float x, final float y) {
 		this.made = null;
-		this.game.createUnitByScript(typeId, 0, x, y, 270f);
+		this.game.createUnitByScript(typeId, playerIndex, x, y, 270f);
 		return this.made;
 	}
 
@@ -192,6 +201,52 @@ class ScriptBuildingPlaceTest {
 
 	private static void assertPlace(final float x, final float y, final float[] place) {
 		assertEquals(x + ", " + y, place[0] + ", " + place[1]);
+	}
+
+	@Test
+	void aCritterInTheOpenRimMovesTheBuildingOfAPlayerButNotANeutralShop() {
+		rimmedTypes();
+		walker(PASSIVE, -170, -170);
+		assertPlace(0, 0, ask(SHOP, PASSIVE, 0, 0));
+		assertMoved(ask(SHOP, 0, 0, 0));
+		assertMoved(ask(BARRACKS, 0, 0, 0));
+	}
+
+	@Test
+	void aPlayersUnitInTheOpenRimMovesAShop() {
+		rimmedTypes();
+		walker(0, -170, -170);
+		assertMoved(ask(SHOP, PASSIVE, 0, 0));
+	}
+
+	@Test
+	void aCritterOnTheClosedGroundOfAShopMovesIt() {
+		rimmedTypes();
+		walker(PASSIVE, 0, 0);
+		assertMoved(ask(SHOP, PASSIVE, 0, 0));
+	}
+
+	private void rimmedTypes() {
+		final int[] pixels = new int[12 * 12];
+		for (int i = 0; i < pixels.length; i++) {
+			final boolean rim = ((i % 12) < 2) || ((i % 12) > 9) || (i < 24) || (i > 119);
+			pixels[i] = rim ? 0xFF0000FF : MARKED;
+		}
+		final ArgbImage rimmed = new ArgbImage(12, 12, pixels);
+		type(SHOP, rimmed);
+		type(BARRACKS, rimmed);
+		TestObjects.set(this.types.getUnitType(FARM), "movementType", PathingGrid.MovementType.FOOT);
+	}
+
+	private static void assertMoved(final float[] place) {
+		assertNotEquals("0.0, 0.0", place[0] + ", " + place[1]);
+	}
+
+	private void walker(final int playerIndex, final float x, final float y) {
+		final CUnit walker = unit(x, y);
+		TestObjects.set(walker, "playerIndex", playerIndex);
+		walker.setMoveBehavior(new CBehaviorMove(walker));
+		this.game.getWorldCollision().addUnit(walker);
 	}
 
 	private void assertFarmsRoundAFarm(final float x, final float y, final float[][] offsets) {
@@ -290,14 +345,32 @@ class ScriptBuildingPlaceTest {
 		}
 	}
 
-	@Test
-	void unitsDoNotStandInTheWay() {
-		final CUnit unit = unit(0, 0);
-		TestObjects.set(unit.getUnitType(), "movementType", PathingGrid.MovementType.FOOT);
+	private CUnit ground(final float x, final float y, final PathingGrid.MovementType movementType) {
+		final CUnit unit = unit(x, y);
+		TestObjects.set(unit.getUnitType(), "movementType", movementType);
 		TestObjects.set(unit, "moveBehavior", TestObjects.allocate(CBehaviorMove.class));
 		this.game.getWorldCollision().addUnit(unit);
-		assertTrue(PathingGrid.unitPlacementPathing(new Rectangle(-64, -64, 128, 128), this.game.getWorldCollision(),
-				null, null, -1) != 0, "the unit is in the way of an ordered building");
+		return unit;
+	}
+
+	@Test
+	void aGroundUnitStandingOnTheFootprintMovesTheBuilding() {
+		ground(-112, 80, PathingGrid.MovementType.FOOT);
+		final float[] place = ask(BARRACKS, 0, 0);
+		assertTrue((Math.abs(place[0] + 112) > 192) || (Math.abs(place[1] - 80) > 192),
+				"the unit is left outside the footprint: " + place[0] + ", " + place[1]);
+	}
+
+	@Test
+	void aUnitWhoseCentreIsOutsideTheFootprintIsNotInTheWay() {
+		// Its collision square reaches in.
+		ground(-200, 0, PathingGrid.MovementType.FOOT);
+		assertPlace(0, 0, ask(BARRACKS, 0, 0));
+	}
+
+	@Test
+	void aFlyerDoesNotStandInTheWay() {
+		ground(0, 0, PathingGrid.MovementType.FLY);
 		assertPlace(0, 0, ask(BARRACKS, 0, 0));
 	}
 

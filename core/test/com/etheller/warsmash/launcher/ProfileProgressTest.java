@@ -401,7 +401,7 @@ class ProfileProgressTest {
 		assertEquals(7, earlier.campaigns.get(CAMPAIGN).highestTier);
 		final ProfileProgress later = ProfileProgress.rebuild(new ArrayList<ProfileGame>(), inputs(), earlier);
 		assertEquals(7, later.campaigns.get(CAMPAIGN).highestTier);
-		assertEquals(0, later.campaigns.get(CAMPAIGN).tier);
+		assertEquals(7, later.campaigns.get(CAMPAIGN).tier);
 		assertEquals(Long.valueOf(99), later.achievements.get("campaignAny"));
 	}
 

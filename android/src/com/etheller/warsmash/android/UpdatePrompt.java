@@ -205,7 +205,8 @@ final class UpdatePrompt {
 			}
 			final String chosen = this.activity.getSharedPreferences(LauncherKeys.PREFERENCES, Context.MODE_PRIVATE)
 					.getString(LauncherKeys.KEY_SKIN, null);
-			final String skin = SkinChoice.resolve(chosen, SkinCache.hasReforged(this.activity));
+			final String skin = SkinChoice.resolve(chosen, SkinCache.hasReforged(this.activity),
+					SkinCache.hasForsaken(this.activity));
 			final SkinCache cache = SkinCache.forConfiguration(this.activity, AndroidLauncher.loadWarsmashIni(ini), skin);
 			return (cache != null) && cache.isCurrent() ? new SkinCache.Art(cache) : null;
 		}
@@ -240,7 +241,7 @@ final class UpdatePrompt {
 		this.tablet = (screenW / screenH) < 1.9f;
 		this.scale = Math.min(screenW / (this.tablet ? 2960 : 1600), screenH / (this.tablet ? 1848 : 720));
 		this.art = loadArt();
-		final SkinArt.Palette palette = SkinArt.Palette.of((this.art != null) && this.art.reforged());
+		final SkinArt.Palette palette = this.art != null ? this.art.palette() : SkinArt.Palette.of(false);
 		this.gold = palette.gold;
 		this.text = palette.text;
 		this.textDim = palette.text2;
@@ -580,14 +581,11 @@ final class UpdatePrompt {
 		open(release.pageUrl);
 	}
 
+	/** With what the player can do about it: the reason when it is a known one, else what mostly helps. */
 	private String rejectedDetail() {
-		final StringBuilder text = new StringBuilder(this.activity.getString(R.string.update_rejected_detail));
-		text.append("\n\n").append(this.activity.getString(
-				isXiaomi() ? R.string.update_rejected_miui : R.string.update_rejected_other));
-		if ((problem != null) && !problem.isEmpty() && !"null".equals(problem)) {
-			text.append("\n\n").append(problem);
-		}
-		return text.toString();
+		return this.activity.getString(R.string.update_rejected_detail) + "\n\n"
+				+ (problem != null ? problem : this.activity.getString(
+						isXiaomi() ? R.string.update_rejected_miui : R.string.update_rejected_other));
 	}
 
 	/** MIUI and HyperOS turn away installs from apps unless the player allows them in the phone's own settings. */
@@ -719,7 +717,13 @@ final class UpdatePrompt {
 				|| this.activity.getPackageManager().canRequestPackageInstalls();
 	}
 
-	private static boolean mayInstall() {
+	/** Whether an update is being fetched. */
+	static boolean isDownloading() {
+		return downloading;
+	}
+
+	/** Whether nothing runs that the end of the launcher would cut off. */
+	static boolean mayInstall() {
 		final GameImportRunner building = GameImportService.existing();
 		final LanNetwork network = LanSessions.network();
 		return UpdateCheck.mayInstall(building == null ? null : building.flow, DataFolderActivity.importingPackage(),
@@ -733,7 +737,7 @@ final class UpdatePrompt {
 		}
 		catch (final RuntimeException e) {
 			Log.w(TAG, "Unable to open the install permission settings", e);
-			problem = String.valueOf(e.getMessage());
+			problem = this.activity.getString(R.string.update_rejected_other);
 			state = State.FAILED;
 		}
 	}
@@ -778,7 +782,7 @@ final class UpdatePrompt {
 			}
 			catch (final IOException | RuntimeException e) {
 				Log.w(TAG, "Unable to install the update", e);
-				problem = String.valueOf(e.getMessage());
+				problem = null;
 				state = State.REJECTED;
 			}
 		}, "UpdateInstall");
@@ -806,7 +810,10 @@ final class UpdatePrompt {
 		}
 		else {
 			// MIUI reports its own refusal as an abort, which cannot be told from the player declining the dialog.
-			problem = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+			Log.w(TAG, "The update was refused: " + status + " "
+					+ intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+			problem = status == PackageInstaller.STATUS_FAILURE_STORAGE
+					? this.activity.getString(R.string.import_fail_space) : null;
 			state = State.REJECTED;
 		}
 	}

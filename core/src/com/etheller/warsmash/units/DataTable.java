@@ -54,13 +54,18 @@ public class DataTable implements ObjectData {
 	/** A table of its own with the same rows, as if the same files had been read into it. */
 	DataTable copy() {
 		final DataTable copy = new DataTable(this.worldEditStrings);
-		for (final Map.Entry<StringKey, Element> row : this.dataTable.entrySet()) {
-			copy.dataTable.put(row.getKey(), copy.copyOf(row.getValue()));
-		}
-		for (final Map.Entry<String, Element> twin : this.twins.entrySet()) {
-			copy.twins.put(twin.getKey(), copy.copyOf(twin.getValue()));
-		}
+		copy.takeRows(this);
 		return copy;
+	}
+
+	/** Gives this table, which has none yet, the rows of the other; either can change its own afterwards. */
+	private void takeRows(final DataTable other) {
+		for (final Map.Entry<StringKey, Element> row : other.dataTable.entrySet()) {
+			this.dataTable.put(row.getKey(), copyOf(row.getValue()));
+		}
+		for (final Map.Entry<String, Element> twin : other.twins.entrySet()) {
+			this.twins.put(twin.getKey(), copyOf(twin.getValue()));
+		}
 	}
 
 	private Element copyOf(final Element row) {
@@ -131,6 +136,15 @@ public class DataTable implements ObjectData {
 		catch (final IOException e) {
 			throw new RuntimeException(e);
 		}
+	}
+
+	/** Reads the text files the data has under the paths into this table, which is empty, one over the other. */
+	void readTXT(final DataSource data, final String... paths) throws IOException {
+		final InputStream[] files = new InputStream[paths.length];
+		for (int i = 0; i < paths.length; i++) {
+			files[i] = data.getResourceAsStream(paths[i]);
+		}
+		takeRows(KeptTables.txt(paths, files));
 	}
 
 	public void readTXT(final InputStream txt, final boolean canProduce) throws IOException {
@@ -241,7 +255,13 @@ public class DataTable implements ObjectData {
 	public boolean readSLK(final DataSource data, final String path) throws IOException {
 		final IOException damage;
 		try {
-			if (this.dataTable.isEmpty() || (data.sourcesOf(path).size() > 1)) {
+			if (this.dataTable.isEmpty()) {
+				final InputStream file = data.getResourceAsStream(path);
+				if (file != null) {
+					takeRows(KeptTables.slk(path, file));
+				}
+			}
+			else if (data.sourcesOf(path).size() > 1) {
 				readWholeSLK(data.getResourceAsStream(path));
 			}
 			else {

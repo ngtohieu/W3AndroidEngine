@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * One of the search queues of a player: a number of nodes its searches may use up until they are counted from zero
- * again, and the searches waiting for that. A search that has begun is never cut short.
+ * again, and the searches waiting for that. One starts while no more than that are used, and is never cut short then.
  */
 public final class SearchPot<T> {
 	private static final class Turn<T> {
@@ -62,7 +62,7 @@ public final class SearchPot<T> {
 
 	/** The search whose turn it is, taken out of the row, or null when none may start now. */
 	public T takeNext() {
-		while ((this.used < this.budget) && !this.waiting.isEmpty()) {
+		while ((this.used <= this.budget) && !this.waiting.isEmpty()) {
 			final T search = this.waiting.remove(0).search;
 			if (search != null) {
 				return search;

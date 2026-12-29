@@ -72,6 +72,7 @@ import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.input.AndroidKeys;
 import com.etheller.warsmash.input.KeyRoute;
 import com.etheller.warsmash.input.touch.CapturedMouse;
+import com.etheller.warsmash.input.touch.MouseDirection;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
@@ -85,6 +86,7 @@ import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.SkinChoice;
 import com.etheller.warsmash.launcher.MapListCache;
 import com.etheller.warsmash.launcher.RenderScaleStore;
@@ -170,7 +172,6 @@ public class AndroidLauncher extends AndroidApplication {
 	private static boolean crashHandlerSet;
 	private static final int REQUEST_MOVIES = 1;
 	/** The game saved when the GL context was lost, in the app's own files; not one of the player's saves. */
-	private static final String CONTEXT_LOSS_SAVE = "context-loss" + CSaveStorage.SAVE_EXTENSION;
 	/** Goes on with the game once the movies it asked for have played. */
 	private Runnable afterMovies;
 	private GameAudioFocus audioFocus;
@@ -379,6 +380,13 @@ public class AndroidLauncher extends AndroidApplication {
 				SystemClock::uptimeMillis, (touchSettings != null) && (touchSettings.getFieldValue("ShowTouchDebug") != 0));
 		CapturedMouse.setSensitivityStep(CapturedMouse.parseSensitivityStep(touchSettings == null ? null : touchSettings.getField("MouseSensitivity")));
 		router.setDisplayDensity(getResources().getDisplayMetrics().density);
+		final String direction = touchSettings == null ? null : touchSettings.getField(MouseDirection.KEY);
+		CapturedMouse.setInverted(
+				MouseDirection.inverted(touchSettings == null ? null : touchSettings.getField(MouseDirection.INVERT_X_KEY),
+						direction),
+				MouseDirection.inverted(touchSettings == null ? null : touchSettings.getField(MouseDirection.INVERT_Y_KEY),
+						direction));
+		router.setMouseDirection(MouseDirection.parse(touchSettings == null ? null : touchSettings.getField(MouseDirection.KEY)));
 		router.setPenCapable(AndroidPointerSource.hasStylus());
 		router.setMouseAttached(false);
 		TouchInputRouter.install(router);
@@ -470,9 +478,9 @@ public class AndroidLauncher extends AndroidApplication {
 	private String chosenSkin() {
 		final String skin = getIntent().getStringExtra(LaunchContract.EXTRA_SKIN);
 		return skin != null ? skin
-				: SkinChoice.resolve(
+				: SkinArt.gameSkin(SkinChoice.resolve(
 						getSharedPreferences(LauncherKeys.PREFERENCES, MODE_PRIVATE).getString(LauncherKeys.KEY_SKIN, null),
-						SkinCache.hasReforged(this));
+						SkinCache.hasReforged(this), SkinCache.hasForsaken(this)));
 	}
 
 	/** @param continued a saved game to go on with in place of the game asked for, or null */
@@ -587,7 +595,7 @@ public class AndroidLauncher extends AndroidApplication {
 			lan.rejoinInPlace(() -> startEngine(game, warsmashIni, fileToLoad, null), () -> gameEnded(result));
 			return;
 		}
-		final FileHandle save = Gdx.files.local(CONTEXT_LOSS_SAVE);
+		final FileHandle save = Gdx.files.local(CSaveStorage.CONTINUATION_SAVE);
 		final boolean saved = (running != null) && running.saveAfterContextLoss(save);
 		final GameResult result = (running != null) && !saved ? running.gameResult(running.localPlayerResult())
 				: null;
@@ -602,6 +610,12 @@ public class AndroidLauncher extends AndroidApplication {
 		startEngine(game, warsmashIni, fileToLoad, saved ? save : null);
 	}
 
+	/** Whether a game started from the launcher has not ended. */
+	static boolean isGameOpen() {
+		final AndroidLauncher running = launched;
+		return (running != null) && !running.isFinishing() && !running.isDestroyed();
+	}
+
 	/**
 	 * A game started from the launcher that has not ended (left in the background, say) is brought back instead of
 	 * the launcher or a second game opening beside it in the same process.
@@ -609,8 +623,7 @@ public class AndroidLauncher extends AndroidApplication {
 	 * @return whether there was such a game
 	 */
 	static boolean showRunningGame(final Activity from) {
-		final AndroidLauncher running = launched;
-		if ((running == null) || running.isFinishing() || running.isDestroyed() || (running == from)) {
+		if (!isGameOpen() || (launched == from)) {
 			return false;
 		}
 		final Intent intent = new Intent(from, AndroidLauncher.class);
@@ -645,6 +658,16 @@ public class AndroidLauncher extends AndroidApplication {
 			@Override
 			public void saveTouchLayout(final com.etheller.warsmash.input.touch.TouchLayout layout) {
 				new EngineSettings(settingsContext).setTouchLayout(layout);
+			}
+
+			@Override
+			public void saveGroupButtons(final int percent) {
+				new EngineSettings(settingsContext).setGroupButtonPercent(percent);
+			}
+
+			@Override
+			public void saveMouseInverted(final boolean x, final boolean y) {
+				new EngineSettings(settingsContext).setMouseInverted(x, y);
 			}
 
 			@Override

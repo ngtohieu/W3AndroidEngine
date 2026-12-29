@@ -6,7 +6,6 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -15,7 +14,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.list
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementEffectPriority;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementResult;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDeathReplacementStacking;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDefaultEtherealDamageModListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerState;
@@ -40,6 +38,10 @@ final class CUnitDeath {
 		CUnitOrders.dropInterruptedOrder(self, simulation);
 		self.death.takesNoBuffs = false;
 		self.beginBehavior(simulation, null, true);
+		if ((self.orders.currentBehavior == null) && !self.isDead()) {
+			// A script of the events of what it was doing gave it life again.
+			self.orders.currentBehavior = self.stopBehavior;
+		}
 		if (self.orders.defaultBehavior instanceof CBehaviorStun) {
 			// What it falls back to if it is brought back is not the stun or sleep it died in.
 			self.orders.interruptedBehavior = null;
@@ -72,6 +74,7 @@ final class CUnitDeath {
 			return;
 		}
 
+		CUnitStats.orderAbilitiesOff(self, simulation);
 		self.orders.orderQueue.clear();
 		// Measured on 1.29: a unit killed while walking under an order reads current order 0.
 		self.orders.lastStartedOrder = null;
@@ -113,7 +116,7 @@ final class CUnitDeath {
 		if (self.isLoaded() && (self.getLoadedIn().getCargoData() != null)) {
 			// Its place is free again, and a hero revived later is not held as a passenger any more.
 			self.getLoadedIn().getCargoData().removeUnit(self);
-			self.setPaused(false);
+			self.setPaused(false, simulation);
 		}
 
 		if (self.production.constructing) {
@@ -159,6 +162,10 @@ final class CUnitDeath {
 							self.getLumberBountyAwardedSides());
 					if (lumberBountyAwarded > 0) {
 						sourcePlayer.addLumber(lumberBountyAwarded);
+					}
+					// Measured on 1.29: the coins fly for either bounty of a kill, and for no other gain.
+					if ((goldBountyAwarded > 0) || (lumberBountyAwarded > 0)) {
+						simulation.spawnBountyEffect(self, sourcePlayer.getId());
 					}
 				}
 				final CGameplayConstants gameplayConstants = simulation.getGameplayConstants();
@@ -227,6 +234,10 @@ final class CUnitDeath {
 				event.fire(self, CommonTriggerExecutionScope.unitDeathScope(JassGameEventsWar3.EVENT_UNIT_DEATH,
 						event.getTrigger(), self, source, simulation.getPlayer(self.playerIndex)));
 			}
+		}
+		if ((self.death.formUntilRevived != null) && !self.unitType.isHero() && self.isDead()
+				&& !self.isRemovedFromGame()) {
+			CUnitProduction.leaveFormOfDeath(self, simulation);
 		}
 		// Measured on 1.29: whatever makes a hero explode (artillery, Incinerate, SetUnitExploded, a timed life), its body
 		// stays and it can be revived.
@@ -312,10 +323,8 @@ final class CUnitDeath {
 			CUnitAggro.updateCreepCamp(self, simulation);
 		}
 		CUnitProduction.leaveFormOfDeath(self, simulation);
+		self.setScriptColor(null);
 		simulation.unitUpdatedType(self, self.typeId, true); // clear out some state
-		if (self.damageTakenModificationListeners.contains(CUnitDefaultEtherealDamageModListener.INSTANCE)) {
-			simulation.changeUnitVertexColor(self, RenderUnit.ETHEREAL);
-		}
 		self.unitAnimationListener.playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 0.0f, true);
 	}
 

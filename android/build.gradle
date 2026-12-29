@@ -31,8 +31,8 @@ android {
         applicationId = "com.etheller.warsmash.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6163
-        versionName = "0.6.163"
+        versionCode = 7405
+        versionName = "0.7.405"
         // The ABIs of the libGDX natives below; the project's own small library is built for the same ones.
         ndk {
             abiFilters "armeabi-v7a", "arm64-v8a", "x86_64"
@@ -129,6 +129,10 @@ tasks.register("copyAbilityBehaviors", Sync) {
     from("../core/assets/abilityBehaviors") { into "abilityBehaviors" }
     from("../core/assets/abilityBehaviors_compatibility") { into "abilityBehaviors_compatibility" }
     from("../resources") { into "engineResources" }
+    from("jni/vpx/libvpx") {
+        include "LICENSE", "PATENTS"
+        into "licenses/libvpx"
+    }
     into "build/generated/engineAssets"
 }
 

@@ -217,7 +217,7 @@ class RemovedAmongTreesAndBuildingsTest {
 				final CUnit mine = game.place("x0m1", PASSIVE, 1000, 2200);
 				game.place("x0m2", 0, 1000, 2200).getOverlayedGoldMineData().setParentMine(mine, mine.getGoldMineData());
 				mine.setHidden(true);
-				mine.setPaused(true);
+				mine.setPaused(true, game.game);
 				game.place("x0h1", 0, 1000, 1500);
 				game.place("x0c1", 0, 900, 1950);
 				game.place("x0c1", 0, 1000, 1950);

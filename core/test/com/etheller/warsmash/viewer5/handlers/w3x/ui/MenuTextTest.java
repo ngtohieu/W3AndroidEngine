@@ -4,8 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,11 +14,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.datasources.GameLanguage;
-import com.etheller.warsmash.launcher.LauncherStrings;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
+import com.etheller.warsmash.testing.OwnWords;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 
@@ -28,7 +26,7 @@ import com.etheller.warsmash.units.DataTable;
 class MenuTextTest {
 	@AfterEach
 	void back() {
-		LauncherText.use((LauncherText.Source) null);
+		LauncherText.useLanguages(null);
 		play("");
 	}
 
@@ -41,7 +39,7 @@ class MenuTextTest {
 	private static String failure(final MapIssue issue, final String reason) throws Exception {
 		final MenuMapStart start = TestObjects.allocate(MenuMapStart.class);
 		TestObjects.set(start, "mapLoadFailureIssue", issue);
-		TestObjects.set(start, "mapLoadFailureReason", reason);
+		TestObjects.set(start, "shownFailureReason", reason);
 		final Method text = MenuMapStart.class.getDeclaredMethod("failureDialogText");
 		text.setAccessible(true);
 		return (String) text.invoke(start);
@@ -49,12 +47,11 @@ class MenuTextTest {
 
 	@Test
 	void everyReasonAMapDoesNotStartIsInThePlayersLanguage() throws Exception {
-		try (InputStream german = new FileInputStream("../android/res/values-de/strings.xml")) {
-			LauncherText.use(new LauncherStrings(german));
-		}
+		LauncherText.useLanguages(OwnWords::of);
+		play("deDE");
 		for (final MapIssue issue : MapIssue.values()) {
 			if (issue != MapIssue.NONE) {
-				assertEquals(LauncherText.get(issue.message), failure(issue, ""));
+				assertEquals(OwnWords.of("deDE").get(issue.message), failure(issue, ""));
 				assertNotEquals(issue.english, failure(issue, ""), issue.name());
 			}
 		}

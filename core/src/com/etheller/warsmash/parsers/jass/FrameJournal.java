@@ -1,15 +1,16 @@
 package com.etheller.warsmash.parsers.jass;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.value.JassValue;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 
 /**
@@ -80,7 +81,13 @@ final class FrameJournal {
 		final UIFrame owner;
 		final String inherits;
 		final int createContext;
+		/** The frame itself first. */
 		UIFrame[] parts;
+		/** The script gave one of its parts another parent. */
+		boolean partMoved;
+		boolean partDestroyed;
+		/** When the frame was destroyed, for one of which the script had taken out a part that still is; or 0. */
+		long goneOrder;
 
 		Made(final long order, final int kind, final String type, final String name, final UIFrame owner,
 				final String inherits, final int createContext) {
@@ -123,11 +130,14 @@ final class FrameJournal {
 		final long order;
 		final UIFrame frame;
 		final Route route;
+		/** What it was a part of, or null for a frame of the game. */
+		final Made made;
 
-		Destroyed(final long order, final UIFrame frame, final Route route) {
+		Destroyed(final long order, final UIFrame frame, final Route route, final Made made) {
 			this.order = order;
 			this.frame = frame;
 			this.route = route;
+			this.made = made;
 		}
 	}
 
@@ -136,6 +146,14 @@ final class FrameJournal {
 	final Map<Setting, JassFunction> setters = new EnumMap<>(Setting.class);
 	final List<Toc> tocs = new ArrayList<>();
 	final Map<UIFrame, Made> made = new IdentityHashMap<>();
+	/** The frames there are of those made, the parts of each among them. */
+	final Map<UIFrame, Made> partOf = new IdentityHashMap<>();
+	/**
+	 * The frames of the game under a frame of the game as they were before the script first moved, raised or destroyed
+	 * one of them: by its place among them each is found again in an interface no script has changed.
+	 */
+	final Map<UIFrame, List<UIFrame>> firstChildren = new IdentityHashMap<>();
+	final Map<UIFrame, UIFrame> firstParent = new IdentityHashMap<>();
 	final Map<UIFrame, Route> routes = new IdentityHashMap<>();
 	final Map<UIFrame, FrameSettings> settings = new IdentityHashMap<>();
 	/** The frames a script destroyed that it had not made: the game's own, and ones its templates made. */
@@ -156,10 +174,67 @@ final class FrameJournal {
 		this.tocs.add(new Toc(next(), tocPath));
 	}
 
+	void made(final Made made) {
+		this.made.put(made.parts[0], made);
+		for (final UIFrame part : made.parts) {
+			this.partOf.putIfAbsent(part, made);
+		}
+	}
+
 	void reached(final UIFrame frame, final Route route) {
-		if ((frame != null) && !this.made.containsKey(frame)) {
+		if ((frame != null) && !this.partOf.containsKey(frame)) {
 			this.routes.putIfAbsent(frame, route);
 		}
+	}
+
+	/** The script is about to change the place of the frame among its siblings. */
+	void leavingPlace(final UIFrame frame) {
+		if (!this.partOf.containsKey(frame)) {
+			keepChildren(frame.getParent());
+		}
+	}
+
+	/** The script is about to give the frame another parent. */
+	void moving(final UIFrame frame, final UIFrame parent) {
+		leavingPlace(frame);
+		if (!this.partOf.containsKey(frame)) {
+			keepChildren(parent);
+		}
+	}
+
+	private void keepChildren(final UIFrame parent) {
+		if ((parent == null) || this.partOf.containsKey(parent) || this.firstChildren.containsKey(parent)) {
+			return;
+		}
+		final List<UIFrame> children = gameChildrenOf(parent);
+		this.firstChildren.put(parent, children);
+		for (final UIFrame child : children) {
+			this.firstParent.putIfAbsent(child, parent);
+		}
+	}
+
+	/** The children by which a frame is told from its siblings: those laid out in it and those a button keeps. */
+	List<UIFrame> gameChildrenOf(final UIFrame frame) {
+		final Set<UIFrame> children = new LinkedHashSet<>();
+		if (frame instanceof AbstractUIFrame) {
+			children.addAll(((AbstractUIFrame) frame).getChildFrames());
+		}
+		else {
+			children.addAll(FrameNatives.scriptChildren(frame));
+		}
+		children.removeIf(this.partOf::containsKey);
+		return new ArrayList<>(children);
+	}
+
+	private Call parentCall(final UIFrame frame) {
+		final FrameSettings settings = this.settings.get(frame);
+		return settings == null ? null : settings.calls[Setting.PARENT.ordinal()];
+	}
+
+	/** Whether the script gave the frame a parent after that moment. */
+	boolean isMovedAfter(final UIFrame frame, final long order) {
+		final Call call = parentCall(frame);
+		return (call != null) && (call.order > order);
 	}
 
 	FrameSettings settingsOf(final UIFrame frame) {
@@ -183,6 +258,10 @@ final class FrameJournal {
 		if (setting == Setting.PARENT) {
 			// The points of its definition are points of the parent it had.
 			settings.placed = true;
+			final Made made = this.partOf.get(frame);
+			if ((made != null) && (made.parts[0] != frame)) {
+				made.partMoved = true;
+			}
 		}
 	}
 
@@ -198,17 +277,37 @@ final class FrameJournal {
 		}
 	}
 
-	/** The script destroys the frame; before what it holds is forgotten. */
-	void destroyed(final UIFrame frame) {
-		if (this.made.containsKey(frame)) {
-			return;
+	/** The script destroys the frame and those under it, before they are forgotten. */
+	void destroyed(final UIFrame frame, final Set<UIFrame> gone) {
+		leavingPlace(frame);
+		for (final UIFrame under : gone) {
+			// One the script put there would stand in its first place again.
+			if ((under == frame) || (parentCall(under) != null)) {
+				destroyed(under);
+			}
 		}
-		this.destroyed.add(new Destroyed(next(), frame, this.routes.get(frame)));
+	}
+
+	private void destroyed(final UIFrame frame) {
+		final Made made = this.partOf.get(frame);
+		final Route route = this.routes.get(frame);
+		if (made != null) {
+			if (made.parts[0] != frame) {
+				made.partDestroyed = true;
+				this.destroyed.add(new Destroyed(next(), frame, null, made));
+			}
+		}
+		else if ((route != null) || this.firstParent.containsKey(frame)) {
+			this.destroyed.add(new Destroyed(next(), frame, route, null));
+		}
 	}
 
 	void clear() {
 		this.tocs.clear();
 		this.made.clear();
+		this.partOf.clear();
+		this.firstChildren.clear();
+		this.firstParent.clear();
 		this.routes.clear();
 		this.settings.clear();
 		this.destroyed.clear();
@@ -216,28 +315,50 @@ final class FrameJournal {
 	}
 
 	void forget(final Set<UIFrame> gone) {
-		boolean partsGone = false;
+		final Set<Made> ended = new LinkedHashSet<>();
 		for (final UIFrame frame : gone) {
-			partsGone |= this.made.remove(frame) != null;
+			final Made made = this.partOf.remove(frame);
+			if ((made != null) && ((made.parts[0] == frame) || (made.goneOrder != 0))) {
+				ended.add(made);
+			}
 			this.routes.remove(frame);
 			this.settings.remove(frame);
 		}
-		if (partsGone && hasUnrouted()) {
-			// The template's frames destroyed before the frame they were made with.
-			final Set<UIFrame> parts = Collections.newSetFromMap(new IdentityHashMap<>());
-			for (final Made frame : this.made.values()) {
-				Collections.addAll(parts, frame.parts);
+		for (final Made made : ended) {
+			if (made.partMoved && hasPartOutside(made, gone)) {
+				if (made.goneOrder == 0) {
+					made.goneOrder = next();
+				}
 			}
-			this.destroyed.removeIf(destroyed -> (destroyed.route == null) && !parts.contains(destroyed.frame));
+			else {
+				drop(made);
+			}
 		}
 	}
 
-	private boolean hasUnrouted() {
-		for (final Destroyed one : this.destroyed) {
-			if (one.route == null) {
-				return true;
+	/** Whether the script took a part out of the frame that is destroyed, and the part still is. */
+	private boolean hasPartOutside(final Made made, final Set<UIFrame> gone) {
+		for (final UIFrame part : made.parts) {
+			if (this.partOf.get(part) != made) {
+				continue;
+			}
+			for (UIFrame owner = part; (owner != null) && (owner != made.parts[0]) && !gone.contains(owner); owner = owner
+					.getParent()) {
+				if (parentCall(owner) != null) {
+					return true;
+				}
 			}
 		}
 		return false;
+	}
+
+	private void drop(final Made made) {
+		this.made.remove(made.parts[0]);
+		for (final UIFrame part : made.parts) {
+			this.partOf.remove(part, made);
+		}
+		if (made.partDestroyed) {
+			this.destroyed.removeIf(destroyed -> destroyed.made == made);
+		}
 	}
 }

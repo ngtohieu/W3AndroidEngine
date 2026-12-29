@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
@@ -149,6 +150,26 @@ class SpentItemChargesTest {
 		}
 	}
 
+	/** The steps after the item was made: up to one it goes with its use, later it stays. */
+	@Test
+	void anItemThatIsNotNewStaysWithoutCharges() {
+		this.item.setCreatedTick(10);
+		for (final int steps : new int[] { 2, 100 }) {
+			TestObjects.set(this.game, "gameTurnTick", 10 + steps);
+			for (final int charges : new int[] { 0, -5 }) {
+				setCharges(3);
+				setCharges(charges);
+				use();
+				use();
+				assertSame(this.item, this.inventory.getItemInSlot(0), "after " + steps);
+				assertEquals(0, this.item.getCharges());
+			}
+		}
+		TestObjects.set(this.game, "gameTurnTick", 10);
+		use();
+		assertNull(this.inventory.getItemInSlot(0));
+	}
+
 	@Test
 	void anItemThatHadNoChargesStays() {
 		this.item.setCharges(0);
@@ -248,5 +269,20 @@ class SpentItemChargesTest {
 		assertSame(this.item, this.inventory.getItemInSlot(0), "emptied in its use event, it has its next use left");
 		use();
 		assertNull(this.inventory.getItemInSlot(0));
+	}
+
+	@Test
+	void theGameTellsAnItemWhenItWasMade() throws Exception {
+		final CSimulation played = new NativeTestWorld().game;
+		for (int i = 0; i < 5; i++) {
+			played.update();
+		}
+		final CItem made = played.createItem(War3ID.fromString("xi02"), 600, 600);
+		made.setChargesByScript(3);
+		made.setChargesByScript(0);
+		assertTrue(made.goesWithItsUse(played));
+		played.update();
+		played.update();
+		assertFalse(made.goesWithItsUse(played));
 	}
 }

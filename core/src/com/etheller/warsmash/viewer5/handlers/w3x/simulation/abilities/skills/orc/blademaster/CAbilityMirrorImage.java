@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -17,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
@@ -52,6 +54,8 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 	private boolean casterEventPending;
 	private boolean hiding;
 	private boolean bladestormSinceCast;
+	@SavedTransient
+	private boolean tellingEnd;
 
 	public CAbilityMirrorImage(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -109,6 +113,33 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 		this.appearTick = simulation.getGameTurnTick()
 				+ CTimer.ceilSteps(this.animationDelay);
 		return true;
+	}
+
+	/**
+	 * Measured on 1.29: the cast is over for a script at its effect, not when the caster is back, with no finish event.
+	 */
+	@Override
+	public boolean isCastToldOverAtEffect() {
+		return true;
+	}
+
+	/**
+	 * Measured on 1.29: an order given to the caster in the endcast event is taken and is his current order there, but a
+	 * moment later he has none and never carries it out.
+	 */
+	@Override
+	public void tellCastOverAtEffect(final CSimulation simulation, final CUnit caster) {
+		final COrder castOrder = caster.getCurrentOrder();
+		this.tellingEnd = true;
+		try {
+			super.tellCastOverAtEffect(simulation, caster);
+		}
+		finally {
+			this.tellingEnd = false;
+		}
+		if (caster.getCurrentOrder() != castOrder) {
+			caster.forgetCurrentOrder();
+		}
 	}
 
 	@Override
@@ -203,15 +234,26 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 	 * stop is accepted but does nothing), and the images still appear.
 	 */
 	public static boolean isHidingCaster(final CUnit unit) {
+		final CAbilityMirrorImage hiding = hidingAbility(unit);
+		return (hiding != null) && !hiding.tellingEnd;
+	}
+
+	/** Whether the unit is in the endcast event of its Mirror Image, where it takes orders that it then forgets. */
+	public static boolean isTellingEnd(final CUnit unit) {
+		final CAbilityMirrorImage hiding = hidingAbility(unit);
+		return (hiding != null) && hiding.tellingEnd;
+	}
+
+	private static CAbilityMirrorImage hidingAbility(final CUnit unit) {
 		if (!unit.isHidden()) {
-			return false;
+			return null;
 		}
 		for (final CAbility ability : unit.getAbilities()) {
 			if ((ability instanceof CAbilityMirrorImage) && ((CAbilityMirrorImage) ability).hiding) {
-				return true;
+				return (CAbilityMirrorImage) ability;
 			}
 		}
-		return false;
+		return null;
 	}
 
 	private void reveal(final CSimulation simulation, final CUnit caster) {

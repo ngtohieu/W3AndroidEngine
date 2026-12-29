@@ -44,6 +44,7 @@ import com.etheller.warsmash.NoSurvivedErrors;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
 import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
+import com.etheller.warsmash.testing.OwnTime;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -322,14 +323,14 @@ class NativeStrangeValuesTest {
 		this.now = what;
 		String line = null;
 		try {
-			final long start = System.nanoTime();
+			final long start = OwnTime.nanos();
 			final long allocated = THREADS.getThreadAllocatedBytes(Thread.currentThread().getId());
 			final Throwable failure = failure(function, arguments);
 			if (failure != null) {
 				line = describe(failure);
 			}
-			else if ((System.nanoTime() - start) > SLOW_NANOS) {
-				line = "took " + ((System.nanoTime() - start) / 1_000_000) + " ms";
+			else if ((OwnTime.nanos() - start) > SLOW_NANOS) {
+				line = "took " + ((OwnTime.nanos() - start) / 1_000_000) + " ms";
 			}
 			this.world.game.update();
 			this.world.game.update();

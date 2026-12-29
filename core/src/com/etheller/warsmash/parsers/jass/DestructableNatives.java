@@ -19,6 +19,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerColor;
 
@@ -47,7 +48,7 @@ final class DestructableNatives extends CommonNatives {
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
-					this.simulation.getWorldCollision().enumDestructablesInRect(rect, (unit) -> {
+					this.simulation.getWorldCollision().enumDestructablesByCells(rect, (unit) -> {
 						if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
 								|| filter.evaluate(globalScope,
 										CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
@@ -74,21 +75,17 @@ final class DestructableNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("BlzCreateDestructableWithSkin",
 				(arguments, globalScope, triggerScope) -> {
-					int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+					final int rawcode = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float facing = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float scale = arguments.get(4).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final int variation = arguments.get(5).visit(IntegerJassValueVisitor.getInstance());
 					final int skinId = arguments.get(6).visit(IntegerJassValueVisitor.getInstance());
-					if (skinId != rawcode) {
-						// throw new IllegalStateException("Our engine does not support
-						// DestructableSkinID != DestructableID (skinId="+ new War3ID(skinId) + ",
-						// destId=" + new War3ID(rawcode) + ")");
-						rawcode = skinId;
-					}
-					return new HandleJassValue(destructableType, this.simulation
-							.createDestructable(new War3ID(rawcode), x, y, facing, scale, variation));
+					final CDestructable destructable = this.simulation.createDestructable(new War3ID(rawcode), x, y,
+							facing, scale, variation);
+					applySkin(this.simulation, war3MapViewer, destructable, new War3ID(skinId));
+					return new HandleJassValue(destructableType, destructable);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("CreateDestructableZ",
 				(arguments, globalScope, triggerScope) -> {
@@ -116,7 +113,7 @@ final class DestructableNatives extends CommonNatives {
 			final boolean hasColor = name.contains("Color");
 			jassProgramVisitor.getJassNativeManager().createNative(name, (arguments, globalScope, triggerScope) -> {
 				int index = 0;
-				int rawcode = arguments.get(index++).visit(IntegerJassValueVisitor.getInstance());
+				final int rawcode = arguments.get(index++).visit(IntegerJassValueVisitor.getInstance());
 				final float x = arguments.get(index++).visit(RealJassValueVisitor.getInstance()).floatValue();
 				final float y = arguments.get(index++).visit(RealJassValueVisitor.getInstance()).floatValue();
 				final float z = hasZ
@@ -128,14 +125,14 @@ final class DestructableNatives extends CommonNatives {
 				}
 				final float scale = arguments.get(index++).visit(RealJassValueVisitor.getInstance()).floatValue();
 				final int variation = arguments.get(index++).visit(IntegerJassValueVisitor.getInstance());
-				if (hasSkin) {
-					rawcode = arguments.get(index++).visit(IntegerJassValueVisitor.getInstance());
-				}
+				final int skinId = hasSkin ? arguments.get(index++).visit(IntegerJassValueVisitor.getInstance())
+						: rawcode;
 				final CDestructable destructable = hasZ
 						? this.simulation.createDestructableZ(new War3ID(rawcode), x, y, z, facing,
 								scale, variation)
 						: this.simulation.createDestructable(new War3ID(rawcode), x, y, facing,
 								scale, variation);
+				applySkin(this.simulation, war3MapViewer, destructable, new War3ID(skinId));
 				if (hasColor) {
 					final Object color = arguments.get(index++).visit(ObjectJassValueVisitor.getInstance());
 					applyColor(war3MapViewer, destructable, color);
@@ -231,6 +228,7 @@ final class DestructableNatives extends CommonNatives {
 					final String animation = this.gameUI
 							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					if (whichDestructable != null) {
+						whichDestructable.playWalkableAnimation(this.simulation, animation);
 						final float shownLife = whichDestructable.getLife();
 						render.post(RenderSide.WORLD, () -> {
 							final RenderDestructable renderPeer = war3MapViewer.getRenderPeer(whichDestructable);
@@ -259,6 +257,7 @@ final class DestructableNatives extends CommonNatives {
 					final float restoredLife = (life == 0) ? maxLife : Math.min(maxLife, Math.max(0.5f, life));
 					whichDestructable.setLife(this.simulation, restoredLife);
 					if (!birth) {
+						whichDestructable.playWalkableAnimation(this.simulation, "stand");
 						final float shownLife = whichDestructable.getLife();
 						render.post(RenderSide.WORLD, () -> {
 							final RenderDestructable renderPeer = war3MapViewer.getRenderPeer(whichDestructable);
@@ -269,6 +268,17 @@ final class DestructableNatives extends CommonNatives {
 					} // else birth plays automatically
 					return null;
 				});
+	}
+
+	/** The destructable keeps its type, its life and its pathing; only what is drawn is of the skin's type. */
+	static void applySkin(final CSimulation simulation, final War3MapViewer viewer, final CDestructable destructable,
+			final War3ID skin) {
+		if ((destructable == null) || skin.equals(destructable.getDestType().getTypeId())
+				|| !simulation.getDestructableData().hasType(skin)) {
+			return;
+		}
+		destructable.setScriptSkin(skin);
+		RenderSide.of(viewer).post(RenderSide.WORLD, () -> viewer.setDestructableSkin(destructable, skin));
 	}
 
 	static void applyColor(final War3MapViewer viewer, final CDestructable destructable, final Object color) {

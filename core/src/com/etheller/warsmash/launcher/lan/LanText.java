@@ -28,6 +28,11 @@ public final class LanText {
 		LauncherText.use(words);
 	}
 
+	/** For what a game shows, in the language of its data. */
+	private static String inGame(final String name, final Object... arguments) {
+		return LauncherText.inGame(name, arguments);
+	}
+
 	private static String t(final String name, final Object... arguments) {
 		return LauncherText.get(name, arguments);
 	}
@@ -40,8 +45,12 @@ public final class LanText {
 		return t("lan_leave_first");
 	}
 
-	public static String createFailed(final String reason) {
-		return t("lan_create_failed", reason);
+	public static String createFailed() {
+		return t("lan_create_failed");
+	}
+
+	public static String createFailedPort() {
+		return t("lan_create_failed_port");
 	}
 
 	public static String launchFailed() {
@@ -74,6 +83,10 @@ public final class LanText {
 
 	public static String syncWarning() {
 		return t("lan_sync_warning");
+	}
+
+	public static String delay(final int ms) {
+		return t("lan_delay", ms);
 	}
 
 	public static String waitingForPlayers() {
@@ -235,7 +248,7 @@ public final class LanText {
 		case LanProtocol.REJECT_BAD_NAME:
 			return t("lan_reject_bad_name");
 		default:
-			return reject.text == null || reject.text.isEmpty() ? t("lan_reject_other") : reject.text;
+			return t("lan_reject_other");
 		}
 	}
 
@@ -342,7 +355,7 @@ public final class LanText {
 	 * draw a mark draws it instead).
 	 */
 	public static String loadState(final int percent) {
-		return percent >= 100 ? t("lan_load_ready") : t("lan_load_percent", percent);
+		return percent >= 100 ? inGame("lan_load_ready") : inGame("lan_load_percent", percent);
 	}
 
 	public static String readyCount(final int ready, final int humans) {
@@ -358,33 +371,33 @@ public final class LanText {
 	}
 
 	public static String outOfSync(final int tick) {
-		return t("lan_out_of_sync", tick);
+		return inGame("lan_out_of_sync", tick);
 	}
 
 	/** The lines the game's message area gets about the other players. */
 	public static String newHostLine(final String name) {
-		return t("lan_line_new_host", name);
+		return inGame("lan_line_new_host", name);
 	}
 
 	public static String leftLine(final String name) {
-		return t("lan_line_left", name);
+		return inGame("lan_line_left", name);
 	}
 
 	public static String loadingLine(final String name) {
-		return t("lan_line_loading", name);
+		return inGame("lan_line_loading", name);
 	}
 
 	public static String absentLine(final String name) {
-		return t("lan_line_absent", name);
+		return inGame("lan_line_absent", name);
 	}
 
 	public static String backLine(final String name) {
-		return t("lan_line_back", name);
+		return inGame("lan_line_back", name);
 	}
 
 	/** Who is not named in the game's setup. */
 	public static String player() {
-		return t("lan_player");
+		return inGame("lan_player");
 	}
 
 	/** The mark beside a player's name in the lobby, empty for the others. */
@@ -402,10 +415,10 @@ public final class LanText {
 	}
 
 	public static String missedTurns() {
-		return t("lan_missed_turns");
+		return inGame("lan_missed_turns");
 	}
 
 	public static String cannotSync() {
-		return t("lan_cannot_sync");
+		return inGame("lan_cannot_sync");
 	}
 }

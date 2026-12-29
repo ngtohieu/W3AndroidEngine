@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -367,7 +368,7 @@ class ContinuedGameTest {
 				final CUnit mine = game.unit("x0m1", PASSIVE, 0);
 				game.place("x0m2", 0, 500, 2200).getOverlayedGoldMineData().setParentMine(mine, mine.getGoldMineData());
 				mine.setHidden(true);
-				mine.setPaused(true);
+				mine.setPaused(true, game.game);
 				game.place("x0t1", 0, 1900, 2300);
 			}
 			if (step == 3) {
@@ -1359,13 +1360,15 @@ class ContinuedGameTest {
 					"native BlzFrameSetAbsPoint takes framehandle f, framepointtype p, real x, real y returns nothing",
 					"native BlzTriggerRegisterFrameEvent takes trigger t, framehandle f, frameeventtype e returns event",
 					"native BlzGetTriggerFrame takes nothing returns framehandle",
+					"native BlzGetTriggerFrameEvent takes nothing returns frameeventtype",
 					"native SaveFrameHandle takes hashtable h, integer a, integer b, framehandle f returns boolean",
 					"native LoadFrameHandle takes hashtable h, integer a, integer b returns framehandle", "globals",
 					"framehandle window", "framehandle title", "framehandle array lines", "hashtable table", "integer count = 0",
-					"trigger clicks", "endglobals", "function SayFrame takes string what, framehandle f returns nothing",
+					"trigger clicks", "constant frameeventtype CLICK = ConvertFrameEventType(1)", "endglobals", "function SayFrame takes string what, framehandle f returns nothing",
 					"call Say(what + \" \" + I2S(GetHandleId(f)) + \" \" + BlzFrameGetName(f) + \" \" + BlzFrameGetText(f))",
 					"endfunction", "function Clicked takes nothing returns nothing",
 					"local framehandle f = BlzGetTriggerFrame()", "call SayFrame(\"clicked\", f)",
+					"if BlzGetTriggerFrameEvent() == CLICK then", "call Say(\"by a click\")", "endif",
 					"call SayFrame(\"of the table\", LoadFrameHandle(table, 1, GetHandleId(f)))",
 					"call TriggerSleepAction(0.3)", "call SayFrame(\"later\", f)", "endfunction",
 					"function Tick takes nothing returns nothing", "set count = count + 1",
@@ -1404,6 +1407,91 @@ class ContinuedGameTest {
 				game.command(0, player -> player.frameEvent(game.frameId("title"), 1, 0, ""));
 			}
 		}
+	}
+
+	/**
+	 * Its triggers stay in locals: only the frames they listen to know of them. Nothing may ask for a trigger's handle
+	 * id, which would keep the trigger by itself.
+	 */
+	static class LocalListeners extends OwnInterface {
+		@Override
+		String script() {
+			return super.script().replace("function main takes nothing returns nothing",
+					String.join("\n", "function Heard takes nothing returns nothing",
+							"call SayFrame(\"heard\", BlzGetTriggerFrame())", "endfunction",
+							"function HeardAgain takes nothing returns nothing",
+							"call SayFrame(\"heard again\", BlzGetTriggerFrame())", "endfunction",
+							"function Listen takes framehandle f, code action returns nothing",
+							"local trigger t = CreateTrigger()", "local integer i = 1",
+							"call TriggerAddAction(t, action)", "loop", "exitwhen i > 16",
+							"call BlzTriggerRegisterFrameEvent(t, f, ConvertFrameEventType(i))", "set i = i + 1", "endloop",
+							"endfunction", "function main takes nothing returns nothing"))
+					.replace("call TimerStart(CreateTimer(), 0.25, true, function Tick)", String.join("\n",
+							"call Listen(title, function Heard)", "call Listen(window, function Heard)",
+							"call Listen(title, function HeardAgain)",
+							"call Listen(BlzGetOriginFrame(ConvertOriginFrameType(0), 0), function Heard)",
+							"call TimerStart(CreateTimer(), 0.25, true, function Tick)"));
+		}
+
+		@Override
+		void before(final int step, final ContinuedGame game) {
+			if ((step % 3) == 1) {
+				for (final String frame : new String[] { "title", "window" }) {
+					game.command(0, player -> player.frameEvent(game.frameId(frame), 1 + (step % 16), 0, ""));
+				}
+			}
+		}
+	}
+
+	@Test
+	void frameTriggersHeldByNothingElseStayAfterALoad() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new LocalListeners());
+		game.playTo(8);
+		final ContinuedGame loaded = game.savedAndLoaded();
+		game.close();
+		final ContinuedGame twice = loaded.savedAndLoaded();
+		loaded.close();
+		final int before = twice.said.size();
+		twice.playTo(14);
+		final String said = String.join("\n", twice.said.subList(before, twice.said.size()));
+		assertTrue(said.contains("heard "), said);
+		assertTrue(said.indexOf("heard ") < said.indexOf("heard again "), said);
+		twice.close();
+		goesOnTheSame(new LocalListeners(), 3, 27, 2, 50);
+	}
+
+	@Test
+	void frameTriggersOfAMapWrittenInLuaStayAfterALoad() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new LocalListeners() {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+
+			@Override
+			void before(final int step, final ContinuedGame game) {
+				// a map in Lua has no globals of the other kind to ask for a frame's number
+				clickAll(step, game);
+			}
+		});
+		game.playTo(8);
+		final ContinuedGame loaded = game.savedAndLoaded();
+		game.close();
+		final int before = loaded.said.size();
+		loaded.playTo(14);
+		final String said = String.join("\n", loaded.said.subList(before, loaded.said.size()));
+		assertTrue(said.contains("heard again "), said);
+		loaded.close();
+	}
+
+	@Test
+	void aSaveWithoutTheListOfFrameRegistrationsGoesOnAsBefore() throws IOException {
+		goesOnTheSame(new OwnInterface() {
+			@Override
+			boolean savesNoFrameRegistrations() {
+				return true;
+			}
+		}, 3, 27, 2, 50);
 	}
 
 	/** Casters and carriers, each in the middle of what it does. */
@@ -1572,6 +1660,66 @@ class ContinuedGameTest {
 	@Test
 	void framesOfAMapStayWithItsScript() throws IOException {
 		goesOnTheSame(new OwnInterface(), 3, 27, 2, 50);
+	}
+
+	@Test
+	void framesOfALuaMapStayWithItsScript() throws IOException {
+		goesOnTheSame(new OwnInterface() {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+
+			@Override
+			void before(final int step, final ContinuedGame game) {
+				clickAll(step, game);
+			}
+		}, 3, 27, 2, 50);
+	}
+
+	private static void clickAll(final int step, final ContinuedGame game) {
+		for (int i = 1; ((step % 7) == 3) && (i < 4); i++) {
+			final int frame = i;
+			game.command(0, player -> player.frameEvent(frame, 1, 0, ""));
+		}
+	}
+
+	/** Its frames stand in tables, as keys and in functions, and some of them are made before the game begins. */
+	@Test
+	void framesOfAMapWrittenInLuaStayWithItsScript() throws IOException {
+		goesOnTheSame(new OwnInterface() {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+
+			@Override
+			String lua() {
+				return String.join("\n", "local names, made, n, click = {}, {}, 0, ConvertFrameEventType(1)", "root = BlzGetOriginFrame(ConvertOriginFrameType(0), 0)",
+						"local early = BlzCreateFrameByType('TEXT', 'Early', root, '', 0)", "names[early] = 'early'",
+						"clicks = CreateTrigger()", "TriggerAddAction(clicks, function() local f = BlzGetTriggerFrame()",
+						" Say('clicked ' .. tostring(f) .. ' ' .. tostring(names[f]) .. ' ' .. BlzFrameGetName(f) .. tostring(BlzGetTriggerFrameEvent() == click)) TriggerSleepAction(0.3)",
+						" Say('later ' .. tostring(f) .. ' ' .. tostring(names[f]) .. ' ' .. BlzFrameGetText(f)) end)",
+						"BlzTriggerRegisterFrameEvent(clicks, early, ConvertFrameEventType(1))",
+						"BlzTriggerRegisterFrameEvent(clicks, root, ConvertFrameEventType(1))", "names[root] = 'root'",
+						"local function line(owner) n = n + 1 local f = BlzCreateFrameByType('TEXT', 'Line' .. n, owner, '', n)",
+						" names[f] = n made[#made + 1] = function(text) BlzFrameSetText(f, text) return f end",
+						" BlzTriggerRegisterFrameEvent(clicks, f, ConvertFrameEventType(1)) return f end", "function main()",
+						" BlzLoadTOCFile('Own.toc') local window = BlzCreateFrame('OwnWindow', root, 0, 3)",
+						" title = BlzGetFrameByName('OwnTitle', 3) names[title] = 'title'",
+						" BlzTriggerRegisterFrameEvent(clicks, title, ConvertFrameEventType(1))",
+						" TimerStart(CreateTimer(), 0.25, true, function() title = line(window) BlzFrameSetText(early, 'at ' .. n)",
+						"  for i = 1, #made do local f = made[i]('text ' .. n) Say(tostring(f) .. ' ' .. tostring(names[f]) .. ' ' .. BlzFrameGetText(f)) end",
+						"  if n > 3 then local f = made[1]('last') table.remove(made, 1) BlzDestroyFrame(f)",
+						"   Say('gone ' .. tostring(f) .. ' ' .. tostring(names[f]) .. BlzFrameGetName(f)) end",
+						"  Say(tostring(BlzGetFrameByName('Early', 0) == early) .. BlzFrameGetText(early)) end)", "end", "");
+			}
+
+			@Override
+			void before(final int step, final ContinuedGame game) {
+				clickAll(step, game);
+			}
+		}, 3, 27, 2, 50);
 	}
 
 	@Test

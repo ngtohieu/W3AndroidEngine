@@ -52,11 +52,11 @@ class PathSearchAnswersTest {
 
 	private enum Kind {
 		/** Ground, units and buildings. */
-		PLAIN(40, 0x26ecb038f4188a6bL),
+		PLAIN(40, 0x4c5001e06698604L),
 		/** Also cells a script made walkable or not. */
-		SCRIPTED(15, 0xa06f7b0b36bbffefL),
+		SCRIPTED(15, 0xc36074238d6ebe05L),
 		/** Also Way Gates. */
-		WAY_GATES(15, 0x94a8dc3ae57f77c3L),
+		WAY_GATES(15, 0x8695aa438962aaaaL),
 		/** A map so big that the arrays of a search are made in pages. */
 		BIG(1, 0x586a9f89ddd9bdeeL);
 

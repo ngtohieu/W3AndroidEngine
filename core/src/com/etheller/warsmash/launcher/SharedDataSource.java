@@ -65,6 +65,11 @@ public final class SharedDataSource implements DataSource {
 	}
 
 	@Override
+	public synchronized boolean mayHaveFolder(final String folder) {
+		return this.data.mayHaveFolder(folder);
+	}
+
+	@Override
 	public synchronized boolean has(final String filepath) {
 		return this.data.has(filepath);
 	}
@@ -87,6 +92,11 @@ public final class SharedDataSource implements DataSource {
 	@Override
 	public synchronized Collection<String> getListfileByExtension(final String extension) {
 		return this.data.getListfileByExtension(extension);
+	}
+
+	/** @see CustomContent#attach */
+	synchronized void attach(final File folder) {
+		CustomContent.attach(this.data, folder);
 	}
 
 	@Override

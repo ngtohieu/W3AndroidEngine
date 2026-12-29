@@ -96,6 +96,8 @@ test {
     useJUnitPlatform()
     // The tests that build whole worlds and interfaces run beside each other in one process.
     maxHeapSize = '1g'
+    // One after the other unless the machine has cores and memory to spare: -PtestForks=3.
+    maxParallelForks = providers.gradleProperty('testForks').getOrElse('1') as int
     // Every test fails on an error the game would log and survive, see NoSurvivedErrors.
     systemProperty "junit.jupiter.extensions.autodetection.enabled", "true"
     // The null-argument tests need the line of every NullPointerException, also after the JIT would drop the trace.

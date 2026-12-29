@@ -54,8 +54,8 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 		this.spiritTypes.clear();
 		for (int i = 0; i < 3; i++) {
 			final String type = worldEditorAbility.getFieldAsString(AbilityFields.DATA_A + level, i);
-			if ((type != null) && (type.length() == 4)) {
-				this.spiritTypes.add(War3ID.fromString(type));
+			if ((type != null) && (War3ID.listEntry(type).length() == 4)) {
+				this.spiritTypes.add(War3ID.fromString(War3ID.listEntry(type)));
 			}
 		}
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
@@ -67,7 +67,10 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 		this.spirits.clear();
 		final float facingRad = (float) StrictMath.toRadians(caster.getFacing());
 		final int count = this.spiritTypes.size();
-		for (int i = 0; i < count; i++) {
+		final CUnit[] made = new CUnit[count];
+		for (int n = 0; n < count; n++) {
+			// Measured on 1.29: the last listed spirit is made and told of first, then the others in their order.
+			final int i = ((n + count) - 1) % count;
 			final double angle = (facingRad + SPIRIT_ANGLE_OFFSET) - ((2 * Math.PI * i) / count);
 			final float x = caster.getX() + (float) (StrictMath.cos(angle) * this.areaOfEffect);
 			final float y = caster.getY() + (float) (StrictMath.sin(angle) * this.areaOfEffect);
@@ -76,11 +79,17 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 			if (spirit == null) {
 				continue;
 			}
+			made[i] = spirit;
 			spirit.leaveOutOfUnitCount();
 			spirit.add(simulation, new CBuffTimedLife(simulation.getHandleIdAllocator().createId(), this.buffId,
 					getDuration(), false));
 			simulation.createTemporarySpellEffectOnUnit(spirit, getAlias(), CEffectType.SPECIAL);
-			this.spirits.add(spirit);
+			simulation.unitSummoned(caster, spirit);
+		}
+		for (final CUnit spirit : made) {
+			if (spirit != null) {
+				this.spirits.add(spirit);
+			}
 		}
 		if (this.spirits.isEmpty()) {
 			return false;
@@ -92,7 +101,7 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 		caster.addStateModBuff(HIDDEN_INVULNERABLE);
 		caster.computeUnitState(simulation, StateModBuffType.INVULNERABLE);
 		this.endTick = simulation.getGameTurnTick() + CTimer.wholeSteps(getDuration());
-		this.endTime = CTimer.currentTime(simulation) + CTimer.exactLength(getDuration());
+		this.endTime = CTimer.timeAfter(CTimer.currentTime(simulation), getDuration());
 		return true;
 	}
 

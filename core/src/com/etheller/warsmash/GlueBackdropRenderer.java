@@ -26,8 +26,6 @@ import com.etheller.warsmash.util.GraphicsContext;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
-import com.etheller.warsmash.datasources.GraphicsSet;
-import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.PathSolver;
@@ -68,6 +66,7 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 		final String fallbackField;
 		final FogSettings fog;
 		final int menuFogVersion;
+		final boolean reforged;
 		final Rectangle viewport;
 		final Rectangle clip;
 		/** The custom campaign whose files hold the model, or null for a model of the game data. */
@@ -75,15 +74,17 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 
 		/**
 		 * @param fog the scene's fog, or null for the menu fog of the given game version
+		 * @param reforged whether the launcher shows its Reforged skin, whose scenes have the fog of the Reforged graphics
 		 * @param viewport the whole view of the scene, which may reach past the clip to crop it
 		 */
 		public Request(final long id, final String skinField, final String fallbackField, final FogSettings fog,
-				final int menuFogVersion, final Rectangle viewport, final Rectangle clip) {
+				final int menuFogVersion, final boolean reforged, final Rectangle viewport, final Rectangle clip) {
 			this.id = id;
 			this.skinField = skinField;
 			this.fallbackField = fallbackField;
 			this.fog = fog;
 			this.menuFogVersion = menuFogVersion;
+			this.reforged = reforged;
 			this.viewport = viewport;
 			this.clip = clip;
 		}
@@ -102,7 +103,8 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 			return (other != null) && this.skinField.equals(other.skinField)
 					&& Objects.equals(this.campaign, other.campaign)
 					&& String.valueOf(this.fallbackField).equals(String.valueOf(other.fallbackField))
-					&& (this.fog == other.fog) && (this.menuFogVersion == other.menuFogVersion);
+					&& (this.fog == other.fog) && (this.menuFogVersion == other.menuFogVersion)
+					&& (this.reforged == other.reforged);
 		}
 	}
 
@@ -131,6 +133,7 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 	private volatile DataSource dataSource;
 	private volatile Element skin;
 	private volatile Element menuFog;
+	private volatile Element reforgedMenuFog;
 	private volatile boolean dataFailed;
 	private boolean dataRequested;
 	private MdxViewer viewer;
@@ -200,7 +203,8 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 				try (InputStream stream = data.getResourceAsStream("UI\\MiscData.txt")) {
 					miscData.readTXT(stream, true);
 				}
-				this.menuFog = miscData.get("MenuZFog");
+				this.menuFog = FogSettings.menuFogOf(miscData, false);
+				this.reforgedMenuFog = FogSettings.menuFogOf(miscData, true);
 				this.dataSource = data;
 			}
 			catch (final Exception | LinkageError e) {
@@ -395,11 +399,11 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 			layer.camera = model.cameras.get(0);
 			layer.playedStand = false;
 			layer.frames = 0;
+			final Element menuFog = layer.request.reforged ? this.reforgedMenuFog : this.menuFog;
 			final FogSettings fog = layer.request.fog != null ? layer.request.fog
-					: this.menuFog != null ? FogSettings.parse(this.menuFog, layer.request.menuFogVersion) : null;
+					: menuFog != null ? FogSettings.parseScene(menuFog, layer.request.menuFogVersion) : null;
 			if (fog != null) {
-				layer.scene.fogSettings.takeSceneFog(fog,
-						LayeredDataSource.graphicsOf(this.dataSource) == GraphicsSet.REFORGED);
+				layer.scene.fogSettings.takeSceneFog(fog, layer.request.reforged);
 			}
 			place(layer);
 		}

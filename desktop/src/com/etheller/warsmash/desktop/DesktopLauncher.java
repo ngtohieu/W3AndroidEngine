@@ -32,6 +32,7 @@ import com.badlogic.gdx.backends.lwjgl.LwjglApplication;
 import com.badlogic.gdx.backends.lwjgl.LwjglApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl.LwjglNativesLoader;
 import com.badlogic.gdx.utils.TimeUtils;
+import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.EngineSettings;
 import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
@@ -84,6 +85,7 @@ public class DesktopLauncher {
 	}
 
 	public static void main(final String[] arguments) {
+		WindowsTrustStore.use(System.getProperties());
 		final String[] arg = LaunchArguments.of(arguments);
 		Log.info("Warsmash engine is starting...");
 		CCampaignProgress.setAllMissionsOpen(Boolean.getBoolean("warsmash.allMissions"));
@@ -122,6 +124,7 @@ public class DesktopLauncher {
 		String skin = null;
 		boolean waitForTap = false;
 		boolean launcherMode = false;
+		boolean exitOnEnd = false;
 		boolean glueMenu = false;
 		boolean window = false;
 		for (int argIndex = 0; argIndex < arg.length; argIndex++) {
@@ -170,6 +173,9 @@ public class DesktopLauncher {
 			else if ("-launcher".equals(arg[argIndex])) {
 				launcherMode = true;
 			}
+			else if ("-exitonend".equals(arg[argIndex])) {
+				exitOnEnd = true;
+			}
 		}
 		if (!noLogs) {
 			new File("Logs").mkdir();
@@ -208,7 +214,9 @@ public class DesktopLauncher {
 			LauncherWindow.configure(config, window);
 		}
 		final WarsmashGdxMultiScreenGame warsmashGdxMultiScreenGame = new WarsmashGdxMultiScreenGame();
+		com.etheller.warsmash.movie.Movies.setOldVideoSupport(() -> true);
 		warsmashGdxMultiScreenGame.setMoviePlayer(new GdxMoviePlayer(new FfmpegMovieDecoders()));
+		config.title = "Warsmash-Re " + BuildInfo.current().displayVersion();
 		new LwjglApplication(warsmashGdxMultiScreenGame, config);
 		final String finalFileToLoad = fileToLoad;
 		final String finalReplayToPlay = replayToPlay;
@@ -218,6 +226,7 @@ public class DesktopLauncher {
 		final String finalSkin = skin;
 		final boolean finalWaitForTap = waitForTap;
 		final boolean finalLauncherMode = launcherMode;
+		final boolean finalExitOnEnd = exitOnEnd;
 		final String finalIniPath = iniPath;
 		Gdx.app.postRunnable(new Runnable() {
 			@Override
@@ -249,10 +258,12 @@ public class DesktopLauncher {
 					menuScreen.setLauncherPreferences(LauncherScreen.PREFERENCES);
 					menuScreen.setWaitForTap(finalWaitForTap);
 					if (finalLauncherMode) {
-						// As the Android launcher starts a game: no menu around it, and the end of the game closes the
-						// program instead of showing the menu.
+						// As the Android launcher starts a game: no menu around it.
 						menuScreen.setLauncherMode(true);
 						menuScreen.setStartupMap(campaignFile ? null : finalFileToLoad);
+					}
+					if (finalLauncherMode || finalExitOnEnd) {
+						// The end of the game closes the program instead of showing the menu.
 						menuScreen.setGameEndListener(result -> {
 							Log.error("Game ended: " + result.result + " " + result.map + " " + result.loadFailure);
 							Gdx.app.exit();
@@ -286,10 +297,11 @@ public class DesktopLauncher {
 				(touchSettings != null) && (touchSettings.getFieldValue("ShowTouchDebug") != 0)));
 	}
 
-	/** The skin the launcher was left on: the player's choice, else the one it last showed for the data. */
-	private static String shownSkin(final Preferences launcher) {
+	/** The game's skin the launcher was left on: the player's choice, else the one it last showed for the data. */
+	static String shownSkin(final Preferences launcher) {
 		final String chosen = launcher.getString(LauncherKeys.KEY_SKIN, null);
-		return SkinChoice.isChosen(chosen) ? chosen : launcher.getString(LauncherKeys.KEY_SKIN_SHOWN, null);
+		return SkinArt.gameSkin(
+				SkinChoice.isChosen(chosen) ? chosen : launcher.getString(LauncherKeys.KEY_SKIN_SHOWN, null));
 	}
 
 	/** Where the lists of maps and of the files of large data folders are kept for the next start. */
@@ -309,6 +321,12 @@ public class DesktopLauncher {
 				new com.etheller.warsmash.desktop.launcher.DesktopCustomFolder(iniPath != null ? new File(iniPath) : defaultIniFile));
 		RenderScaleStore.Holder.install(new com.etheller.warsmash.desktop.launcher.DesktopRenderScale());
 		final File iniFile = iniPath != null ? new File(iniPath) : defaultIniFile;
+		keepTouchSettingsIn(iniFile);
+		CustomContent.apply(warsmashIni);
+		return warsmashIni;
+	}
+
+	static void keepTouchSettingsIn(final File iniFile) {
 		com.etheller.warsmash.launcher.TouchHudLayoutStore.Holder
 				.install(new com.etheller.warsmash.launcher.TouchHudLayoutStore() {
 					@Override
@@ -321,6 +339,12 @@ public class DesktopLauncher {
 					public void saveTouchLayout(final com.etheller.warsmash.input.touch.TouchLayout layout) {
 						new com.etheller.warsmash.launcher.EngineSettings(new File("Save"), "", iniFile)
 								.setTouchLayout(layout);
+					}
+
+					@Override
+					public void saveGroupButtons(final int percent) {
+						new com.etheller.warsmash.launcher.EngineSettings(new File("Save"), "", iniFile)
+								.setGroupButtonPercent(percent);
 					}
 
 					@Override
@@ -353,8 +377,6 @@ public class DesktopLauncher {
 								.experimentalControls();
 					}
 				});
-		CustomContent.apply(warsmashIni);
-		return warsmashIni;
 	}
 
 	private static final String DEFAULT_INI = "warsmash.ini";

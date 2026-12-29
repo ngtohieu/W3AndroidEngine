@@ -40,7 +40,10 @@ import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.SnapshotArray;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.audio.OpenALAudio;
+import com.etheller.warsmash.desktop.HeldPointer;
 import com.etheller.warsmash.desktop.KeptPreferences;
+import com.etheller.warsmash.desktop.WindowsPointerWindow;
+import com.etheller.warsmash.input.PointerHolder;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.MouseTouchBridge;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
@@ -53,11 +56,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadRunner;
  * listed at the top of the file. It uses a replacement for the OpenALAudio class
  * that supports 3D sound and installs the macOS-only shader compatibility hook.
  */
-public class LwjglApplication implements Application {
+public class LwjglApplication implements Application, PointerHolder {
 	protected final LwjglGraphics graphics;
 	protected OpenALAudio audio;
 	protected final LwjglFiles files;
 	protected final LwjglInput input;
+	private HeldPointer pointer;
+	private boolean pointerOpened;
 	private final MouseTouchBridge touchBridge = new MouseTouchBridge(TimeUtils::millis);
 	protected final LwjglNet net;
 	protected final ApplicationListener listener;
@@ -130,6 +135,26 @@ public class LwjglApplication implements Application {
 		initialize();
 	}
 
+	@Override
+	public void holdPointer(final boolean held) {
+		if (!this.pointerOpened && (this.graphics.canvas == null)) {
+			this.pointerOpened = true;
+			final WindowsPointerWindow window = WindowsPointerWindow.open();
+			this.pointer = window == null ? null : new HeldPointer(window);
+		}
+		if (this.pointer != null) {
+			this.pointer.hold(held);
+		}
+		else {
+			this.input.setCursorCatched(held);
+		}
+	}
+
+	@Override
+	public boolean isPointerHeld() {
+		return this.pointer != null ? this.pointer.isHeld() : this.input.isCursorCatched();
+	}
+
 	/** With the touch scheme chosen, mouse button events of the window go through the bridge to the touch router. */
 	private void processInputEvents() {
 		final TouchInputRouter router = TouchInputRouter.installedRouter();
@@ -168,7 +193,7 @@ public class LwjglApplication implements Application {
 					if (LwjglApplication.this.audio != null) {
 						LwjglApplication.this.audio.dispose();
 					}
-					Gdx.input.setCursorCatched(false);
+					holdPointer(false);
 					if (t instanceof RuntimeException) {
 						throw (RuntimeException) t;
 					}
@@ -273,6 +298,9 @@ public class LwjglApplication implements Application {
 			this.input.update();
 			shouldRender |= this.graphics.shouldRender();
 			processInputEvents();
+			if (this.pointer != null) {
+				this.pointer.update();
+			}
 			if (this.audio != null) {
 				this.audio.update();
 			}

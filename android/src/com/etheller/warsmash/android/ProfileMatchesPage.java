@@ -249,8 +249,10 @@ final class ProfileMatchesPage extends ProfileViews {
 
 	/** The name a game is listed under: the mission of a campaign game, else the map's name, else its file. */
 	CharSequence matchName(final ProfileGame game) {
-		if (game.campaign() && !game.customCampaign) {
-			final CampaignMission mission = missionOf(game.mapKey);
+		if (game.campaign()) {
+			final CampaignMission mission = game.customCampaign
+					? ProfileLogic.customMissionOf(this.activity.campaigns, game.mapKey)
+					: missionOf(game.mapKey);
 			if (mission != null) {
 				return glueLabel(mission.getMissionName(), mission.getMissionName());
 			}

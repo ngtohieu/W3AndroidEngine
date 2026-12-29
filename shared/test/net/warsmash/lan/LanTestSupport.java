@@ -389,4 +389,22 @@ public final class LanTestSupport implements AutoCloseable {
 		}
 		return names;
 	}
+
+	/** Holds the file open for a moment, as a virus scanner does, while the write goes on. */
+	public static void whileHeld(final java.io.File file, final java.util.concurrent.Callable<Void> write) throws Exception {
+		org.junit.jupiter.api.Assumptions.assumeTrue(java.io.File.separatorChar == '\\', "only Windows refuses to replace an open file");
+		final java.io.InputStream held = new java.io.FileInputStream(file);
+		final Thread scanner = new Thread(() -> {
+			try {
+				Thread.sleep(60);
+				held.close();
+			}
+			catch (final Exception e) {
+				throw new IllegalStateException(e);
+			}
+		});
+		scanner.start();
+		write.call();
+		scanner.join();
+	}
 }

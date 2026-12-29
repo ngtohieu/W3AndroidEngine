@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks;
 import java.util.EnumSet;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -131,7 +132,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			final CWidget widget = target.visit(AbilityTargetWidgetVisitor.INSTANCE);
 			// A target removed (or hidden) while the missile flew is out of the game; it takes nothing.
 			if ((widget != null) && !((widget instanceof CUnit) && ((CUnit) widget).isHidden())) {
-				SplashDamageConsumer.INSTANCE.damageTarget(widget);
+				SplashDamageConsumer.INSTANCE.hitOwnTarget(widget);
 			}
 		}
 	}
@@ -153,6 +154,8 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 		private float damage;
 		private float bonusDamage;
 		private CUnitAttackListener attackListener;
+		@SavedTransient
+		private CUnitAttackPreDamageListenerDamageModResult result;
 		private boolean hitTarget;
 
 		private void release() {
@@ -162,6 +165,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			this.attack = null;
 			this.attackListener = null;
 			this.settings = null;
+			this.result = null;
 		}
 
 		public void doDamage(final CSimulation simulation, final CUnit source, final AbilityTarget target,
@@ -182,14 +186,14 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 					settings.getAreaOfEffectSmallDamage()) * 2;
 			final float maxArea = doubleMaxArea / 2;
 			this.rect.set(x - maxArea, y - maxArea, doubleMaxArea, doubleMaxArea);
-			CUnitAttackPreDamageListenerDamageModResult result = this.attack.runPreDamageListeners(simulation,
+			this.result = this.attack.runPreDamageListeners(simulation,
 					this.source, this.target,
 					this.target.visit(AbilityTargetVisitor.POINT) != null
 							? this.target.visit(AbilityTargetVisitor.POINT)
 							: new AbilityPointTarget(x, y),
 					this.damage, settings);
-			this.damage = result.computeFinalDamage();
-			this.bonusDamage = result.getBonusDamage();
+			this.damage = this.result.computeFinalDamage();
+			this.bonusDamage = this.result.getBonusDamage();
 			simulation.getWorldCollision().enumUnitsInRect(this.rect, this);
 			simulation.getWorldCollision().enumDestructablesInRect(this.rect, this);
 		}
@@ -199,12 +203,16 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			if (!isSpared(enumUnit)
 					&& enumUnit.canBeAreaTargetedBy(this.simulation, this.source, CAreaTargetVisibility.ANY,
 							this.attack.areaOfEffectTargets)) {
+				if ((enumUnit == this.target) && this.attack.isProjectileHomingEnabled()) {
+					hitOwnTarget(enumUnit);
+					return false;
+				}
 				final boolean reachedTarget = (enumUnit == this.target) && isReached(enumUnit);
 				final float damageDealt = damageTarget(enumUnit);
 				if (enumUnit == this.target) {
 					this.hitTarget = true;
 					if (reachedTarget) {
-						this.attack.runPostDamageListeners(simulation, this.source, target, damageDealt, settings);
+						this.attack.runAfterHit(simulation, this.source, target, damageDealt, settings, this.result);
 					}
 				}
 			}
@@ -228,16 +236,38 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 		@Override
 		public boolean call(final CDestructable enumDestructable) {
 			if (enumDestructable.canBeTargetedBy(this.simulation, this.source, this.attack.areaOfEffectTargets)) {
+				if ((enumDestructable == this.target) && this.attack.isProjectileHomingEnabled()) {
+					hitOwnTarget(enumDestructable);
+					return false;
+				}
 				final boolean reachedTarget = (enumDestructable == this.target) && isReached(enumDestructable);
 				final float damageDealt = damageTarget(enumDestructable);
 				if (enumDestructable == this.target) {
 					this.hitTarget = true;
 					if (reachedTarget) {
-						this.attack.runPostDamageListeners(simulation, this.source, target, damageDealt, settings);
+						this.attack.runAfterHit(simulation, this.source, target, damageDealt, settings, this.result);
 					}
 				}
 			}
 			return false;
+		}
+
+		/**
+		 * Measured on 1.29: the rings are for the others. A missile that follows its target does all its damage to that,
+		 * also when it lands beside a target that is moving or stands wide.
+		 */
+		private void hitOwnTarget(final CWidget widget) {
+			this.hitTarget = true;
+			final float damageDealt = damageFully(widget);
+			this.attack.runPostDamageListeners(this.simulation, this.source, this.target, damageDealt, this.settings);
+		}
+
+		private float damageFully(final CWidget widget) {
+			final float damageDealt = widget.damage(this.simulation, this.source, this.attack.damageFlags,
+					this.attack.getAttackType(), this.attack.getWeaponType().getDamageType(),
+					this.attack.getWeaponSound(), this.damage, this.bonusDamage);
+			this.attackListener.onHit(widget, this.damage + this.bonusDamage);
+			return damageDealt;
 		}
 
 		/** The units come from a square, whose corners are out of the blast. */
@@ -252,10 +282,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			float damageDealt = this.damage;
 			final double distance = enumUnit.distance(this.x, this.y);
 			if (distance <= (this.settings.getAreaOfEffectFullDamage())) {
-				damageDealt = enumUnit.damage(this.simulation, this.source, this.attack.damageFlags,
-						this.attack.getAttackType(), this.attack.getWeaponType().getDamageType(),
-						this.attack.getWeaponSound(), this.damage, this.bonusDamage);
-				this.attackListener.onHit(enumUnit, this.damage + this.bonusDamage);
+				damageDealt = damageFully(enumUnit);
 			} else if (distance <= (this.settings.getAreaOfEffectMediumDamage())) {
 				damageDealt = enumUnit.damage(this.simulation, this.source, this.attack.damageFlags,
 						this.attack.getAttackType(), this.attack.getWeaponType().getDamageType(),

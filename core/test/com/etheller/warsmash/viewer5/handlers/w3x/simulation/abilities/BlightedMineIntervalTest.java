@@ -15,10 +15,12 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener.CPlayerStateNotifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAnimationListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
@@ -58,6 +60,7 @@ class BlightedMineIntervalTest {
 		TestObjects.set(player, "scores", new int[CPlayerScore.values().length]);
 		TestObjects.set(player, "stateNotifier", new CPlayerStateNotifier());
 		TestObjects.set(this.game, "players", new ArrayList<>(Collections.singletonList(player)));
+		this.mineUnit.setUnitAnimationListener(CUnitAnimationListener.NONE);
 		this.mine.setParentMine(null, this.gold);
 	}
 
@@ -116,6 +119,35 @@ class BlightedMineIntervalTest {
 		for (int i = 0; (i + 3) < payments.size(); i++) {
 			assertEquals(5 * STEPS_A_SECOND, payments.get(i + 3) - payments.get(i));
 		}
+	}
+
+	@Test
+	void itWorksToTheEyeOnlyWhileAcolytesMine() {
+		final EnumSet<SecondaryTag> tags = EnumSet.noneOf(SecondaryTag.class);
+		final int[] played = new int[1];
+		this.mineUnit.setUnitAnimationListener(CUnitAnimationListener.class.cast(Proxy.newProxyInstance(
+				getClass().getClassLoader(), new Class<?>[] { CUnitAnimationListener.class }, (proxy, method, args) -> {
+					switch (method.getName()) {
+					case "addSecondaryTag":
+						return tags.add((SecondaryTag) args[0]);
+					case "removeSecondaryTag":
+						return tags.remove(args[0]);
+					case "forceResetCurrentAnimation":
+						played[0]++;
+						return null;
+					default:
+						return null;
+					}
+				})));
+		run(0, 10);
+		assertEquals(EnumSet.noneOf(SecondaryTag.class), tags);
+		run(2, 10);
+		run(3, 10);
+		assertEquals(EnumSet.of(SecondaryTag.WORK), tags);
+		assertEquals(1, played[0], "the animation starts once");
+		run(0, 10);
+		assertEquals(EnumSet.noneOf(SecondaryTag.class), tags);
+		assertEquals(2, played[0]);
 	}
 
 	@Test

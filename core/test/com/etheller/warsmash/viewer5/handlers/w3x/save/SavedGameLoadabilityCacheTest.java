@@ -64,10 +64,13 @@ class SavedGameLoadabilityCacheTest {
 		write(file, 0x57534D53, 9999);
 		final long stamp = file.lastModified();
 		final FileHandle handle = new FileHandle(file);
-		SavedGame.checkAhead(() -> java.util.Collections.singletonList(handle));
 		final Field checked = SavedGame.class.getDeclaredField("CHECKED");
 		checked.setAccessible(true);
 		final Map<?, ?> answers = (Map<?, ?>) checked.get(null);
+		synchronized (answers) {
+			answers.clear();
+		}
+		SavedGame.checkAhead(() -> java.util.Collections.singletonList(handle));
 		for (int i = 0; i < 1000; i++) {
 			synchronized (answers) {
 				if (!answers.isEmpty()) {

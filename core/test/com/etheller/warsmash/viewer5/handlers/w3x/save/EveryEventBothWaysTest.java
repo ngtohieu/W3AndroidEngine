@@ -495,7 +495,7 @@ class EveryEventBothWaysTest {
 	private static String told(final ContinuedGame game) {
 		final Map<String, String> names = new HashMap<>();
 		for (final JassGameEventsWar3 event : JassGameEventsWar3.values()) {
-			names.put(Integer.toString(event.getEventId()), event.name().substring("EVENT_".length()));
+			names.putIfAbsent(Integer.toString(event.getHandleId()), event.name().substring("EVENT_".length()));
 		}
 		final StringBuilder text = new StringBuilder();
 		for (final String line : game.said) {

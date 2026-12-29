@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,9 +30,13 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain.SoftwareGroundMesh;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidgetFilterFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
@@ -298,6 +303,90 @@ class TapPickTest {
 		this.viewer.pickFrame++;
 		pick(900, 900, this.targetableFilter);
 		assertTrue(walked >= (3 * once));
+	}
+
+	private RenderItem item(final float x, final float y) {
+		final CItem item = TestObjects.allocate(CItem.class);
+		TestObjects.set(item, "x", x);
+		TestObjects.set(item, "y", y);
+		final RenderItem render = TestObjects.allocate(RenderItem.class);
+		TestObjects.set(render, "simulationItem", item);
+		TestObjects.set(render, "location", new float[] { x, y, 0 });
+		TestObjects.set(render, "instance", Ball.of(x, y, 40, 36));
+		this.viewer.widgets.add(render);
+		return render;
+	}
+
+	@Test
+	void anItemIsHitOnItsShapeAndAFingerReachesAroundIt() {
+		final RenderItem item = item(500, 500);
+		assertSame(item, pick(530, 500, CWidgetFilterFunction.ACCEPT_ALL));
+		this.viewer.pickFrame++;
+		assertNull(pick(555, 500, CWidgetFilterFunction.ACCEPT_ALL));
+		assertSame(item, MapViewerSelection.pickNearestUnit(this.viewer, 555, 500, 30, CWidgetFilterFunction.ACCEPT_ALL));
+		assertNull(MapViewerSelection.pickNearestUnit(this.viewer, 600, 500, 30, CWidgetFilterFunction.ACCEPT_ALL));
+	}
+
+	private RenderUnit unitDrawnAt(final float x, final float y, final float simulationX, final float simulationY) {
+		final CUnit unit = TestObjects.allocate(CUnit.class);
+		TestObjects.set(unit, "x", simulationX);
+		TestObjects.set(unit, "y", simulationY);
+		final RenderUnit render = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(render, "simulationUnit", unit);
+		TestObjects.set(render, "location", new float[] { x, y, 0 });
+		TestObjects.set(render, "instance", Ball.of(x, y, 40, 36));
+		TestObjects.set(render, "selectionScale", 72f);
+		this.viewer.widgets.add(render);
+		return render;
+	}
+
+	@Test
+	void aFingerTakesAUnitWhereItIsDrawnNotWhereTheSimulationHasIt() {
+		final RenderUnit walking = unitDrawnAt(500, 500, 700, 500);
+		assertSame(walking,
+				MapViewerSelection.pickNearestUnit(this.viewer, 555, 500, 30, CWidgetFilterFunction.ACCEPT_ALL));
+		assertNull(MapViewerSelection.pickNearestUnit(this.viewer, 700, 500, 30, CWidgetFilterFunction.ACCEPT_ALL));
+		final RenderItem dropped = item(1000, 1000);
+		TestObjects.set(dropped.getSimulationWidget(), "x", 1300f);
+		assertSame(dropped,
+				MapViewerSelection.pickNearestUnit(this.viewer, 1050, 1000, 30, CWidgetFilterFunction.ACCEPT_ALL));
+		assertNull(MapViewerSelection.pickNearestUnit(this.viewer, 1300, 1000, 30, CWidgetFilterFunction.ACCEPT_ALL));
+	}
+
+	@Test
+	void anItemIsFoundAmongOthersAndBeforeATree() {
+		final RenderItem first = item(500, 500);
+		item(500, 500);
+		addTreeAt(900, 900);
+		final RenderItem underTree = item(900, 900);
+		assertSame(first, pick(500, 500, CWidgetFilterFunction.ACCEPT_ALL));
+		this.viewer.pickFrame++;
+		assertSame(underTree, pick(900, 900, CWidgetFilterFunction.ACCEPT_ALL));
+	}
+
+	@Test
+	void anItemIsHitWhereItShowsBesideAUnit() {
+		final RenderItem item = item(500, 500);
+		final CUnit unit = TestObjects.allocate(CUnit.class);
+		final RenderUnit hero = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(hero, "simulationUnit", unit);
+		TestObjects.set(hero, "frameMode", true);
+		TestObjects.set(hero, "location", new float[] { 500, 500, 0 });
+		TestObjects.set(hero, "instance", Ball.of(500, 500, 120, 30));
+		this.viewer.widgets.add(hero);
+		assertSame(item, pick(534, 500, CWidgetFilterFunction.ACCEPT_ALL));
+	}
+
+	private void addTreeAt(final float x, final float y) {
+		final CDestructable tree = destructable(CTargetType.TREE, x, y);
+		final RenderDestructable render = TestObjects.allocate(RenderDestructable.class);
+		TestObjects.set(render, "map", this.viewer);
+		TestObjects.set(render, "simulationDestructable", tree);
+		TestObjects.set(render, "instance", Ball.of(x, y, 40, 30));
+		TestObjects.set(render, "selectionScale", 72f);
+		TestObjects.set(render, "x", x);
+		TestObjects.set(render, "y", y);
+		this.viewer.widgets.add(render);
 	}
 
 	private RenderWidget tree(final float x, final float y, final float tolerance, final CWidgetFilterFunction filter) {

@@ -27,7 +27,7 @@ public final class SharedSounds {
 	/** The file for the labels and models of the screen that is up. The tables spell the same path in several ways. */
 	public static File file(final FileHandle handle) {
 		return SessionResources.part(SharedSounds.class, SharedSounds::new).files.computeIfAbsent(keyOf(handle),
-				key -> new File());
+				key -> SessionResources.track(new File()));
 	}
 
 	/** The same for every spelling of a file's path. */
@@ -41,6 +41,7 @@ public final class SharedSounds {
 		/** The name the file was read ahead under, which the one that makes the sound may spell in another way. */
 		private FileHandle readAhead;
 		private int holders;
+		private boolean ended;
 		/** Those waiting for the sound, null while none is being made off this thread. */
 		private List<Runnable> waiting;
 
@@ -87,20 +88,24 @@ public final class SharedSounds {
 			if (made != null) {
 				this.readAhead = null;
 				this.sound = made;
-				SessionResources.track(this);
 			}
 		}
 
 		/** Lets a sound go that was made for those that need it no more. */
 		private void dropUnheld() {
 			if (this.holders == 0) {
-				SessionResources.release(this);
+				free();
 			}
 		}
 
-		/** The end of the screen comes here too, which may be before a model of it lets go. */
+		/** The end of the screen, which may be before a model of it lets go and before a sound being made is there. */
 		@Override
 		public void dispose() {
+			this.ended = true;
+			free();
+		}
+
+		private void free() {
 			if (this.sound != null) {
 				this.sound.dispose();
 				this.sound = null;
@@ -118,7 +123,7 @@ public final class SharedSounds {
 			if (this.holders > 0) {
 				return false;
 			}
-			SessionResources.release(this);
+			free();
 			return true;
 		}
 
@@ -140,11 +145,11 @@ public final class SharedSounds {
 			asked.add(ready);
 			final boolean started = Extensions.audio.newSoundLater(named(handle), made -> {
 				this.waiting = null;
-				if (this.sound == null) {
+				if ((this.sound == null) && !this.ended) {
 					take(made);
 				}
 				else if (made != null) {
-					// made by another way (a preload) while this one was read
+					// made by another way (a preload) while this one was read, or its screen is gone
 					made.dispose();
 				}
 				asked.forEach(Runnable::run);

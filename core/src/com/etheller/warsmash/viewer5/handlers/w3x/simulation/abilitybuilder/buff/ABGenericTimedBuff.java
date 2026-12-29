@@ -6,11 +6,14 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 
 public abstract class ABGenericTimedBuff extends ABBuff {
 	private final float duration;
+	/** How long it lasts when the unit has bad buffs for a shorter time, else 0. */
+	private float shortenedDuration;
 	private final CExactExpiry expiry = new CExactExpiry();
 	private int lastTick;
 
@@ -61,8 +64,14 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 
 	@Override
 	public void onAdd(CSimulation game, CUnit unit) {
+		shorten(unit);
 		this.onBuffAdd(game, unit);
 		startExpiry(game);
+	}
+
+	private void shorten(final CUnit unit) {
+		final float time = CUnitBonuses.buffTime(unit, isPositive(), this.duration);
+		this.shortenedDuration = time == this.duration ? 0 : time;
 	}
 
 	private void startExpiry(final CSimulation game) {
@@ -70,7 +79,7 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 		if (this.duration == 0) {
 			this.expiry.never(game);
 		} else {
-			this.expiry.start(game, this.duration);
+			this.expiry.start(game, getDurationMax());
 		}
 	}
 
@@ -90,7 +99,7 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 
 	@Override
 	public float getDurationMax() {
-		return this.duration;
+		return this.shortenedDuration == 0 ? this.duration : this.shortenedDuration;
 	}
 
 	@Override
@@ -136,6 +145,7 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 	}
 
 	public void updateExpiration(final CSimulation game, final CUnit unit) {
+		shorten(unit);
 		startExpiry(game);
 	}
 }

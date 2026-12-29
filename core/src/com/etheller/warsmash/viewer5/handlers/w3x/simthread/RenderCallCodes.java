@@ -149,6 +149,8 @@ public final class RenderCallCodes {
 
 	/** o0 = corner positions (x, y pairs). */
 	public static final int BLIGHT_GROUND = 165;
+	/** a = player, f0 = x, f1 = y. */
+	public static final int BOUNTY_EFFECT = 166;
 
 	private RenderCallCodes() {
 	}

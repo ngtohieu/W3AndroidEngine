@@ -212,7 +212,7 @@ public final class AchievementRules {
 					}
 				}
 				if (played > 0) {
-					counts.put(editionName(reforged) + ":" + entry.getSection(), played);
+					counts.put(editionName(reforged) + ":" + entry.getProgressSection(), played);
 				}
 			}
 		}

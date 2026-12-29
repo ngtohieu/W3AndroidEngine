@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.viewer5.handlers.mdx.ParticleEmitter2Object;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2.FilterMode;
@@ -16,10 +17,9 @@ public final class WeatherType {
 	private static final float BOUNDS = 100000;
 	private static final int UNSHADED = 0x8000;
 	private static final int UNFOGGED = 0x40000;
-	// Calibration: the original draws a streak (rain) wider and longer than the table's size and tail length give;
-	// the factors make the streaks match the original's pictures.
-	private static final float TAIL_WIDTH_SCALE = 4;
-	private static final float TAIL_LENGTH_SCALE = 1.7f;
+	// Calibration: the original's streak (rain, moonlight, sun rays) is as wide seen from straight above as from the
+	// side, and this much of the table's size.
+	static final float TAIL_WIDTH_SCALE = 0.85f;
 
 	private final String key;
 	private final String texturePath;
@@ -110,7 +110,7 @@ public final class WeatherType {
 		emitter.setRows(this.rows);
 		emitter.setColumns(this.columns);
 		emitter.setHeadOrTail(this.headOrTail);
-		emitter.setTailLength(this.tailLength * (this.headOrTail == HeadOrTail.TAIL ? TAIL_LENGTH_SCALE : 1));
+		emitter.setTailLength(this.tailLength);
 		emitter.setTimeMiddle(this.timeMiddle);
 		for (int i = 0; i < 3; i++) {
 			System.arraycopy(this.colors[i], 0, emitter.getSegmentColors()[i], 0, 3);
@@ -128,6 +128,9 @@ public final class WeatherType {
 		// Weather is not lit: under a dark ambient light the lit streaks turn black instead of staying a pale veil.
 		emitter.setFlags(emitter.getFlags() | UNSHADED);
 		emitter.setTextureId(0);
+		if (this.headOrTail == HeadOrTail.TAIL) {
+			emitter.setFlags(emitter.getFlags() | ParticleEmitter2Object.TAIL_KEEPS_WIDTH);
+		}
 		if (!this.fogged) {
 			emitter.setFlags(emitter.getFlags() | UNFOGGED);
 		}

@@ -6,8 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.ServerSocket;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Version comparison and the release lookup's reading of GitHub's answer. */
 class UpdateCheckTest {
@@ -287,5 +293,36 @@ class UpdateCheckTest {
 			System.clearProperty(UpdateCheck.FAKE_PROPERTY);
 			UpdateCheck.resetSession();
 		}
+	}
+
+	@Test
+	void aDownloadThatFailsSaysWhyInTheLaunchersLanguage(@TempDir final File folder) throws IOException {
+		final int closed;
+		try (ServerSocket free = new ServerSocket(0)) {
+			closed = free.getLocalPort();
+		}
+		final UpdateCheck.Release release = new UpdateCheck.Release("v9.0.0", "", "a.apk",
+				"https://127.0.0.1:" + closed + "/a.apk", 100);
+		final UpdateCheck.Progress progress = new UpdateCheck.Progress() {
+			@Override
+			public void update(final long done, final long total) {
+			}
+
+			@Override
+			public boolean cancelled() {
+				return false;
+			}
+		};
+		assertEquals(LauncherText.get("update_error_network"),
+				UpdateCheck.download(release, new File(folder, "a.apk"), progress));
+		// A folder of the partial file's name cannot be read as one.
+		final File blocked = new File(folder, "b.apk.part/x");
+		blocked.mkdirs();
+		// Windows gives a folder no length, and a release of no length has no file to download.
+		assumeTrue(blocked.getParentFile().length() > 0);
+		final UpdateCheck.Release same = new UpdateCheck.Release("v9.0.0", "", "b.apk", "https://127.0.0.1/b.apk",
+				blocked.getParentFile().length(), "00");
+		assertEquals(LauncherText.get("update_error_keep"),
+				UpdateCheck.download(same, new File(folder, "b.apk"), progress));
 	}
 }

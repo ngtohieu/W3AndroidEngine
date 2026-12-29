@@ -39,13 +39,12 @@ public final class PathSearchConstants {
 
 	/** Assumed: a long search that may look at no more nodes than this counts as a cheap one. */
 	public static final int CHEAP_LONG_LIMIT = 400;
-	/** Assumed: the nodes a player may use up in each queue before its next searches wait. */
-	public static final int LOCAL_BUDGET = 7000;
-	public static final int CHEAP_LONG_BUDGET = 2000;
-	public static final int LONG_BUDGET = 10000;
-	public static final int LONG_TARGET_BUDGET = 10000;
-	/** Assumed: after how many ticks the used nodes are set back to zero. */
-	public static final int BUDGET_RESET_TICKS = 1;
+
+	/** Walk ticks a unit waits behind a walker that goes its way or is not slower, and one that lets a faster one round. */
+	public static final int WAIT_BEHIND_WALKER_TICKS = 4;
+	public static final int LET_ROUND_TICKS = 20;
+	/** Walk ticks a unit of a group that has searched often enough stands before its order ends. */
+	public static final int LET_GO_TICKS = 20;
 
 	private PathSearchConstants() {
 	}

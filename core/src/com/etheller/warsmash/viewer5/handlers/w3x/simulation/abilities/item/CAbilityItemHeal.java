@@ -4,6 +4,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.COrderlessEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -19,7 +20,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivat
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
-public class CAbilityItemHeal extends AbstractGenericSingleIconNoSmartActiveAbility {
+public class CAbilityItemHeal extends AbstractGenericSingleIconNoSmartActiveAbility
+		implements COrderlessEffect {
 	public static final War3ID CODE = War3ID.fromString("AIhe");
 	private int lifeToRegain;
 	private float cooldown;
@@ -137,13 +139,16 @@ public class CAbilityItemHeal extends AbstractGenericSingleIconNoSmartActiveAbil
 	}
 
 	@Override
+	public void doOrderlessEffect(final CSimulation game, final CUnit caster, final AbilityTarget target) {
+		caster.heal(game, this.lifeToRegain);
+		game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.TARGET);
+	}
+
+	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
 		if ((target == null) && (orderId == getBaseOrderId())) {
-			final Runnable effect = () -> {
-				caster.heal(game, this.lifeToRegain);
-				game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.TARGET);
-			};
+			final Runnable effect = () -> doOrderlessEffect(game, caster, null);
 			if (this.carried) {
 				AbstractCAbilityItemInstantUse.castCarried(game, caster, this, this.manaCost, cooldownKey(), getCooldown(),
 						effect);

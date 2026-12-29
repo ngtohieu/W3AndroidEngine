@@ -240,7 +240,7 @@ class ScriptPlacedUnitsTest {
 				game.order(unit, "CAbilityHumanBuild", War3ID.fromString("x0b2").getValue(), 2752, 1536, false);
 				break;
 			case PAUSED:
-				unit.setPaused(true);
+				unit.setPaused(true, game.game);
 				break;
 			case HIDDEN:
 				unit.setHidden(true);

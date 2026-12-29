@@ -1,5 +1,6 @@
 package com.etheller.warsmash.input.touch;
 
+import java.lang.ref.WeakReference;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -8,6 +9,7 @@ import com.badlogic.gdx.Gdx;
 /**
  * Gives orders by double tap instead of by holding: a second tap soon after a first one, close to it, is an order
  * (move on open ground, attack on an enemy, gather from a resource, pick up an item) given where the first tap was.
+ * A finger held still on an own or allied unit sends the selection to it when it lifts, as a right click there does.
  * Every other gesture reaches the listener behind unchanged.
  * <p>
  * The first tap of a pair is also a left click, which would select an enemy or a mine and leave the selection with
@@ -54,6 +56,8 @@ public final class DoubleTapMapper implements GestureListener {
 	private boolean pressOnInterface;
 	private boolean pressOnButton;
 	private boolean pressVoid;
+	/** The unit the hold was recognized on that the selection can follow; weak, for the game may be left meanwhile. */
+	private WeakReference<Object> heldUnit;
 	private boolean drawnKnown;
 	private boolean drawnInterface;
 	private boolean drawnButton;
@@ -201,6 +205,7 @@ public final class DoubleTapMapper implements GestureListener {
 		}
 		final TouchTarget target = this.targets.get();
 		this.pressVoid = false;
+		this.heldUnit = null;
 		this.pressOnInterface = this.drawnKnown ? this.drawnInterface
 				: (target != null) && target.isOverInterface(Math.round(x), Math.round(y));
 		// A button that is there only now still counts: who knows the card taps the next one before it is drawn.
@@ -347,7 +352,9 @@ public final class DoubleTapMapper implements GestureListener {
 		final PointKind kind = target.pointKindAt(sx, sy);
 		final int roles = target.selectionRoles();
 		final boolean ownOrderTarget = (kind == PointKind.OTHER) && (roles != 0) && target.isOwnOrderTargetAt(sx, sy);
-		final TapOrders.Action action = this.arena ? TapOrders.chooseArena(kind, ownOrderTarget, roles)
+		final TapOrders.Action action = this.arena
+				? TapOrders.chooseArena(kind, ownOrderTarget, roles,
+						(kind == PointKind.OTHER) && target.isWayGateAt(sx, sy))
 				: TapOrders.choose(kind, ownOrderTarget, roles);
 		log("tap order: kind=" + kind + " roles=" + roles + " -> " + action);
 		switch (action) {
@@ -390,12 +397,23 @@ public final class DoubleTapMapper implements GestureListener {
 			return;
 		}
 		interrupted();
+		final TouchTarget target = this.targets.get();
+		if (this.doubleTapOrders && (target != null)) {
+			final Object unit = followTarget(target);
+			this.heldUnit = unit == null ? null : new WeakReference<>(unit);
+		}
 		if (hasRolledOver(x, y)) {
 			this.delegate.longPress(this.pressX, this.pressY);
 		}
 		else {
 			this.delegate.longPress(x, y);
 		}
+	}
+
+	/** Where the finger came down, for the order goes there; not while the tap is one of a command, a ghost or an item. */
+	private Object followTarget(final TouchTarget target) {
+		return !this.pressOnInterface && this.delegate.panOnDrag(this.pressX, this.pressY)
+				? target.followTargetAt(Math.round(this.pressX), Math.round(this.pressY)) : null;
 	}
 
 	@Override
@@ -408,12 +426,21 @@ public final class DoubleTapMapper implements GestureListener {
 		final TouchTarget target = this.targets.get();
 		final boolean select = this.tapOrders && (target != null) && !this.pressOnInterface && !target.isCarryingItem()
 				&& this.delegate.panOnDrag(x, y);
+		// Given when the finger lifts: moving it first draws the selection box. A unit that walked off is not followed.
+		final boolean follow = this.doubleTapOrders && (target != null) && (this.heldUnit != null)
+				&& (this.heldUnit.get() != null) && (followTarget(target) == this.heldUnit.get());
+		this.heldUnit = null;
 		final boolean clear = select && isOpenGround(target, x, y);
 		if (hasRolledOver(x, y)) {
 			this.delegate.longPressEnd(this.pressX, this.pressY);
 		}
 		else {
 			this.delegate.longPressEnd(x, y);
+		}
+		if (follow) {
+			log("hold released on an own or allied unit -> order");
+			this.delegate.secondaryTap(this.pressX, this.pressY);
+			return;
 		}
 		if (clear) {
 			clearSelection(target);

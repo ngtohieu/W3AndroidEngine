@@ -17,11 +17,16 @@ public final class CDestructableChanges {
 			// a script still changes one it removed, which no copy holds any more
 			return;
 		}
+		addRemoved(destructable);
+	}
+
+	/** The destructable has left the list. */
+	void addRemoved(final CDestructable destructable) {
 		this.last[(int) (this.count % KEPT)] = destructable;
 		this.count++;
 	}
 
-	/** All of them may have changed (a loaded game) or some are gone: every copy made so far is out of date. */
+	/** All of them may have changed (a loaded game): every copy made so far is out of date. */
 	void restart() {
 		this.restarts++;
 	}

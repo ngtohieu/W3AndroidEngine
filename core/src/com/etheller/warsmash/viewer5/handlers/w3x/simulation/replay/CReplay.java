@@ -59,7 +59,7 @@ public final class CReplay {
 	 * the same commands differently; a replay of another one, or of a format before 9 that does not tell it, desyncs
 	 * and is never played.
 	 */
-	public static final int SIMULATION_VERSION = 7;
+	public static final int SIMULATION_VERSION = 8;
 	/**
 	 * Format 4 has no keyboard and mouse mask in its header, formats before 6 no authorship line, formats before 7 no campaign game mark (the map's folder tells), and the checksums of formats before 8 are made
 	 * all at once at their step, not spread over the steps before it; formats before 9 do not tell their simulation

@@ -91,6 +91,8 @@ class UnitDamageOrderTest {
 		TestObjects.set(this.game, "handleIdToAbility", new HashMap<Integer, CAbility>());
 		TestObjects.set(this.game, "harmfulAreas", new CHarmfulAreas());
 		TestObjects.set(this.game, "computerCasting", new CComputerCasting());
+		TestObjects.set(this.game, "units", new ArrayList<CUnit>());
+		TestObjects.set(this.game, "newUnits", new ArrayList<CUnit>());
 		TestObjects.set(this.game, "simulationRenderController",
 				Proxy.newProxyInstance(SimulationRenderController.class.getClassLoader(),
 						new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> {

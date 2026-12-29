@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -19,11 +20,14 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.launcher.CustomKeys;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThread;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
@@ -158,6 +162,38 @@ class HeldPanelPressTest {
 		assertEquals(0, this.clicked.size());
 	}
 
+	/** A key is taken as the press on its button is: the old unit's button neither acts nor opens its menu. */
+	@Test
+	void theKeysOfTheOldUnitsButtonsAreLostToo() {
+		final CommandCardIcon[][] card = new CommandCardIcon[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH];
+		for (final CommandCardIcon[] row : card) {
+			Arrays.setAll(row, i -> icon());
+		}
+		card[0][1] = this.command;
+		TestObjects.set(this.ui, "commandCard", card);
+		TestObjects.set(this.ui, "commandCardGridHotkeys",
+				new int[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH]);
+		TestObjects.set(this.ui, "inventoryWidth", 2);
+		final AbilityDataUI abilities = TestObjects.allocate(AbilityDataUI.class);
+		TestObjects.set(abilities, "customKeys", TestObjects.allocate(CustomKeys.class));
+		TestObjects.set(this.ui.war3MapViewer, "abilityDataUI", abilities);
+		TestObjects.set(this.command, "hotkey", 'B');
+		TestObjects.set(this.command, "menuButton", true);
+		TestObjects.set(this.item, "orderId", 1);
+		this.command.setVisible(true);
+		this.item.setVisible(true);
+		assertTrue(key("pressCommandCardKey", new Class<?>[] { char.class, int.class }, 'B', Input.Keys.B));
+		assertTrue(key("pressInventorySlot", new Class<?>[] { int.class }, 1));
+		TestObjects.set(this.command, "menuButton", false);
+		TestObjects.set(this.command, "orderId", OrderIds.cancel);
+		assertTrue(key("pressCancelOrderButton", new Class<?>[0]));
+		assertEquals(0, this.clicked.size());
+	}
+
+	private boolean key(final String method, final Class<?>[] types, final Object... arguments) {
+		return (Boolean) TestObjects.call(this.input, method, types, arguments);
+	}
+
 	@Test
 	void theSelectedUnitsIconsTakeClicks() {
 		this.gate.update(0, 0, 0, 0, 0);
@@ -167,6 +203,16 @@ class HeldPanelPressTest {
 			this.input.release(icon, icon, Input.Buttons.LEFT);
 		}
 		assertEquals(4, this.clicked.size());
+	}
+
+	@Test
+	void theQueueOfAnAllyTakesNoPress() {
+		this.gate.update(0, 0, 0, 0, 0);
+		this.queued.setPressable(false);
+		this.input.press(this.queued);
+		assertNull(this.ui.mouseDownUIFrame);
+		this.input.release(this.queued, this.queued, Input.Buttons.LEFT);
+		assertEquals(0, this.clicked.size());
 	}
 
 	@Test

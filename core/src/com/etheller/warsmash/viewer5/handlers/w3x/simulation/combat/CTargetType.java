@@ -53,7 +53,7 @@ public enum CTargetType implements CHandle {
 		if (targetTypeString == null) {
 			return null;
 		}
-		switch (targetTypeString.toLowerCase(Locale.ROOT)) {
+		switch (targetTypeString.trim().toLowerCase(Locale.ROOT)) {
 		case "air":
 			return AIR;
 		case "alive":

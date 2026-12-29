@@ -1,9 +1,13 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ArenaHudLayoutTest {
@@ -114,6 +118,40 @@ class ArenaHudLayoutTest {
 	}
 
 	@Test
+	void aUnitWithoutItemsHasANarrowerFrameWithoutTheirEmptyPlace() {
+		for (final float[][] screens : new float[][][] { SCREENS, NARROW_SCREENS }) {
+			for (final float[] screen : screens) {
+				final ArenaHudLayout with = new ArenaHudLayout();
+				with.layout(screen[0], screen[1], screen[2], screen[3]);
+				final ArenaHudLayout without = new ArenaHudLayout();
+				without.layout(screen[0], screen[1], screen[2], screen[3]);
+				without.showItems(false);
+				final String at = " at " + screen[0];
+				final float slot = with.inventory[0][2];
+				for (final float[][] bars : new float[][][] { { with.hp, without.hp }, { with.mana, without.mana },
+					{ with.xp, without.xp } }) {
+					assertTrue(bars[1][2] <= (bars[0][2] - (2 * slot)), "narrower by two slots" + at);
+					assertEquals(bars[0][0], bars[1][0], 0f, "beside the portrait as before" + at);
+				}
+				assertArrayEquals(with.portrait, without.portrait, "the portrait stays" + at);
+				assertArrayEquals(with.attribute, without.attribute, "the attribute bonus stays" + at);
+				assertEquals(with.buffBottom, without.buffBottom, 0f, "what stands over the items stays" + at);
+				assertEquals(without.inventory[0][1], without.shownBuffBottom, 0f, "buffs where the items were" + at);
+				assertTrue(without.shownBuffBottom > (without.xp[1] + without.xp[3]), "buffs clear of the bars" + at);
+				assertTrue(without.row[0][1] > (without.shownBuffBottom + without.buffSize), "the row over the buffs" + at);
+				assertTrue(without.row[0][1] < with.row[0][1], "the row lower" + at);
+				final float buffs = (MeleeUI.BUFF_DISPLAY_MAX * (without.buffSize + without.buffGap)) - without.buffGap;
+				assertTrue((without.buffMiddle - (buffs / 2) + 0.01f) >= (without.portrait[0] + without.portrait[2]
+						+ without.frameRing), "a full row of buffs clear of the portrait's frame" + at);
+				without.showItems(true);
+				assertArrayEquals(with.hp, without.hp, "wide again for a unit with items" + at);
+				assertEquals(with.shownBuffBottom, without.shownBuffBottom, 0f, "buffs over the items again" + at);
+				assertEquals(with.row[0][1], without.row[0][1], 0f, "the row over them again" + at);
+			}
+		}
+	}
+
+	@Test
 	void buttonsAreBigEnoughForAThumbAndNothingOverlaps() {
 		for (final float[] screen : SCREENS) {
 			final ArenaHudLayout layout = new ArenaHudLayout();
@@ -207,6 +245,49 @@ class ArenaHudLayoutTest {
 		layout.placeBlock(new float[] { 100, 200, layout.blockUsual[2] * 1.5f, layout.blockUsual[3] * 1.5f });
 		assertEquals(dx * 1.5f, layout.attack[0] - layout.deny[0], 1e-2f);
 		assertEquals(radius * 1.5f, layout.deny[2], 1e-3f);
+	}
+
+	@Test
+	void lastHitAndTheHeroesToggleStandInTheGapsOfTheSpellsClearOfEverything() {
+		final List<float[]> screens = new ArrayList<>(Arrays.asList(SCREENS));
+		screens.addAll(Arrays.asList(NARROW_SCREENS));
+		for (final float[] screen : screens) {
+			for (final float gap : new float[] { 1f, 1.33f }) {
+				final ArenaHudLayout layout = new ArenaHudLayout();
+				layout.layout(screen[0], screen[1], screen[2], screen[3], gap);
+				final float slack = 3 * layout.dp;
+				for (final float[] small : new float[][] { layout.lastHit, layout.heroes }) {
+					final String at = " at " + screen[0] + " gap " + gap;
+					assertTrue((2 * small[2]) >= (40 * layout.dp) - 0.01f, "big enough for a thumb" + at);
+					assertTrue(onScreen(small, screen), "on screen" + at);
+					assertFalse(touchAreasOverlap(small, layout.attack, slack), "touches attack" + at);
+					assertFalse(touchAreasOverlap(small, layout.deny, slack), "touches deny" + at);
+					for (int i = 0; i < ArenaHudLayout.ABILITY_SLOTS; i++) {
+						assertFalse(touchAreasOverlap(small, layout.abilities[i], slack), "touches spell " + i + at);
+					}
+					for (int i = 0; i < ArenaHudLayout.MINION_SLOTS; i++) {
+						assertFalse(circles(small, layout.minions[i]) || circles(small, layout.minionsFar[i]),
+								"on minion " + i + at);
+					}
+					assertTrue((layout.attribute[0] + layout.attribute[2]) < (small[0] - small[2]),
+							"right of the attribute bonus" + at);
+				}
+				assertFalse(touchAreasOverlap(layout.lastHit, layout.heroes, slack), "last hit touches heroes");
+			}
+		}
+	}
+
+	@Test
+	void lastHitAndTheHeroesToggleMoveAndScaleWithTheBlock() {
+		final ArenaHudLayout layout = new ArenaHudLayout();
+		layout.layout(2960, 1848, 359, 2f);
+		final float dx = layout.attack[0] - layout.lastHit[0];
+		final float dy = layout.heroes[1] - layout.attack[1];
+		final float radius = layout.heroes[2];
+		layout.placeBlock(new float[] { 100, 200, layout.blockUsual[2] * 1.5f, layout.blockUsual[3] * 1.5f });
+		assertEquals(dx * 1.5f, layout.attack[0] - layout.lastHit[0], 1e-2f);
+		assertEquals(dy * 1.5f, layout.heroes[1] - layout.attack[1], 1e-2f);
+		assertEquals(radius * 1.5f, layout.heroes[2], 1e-3f);
 	}
 
 	/** Whether the touch areas, the circles and the slack round each, overlap. */

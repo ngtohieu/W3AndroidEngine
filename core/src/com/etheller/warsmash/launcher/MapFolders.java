@@ -204,13 +204,47 @@ public final class MapFolders {
 	}
 
 	/**
-	 * The folder to open: the one that was kept when it still is in the tree, the top when it is gone (a folder was
-	 * deleted, a map pack removed); with nothing kept, the folder of the chosen map, else the top.
+	 * The map that is chosen once a map of the list is deleted: the one that was, unless it is the deleted one. Then the
+	 * next one of its folder that can be played, else the one before it, else null for the list's own first choice.
+	 */
+	public static String chosenAfter(final List<GameCatalog.MapEntry> maps, final String deleted, final String chosen) {
+		if (!deleted.equals(chosen)) {
+			return chosen;
+		}
+		final String folder = idOf(deleted);
+		String before = null;
+		boolean passed = false;
+		for (final GameCatalog.MapEntry map : maps) {
+			if (map.path.equals(deleted)) {
+				passed = true;
+			}
+			else if ((map.issue == MapIssue.NONE) && idOf(map.path).equals(folder)) {
+				if (passed) {
+					return map.path;
+				}
+				before = map.path;
+			}
+		}
+		return before;
+	}
+
+	/**
+	 * The folder to open: the one that was kept when it still is in the tree. When it is gone (a folder was deleted, a
+	 * map pack removed), the nearest one above it that remains, short of a root folder, else the top; with nothing kept,
+	 * the folder of the chosen map, else the top.
 	 */
 	public static Folder open(final Folder top, final String kept, final String chosenMap) {
 		if (kept != null) {
-			final Folder found = top.find(kept);
-			return found != null ? found : top;
+			for (String id = kept; !id.isEmpty(); id = id.substring(0, Math.max(0, id.lastIndexOf('/')))) {
+				final Folder found = top.find(id);
+				if (found != null) {
+					return found;
+				}
+				if (id.indexOf('/') == id.lastIndexOf('/')) {
+					break;
+				}
+			}
+			return top;
 		}
 		if (chosenMap != null) {
 			final Folder found = top.find(idOf(chosenMap));

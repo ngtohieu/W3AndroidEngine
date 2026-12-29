@@ -6,6 +6,7 @@ import java.util.List;
 import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -121,12 +122,18 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 					EMPTY_MINE_SALVAGE_RATIO, EMPTY_MINE_LIFE_PER_SECOND, true));
 		}
 		if (this.currentActiveMinerCount <= 0) {
+			if (this.mined && unit.getUnitAnimationListener().removeSecondaryTag(SecondaryTag.WORK)) {
+				unit.getUnitAnimationListener().forceResetCurrentAnimation();
+			}
 			this.mined = false;
 			this.owedSeconds = 0;
 		}
 		else {
 			if (!this.mined) {
 				this.mined = true;
+				if (unit.getUnitAnimationListener().addSecondaryTag(SecondaryTag.WORK)) {
+					unit.getUnitAnimationListener().forceResetCurrentAnimation();
+				}
 				this.lastIncomeTick = game.getGameTurnTick() + CTimer.wholeSteps(FIRST_PAYMENT_DELAY);
 			}
 			final float currentInterval = this.intervalDuration
@@ -154,29 +161,6 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 				game.unitGainResourceEvent(unit, player.getId(), ResourceType.GOLD, goldReceived);
 			}
 		}
-//		final boolean empty = this.activeMiners.isEmpty();
-//		if (empty != this.wasEmpty) {
-//			if (empty) {
-//				unit.getUnitAnimationListener().removeSecondaryTag(SecondaryTag.WORK);
-//			}
-//			else {
-//				unit.getUnitAnimationListener().addSecondaryTag(SecondaryTag.WORK);
-//			}
-//			this.wasEmpty = empty;
-//		}
-//		for (int i = this.activeMiners.size() - 1; i >= 0; i--) {
-//			final CBehaviorHarvest activeMiner = this.activeMiners.get(i);
-//			if (game.getGameTurnTick() >= activeMiner.getPopoutFromMineTurnTick()) {
-//
-//				final int goldMined = Math.min(this.gold, activeMiner.getGoldCapacity());
-//				this.gold -= goldMined;
-//				if (this.gold <= 0) {
-//					unit.setLife(game, 0);
-//				}
-//				activeMiner.popoutFromMine(goldMined);
-//				this.activeMiners.remove(i);
-//			}
-//		}
 	}
 
 	@Override
@@ -224,6 +208,15 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 
 	@Override
 	public void onCancelFromQueue(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId) {
+	}
+
+	/** Measured on 1.29: RemoveUnit on a finished Haunted Gold Mine leaves no gold mine behind; one still going up does. */
+	public void removeWithParentMine(final CSimulation game) {
+		final CUnit parentMine = getParentGoldMineUnit();
+		if (parentMine != null) {
+			setParentMine(null, null);
+			game.removeUnit(parentMine);
+		}
 	}
 
 	public boolean isEmpty() {

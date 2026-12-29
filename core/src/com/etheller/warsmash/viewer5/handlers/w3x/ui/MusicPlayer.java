@@ -27,6 +27,13 @@ public interface MusicPlayer {
 	default void playMusicOnce(final String musicField) {
 	}
 
+	/** A track played once over the music, which goes on when it ends or is ended. */
+	default void playThematicMusic(final String musicField, final int fromMSecs) {
+	}
+
+	default void endThematicMusic() {
+	}
+
 	/** Null without a track, or while one plays that the game does not remember. */
 	default SavedMusicPlace getPlace() {
 		return null;

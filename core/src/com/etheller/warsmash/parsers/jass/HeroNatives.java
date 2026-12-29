@@ -117,7 +117,7 @@ final class HeroNatives extends CommonNatives {
 					final CAbilityHero heroData = scriptHeroData(whichUnit);
 					if (heroData != null) {
 						// Measured: the original treats level 1 as level 2, so a new hero set to level 1 gains a level.
-						heroData.setHeroLevel(this.simulation, whichUnit, Math.max(2, level), fx);
+						heroData.setHeroLevelByScript(this.simulation, whichUnit, Math.max(2, level), fx);
 					}
 					return null;
 				});

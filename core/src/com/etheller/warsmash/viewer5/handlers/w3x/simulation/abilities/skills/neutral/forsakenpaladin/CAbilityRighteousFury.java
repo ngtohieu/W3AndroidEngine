@@ -2,11 +2,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.n
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffSlow;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CDash;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
@@ -62,32 +63,20 @@ public class CAbilityRighteousFury extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
-		final float dx = target.getX() - caster.getX();
-		final float dy = target.getY() - caster.getY();
-		final float distance = (float) StrictMath.sqrt((dx * dx) + (dy * dy));
-		final float length = Math.min(distance, this.dashRange);
-		final float scale = distance > 0 ? length / distance : 0;
-		this.targetX = caster.getX() + (dx * scale);
-		this.targetY = caster.getY() + (dy * scale);
+		final AbilityPointTarget end = CDash.begin(caster, target, this.dashRange);
+		this.targetX = end.getX();
+		this.targetY = end.getY();
 		this.hit.clear();
-		caster.setFacing((float) StrictMath.toDegrees(StrictMath.atan2(dy, dx)));
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		return true;
 	}
 
 	@Override
 	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
-		final float dx = this.targetX - caster.getX();
-		final float dy = this.targetY - caster.getY();
-		final float remaining = (float) StrictMath.sqrt((dx * dx) + (dy * dy));
-		final float step = this.speed * WarsmashConstants.SIMULATION_STEP_TIME;
-		final boolean arriving = remaining <= step;
-		final float nextX = arriving ? this.targetX : caster.getX() + ((dx / remaining) * step);
-		final float nextY = arriving ? this.targetY : caster.getY() + ((dy / remaining) * step);
-		if (!simulation.getPathingGrid().isPathable(nextX, nextY, caster.getMovementType())) {
+		final CDash.Step step = CDash.step(simulation, caster, this.targetX, this.targetY, this.speed);
+		if (step == CDash.Step.BLOCKED) {
 			return false;
 		}
-		caster.setPointAndCheckUnstuck(nextX, nextY, simulation);
 		simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.area, (enumUnit) -> {
 			if ((enumUnit != caster) && !this.hit.contains(enumUnit)
 					&& !enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()))
@@ -100,6 +89,6 @@ public class CAbilityRighteousFury extends CAbilityPointTargetSpellBase {
 			}
 			return false;
 		});
-		return !arriving;
+		return step == CDash.Step.MOVED;
 	}
 }

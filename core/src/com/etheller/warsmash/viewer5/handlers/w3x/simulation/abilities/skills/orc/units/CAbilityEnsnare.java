@@ -2,10 +2,13 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.o
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffStun;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CStatChanges;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetUnitVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -13,8 +16,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
@@ -22,6 +28,9 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 	// Measured on 1.29: the net lands on a beat of 0.1 s counted from the cast (the last beat before it would arrive;
 	// a target under 150 away is netted at once), not at the moment it arrives.
 	private static final double MISSILE_BEAT = 0.1;
+	/** The data writes a net without a stun as one this short. */
+	private static final float SHORTEST_STUN = 0.2f;
+	private static final War3ID STUN_BUFF = War3ID.fromString("BPSE");
 	// Measured on 1.29: the net raises the damaged event of the unit it lands on twice, both with no damage.
 	public static final int SPELL_HIT_EVENTS = 2;
 
@@ -31,6 +40,16 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 	private boolean projectileHomingEnabled;
 	private War3ID airBuffId;
 	private War3ID groundBuffId;
+	@SavedDefault("0")
+	private float stunDuration;
+	@SavedDefault("0")
+	private float attackSpeedReduction;
+	@SavedDefault("0")
+	private float damageTakenBonus;
+	@SavedDefault("false")
+	private boolean silences;
+	@SavedDefault("0")
+	private int orderId;
 
 	public CAbilityEnsnare(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -38,7 +57,7 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 
 	@Override
 	public int getBaseOrderId() {
-		return OrderIds.ensnare;
+		return this.orderId == 0 ? OrderIds.ensnare : this.orderId;
 	}
 
 	@Override
@@ -48,6 +67,11 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 		this.projectileSpeed = worldEditorAbility.getFieldAsFloat(AbilityFields.PROJECTILE_SPEED, 0);
 		this.projectileHomingEnabled = worldEditorAbility.getFieldAsBoolean(AbilityFields.PROJECTILE_HOMING_ENABLED,
 				0);
+		this.stunDuration = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
+		this.attackSpeedReduction = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_E + level, 0);
+		this.damageTakenBonus = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_F + level, 0);
+		this.silences = worldEditorAbility.getFieldAsBoolean(AbilityFields.DATA_G + level, 0);
+		this.orderId = OrderIdUtils.getFieldOrderId(worldEditorAbility.getField("Order"), OrderIds.ensnare);
 		this.airBuffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level, 0);
 		final War3ID groundBuffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level, 1);
 		this.groundBuffId = War3ID.NONE.equals(groundBuffId) ? this.airBuffId : groundBuffId;
@@ -95,11 +119,31 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 														: CAbilityEnsnare.this.groundBuffId,
 												getDurationForTarget(unitTarget), flying,
 												CAbilityEnsnare.this.airUnitHeight,
-												CAbilityEnsnare.this.airUnitLowerDuration));
+												CAbilityEnsnare.this.airUnitLowerDuration,
+												additions()));
+								stun(game, unitTarget);
 							}
 						}
 					}, MISSILE_BEAT, SPELL_HIT_EVENTS);
 		}
 		return false;
+	}
+
+	/** What the net does besides holding the unit; null when that is nothing. */
+	private CStatChanges additions() {
+		if ((this.attackSpeedReduction == 0) && (this.damageTakenBonus == 0) && !this.silences) {
+			return null;
+		}
+		final CStatChanges changes = new CStatChanges()
+				.stat(NonStackingStatBuffType.ATKSPD, -Math.min(1f, this.attackSpeedReduction))
+				.damageReduction(-this.damageTakenBonus);
+		return this.silences ? changes.state(StateModBuffType.DISABLE_SPELLS) : changes;
+	}
+
+	private void stun(final CSimulation game, final CUnit unit) {
+		if ((this.stunDuration >= SHORTEST_STUN) && !unit.isDead()) {
+			unit.add(game, new CBuffStun(game.getHandleIdAllocator().createId(), STUN_BUFF,
+					Math.min(this.stunDuration, getDurationForTarget(unit))));
+		}
 	}
 }

@@ -1,33 +1,7 @@
 {
 	"abilityList": [{
-		"ids": [{"id":"Aslo", "castId": "slow", "autoCastOnId": "slowon", "autoCastOffId": "slowoff"}],
+		"ids": [{"id":"Aslo", "castId": "slow", "autoCastOnId": "slowon", "autoCastOffId": "slowoff", "autoCastType": "ATTACKINGALLY"}],
 		"type": "NORMAL_UNITTARGET",
-		"overrideFields": {
-			"autocastTypeOverride": {
-				"type": "conditionalAutocastType",
-				"condition": {
-					"type": "bool",
-					"bool": {
-						"type": "getAbilityDataAsBoolean",
-						"dataField": "C"
-					}
-				},
-				"value1": {
-					"type": "getAutocastTypeFromString",
-					"id": {
-						"type": "rawString",
-						"value": "NEARESTVALID"
-					}
-				},
-				"value2": {
-					"type": "getAutocastTypeFromString",
-					"id": {
-						"type": "rawString",
-						"value": "ATTACKINGALLY"
-					}
-				}
-			}
-		},
 		"extraAutoTargetConditions": [{
 			"type": "not",
 			"condition": {

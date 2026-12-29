@@ -260,6 +260,22 @@ class TextureUploadStepsTest {
 		assertFalse(start(texture, "on heap", 1), "a handle that is held elsewhere keeps its texture");
 	}
 
+	/** The ground marks bind the handle themselves, one read ahead of its first building only long after. */
+	@Test
+	void whoTakesTheHandleOfATextureLetGoHasItReadAgain() throws Exception {
+		final TestTexture whole = new TestTexture(this.viewer);
+		whole(whole, "off heap", 1);
+		final TestTexture texture = new TestTexture(this.viewer);
+		whole(texture, "off heap", 1);
+		texture.evict();
+		final int handle = texture.getGlHandle();
+		assertFalse(texture.isEvicted());
+		assertFalse(texture.isPending(), "the stand-in is drawn until then");
+		whole(texture, "off heap", 1);
+		assertEquals(handle, texture.handle);
+		assertSame(whole, texture);
+	}
+
 	@Test
 	void aTextureDisposedOnTheWayLeavesNothing() throws Exception {
 		final TestTexture texture = new TestTexture(this.viewer);

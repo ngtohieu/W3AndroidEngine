@@ -51,6 +51,7 @@ class PortraitOwnerColorTest {
 		TestObjects.set(portrait, "shownModel", TestObjects.allocate(MdxModel.class));
 		portrait.update(0.05f);
 		unit.playerIndex = 3;
+		TestObjects.set(unit, "shownTeamColor", 3);
 		portrait.update(0.05f);
 		portrait.update(0.05f);
 		assertEquals(List.of(3), head.colors);

@@ -58,13 +58,18 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 		this.devouredUnit = target;
 		this.devouredWhilePaused = target.isPaused();
 		target.setHidden(true);
-		target.setPaused(true);
+		target.setPaused(true, game);
 		this.nextDigestTick = game.getGameTurnTick() + TICKS_PER_SECOND;
 		if ((digestingBuffId != null) && !War3ID.NONE.equals(digestingBuffId)) {
 			this.digestingBuff = new CBuffDigesting(game.getHandleIdAllocator().createId(), digestingBuffId);
 			holder.add(game, this.digestingBuff);
 		}
 		giveSight(game, holder);
+		target.fireStopOrderEvents(game);
+		// Measured on 1.29: the devoured unit is told of as loaded, its devourer being the transport.
+		if ((this.devouredUnit == target) && !target.isDead()) {
+			target.fireLoadedEvents(game, holder);
+		}
 	}
 
 	/** The owner of the devoured unit sees around the holder. */
@@ -163,7 +168,7 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 			}
 			freed.setPointAndCheckUnstuck(unit.getX(), unit.getY(), game);
 			freed.setHidden(false);
-			freed.setPaused(this.devouredWhilePaused);
+			freed.setPaused(this.devouredWhilePaused, game);
 		}
 	}
 

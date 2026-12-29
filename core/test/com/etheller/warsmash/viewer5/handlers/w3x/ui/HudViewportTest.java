@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -103,6 +104,14 @@ class HudViewportTest {
 						percent + " is not the largest yet at " + aspect);
 			}
 		}
+	}
+
+	@Test
+	void aScreenTooNarrowForTheLargestSizeIsToldSo() {
+		assertTrue(TouchHudGeometry.endsEarly(1.6f));
+		assertTrue(TouchHudGeometry.endsEarly(16f / 9f));
+		assertTrue(TouchHudGeometry.endsEarly(4f / 3f));
+		assertFalse(TouchHudGeometry.endsEarly(20f / 9f));
 	}
 
 	@Test

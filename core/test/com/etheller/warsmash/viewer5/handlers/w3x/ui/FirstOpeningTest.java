@@ -33,6 +33,7 @@ import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.input.touch.TouchSettings;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -194,6 +195,75 @@ class FirstOpeningTest {
 		}
 	}
 
+	@Test
+	void theTouchPointIsOfferedToFingersOnly() throws IOException {
+		assertFalse(touchPointBox(false));
+		assertTrue(touchPointBox(true));
+	}
+
+	@Test
+	void theCooldownNumbersAreOnUntilTheyAreTurnedOff() throws IOException {
+		try (OwnOptions options = new OwnOptions(); InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+			final GameOptionsDialog dialog = options(stage, true);
+			dialog.prepare();
+			final CheckBoxFrame box = (CheckBoxFrame) stage.root.getFrameByName("CooldownNumbersCheckBox", 0);
+			TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+			assertTrue(box.isChecked());
+			box.setChecked(false);
+			TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+			assertFalse(GameOptions.get().isCooldownNumbers());
+		}
+	}
+
+	/** The box shows what the graphics decide and leaves that so until the player presses it. */
+	@Test
+	void theGoldmineCounterFollowsTheGraphicsUntilItIsChosen() throws IOException {
+		for (final boolean reforged : new boolean[] { true, false }) {
+			try (OwnOptions options = new OwnOptions(); InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+				final GameOptionsDialog dialog = options(stage, true);
+				dialog.prepare();
+				final CheckBoxFrame box = (CheckBoxFrame) stage.root.getFrameByName("GoldmineCounterCheckBox", 0);
+				GameOptions.get().noteStartedReforged(reforged);
+				TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+				assertEquals(reforged, box.isChecked());
+				TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+				GameOptions.get().noteStartedReforged(!reforged);
+				assertEquals(!reforged, GameOptions.get().isGoldmineCounter());
+				GameOptions.get().noteStartedReforged(reforged);
+				box.setChecked(!reforged);
+				TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+				assertEquals(!reforged, GameOptions.get().isGoldmineCounter());
+			}
+		}
+	}
+
+	/** Whether the gameplay page has the box; if so it shows the option and changes it. */
+	private static boolean touchPointBox(final boolean fingers) throws IOException {
+		TouchInputRouter.install(new TouchInputRouter(
+				TouchSettings.defaults(1, fingers ? ControlScheme.TOUCH : ControlScheme.MOUSE_KEYBOARD), () -> 0L, false));
+		try (OwnOptions options = new OwnOptions(); InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+			final GameOptionsDialog dialog = options(stage, true);
+			dialog.prepare();
+			final CheckBoxFrame box = (CheckBoxFrame) stage.root.getFrameByName("SmashTouchPoint", 0);
+			if (box == null) {
+				return false;
+			}
+			assertFalse(box.isChecked());
+			for (final boolean on : new boolean[] { true, false }) {
+				box.setChecked(on);
+				TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+				assertEquals(on, GameOptions.get().isShowTouchPoint());
+				box.setChecked(!on);
+				TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+				assertEquals(on, box.isChecked());
+			}
+			return true;
+		}
+		finally {
+			TouchInputRouter.install(null);
+		}
+	}
+
 	private static int slider(final InterfaceStage stage, final String name) {
 		return ((ScrollBarFrame) stage.root.getFrameByName(name, 0)).getValue();
 	}
@@ -232,6 +302,18 @@ class FirstOpeningTest {
 			optional.setDescription("Find both rings");
 			dialog.update();
 			assertFalse(broken(display, "Find both rings"));
+		}
+	}
+
+	@Test
+	void theQuestOfALoadedGameIsShownByTheFirstOpening() {
+		try (InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+			final MeleeQuestDialog dialog = stage.questDialog();
+			quest(stage, "Hold the pass", true);
+			dialog.setSelected(quest(stage, "Find the ring", false));
+			dialog.prepare();
+			dialog.setVisible(true);
+			assertEquals("Find the ring", ((TextAreaFrame) TestObjects.get(dialog, "display")).getText());
 		}
 	}
 

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 
@@ -23,6 +24,7 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionChangeAttackActionToMovement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.BehaviorTargetUnitVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
@@ -279,6 +281,67 @@ class UnseenTargetTest extends BuildingTestWorld {
 			assertTrue(isSeen());
 			assertTrue((followed(at(this.hunter)) == at(this.target)) || (hunt == Hunt.SHOOT));
 			assertEquals(hunt.order, at(this.hunter).getCurrentOrderId());
+		}
+	}
+
+	/**
+	 * Measured (1.29): the order of a tower ends when its target turns invisible, at once or after the backswing, and does
+	 * not come back with the target. One on a target that is invisible already is not taken.
+	 */
+	@Test
+	void theOrderOfATowerEndsWhenItsTargetTurnsInvisible() throws IOException {
+		for (int steps = 1; steps < 60; steps++) {
+			newGame();
+			final CUnit prey = unit(KNIGHT, ENEMY, SITE_X + 300, SITE_Y);
+			final CUnit tower = unit(ARCHER, OWNER, SITE_X, SITE_Y);
+			tower.setMoveBehavior(null);
+			// only its order is looked at, not what it takes by itself
+			TestObjects.set(TestObjects.get(tower, "auto"), "autoAttack", false);
+			live(2);
+			assertTrue(tower.order(this.game, OrderIds.attack, prey));
+			live(steps);
+			assertEquals(OrderIds.attack, tower.getCurrentOrderId());
+			buff(this.game, prey, StateModBuffType.INVISIBLE, 1);
+			final int cooldown = tower.getCooldownEndTime();
+			final CBehaviorAttack attack = tower.getAttackBehavior();
+			final boolean backswing = ((int) TestObjects.get(attack, "backSwingTime") != 0)
+					&& ((int) TestObjects.get(attack, "damagePointLaunchTime") == 0);
+			for (int i = 0; backswing && (tower.getCurrentOrderId() != 0); i++) {
+				assertTrue(i < 20, "after the backswing");
+				live(1);
+			}
+			for (int i = 0; i < 40; i++) {
+				live(1);
+				assertEquals(0, tower.getCurrentOrderId(), "step " + i + ", hidden after " + steps);
+			}
+			assertTrue(tower.getCooldownEndTime() <= cooldown);
+			assertFalse(tower.order(this.game, OrderIds.attack, prey));
+			unbuff(prey, StateModBuffType.INVISIBLE);
+			live(40);
+			assertEquals(0, tower.getCurrentOrderId());
+		}
+	}
+
+	/** Measured (1.29): a tower that turns invisible itself keeps its order, before its first blow and between two. */
+	@Test
+	void aTowerThatTurnsInvisibleKeepsItsOrder() throws IOException {
+		for (int steps = 1; steps < 60; steps += 4) {
+			newGame();
+			final CUnit prey = unit(KNIGHT, ENEMY, SITE_X + 300, SITE_Y);
+			final CUnit tower = unit(ARCHER, OWNER, SITE_X, SITE_Y);
+			tower.setMoveBehavior(null);
+			// as the buff of an invisible unit does
+			TestObjects.set(TestObjects.get(tower, "auto"), "autoAttack", false);
+			live(2);
+			assertTrue(tower.order(this.game, OrderIds.attack, prey));
+			live(steps);
+			new ABActionChangeAttackActionToMovement().runAction(this.game, tower, new HashMap<>(), 0);
+			final int cooldown = tower.getCooldownEndTime();
+			for (int i = 0; i < 80; i++) {
+				assertEquals(OrderIds.attack, tower.getCurrentOrderId(), "step " + i + ", hidden after " + steps);
+				live(1);
+			}
+			assertTrue(tower.getCooldownEndTime() > cooldown, "it strikes on");
 		}
 	}
 

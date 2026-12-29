@@ -223,13 +223,43 @@ public abstract class Scene {
 		if ((instance.scene != this) || !instance.hasParticlesAlive()) {
 			return false;
 		}
-		instance.removeLights(this);
-		for (int i = 0, l = instance.childrenInstances.size(); i < l; i++) {
-			instance.childrenInstances.get(i).detach();
-		}
 		instance.beginAfterlife();
-		this.afterlifeInstances.add(instance);
+		addAfterlife(instance);
 		return true;
+	}
+
+	/**
+	 * Takes an instance out of the world as {@link #removeInstance} does, its particles too, but lets the marks its
+	 * events made on the ground (blood, footprints) stay for their own time.
+	 *
+	 * @return false when there are no such marks and nothing was done, so the caller removes it as usual
+	 */
+	public boolean leaveGroundMarks(final ModelInstance instance) {
+		if ((instance.scene != this) || !instance.hasGroundMarksAlive()) {
+			return false;
+		}
+		instance.beginAfterlifeOfMarks();
+		addAfterlife(instance);
+		return true;
+	}
+
+	private void addAfterlife(final ModelInstance instance) {
+		instance.removeLights(this);
+		// What hung on it is out of the scene, and must not be updated with it as long as it stays.
+		for (int i = instance.childrenInstances.size() - 1; i >= 0; i--) {
+			final ModelInstance child = instance.childrenInstances.get(i);
+			child.detach();
+			child.setParent(null);
+		}
+		this.afterlifeInstances.add(instance);
+	}
+
+	/** Takes away at once what {@link #leaveParticles} and {@link #leaveGroundMarks} left. */
+	public void endAfterlives() {
+		for (final ModelInstance instance : this.afterlifeInstances) {
+			removeInstance(instance);
+		}
+		this.afterlifeInstances.clear();
 	}
 
 	private void removeFinishedAfterlives() {
@@ -422,6 +452,11 @@ public abstract class Scene {
 				scaled(viewport.width, this.renderScale), scaled(viewport.height, this.renderScale));
 	}
 
+	/**
+	 * A part of the screen, in pixels, that the interface covers: nothing of this scene is drawn there. Empty for none.
+	 */
+	public final Rectangle covered = new Rectangle();
+
 	public void startFrame() {
 		final GL20 gl = this.viewer.gl;
 		final Rectangle viewport = this.camera.rect;
@@ -438,13 +473,25 @@ public abstract class Scene {
 		gl.glEnable(GL20.GL_DEPTH_TEST);
 		// If this scene doesn't want alpha, clear it.
 		gl.glDepthMask(true);
-		if (!this.alpha) {
+		// A hidden scene draws nothing: its background would cover what a map puts in its place.
+		if (!this.alpha && this.show) {
 			gl.glClearColor(this.backgroundColor.r, this.backgroundColor.g, this.backgroundColor.b,
 					this.backgroundColor.a);
 			gl.glClear(GL20.GL_DEPTH_BUFFER_BIT | GL20.GL_COLOR_BUFFER_BIT);
 		}
 		else {
 			Gdx.gl30.glClear(GL30.GL_DEPTH_BUFFER_BIT);
+		}
+		if (this.covered.width > 0) {
+			// The nearest depth there makes every fragment fail the test before it is shaded.
+			gl.glScissor(scaled(this.covered.x, this.renderScale), scaled(this.covered.y, this.renderScale),
+					scaled(this.covered.width, this.renderScale), scaled(this.covered.height, this.renderScale));
+			gl.glClearDepthf(0);
+			gl.glClearColor(0, 0, 0, 1);
+			gl.glClear(GL20.GL_DEPTH_BUFFER_BIT | GL20.GL_COLOR_BUFFER_BIT);
+			gl.glClearDepthf(1);
+			gl.glScissor(scaled(drawn.x, this.renderScale), scaled(drawn.y, this.renderScale),
+					scaled(drawn.width, this.renderScale), scaled(drawn.height, this.renderScale));
 		}
 		this.lightManager.update();
 	}

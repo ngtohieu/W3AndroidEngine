@@ -93,6 +93,11 @@ public class CAbilityTornadoSpin extends CAbilityPassiveSpellBase {
 		}
 	}
 
+	/** Whether any Tornado Spin holds the unit now, told by the buff of the standard data. */
+	public static boolean isSpun(final CUnit unit) {
+		return hasBuff(unit, War3ID.fromString("Btsp"));
+	}
+
 	/** Whether a Tornado Spin of the source holds the unit now. */
 	public static boolean isSpinning(final CUnit source, final CUnit unit) {
 		final List<CAbility> abilities = source.getAbilities();

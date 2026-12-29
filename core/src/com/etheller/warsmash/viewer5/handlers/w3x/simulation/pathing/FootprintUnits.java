@@ -133,7 +133,7 @@ final class FootprintUnits {
 			this.buckets[slot] = bucket;
 		}
 		if (bucket.stamp != this.stamp) {
-			fill(bucket, bucketX, bucketY);
+			fill(bucket, bucketX, bucketY, firstToIgnore);
 			if (this.filledCount == this.filled.length) {
 				this.filled = java.util.Arrays.copyOf(this.filled, this.filledCount * 2);
 			}
@@ -187,13 +187,13 @@ final class FootprintUnits {
 		return false;
 	}
 
-	private void fill(final Bucket bucket, final int bucketX, final int bucketY) {
+	private void fill(final Bucket bucket, final int bucketX, final int bucketY, final CUnit mover) {
 		final float span = this.reach + MARGIN;
 		this.gatherArea.set((this.originX + (bucketX * BUCKET)) - span, (this.originY + (bucketY * BUCKET)) - span,
 				BUCKET + (span * 2), BUCKET + (span * 2));
 		this.found.clear();
 		this.collision.collectFootprintCandidates(this.gatherArea,
-				this.movementType == MovementType.AMPHIBIOUS, this.tick, this.found);
+				this.movementType == MovementType.AMPHIBIOUS, this.tick, mover, this.found);
 		bucket.stamp = this.stamp;
 		bucket.count = 0;
 		bucket.blocked = 0L;

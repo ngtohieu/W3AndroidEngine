@@ -7,11 +7,13 @@ import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.nio.channels.WritableByteChannel;
 import java.util.function.IntPredicate;
 
 /**
  * Reads the first video stream of an AVI file frame by frame, as it is stored, for a platform decoder. The movies keep
- * one compressed frame in each chunk of the movi list, so the chunks are read in order and no index is needed.
+ * one compressed frame in each chunk of the movi list, so the chunks are read in order and no index is needed. The
+ * movies of the old games also carry their MP3 sound in that list, between the frames.
  */
 public final class AviReader implements Closeable {
 	private static final int RIFF = fourcc("RIFF");
@@ -23,6 +25,12 @@ public final class AviReader implements Closeable {
 	private static final int STRF = fourcc("strf");
 	private static final int MOVI = fourcc("movi");
 	private static final int VIDS = fourcc("vids");
+	private static final int AUDS = fourcc("auds");
+	private static final int WAVE_MP3 = 0x55;
+	private static final int PICTURE_CHUNK = fourcc("00dc") >>> 16;
+	private static final int BITMAP_CHUNK = fourcc("00db") >>> 16;
+	private static final int SOUND_CHUNK = fourcc("00wb") >>> 16;
+	private static final int VOP_START = 0x000001B6;
 
 	private final FileChannel channel;
 	private final ByteBuffer header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
@@ -33,6 +41,7 @@ public final class AviReader implements Closeable {
 	private int scale;
 	private int frameCount;
 	private int videoStream = -1;
+	private int soundStream = -1;
 	private long moviStart;
 	private long moviEnd;
 	private long position;
@@ -89,8 +98,12 @@ public final class AviReader implements Closeable {
 			final int id = readInt(offset);
 			final long size = readInt(offset + 4) & 0xFFFFFFFFL;
 			if ((id == LIST) && (readInt(offset + 8) == STRL)) {
-				if ((this.videoStream < 0) && readStream(offset + 12, offset + 8 + size)) {
+				final int type = readStream(offset + 12, offset + 8 + size);
+				if ((this.videoStream < 0) && (type == VIDS)) {
 					this.videoStream = stream;
+				}
+				else if ((this.soundStream < 0) && (type == AUDS)) {
+					this.soundStream = stream;
 				}
 				stream++;
 			}
@@ -98,27 +111,33 @@ public final class AviReader implements Closeable {
 		}
 	}
 
-	private boolean readStream(long offset, final long end) throws IOException {
+	/** @return VIDS for the video, AUDS for MP3 sound, 0 for any other stream */
+	private int readStream(long offset, final long end) throws IOException {
 		boolean video = false;
+		boolean sound = false;
 		while ((offset + 8) <= end) {
 			final int id = readInt(offset);
 			final long size = readInt(offset + 4) & 0xFFFFFFFFL;
 			if ((id == STRH) && (size >= 36)) {
 				video = readInt(offset + 8) == VIDS;
-				if (video) {
+				sound = readInt(offset + 8) == AUDS;
+				if (video && (this.videoStream < 0)) {
 					this.scale = readInt(offset + 8 + 20);
 					this.rate = readInt(offset + 8 + 24);
 					this.frameCount = readInt(offset + 8 + 32);
 				}
 			}
-			else if ((id == STRF) && video && (size >= 20)) {
+			else if ((id == STRF) && sound && (size >= 16)) {
+				sound = (readInt(offset + 8) & 0xFFFF) == WAVE_MP3;
+			}
+			else if ((id == STRF) && video && (this.videoStream < 0) && (size >= 20)) {
 				this.width = readInt(offset + 8 + 4);
 				this.height = Math.abs(readInt(offset + 8 + 8));
 				this.codec = readInt(offset + 8 + 16);
 			}
 			offset += 8 + size + (size & 1);
 		}
-		return video;
+		return video ? VIDS : sound ? AUDS : 0;
 	}
 
 	/** @return the compression four-character code of the video, VP90 for the game's movies */
@@ -128,6 +147,94 @@ public final class AviReader implements Closeable {
 			name[i] = (char) ((this.codec >>> (i * 8)) & 0xFF);
 		}
 		return new String(name);
+	}
+
+	/** Whether the video is MPEG-4 Part 2: DivX, the movies of the games before the CASC storage. */
+	public boolean isMpeg4() {
+		final String codec = getCodec();
+		return "BLZ0".equalsIgnoreCase(codec) || "DIVX".equalsIgnoreCase(codec) || "DX50".equalsIgnoreCase(codec);
+	}
+
+	/**
+	 * The headers an MPEG-4 decoder is set up with: what stands before the picture in the first frame. Empty when there
+	 * are none. The frame read next stays the same.
+	 */
+	public byte[] videoHeader() throws IOException {
+		final Mark mark = new Mark();
+		rewind();
+		final long size = nextFrameChunk();
+		byte[] header = new byte[0];
+		if (size > 0) {
+			final ByteBuffer start = readStart(this.chunkData, Math.min(size, 4096));
+			for (int i = 0; (i + 4) <= start.limit(); i++) {
+				if (start.getInt(i) == VOP_START) {
+					header = new byte[i];
+					start.get(header);
+					break;
+				}
+			}
+		}
+		mark.restore();
+		return header;
+	}
+
+	/**
+	 * Writes the MP3 sound that lies between the frames, in one piece. The frame read next stays the same.
+	 *
+	 * @return the bytes written, 0 when the movie has no MP3 stream
+	 */
+	public long writeSound(final WritableByteChannel into) throws IOException {
+		if (this.soundStream < 0) {
+			return 0;
+		}
+		final Mark mark = new Mark();
+		rewind();
+		long written = 0;
+		for (long size; (size = nextChunk(this.soundStream, SOUND_CHUNK, SOUND_CHUNK)) >= 0;) {
+			long done = 0;
+			while (done < size) {
+				final long moved = this.channel.transferTo(this.chunkData + done, size - done, into);
+				if (moved <= 0) {
+					throw new IOException("The movie ends inside its sound");
+				}
+				done += moved;
+			}
+			written += size;
+		}
+		mark.restore();
+		return written;
+	}
+
+	private ByteBuffer readStart(final long offset, final long length) throws IOException {
+		final ByteBuffer start = ByteBuffer.allocate((int) length);
+		while (start.hasRemaining()) {
+			if (this.channel.read(start, offset + start.position()) < 0) {
+				throw new IOException("The movie ends inside a frame");
+			}
+		}
+		start.flip();
+		return start;
+	}
+
+	private void rewind() {
+		this.position = this.moviStart;
+		this.frame = 0;
+		this.listDepth = 0;
+	}
+
+	/** Where the reader stands, to come back to. */
+	private final class Mark {
+		private final long position = AviReader.this.position;
+		private final long frame = AviReader.this.frame;
+		private final int listDepth = AviReader.this.listDepth;
+		private final long[] listEnds = AviReader.this.listEnds.clone();
+
+		void restore() {
+			AviReader.this.position = this.position;
+			AviReader.this.frame = this.frame;
+			AviReader.this.listDepth = this.listDepth;
+			System.arraycopy(this.listEnds, 0, AviReader.this.listEnds, 0, this.listEnds.length);
+		}
 	}
 
 	public int getWidth() {
@@ -188,39 +295,53 @@ public final class AviReader implements Closeable {
 	 * @return the number of the frame read next
 	 */
 	public long seekKeyFrame(final long frame, final IntPredicate keyFrame) throws IOException {
-		this.position = this.moviStart;
-		this.frame = 0;
-		this.listDepth = 0;
-		long keyPosition = this.position;
-		long keyFrameNumber = 0;
-		int keyListDepth = 0;
-		final long[] keyListEnds = new long[this.listEnds.length];
+		return seek(frame, (data, size) -> keyFrame.test(readByte(data)));
+	}
+
+	/** {@link #seekKeyFrame} for an MPEG-4 movie, whose frames say their kind behind their start code. */
+	public long seekMpeg4KeyFrame(final long frame) throws IOException {
+		return seek(frame, (data, size) -> {
+			final ByteBuffer start = readStart(data, Math.min(size, 256));
+			for (int i = 0; (i + 5) <= start.limit(); i++) {
+				if (start.getInt(i) == VOP_START) {
+					// The two top bits of the byte after it are the coding type, 0 for a picture of its own.
+					return (start.get(i + 4) & 0xC0) == 0;
+				}
+			}
+			return false;
+		});
+	}
+
+	private interface KeyTest {
+		boolean isKey(long data, long size) throws IOException;
+	}
+
+	private long seek(final long frame, final KeyTest keyFrame) throws IOException {
+		rewind();
+		Mark key = new Mark();
 		while (this.frame <= frame) {
-			final long position = this.position;
-			final int listDepth = this.listDepth;
-			final long[] listEnds = this.listEnds.clone();
+			final Mark here = new Mark();
 			final long size = nextFrameChunk();
 			if (size < 0) {
 				break;
 			}
-			if ((size > 0) && keyFrame.test(readByte(this.chunkData))) {
-				keyPosition = position;
-				keyFrameNumber = this.frame;
-				keyListDepth = listDepth;
-				System.arraycopy(listEnds, 0, keyListEnds, 0, listEnds.length);
+			if ((size > 0) && keyFrame.isKey(this.chunkData, size)) {
+				key = here;
 			}
 			this.frame++;
 		}
-		this.position = keyPosition;
-		this.frame = keyFrameNumber;
-		this.listDepth = keyListDepth;
-		System.arraycopy(keyListEnds, 0, this.listEnds, 0, keyListEnds.length);
+		key.restore();
 		return this.frame;
 	}
 
 	/** Moves past the next frame chunk of the video: its size, with its data at chunkData, or -1 at the end. */
 	private long nextFrameChunk() throws IOException {
-		final int wanted = videoChunkId(this.videoStream);
+		return nextChunk(this.videoStream, PICTURE_CHUNK, BITMAP_CHUNK);
+	}
+
+	/** The same for the next chunk of a stream that is of one of the two kinds. */
+	private long nextChunk(final int stream, final int kindA, final int kindB) throws IOException {
+		final int wanted = chunkNumber(stream);
 		while (true) {
 			while ((this.listDepth > 0) && (this.position >= this.listEnds[this.listDepth - 1])) {
 				this.listDepth--;
@@ -239,11 +360,11 @@ public final class AviReader implements Closeable {
 			}
 			final long data = this.position + 8;
 			this.position = data + size + (size & 1);
-			if ((id & 0xFFFF) != (wanted & 0xFFFF)) {
+			if ((id & 0xFFFF) != wanted) {
 				continue;
 			}
 			final int kind = id >>> 16;
-			if ((kind != (fourcc("00dc") >>> 16)) && (kind != (fourcc("00db") >>> 16))) {
+			if ((kind != kindA) && (kind != kindB)) {
 				continue;
 			}
 			this.chunkData = data;
@@ -251,8 +372,9 @@ public final class AviReader implements Closeable {
 		}
 	}
 
-	private static int videoChunkId(final int stream) {
-		return ('0' + (stream / 10)) | (('0' + (stream % 10)) << 8) | (fourcc("00dc") & 0xFFFF0000);
+	/** The two digits a chunk of the stream starts with. */
+	private static int chunkNumber(final int stream) {
+		return ('0' + (stream / 10)) | (('0' + (stream % 10)) << 8);
 	}
 
 	private int readByte(final long offset) throws IOException {

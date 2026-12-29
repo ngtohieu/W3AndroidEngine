@@ -27,6 +27,9 @@ public class CBehaviorHumanBuild extends AbstractCBehaviorBuild {
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (!this.unitCreated) {
+			if (waitsForLaterOrdered(simulation)) {
+				return this;
+			}
 			this.unitCreated = true;
 			final CUnit constructedStructure = startStructure(simulation);
 			if (constructedStructure != null) {

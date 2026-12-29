@@ -31,8 +31,8 @@ public final class CPathingTextures {
 	}
 
 	/**
-	 * The footprint of a building with this path texture: null without one (the building then stands there with its
-	 * collision size, like a unit), and one of no cells at all when the texture named cannot be read.
+	 * The footprint of a building with this path texture: null without one (placing it then asks for room as wide as
+	 * its collision size), and one of no cells at all when the texture named cannot be read.
 	 */
 	public ArgbImage getFootprint(final String path) {
 		final ArgbImage texture = get(path);

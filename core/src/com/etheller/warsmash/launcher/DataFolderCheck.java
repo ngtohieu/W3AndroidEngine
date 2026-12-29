@@ -25,6 +25,7 @@ import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.hiveworkshop.blizzard.casc.storage.Storage;
 
 /**
  * What a game data folder holds and how the engine configuration names it: an installed game (CASC), an extracted
@@ -45,8 +46,6 @@ public final class DataFolderCheck {
 	private static final Map<String, Readability> READABILITY = new HashMap<>();
 	/** How many files a folder held when it was last counted whole, so that an import does not count it again. */
 	private static final Map<String, Integer> FILE_COUNTS = new HashMap<>();
-	/** Written last by the data packer into a folder it made. */
-	private static final String PACKER_MARKER = "w3-datapacker.txt";
 	/** A text locale among the build tags, such as "enUS? enUS speech?:enUS text?". */
 	private static final Pattern LOCALE_TAG = Pattern.compile("\\b([a-z]{2}[A-Z]{2})\\b");
 	private static final Pattern LANGUAGE_LAYER = Pattern.compile("(?i).*[\\\\/]_locales[\\\\/]([a-z]{4})\\.w3mod[\\\\/]?");
@@ -111,6 +110,27 @@ public final class DataFolderCheck {
 		return new File(folder, config).isFile() ? null : config;
 	}
 
+	/** Whether this is an installed game whose first archive is gone, which {@link #detect} takes for no game. */
+	public static boolean lacksFirstArchive(final File chosen) {
+		final File folder = GamePointer.resolve(chosen);
+		final File archives = child(child(folder, "Data"), "data");
+		return isWarcraftBuildInfo(child(folder, ".build.info")) && hasCascIndex(archives)
+				&& (child(archives, "data.000") == null) && (detect(folder) == Kind.NONE)
+				&& (detect(child(folder, "_retail_")) == Kind.NONE);
+	}
+
+	/**
+	 * The archives that the indexes of an installed game point at and that are not there ("data.003"), by number; none
+	 * for a folder that is no installed game.
+	 */
+	public static List<String> missingArchives(final File chosen) throws IOException {
+		final File folder = GamePointer.resolve(chosen);
+		if ((detect(folder) != Kind.CASC) && !lacksFirstArchive(folder)) {
+			return Collections.emptyList();
+		}
+		return Storage.missingDataFiles(new File(folder, "Data").toPath());
+	}
+
 	/** The locale layer a local files install keeps its text in; null for the other kinds. */
 	static File localeLayerOf(final Kind kind, final File folder) {
 		return kind == Kind.LOCAL_FILES ? localeLayer(folder) : null;
@@ -143,12 +163,7 @@ public final class DataFolderCheck {
 		if (folder == null) {
 			return null;
 		}
-		File found = null;
-		File at = folder;
-		for (int up = 0; (found == null) && (at != null) && (up <= MAX_SEARCH_DEPTH); up++) {
-			found = gameData(at);
-			at = at.getAbsoluteFile().getParentFile();
-		}
+		File found = gameData(folder);
 		if (found != null) {
 			return found;
 		}
@@ -159,7 +174,13 @@ public final class DataFolderCheck {
 				return found;
 			}
 		}
-		return null;
+		// Last, as another game may lie around the folder of the one chosen.
+		File above = folder.getAbsoluteFile().getParentFile();
+		for (int up = 1; (found == null) && (above != null) && (up <= MAX_SEARCH_DEPTH); up++) {
+			found = gameData(above);
+			above = above.getParentFile();
+		}
+		return found;
 	}
 
 	/** The folder itself, or the "_retail_" folder when it is the root of a local files install. */
@@ -231,6 +252,23 @@ public final class DataFolderCheck {
 		return detect(new File(path)) != Kind.NONE;
 	}
 
+	/** The game version the main data source tells; empty when it tells none. */
+	public static String dataVersion(final Element dataSources) {
+		if (dataSources == null) {
+			return "";
+		}
+		final String type = dataSources.getField("Type00");
+		final boolean casc = "CASC".equalsIgnoreCase(type);
+		if (!casc && !"Folder".equalsIgnoreCase(type)) {
+			return "";
+		}
+		String path = dataSources.getField("Path00");
+		if ((path.length() > 1) && path.startsWith("\"") && path.endsWith("\"")) {
+			path = path.substring(1, path.length() - 1);
+		}
+		return casc ? installedVersion(new File(path)) : folderGameVersion(new File(path));
+	}
+
 	/**
 	 * The first file a game needs that the main data source, a folder of extracted or prepared files, lacks, as its path
 	 * inside the game data ("Scripts\\common.j"); null when the data is whole, is an installed game or is not a folder.
@@ -263,6 +301,10 @@ public final class DataFolderCheck {
 			lines.add("Prefixes00=" + cascPrefixes(dataFolder));
 		}
 		final List<File> folders = new ArrayList<>();
+		// 1.30 keeps only the campaign maps in its storage; the melee maps are files of the install.
+		if ((kind == Kind.CASC) && keepsMapsBesideStorage(dataFolder)) {
+			folders.add(dataFolder);
+		}
 		if (kind == Kind.LOCAL_FILES) {
 			folders.add(localeLayer(dataFolder));
 		}
@@ -318,7 +360,7 @@ public final class DataFolderCheck {
 
 	/**
 	 * The game version an extracted folder was made from: a build info kept beside or above it, the version the data
-	 * packer noted in its marker file, or else "Reforged" for the files only Reforged has (its asset aliases and web
+	 * packer noted in the package, or else "Reforged" for the files only Reforged has (its asset aliases and web
 	 * interface), which do not tell the build; empty when the folder does not say.
 	 */
 	public static synchronized String folderGameVersion(final File folder) {
@@ -332,7 +374,7 @@ public final class DataFolderCheck {
 				}
 			}
 			if (version.isEmpty()) {
-				version = markerVersion(new File(folder, PACKER_MARKER));
+				version = packageField(folder, "gameVersion");
 				if (PatchNotesVersion.isUnknown(version)) {
 					version = PatchNotesVersion.ofFolder(folder);
 				}
@@ -346,32 +388,15 @@ public final class DataFolderCheck {
 		return version;
 	}
 
-	private static String markerVersion(final File marker) {
-		return markerField(marker, "gameVersion");
+	/** What the package in the folder says of itself; empty for a folder that is none or only points at a game. */
+	private static String packageField(final File folder, final String name) {
+		final DataManifest manifest = DataManifest.read(folder);
+		return (manifest == null) || manifest.isPointer() ? "" : manifest.field(name);
 	}
 
-	private static String markerField(final File marker, final String name) {
-		if (!marker.isFile()) {
-			return "";
-		}
-		try (BufferedReader reader = new BufferedReader(
-				new InputStreamReader(new FileInputStream(marker), StandardCharsets.UTF_8))) {
-			for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-				final int equals = line.indexOf('=');
-				if ((equals > 0) && name.equalsIgnoreCase(line.substring(0, equals).trim())) {
-					return line.substring(equals + 1).trim();
-				}
-			}
-		}
-		catch (final IOException e) {
-			return "";
-		}
-		return "";
-	}
-
-	/** The data packer that made an extracted folder, from its marker file; empty for other folders. */
+	/** The data packer that made an extracted folder, from what the package says; empty for other folders. */
 	public static String packerTool(final File folder) {
-		return markerField(new File(folder, PACKER_MARKER), "tool");
+		return packageField(folder, "tool");
 	}
 
 	/**
@@ -388,7 +413,7 @@ public final class DataFolderCheck {
 				locale = cascLocales(folder).isEmpty() ? "" : cascLocale(folder);
 			}
 			else {
-				locale = markerField(new File(folder, PACKER_MARKER), "locale");
+				locale = packageField(folder, "locale");
 				// Only a local files install keeps its own text in a locale layer; in a flat folder the layers are
 				// language packs added to it and say nothing about the language of the folder itself.
 				final File layer = locale.isEmpty() && kind == Kind.LOCAL_FILES ? localeLayer(folder) : null;
@@ -426,7 +451,7 @@ public final class DataFolderCheck {
 	}
 
 	/** Like {@link #textLanguage}, but empty when nothing in the data tells its language. */
-	static String toldLanguage(final DataTable ini) {
+	public static String toldLanguage(final DataTable ini) {
 		final Element sources = ini == null ? null : ini.get("DataSources");
 		final int count = sources == null ? 0 : CustomContent.sourceCount(sources);
 		String language = "";
@@ -653,8 +678,8 @@ public final class DataFolderCheck {
 	}
 
 	/**
-	 * Whether the engine cannot run an installed game: 1.30 opens with the older layout but its Classic files lie in
-	 * MPQ archives of the install ("war3.mpq"), not in the "war3.w3mod" the engine reads.
+	 * Whether the engine cannot run an installed game: a build older than 1.30, the first whose storage holds the game
+	 * files.
 	 */
 	public static boolean isUnsupportedCasc(final File folder) {
 		return isUnsupportedCascVersion(buildInfoField(folder, "Version!"));
@@ -662,7 +687,13 @@ public final class DataFolderCheck {
 
 	static boolean isUnsupportedCascVersion(final String version) {
 		final int[] numbers = versionNumbers(version);
-		return (numbers != null) && ((numbers[0] < 1) || ((numbers[0] == 1) && (numbers[1] < 31)));
+		return (numbers != null) && ((numbers[0] < 1) || ((numbers[0] == 1) && (numbers[1] < 30)));
+	}
+
+	private static boolean keepsMapsBesideStorage(final File folder) {
+		final int[] numbers = versionNumbers(buildInfoField(folder, "Version!"));
+		final File maps = child(folder, "Maps");
+		return (numbers != null) && (numbers[0] == 1) && (numbers[1] == 30) && (maps != null) && maps.isDirectory();
 	}
 
 	/** Major and minor number of a version such as "1.31.1.12164" or "version 1.30.4.11274"; null when it has none. */

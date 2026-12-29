@@ -202,7 +202,10 @@ class MPQArchiveTest {
 		final ArchivedFile file = archive.lookupHash2(new HashLookup(name));
 		try (InputStream in = Channels
 				.newInputStream(new ArchivedFileStream(channel, new ArchivedFileExtractor(), file))) {
-			return in.readAllBytes();
+			// Piece by piece as the game does: readAllBytes of newer Java makes room for all the file claims at once.
+			final ByteArrayOutputStream out = new ByteArrayOutputStream();
+			in.transferTo(out);
+			return out.toByteArray();
 		}
 	}
 

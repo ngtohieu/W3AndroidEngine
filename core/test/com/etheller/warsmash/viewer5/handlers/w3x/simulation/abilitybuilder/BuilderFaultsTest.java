@@ -252,7 +252,8 @@ class BuilderFaultsTest {
 		color(own);
 		final ABBuffSlow only = slow("Bfro", 0.1f);
 		final float[] slowed = this.unit.getVertexColor();
-		assertArrayEquals(new float[] { 0.3f, 0.6f, 0.25f, 0.75f }, slowed);
+		// The blue of the type's tint covers the script's color; only the alpha is the unit's.
+		assertArrayEquals(new float[] { 0.6f, 0.6f, 1, 0.75f }, slowed);
 		this.unit.remove(this.bench.game, only);
 		assertArrayEquals(own, this.unit.getVertexColor());
 
@@ -266,10 +267,10 @@ class BuilderFaultsTest {
 		}
 
 		for (final boolean turnsInvisible : new boolean[] { true, false }) {
-			// Invisibility multiplies the alpha when it begins and divides it when it ends.
+			// A spell changes the alpha alone during the slow, and that change stays.
 			color(new float[] { 0.5f, 1f, 0.25f, turnsInvisible ? 0.75f : 0.375f });
 			final ABBuffSlow slow = slow("Bfro", 0.1f);
-			color(new float[] { 0.3f, 0.6f, 0.25f, turnsInvisible ? 0.375f : 0.75f });
+			color(new float[] { 0.6f, 0.6f, 1, turnsInvisible ? 0.375f : 0.75f });
 			this.unit.remove(this.bench.game, slow);
 			assertArrayEquals(new float[] { 0.5f, 1f, 0.25f, turnsInvisible ? 0.375f : 0.75f },
 					this.unit.getVertexColor());

@@ -253,6 +253,33 @@ class AIBuildingSiteTest {
 		assertEquals(45, angle(site), 5, "on the side toward the middle of the map");
 	}
 
+	@Test
+	void anExpansionsHallStandsOnADiagonalFromItsMine() {
+		// The middle of the map is at 2544; the longer offset lies along the longer way to it.
+		assertDiagonal(1600, 1408, 512, 576);
+		assertDiagonal(1408, 1600, 576, 512);
+		assertDiagonal(3200, 1600, -512, 576);
+		assertDiagonal(3520, 1600, -576, 512);
+		assertDiagonal(3520, 3712, -512, -576);
+		assertDiagonal(1600, 3712, 512, -576);
+	}
+
+	private void assertDiagonal(final float x, final float y, final float offsetX, final float offsetY) {
+		assertAt(x + offsetX, y + offsetY, AIConstruction.findTownStructureLocation(this.ai, structure(16), null,
+				new AITown(1, x, y, mine(x, y))));
+	}
+
+	@Test
+	void anExpansionsHallWithoutRoomOnTheDiagonalGoesToThatSideOfTheMine() {
+		final CUnit mine = mine(TOWN, TOWN);
+		// One cell in the farthest corner of the hall's place.
+		block(75, 73, 1, 1);
+		final AbilityPointTarget site = AIConstruction.findTownStructureLocation(this.ai, structure(16), null,
+				new AITown(1, TOWN, TOWN, mine));
+		assertAtMine(mine, site);
+		assertEquals(45, angle(site), 20, "on the side toward the middle of the map");
+	}
+
 	/** Two halves of eight cells and 160 between them, less what the grid of 64 takes, and at most 384 more. */
 	private static void assertAtMine(final CUnit mine, final AbilityPointTarget site) {
 		assertNotNull(site);

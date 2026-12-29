@@ -31,7 +31,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandErrorListene
 class CreepSpellOrdersTest {
 	private static final String[] SPELLS = { "ACtc", "AEer", "AEim", "AHtb", "ANfb", "ANdr", "AOcl", "AOhw", "AOws",
 			"AUcs", "AUdc", "AUfn", "AUfu", "AUin", "AUsl", "Ablo", "Acrs", "Acyc", "Aens", "Afae", "Ainf", "Anhe",
-			"Aprg", "Arai", "Aslo" };
+			"Aprg", "Arai", "Aslo", "AHbd", "AHch", "AHhc", "AHhr", "AHhs", "AHic", "AHmc", "AHpb", "AHsw", "AHwc", "AUbr",
+			"AUwf" };
 
 	private int orders;
 	private int casts;
@@ -61,7 +62,9 @@ class CreepSpellOrdersTest {
 					+ "\nBuffID1=Bx" + spell.substring(2) + "\nEfctID1=\nUnitID1=ha01\nCost1=10\nCool1=" + cooldown
 					+ "\nRng1=" + range + "\nArea1=300\nDur1=5\nHeroDur1=5\nCast1=0\n");
 			for (char field = 'A'; field <= 'I'; field++) {
-				rows.append("Data" + field + "1=" + (corpses && ((field == 'C') || (field == 'D')) ? "ha01" : "1") + "\n");
+				// Mind Control takes units up to this level.
+				final String number = spell.equals("AHmc") && (field == 'A') ? "9" : "1";
+				rows.append("Data" + field + "1=" + (corpses && ((field == 'C') || (field == 'D')) ? "ha01" : number) + "\n");
 			}
 		}
 		final String units = ComputerPlayersEnduranceTest.unit("cstr", 5000, 270, 31, 1, 90, 1.35f, false)
@@ -127,6 +130,8 @@ class CreepSpellOrdersTest {
 	void aHealerHealsThoseItCanReachWhenAnotherIsWalledOff() throws Exception {
 		final CSimulation game = newGame(1, 250, "Anhe");
 		final CUnit healer = walledOffHealer(game);
+		// hurt less than the one behind the wall
+		unit(game, "tank", CREEPS, 3150, 3100).setLife(game, 60000);
 		unit(game, "tank", 0, 3080, 3000);
 		run(game, 2 * SECOND);
 		watch(game, healer, 20);
@@ -149,7 +154,11 @@ class CreepSpellOrdersTest {
 			for (int k = 0; k < 3; k++) {
 				final CSimulation game = newGame((k == 2) ? 60 : 1, 500, spell);
 				final CUnit creep = unit(game, "cstr", CREEPS, 3000, 3000);
-				unit(game, "tank", CREEPS, 3100, 3100).setLife(game, 50000);
+				final CUnit friend = unit(game, "tank", CREEPS, 3100, 3100);
+				// The Heal of a creep needs no enemy, only somebody who is hurt.
+				if ((k > 0) || !spell.equals("Anhe")) {
+					friend.setLife(game, 50000);
+				}
 				unit(game, "crp1", CREEPS, 2900, 3100).kill(game);
 				assertTrue(creep.getAbilities().stream().anyMatch(CCreepCastAbility::isCreepSpell), spell);
 				if (k > 0) {
@@ -167,6 +176,20 @@ class CreepSpellOrdersTest {
 					assertTrue(this.casts <= ((k == 2) ? 1 : 0), spell + " case " + k + " cast " + this.casts);
 				}
 			}
+		}
+	}
+
+	@Test
+	void theSkillsOfTheNewestHeroesAreCastInAFight() throws Exception {
+		for (final String spell : new String[] { "AHbd", "AHch", "AHhc", "AHhr", "AHhs", "AHic", "AHmc", "AHpb", "AHsw",
+				"AHwc", "AUbr", "AUwf" }) {
+			final CSimulation game = newGame(3, 250, spell);
+			final CUnit creep = unit(game, "cstr", CREEPS, 3000, 3000);
+			unit(game, "tank", CREEPS, 2900, 3100);
+			unit(game, "tank", 0, 3200, 3000);
+			unit(game, "tank", 0, 3200, 3080);
+			watch(game, creep, 15);
+			assertTrue(this.casts > 0, spell + " is not cast");
 		}
 	}
 

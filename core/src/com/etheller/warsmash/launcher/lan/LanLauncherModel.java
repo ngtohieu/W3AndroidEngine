@@ -20,8 +20,10 @@ import com.etheller.warsmash.lan.LanSession;
 import com.etheller.warsmash.lan.LanSessions;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.MapIssue;
+import com.etheller.warsmash.launcher.LauncherImages;
 import com.etheller.warsmash.launcher.LauncherLog;
 import com.etheller.warsmash.launcher.LauncherSlot;
+import com.etheller.warsmash.util.ArgbImage;
 
 import net.warsmash.lan.LanGameSetup;
 import net.warsmash.lan.RejoinKey;
@@ -30,6 +32,7 @@ import net.warsmash.lan.client.LanClient;
 import net.warsmash.lan.client.MapDownload;
 import net.warsmash.lan.host.LanHost;
 import net.warsmash.lan.maps.LanMapIndex;
+import net.warsmash.lan.maps.MapPicture;
 import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
@@ -118,6 +121,14 @@ public final class LanLauncherModel {
 		 * {@link #ui}, what {@link LanLauncherModel#changeMap} needs of it; null when it cannot be hosted.
 		 */
 		default void hostedMap(final File map, final java.util.function.Consumer<CreateSettings> done) {
+			done.accept(null);
+		}
+
+		/**
+		 * Reads the picture of a map file and tells it through {@code done}, on the thread of {@link #ui}; null when
+		 * the map has none, hides it or cannot be read.
+		 */
+		default void mapPicture(final File map, final java.util.function.Consumer<ArgbImage> done) {
 			done.accept(null);
 		}
 
@@ -221,6 +232,23 @@ public final class LanLauncherModel {
 	private final Map<Integer, Integer> sending = new HashMap<>();
 	private final Map<String, Boolean> mapChecks = new HashMap<>();
 	private final java.util.Set<String> mapChecking = new java.util.HashSet<>();
+	/** The files of {@link #mapChecks} that are on this device. */
+	private final Map<String, File> mapFiles = new HashMap<>();
+	private static final int MAX_PICTURES = 32;
+	/** The pictures of the maps looked at in the list; null for a map without one, or whose picture is on its way. */
+	private final Map<String, ArgbImage> pictures = new java.util.LinkedHashMap<String, ArgbImage>() {
+		@Override
+		protected boolean removeEldestEntry(final Map.Entry<String, ArgbImage> eldest) {
+			return size() > MAX_PICTURES;
+		}
+	};
+	/** The game whose picture a page wants and does not have yet. */
+	private long pictureWanted;
+	/** The hosted map whose picture was given to the session. */
+	private String pictureOffered;
+	/** The lobby's map on this device and its sum, as they were told together; null until it is ready. */
+	private File readyMapFile;
+	private int readyMapCrc;
 	private Mode mode = Mode.JOIN;
 	private LanBrowser browser;
 	private String browseError;
@@ -578,6 +606,82 @@ public final class LanLauncherModel {
 			touch();
 		}
 		this.games = rows;
+		for (final GameRow row : rows) {
+			if (row.id() == this.pictureWanted) {
+				picture(row);
+			}
+		}
+	}
+
+	/**
+	 * The picture of a game's map: from this device's own maps or the game data when the map is there, else from the
+	 * host. Null while it is not here yet and for a map without one; {@link #version()} grows when it comes. Pages
+	 * ask as often as they draw.
+	 */
+	public ArgbImage picture(final GameRow row) {
+		final LanData.GameInfo info = row.found.info;
+		final String key = info.mapSha256.length == 0 ? info.gameId + "/" + info.mapCrc32 : mapKey(info);
+		if (this.pictures.containsKey(key)) {
+			this.pictureWanted = 0;
+			return this.pictures.get(key);
+		}
+		this.pictureWanted = row.id();
+		haveMap(info);
+		final File file = this.mapFiles.get(key);
+		if (file != null) {
+			this.pictures.put(key, null);
+			this.env.mapPicture(file, image -> pictureCame(key, image));
+		}
+		else if ((info.mapSha256.length == 0) || this.mapChecks.containsKey(key)) {
+			if (row.found.picture != null) {
+				final MapPicture sent = MapPicture.decode(row.found.picture);
+				pictureCame(key, sent == null ? null : new ArgbImage(sent.width, sent.height, sent.pixels));
+			}
+			else if (this.browser != null) {
+				this.browser.requestPicture(row.id());
+			}
+		}
+		return this.pictures.get(key);
+	}
+
+	private void pictureCame(final String key, final ArgbImage image) {
+		this.pictures.put(key, image);
+		if (image != null) {
+			touch();
+		}
+	}
+
+	/** The host gives the picture of its map to those who look for games and do not have the map. */
+	private void offerPicture() {
+		final LanSession s = this.session;
+		final File file = this.readyMapFile;
+		if (!this.hosting || (s == null) || (file == null)) {
+			return;
+		}
+		final int crc = this.readyMapCrc;
+		final String offered = crc + "/" + file.getPath();
+		if (offered.equals(this.pictureOffered)) {
+			return;
+		}
+		this.pictureOffered = offered;
+		this.env.mapPicture(file, image -> s.setMapPicture(crc, sent(image)));
+	}
+
+	private static byte[] sent(final ArgbImage image) {
+		if (image == null) {
+			return new byte[0];
+		}
+		for (int side = MapPicture.MAX_SIDE;; side /= 2) {
+			final ArgbImage small = LauncherImages.fit(image, side);
+			final byte[] bytes = MapPicture.encode(small.getWidth(), small.getHeight(), LauncherImages.pixels(small));
+			if (bytes != null) {
+				return bytes;
+			}
+		}
+	}
+
+	private static String mapKey(final LanData.GameInfo info) {
+		return net.warsmash.lan.maps.MapHash.hex(info.mapSha256) + "/" + info.mapSize;
 	}
 
 	/**
@@ -588,7 +692,7 @@ public final class LanLauncherModel {
 		if (info.mapSha256.length == 0) {
 			return this.env.hasMapNamed(info.mapName);
 		}
-		final String key = net.warsmash.lan.maps.MapHash.hex(info.mapSha256) + "/" + info.mapSize;
+		final String key = mapKey(info);
 		final Boolean known = this.mapChecks.get(key);
 		if (known != null) {
 			return known;
@@ -603,19 +707,25 @@ public final class LanLauncherModel {
 				@Override
 				public void run() {
 					Boolean found;
+					File file = null;
 					try {
-						found = LanLauncherModel.this.env.mapIndex().find(wanted) != null;
+						file = LanLauncherModel.this.env.mapIndex().find(wanted);
+						found = file != null;
 					}
 					catch (final IOException | RuntimeException e) {
 						found = null;
 					}
 					final Boolean checked = found;
+					final File here = file;
 					LanLauncherModel.this.env.ui().execute(new Runnable() {
 						@Override
 						public void run() {
 							final boolean result = checked != null ? checked
 									: LanLauncherModel.this.env.hasMapNamed(wanted.name);
 							LanLauncherModel.this.mapChecks.put(key, result);
+							if (here != null) {
+								LanLauncherModel.this.mapFiles.put(key, here);
+							}
 							LanLauncherModel.this.mapChecking.remove(key);
 							LanLauncherModel.this.lastRefresh = 0;
 						}
@@ -725,6 +835,8 @@ public final class LanLauncherModel {
 		this.launched = false;
 		this.lobbyState = null;
 		this.lobby = null;
+		this.pictureOffered = null;
+		this.readyMapFile = null;
 		this.chat.clear();
 		this.loadStates.clear();
 		this.sending.clear();
@@ -824,7 +936,15 @@ public final class LanLauncherModel {
 			if (settings.mapFile != null) {
 				this.env.mapIndex().addRoot(settings.mapFile.getParentFile());
 			}
-			final int port = s.openHost(hc);
+			final int port;
+			try {
+				port = s.openHost(hc);
+			}
+			catch (final IOException e) {
+				LauncherLog.w("No port for the game", e);
+				endSession();
+				return LanText.createFailedPort();
+			}
 			watchMapSending(s.host());
 			try {
 				s.announce();
@@ -840,7 +960,7 @@ public final class LanLauncherModel {
 		catch (final IOException | RuntimeException e) {
 			LauncherLog.w("Unable to host", e);
 			endSession();
-			return LanText.createFailed(e.getMessage());
+			return LanText.createFailed();
 		}
 	}
 
@@ -1144,6 +1264,7 @@ public final class LanLauncherModel {
 		if (this.lobbyState != null) {
 			this.lobby = LanLobbyView.of(this.lobbyState, myId(), this.hosting ? this.sending : null,
 					mapPercent(), this.env.reforgedSkin());
+			offerPicture();
 		}
 	}
 
@@ -1270,6 +1391,7 @@ public final class LanLauncherModel {
 
 		@Override
 		public void onReject(final LanMessages.Reject reject) {
+			LauncherLog.i("The host refused the connection: " + reject.reason + " " + reject.text);
 			final String text = LanText.reject(reject);
 			final boolean fromIp = LanLauncherModel.this.askedByIp;
 			endSession();
@@ -1355,6 +1477,8 @@ public final class LanLauncherModel {
 		public void onMapState(final int state, final LanData.MapInfo map, final File file, final int failure) {
 			final int old = LanLauncherModel.this.mapState;
 			LanLauncherModel.this.mapState = state;
+			LanLauncherModel.this.readyMapFile = state == LanClient.MAP_READY ? file : null;
+			LanLauncherModel.this.readyMapCrc = map == null ? 0 : map.crc32;
 			if (state != LanClient.MAP_READY) {
 				LanLauncherModel.this.mapIssue = null;
 				LanLauncherModel.this.mapIssueCheck++;

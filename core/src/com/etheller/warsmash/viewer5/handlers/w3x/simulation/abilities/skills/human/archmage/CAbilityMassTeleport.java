@@ -99,7 +99,7 @@ public class CAbilityMassTeleport extends CAbilityUnitOrPointTargetSpellBase {
 		if ((targetUnit != null) && (targetUnit != caster)) {
 			targetUnit.standIfWalking(simulation);
 			this.targetPausedBefore = targetUnit.isPaused();
-			targetUnit.setPaused(true);
+			targetUnit.setPaused(true, simulation);
 		}
 		return true;
 	}
@@ -118,7 +118,10 @@ public class CAbilityMassTeleport extends CAbilityUnitOrPointTargetSpellBase {
 		final List<CUnit> followers = findFollowers(simulation, caster);
 		final float fromX = caster.getX();
 		final float fromY = caster.getY();
-		final float[] casterPlace = CTeleportPlacement.findPlace(simulation, caster, target.getX(), target.getY(), false);
+		final CUnit nearest = target.visit(AbilityTargetVisitor.UNIT) == null
+				? findNearestOwnUnit(simulation, caster, target.getX(), target.getY()) : null;
+		final AbilityTarget goal = nearest == null ? target : nearest;
+		final float[] casterPlace = CTeleportPlacement.findPlace(simulation, caster, goal.getX(), goal.getY(), false);
 		if (casterPlace == null) {
 			return;
 		}
@@ -157,6 +160,26 @@ public class CAbilityMassTeleport extends CAbilityUnitOrPointTargetSpellBase {
 			simulation.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
 					CommandStringErrorKeys.A_UNIT_COULD_NOT_BE_TELEPORTED);
 		}
+	}
+
+	/** Measured on 1.29: ordered to a point, they all arrive beside the player's unit that is nearest to it. */
+	private CUnit findNearestOwnUnit(final CSimulation simulation, final CUnit caster, final float x, final float y) {
+		CUnit nearest = null;
+		double nearestDistance = 0;
+		final List<CUnit> units = simulation.getUnits();
+		for (int i = 0; i < units.size(); i++) {
+			final CUnit unit = units.get(i);
+			if ((unit == caster) || (unit.getPlayerIndex() != caster.getPlayerIndex()) || unit.isDead()
+					|| unit.isHidden() || !unit.canBeTargetedBy(simulation, caster, getTargetsAllowed())) {
+				continue;
+			}
+			final double distance = unit.distanceSquaredNoCollision(x, y);
+			if ((nearest == null) || (distance < nearestDistance)) {
+				nearest = unit;
+				nearestDistance = distance;
+			}
+		}
+		return nearest;
 	}
 
 	private void spawnTeleportEffect(final CSimulation simulation, final float x, final float y) {
@@ -213,7 +236,7 @@ public class CAbilityMassTeleport extends CAbilityUnitOrPointTargetSpellBase {
 		targetAreaEffectRenderComponent = null;
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if ((targetUnit != null) && (targetUnit != unit) && !this.targetPausedBefore) {
-			targetUnit.setPaused(false);
+			targetUnit.setPaused(false, game);
 		}
 	}
 }

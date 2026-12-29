@@ -378,6 +378,16 @@ public class DataFolderActivity extends Activity {
 			// A graphics set or a language pack goes into the folder in use, wherever it is.
 			DataPackage.recover(this.dataFolder);
 		}
+		String interrupted = null;
+		if (importJob == null) {
+			interrupted = DataPackage.interruptedImport(appData);
+			if ((interrupted == null) && !appData.equals(this.dataFolder)) {
+				interrupted = DataPackage.interruptedImport(this.dataFolder);
+			}
+		}
+		if (interrupted != null) {
+			this.importProblem = getString(R.string.data_folder_import_interrupted, interrupted);
+		}
 		if ((saved == null) && (DataFolderCheck.detect(appData) == DataFolderCheck.Kind.NONE)) {
 			this.dataFolder = null;
 		}
@@ -402,8 +412,8 @@ public class DataFolderActivity extends Activity {
 		final GameImportRunner running = GameImportService.existing();
 		final boolean gameImport = (stopped != null) || (stoppedTree != null)
 				|| ((running != null) && running.flow.busy());
-		if (!open && (importJob == null) && !gameImport && !pointerUpdated && (this.dataFolder != null)
-				&& (saved != null)) {
+		if (!open && (importJob == null) && (interrupted == null) && !gameImport && !pointerUpdated
+				&& (this.dataFolder != null) && (saved != null)) {
 			this.kind = DataFolderCheck.detect(this.dataFolder);
 			if ((this.kind != DataFolderCheck.Kind.NONE) && start()) {
 				return;
@@ -691,6 +701,8 @@ public class DataFolderActivity extends Activity {
 							&& (!lacksStorageAccess() || isInAppFolder(found))
 									? DataFolderCheck.readability(found, MAX_WALKED_FILES, UNREADABLE_NAMES)
 									: null;
+			final boolean incomplete = (foundKind == DataFolderCheck.Kind.NONE) && !unreadable && (found != null)
+					&& DataFolderCheck.lacksFirstArchive(found);
 			final List<DataContentCheck.Problem> problems = foundKind == DataFolderCheck.Kind.NONE
 					? Collections.emptyList()
 					: DataContentCheck.check(foundKind, found);
@@ -749,7 +761,7 @@ public class DataFolderActivity extends Activity {
 						this.setupPending = false;
 						beginSetup(oldGame);
 					}
-					else if ((foundKind == DataFolderCheck.Kind.CASC) && (GamePointer.location(result) == null)
+					else if (((foundKind == DataFolderCheck.Kind.CASC) || incomplete) && (GamePointer.location(result) == null)
 							&& !isInAppFolder(result) && (this.setupPending || setupWindowIdle())) {
 						// A game used where it is has no pointer yet: its own window checks it and writes the pointer,
 						// so the plain page of the folder never stands before it asking the same thing twice.
@@ -1119,11 +1131,12 @@ public class DataFolderActivity extends Activity {
 						: dataPackage.graphicsSet != null
 						? app.getString(R.string.data_folder_import_set, name, dataPackage.setName(),
 								dataPackage.fileCount(), Formatter.formatShortFileSize(app, dataPackage.totalBytes))
-						: app.getString(R.string.data_folder_import_package, name,
-								dataPackage.shownVersion.isEmpty() ? "?" : dataPackage.shownVersion,
-								dataPackage.fileCount(), Formatter.formatShortFileSize(app, dataPackage.totalBytes));
+						: DataPackage.withoutEmptyParts(app.getString(R.string.data_folder_import_package, name,
+								dataPackage.shownVersion, dataPackage.fileCount(),
+								Formatter.formatShortFileSize(app, dataPackage.totalBytes)));
 				final File target = dataPackage.addsToClassic() && (current != null) ? current : appTarget;
 				job.target = target;
+				DataPackage.noteImport(target, name);
 				job.update(0, dataPackage.totalBytes, 0, dataPackage.fileCount());
 				job.opened = true;
 				dataPackage.importInto(target, job, () -> job.cancelled);
@@ -1142,6 +1155,9 @@ public class DataFolderActivity extends Activity {
 				job.failure = new DataPackage.ImportException(DataPackage.Problem.NOT_ZIP, "", e);
 			}
 			finally {
+				if (job.target != null) {
+					DataPackage.forgetImport(job.target);
+				}
 				job.finished = true;
 			}
 		}, "DataImport").start();
@@ -1583,8 +1599,7 @@ public class DataFolderActivity extends Activity {
 		case BLOCKED:
 			return SetupWindows.blocked(found, this.gameSetup.problems(), texts);
 		case FAILED:
-			return this.gameSetup.notAGame() ? SetupWindows.noFiles(texts, placeOf(this.dataFolder))
-					: SetupWindows.unreadable(texts);
+			return SetupWindows.failed(this.gameSetup, placeOf(this.dataFolder), texts);
 		default:
 			return null;
 		}
@@ -1672,7 +1687,7 @@ public class DataFolderActivity extends Activity {
 					final DataTable ini = AndroidLauncher.loadWarsmashIni(iniFile);
 					final SkinCache cache = SkinCache.forConfiguration(this, ini, SkinChoice
 							.resolve(launcherPreferences().getString(LauncherKeys.KEY_SKIN, null),
-									SkinCache.hasReforged(this)));
+									SkinCache.hasReforged(this), SkinCache.hasForsaken(this)));
 					if ((cache != null) && cache.isCurrent()) {
 						this.installedArt = new SkinCache.Art(cache);
 					}

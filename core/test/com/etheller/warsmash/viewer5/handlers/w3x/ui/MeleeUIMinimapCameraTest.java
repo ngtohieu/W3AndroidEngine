@@ -86,14 +86,83 @@ class MeleeUIMinimapCameraTest {
 		final Rectangle frame = around(lines);
 		assertEquals(MINIMAP.x + (target.x / SCALE), frame.x + (frame.width / 2), 0.01f);
 		assertEquals(MINIMAP.y + (target.y / SCALE), frame.y + (frame.height / 2), 0.01f);
-		// The upper corners of the view see furthest to the sides; it is seen from 1368 above the target.
-		final double up = Math.toRadians(56 - 25);
-		final double low = Math.toRadians(56 + 25);
+		// The upper corners of the framed part see furthest to the sides; it is seen from 1368 above the target.
+		final double half = Math.atan(0.95 * Math.tan(Math.toRadians(25)));
+		final double up = Math.toRadians(56) - half;
+		final double low = Math.toRadians(56) + half;
 		final double height = 1650 * Math.sin(Math.toRadians(56));
-		assertEquals((height / Math.tan(up)) - (height / Math.tan(low)), frame.height * SCALE, 5);
-		final double farSide = (height / Math.sin(up)) * Math.cos(Math.toRadians(25)) * Math.tan(Math.toRadians(25))
+		assertEquals((height / Math.tan(up)) - (height / Math.tan(low)), (frame.height + (1.5 * 0.25)) * SCALE, 5);
+		final double farSide = (height / Math.sin(up)) * Math.cos(half) * Math.tan(half)
 				* (1600.0 / 1200);
-		assertEquals(2 * farSide, frame.width * SCALE, 5);
+		assertEquals(2 * farSide, (frame.width + (1.5 * 0.5)) * SCALE, 5);
+	}
+
+	/** The picture between the top bar and the console at 1280x720, on a map of 16352 x 11776. */
+	private static Rectangle at720(final double distance, final float down, final float fieldOfView, final float below,
+			final float targetY) {
+		return on(1280, 720, distance, down, fieldOfView, below, targetY);
+	}
+
+	private static Rectangle on(final int screenWidth, final int screenHeight, final double distance, final float down,
+			final float fieldOfView, final float below, final float targetY) {
+		final float unit = screenHeight / 1200f;
+		final Rectangle area = new Rectangle(18.75f * unit, 13.75f * unit, 278.75f * unit, 276.25f * unit);
+		final MeleeUIMinimap map = new MeleeUIMinimap(area, new Rectangle(-8192, -5888, 16352, 11776), null,
+				new Texture[0], new Texture[6]);
+		TestObjects.set(map, "lineTexture", TestObjects.allocate(Texture.class));
+		map.setScreenPixel(1, 1);
+		final Camera camera = new Camera();
+		camera.viewport(new Rectangle(0, below == 0 ? 134 : 0, screenWidth, (int) (0.815f * screenHeight) + below),
+				below);
+		camera.perspective(2 * (float) Math.atan(Math.tan(Math.toRadians(fieldOfView / 4)) * (586.8 / 550.8)),
+				camera.getAspect(), 100, 5000);
+		final Vector3 target = new Vector3(0, targetY, 0);
+		final double angle = Math.toRadians(down);
+		camera.moveToAndFace(new Vector3(0, (float) (targetY - (distance * Math.cos(angle))),
+				(float) (distance * Math.sin(angle))), target, new Vector3(0, down == 90 ? 1 : 0, down == 90 ? 0 : 1));
+		camera.update();
+		MeleeUIMinimapPanel.frameView(map, camera, target, new Vector2(), new float[6]);
+		final Lines batch = TestObjects.allocate(Lines.class);
+		batch.made = new ArrayList<>();
+		TestObjects.call(map, "drawCameraFrame", new Class<?>[] { SpriteBatch.class }, batch);
+		final Rectangle all = new Rectangle(batch.made.get(0));
+		batch.made.forEach(all::merge);
+		assertEquals(map.toMinimapY(targetY), all.y + (all.height / 2), 0.01f);
+		return all;
+	}
+
+	@Test
+	void theFrameIsAsLargeAsTheOriginals() {
+		// distance, angle down, field of view, width and height measured on 1.29
+		final float[][] measured = { { 1000, 56, 70, 16, 7 }, { 1650, 56, 70, 28, 12 }, { 2500, 56, 70, 44, 18 },
+				{ 3000, 56, 70, 54, 23 }, { 1000, 90, 70, 12, 5 }, { 1650, 90, 70, 22, 9 }, { 2500, 90, 70, 34, 14 },
+				{ 1650, 30, 70, 50, 29 }, { 1650, 56, 40, 14, 7 } };
+		for (final float[] picture : measured) {
+			for (final float below : new float[] { 0, 134 }) {
+				final Rectangle frame = at720(picture[0], picture[1], picture[2], below, 0);
+				final String which = picture[0] + " " + picture[1] + " " + picture[2] + ": " + frame;
+				assertEquals(picture[3], frame.width, 2, which);
+				assertEquals(picture[4], frame.height, 2, which);
+			}
+		}
+	}
+
+	@Test
+	void onANarrowerScreenTheFrameIsNarrower() {
+		// Measured on 1.29 at 1024x768.
+		final Rectangle usual = on(1024, 768, 1650, 56, 70, 0, 0);
+		assertEquals(23, usual.width, 1.5f, usual.toString());
+		assertEquals(13, usual.height, 1.5f, usual.toString());
+		final Rectangle flat = on(1024, 768, 1650, 30, 70, 0, 0);
+		assertEquals(40, flat.width, 1.5f, flat.toString());
+		assertEquals(30, flat.height, 1.5f, flat.toString());
+	}
+
+	@Test
+	void theFrameStandsOnTheTargetWhereverItIsOnTheMap() {
+		for (final float y : new float[] { 4096, 0, -4000 }) {
+			at720(1650, 56, 70, 0, y);
+		}
 	}
 
 	@Test
@@ -124,11 +193,11 @@ class MeleeUIMinimapCameraTest {
 		final Camera camera = new Camera();
 		camera.viewport(new Rectangle(0, 0, 1000, 1000));
 		camera.perspective((float) Math.toRadians(90), 1, 10, 1000);
-		// Level view: the lower edges meet the ground 100 ahead, the upper ones end 1000 ahead and 1000 to the side.
+		// Level view: the lower edges meet the ground 105 ahead, the upper ones end 1000 ahead and 950 to the side.
 		camera.moveToAndFace(new Vector3(8000, 7000, 100), new Vector3(8000, 8000, 100), new Vector3(0, 0, 1));
 		camera.update();
 		MeleeUIMinimapPanel.frameView(this.minimap, camera, target, new Vector2(), new float[6]);
-		assertEquals(1000, (float) TestObjects.get(this.minimap, "cameraHalfWidth"), 2);
-		assertEquals(450, (float) TestObjects.get(this.minimap, "cameraHalfHeight"), 2);
+		assertEquals(950, (float) TestObjects.get(this.minimap, "cameraHalfWidth"), 2);
+		assertEquals(447.4f, (float) TestObjects.get(this.minimap, "cameraHalfHeight"), 2);
 	}
 }

@@ -13,6 +13,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.Moveme
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedObjectGraph;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
@@ -40,7 +42,13 @@ class TwoStagePathingTest {
 		}
 
 		@Override
-		public void pathFound(final CPathPoint searchedGoal, final List<CPathPoint> waypoints,
+		public boolean longWayFound(final CPathPoint searchedGoal, final SearchPath found, final boolean reachesGoal,
+				final CSimulation simulation) {
+			return true;
+		}
+
+		@Override
+		public void wayPieceFound(final CPathPoint searchedGoal, final List<CPathPoint> waypoints,
 				final boolean reachesGoal, final CSimulation simulation) {
 			this.goal = searchedGoal;
 			this.way.clear();
@@ -60,8 +68,15 @@ class TwoStagePathingTest {
 	private final CWorldCollision collision = SearchMaps.collision(this.grid);
 	private final CSimulation simulation = TestObjects.allocate(CSimulation.class);
 
-	private static RecordingMove move(final float x, final float y) {
-		return new RecordingMove(SearchMaps.unit(x, y, 16f));
+	TwoStagePathingTest() {
+		TestObjects.set(this.simulation, "players", Arrays.asList(new Object[16]));
+		TestObjects.set(this.simulation, "wayGates", new CWayGates());
+	}
+
+	private static RecordingMove move(final int player, final float x, final float y) {
+		final CUnit unit = SearchMaps.unit(x, y, 16f);
+		TestObjects.set(unit, "playerIndex", player);
+		return new RecordingMove(unit);
 	}
 
 	@Test
@@ -81,28 +96,41 @@ class TwoStagePathingTest {
 	@Test
 	void aUnitGetsItsWay() {
 		final TwoStagePathing pathing = new TwoStagePathing(this.grid, this.collision, 2);
-		final RecordingMove round = move(48f, 200f);
-		final RecordingMove shut = move(48f, 200f);
-		final RecordingMove taken = move(48f, 200f);
+		final RecordingMove round = move(0, 48f, 200f);
+		final RecordingMove shut = move(1, 48f, 200f);
+		final RecordingMove taken = move(1, 48f, 200f);
 		final CPathPoint goal = new CPathPoint(460f, 200f);
-		pathing.request(0, null, goal, MovementType.FOOT, 16f, round);
-		pathing.request(1, null, new CPathPoint(260f, 230f), MovementType.FOOT, 16f, shut);
-		pathing.request(1, null, goal, MovementType.FOOT, 16f, taken);
+		pathing.request(this.simulation, null, goal, MovementType.FOOT, 16f, true, round);
+		pathing.request(this.simulation, null, new CPathPoint(260f, 230f), MovementType.FOOT, 16f, true, shut);
+		pathing.request(this.simulation, null, goal, MovementType.FOOT, 16f, true, taken);
 		assertEquals(2, pathing.getQueueLength(1));
-		pathing.withdraw(1, taken);
+		pathing.withdraw(taken);
 		assertEquals(1, pathing.getQueueLength(1));
 		assertEquals(0, round.answers);
 		pathing.update(this.simulation);
 		assertEquals(1, round.answers);
 		assertSame(goal, round.goal);
+		// so far only to the point some way ahead
 		assertTrue(round.reached);
-		assertEquals(460f, round.way.get(round.way.size() - 1).x);
+		assertTrue(round.getLongWay().goesOn());
+		assertTrue(round.way.get(round.way.size() - 1).x < 460f);
 		assertEquals(1, shut.answers);
 		assertFalse(shut.reached);
 		assertFalse(shut.way.isEmpty());
 		assertEquals(0, taken.answers);
 		pathing.update(this.simulation);
 		assertEquals(1, round.answers);
+		final CPathPoint end = round.way.get(round.way.size() - 1);
+		TestObjects.set(round.getUnit(), "x", end.x);
+		TestObjects.set(round.getUnit(), "y", end.y);
+		TestObjects.set(this.simulation, "gameTurnTick", 10);
+		round.getLongWay().pieceWalked();
+		pathing.request(this.simulation, null, goal, MovementType.FOOT, 16f, true, round);
+		pathing.update(this.simulation);
+		assertEquals(2, round.answers);
+		assertTrue(round.reached);
+		assertFalse(round.getLongWay().goesOn());
+		assertEquals(460f, round.way.get(round.way.size() - 1).x);
 	}
 
 	private static final class Rules implements SavedObjectGraph.Rules {
@@ -153,11 +181,11 @@ class TwoStagePathingTest {
 	void aWaitingSearchIsSaved() throws Exception {
 		final Holder live = new Holder();
 		live.pathing = new TwoStagePathing(this.grid, this.collision, 1);
-		live.move = move(48f, 200f);
+		live.move = move(0, 48f, 200f);
 		// a search has been made before, so there is something the save must leave out
-		live.pathing.request(0, null, new CPathPoint(40f, 40f), MovementType.FOOT, 16f, live.move);
+		live.pathing.request(this.simulation, null, new CPathPoint(40f, 40f), MovementType.FOOT, 16f, true, live.move);
 		live.pathing.update(this.simulation);
-		live.pathing.request(0, null, new CPathPoint(460f, 200f), MovementType.FOOT, 16f, live.move);
+		live.pathing.request(this.simulation, null, new CPathPoint(460f, 200f), MovementType.FOOT, 16f, true, live.move);
 		final Rules rules = new Rules(this.grid, this.collision);
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		final SavedObjectGraph.Writer writer;

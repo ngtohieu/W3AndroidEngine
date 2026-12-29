@@ -74,6 +74,9 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	private int firstChanged = Integer.MAX_VALUE;
 	@SavedTransient
 	private int lastChanged = -1;
+	/** Rises whenever the array of the cells got another content. */
+	@SavedTransient
+	private int cellsVersion;
 	/** The detection again: for each bit of it one per cell, null where no cell has it; and the array they belong to. */
 	@SavedTransient
 	private long[][] detectedBy;
@@ -186,10 +189,12 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	/** Brings the arrays up to date with the bits. */
 	private void writeChanges() {
 		if ((this.fogOfWar != null) && (this.bitsOf == this.fogOfWar)) {
+			long anyChanged = 0;
 			for (int word = this.firstChanged; word <= this.lastChanged; word++) {
 				final long visible = this.visible[word];
 				final long explored = this.explored[word];
 				long changed = (visible ^ this.writtenVisible[word]) | (explored ^ this.writtenExplored[word]);
+				anyChanged |= changed;
 				while (changed != 0) {
 					final int bit = Long.numberOfTrailingZeros(changed);
 					changed &= changed - 1;
@@ -200,6 +205,9 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 			}
 			this.firstChanged = Integer.MAX_VALUE;
 			this.lastChanged = -1;
+			if (anyChanged != 0) {
+				this.cellsVersion++;
+			}
 		}
 		if (this.detectionChanged && (this.detection != null) && (this.detectedByOf == this.detection)) {
 			this.detectionChanged = false;
@@ -278,6 +286,7 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 		else {
 			Arrays.fill(this.fogOfWar, (byte) 0);
 			this.bitsOf = null;
+			this.cellsVersion++;
 		}
 	}
 
@@ -289,6 +298,7 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 		final byte[] shown = cells();
 		Arrays.fill(shown, (byte) -1);
 		this.bitsOf = null;
+		this.cellsVersion++;
 		for (final CPlayerFogOfWar source : sources) {
 			source.writeChanges();
 			for (int i = 0, n = Math.min(source.cellCount, shown.length); i < n; i++) {
@@ -316,6 +326,14 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 			this.fogOfWarBuffer = ByteBuffer.wrap(cells);
 		}
 		return this.fogOfWarBuffer;
+	}
+
+	/**
+	 * While this and the array of {@link #getFogOfWarBuffer()} (which has to be asked for first) are the same, so is
+	 * what is in it.
+	 */
+	public int getCellsVersion() {
+		return this.cellsVersion;
 	}
 
 	private byte getState(CFogMaskSettings fogMaskSettings, final PathingGrid pathingGrid, final float x,

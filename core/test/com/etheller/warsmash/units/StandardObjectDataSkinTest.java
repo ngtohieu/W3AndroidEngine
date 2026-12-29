@@ -111,4 +111,21 @@ class StandardObjectDataSkinTest {
 		units.get("hfoo").setField("UnitUI", "teamColor", "3");
 		assertEquals("3", units.get("hfoo").getField("teamColor"));
 	}
+
+	@Test
+	void theVariationCountOfAModelFollowsTheGraphicsButNotForTheSimulation() throws Exception {
+		// the high definition plants come in three models with a number at the end, the Classic one has a single file
+		final DataSource game = new FolderDataSource(folder("variations", "UI/WorldEditGameStrings.txt",
+				"[WorldEditStrings]\r\n", "Doodads/Doodads.slk",
+				"ID;PWXL;N;E\r\nB;X1;Y2;D0\r\nC;Y1;X1;K\"doodID\"\r\nC;Y2;X1;K\"D001\"\r\nE\r\n", "Doodads/DoodadSkins.txt",
+				"[D001]\r\nfile=one\\bush\r\nfile:hd=three\\bush\r\nnumVar=1\r\nnumVar:hd=3\r\n").toPath());
+		final GameObject classic = new StandardObjectData(game, GraphicsSet.CLASSIC, null).getStandardDoodads()
+				.get("D001");
+		assertEquals("one\\bush", classic.getField("file"));
+		assertEquals(1, classic.getFieldValue("numVar"));
+		final GameObject hd = new StandardObjectData(game, GraphicsSet.REFORGED, null).getStandardDoodads().get("D001");
+		assertEquals("three\\bush", hd.getField("file"));
+		assertEquals(3, hd.getFieldValue("numVar"));
+		assertEquals(1, hd.getClassic().getFieldValue("numVar"));
+	}
 }

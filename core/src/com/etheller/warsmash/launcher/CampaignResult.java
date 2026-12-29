@@ -2,6 +2,9 @@ package com.etheller.warsmash.launcher;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
@@ -18,6 +21,7 @@ public final class CampaignResult {
 	public static final float BANNER_ASPECT = 812f / 1470f;
 
 	// The Reforged style sheet lays the banner out at 600 x 1086.
+	private static final Pattern ZONE_MAP = Pattern.compile("(.+)_\\d\\d");
 	private static final float UNIT = 1f / 1086f;
 	public static final float CONTENT_WIDTH = 0.75f * 600 * UNIT;
 	/** The banner hangs above the screen's top by this much of the style sheet's units; its crown is cut off. */
@@ -413,6 +417,58 @@ public final class CampaignResult {
 		}
 	}
 
+	/**
+	 * The mark of a campaign won to its end, in the icons its chapters have: of the hardest difficulty every mission
+	 * has been won on or above, the plain one when a win has no difficulty recorded; null for a campaign not won.
+	 */
+	public static String campaignIcon(final CampaignCatalog.Entry entry, final CCampaignProgress.Snapshot progress,
+			final boolean reforged) {
+		if (!CampaignCatalog.isCompleted(entry, progress, reforged)) {
+			return null;
+		}
+		if (entry.getParts().isEmpty()) {
+			final CCampaignProgress.Snapshot won = entry.progress(progress).real();
+			int lowest = Integer.MAX_VALUE;
+			for (int i = 0; i < entry.getMissions(reforged).size(); i++) {
+				lowest = Math.min(lowest, won.getMissionWonDifficulty(entry.getNumber(), i));
+			}
+			return chapterIcon(true, lowest);
+		}
+		int lowest = Integer.MAX_VALUE;
+		for (final CampaignCatalog.Part part : entry.getParts()) {
+			lowest = Math.min(lowest, lowestDifficulty(entry, part, progress));
+		}
+		return chapterIcon(true, lowest);
+	}
+
+	/** {@link #campaignIcon} of one campaign of a file that holds two. */
+	public static String partIcon(final CampaignCatalog.Entry entry, final CampaignCatalog.Part part,
+			final CCampaignProgress.Snapshot progress) {
+		return part.isCompleted(entry) ? chapterIcon(true, lowestDifficulty(entry, part, progress)) : null;
+	}
+
+	/**
+	 * The picture that marks a won campaign's row: in the Reforged look the icon its chapters have, in the Classic one,
+	 * which has no such icons, the game's check mark; null without a win or without the art.
+	 */
+	public static String rowMark(final String wonIcon, final boolean reforgedLook, final Predicate<String> art) {
+		if ((wonIcon == null) || !art.test(reforgedLook ? SkinArt.CHAPTER_OPEN : SkinArt.CHECKBOX_CHECK)) {
+			return null;
+		}
+		return reforgedLook ? wonIcon : SkinArt.CHECKBOX_CHECK;
+	}
+
+	private static int lowestDifficulty(final CampaignCatalog.Entry entry, final CampaignCatalog.Part part,
+			final CCampaignProgress.Snapshot progress) {
+		final CCampaignProgress.Snapshot won = entry.progress(progress);
+		int lowest = Integer.MAX_VALUE;
+		for (int i = 0; i < part.getMissions().size(); i++) {
+			final int button = part.wonButton(entry, i, progress);
+			lowest = Math.min(lowest, button < 0 ? -1 : won.getMissionWonDifficulty(entry.getNumber(), button));
+		}
+		return lowest;
+	}
+
 	/** The campaign's mission whose map was played, in either version of the maps; -1 when none is. */
 	public static int playedMission(final CampaignCatalog catalog, final CampaignCatalog.Entry entry,
 			final String mapFile) {
@@ -434,6 +490,17 @@ public final class CampaignResult {
 			final String map = missions.get(i).getMapFilename();
 			if ((map != null) && name(normal(map)).equals(name)) {
 				return i;
+			}
+		}
+		// A map the chapter's hub travels to (OrcX02_05 of OrcX02) is part of that chapter. The maps of a custom campaign
+		// have names of their own: Act1_02 may be what follows Act1.
+		final Matcher zone = ZONE_MAP.matcher(name);
+		if (!entry.isCustom() && zone.matches()) {
+			for (int i = 0; i < missions.size(); i++) {
+				final String map = missions.get(i).getMapFilename();
+				if ((map != null) && name(normal(map)).equals(zone.group(1))) {
+					return i;
+				}
 			}
 		}
 		return -1;

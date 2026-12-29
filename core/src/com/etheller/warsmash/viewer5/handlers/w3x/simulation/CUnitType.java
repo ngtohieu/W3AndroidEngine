@@ -282,11 +282,12 @@ public class CUnitType {
 	}
 
 	public int getManaInitial() {
-		return this.manaInitial;
+		return Math.max(0, this.manaInitial);
 	}
 
 	public int getManaMaximum() {
-		return this.manaMaximum;
+		// Measured: a negative amount in the data, as maps write it for units without mana, is none.
+		return Math.max(0, this.manaMaximum);
 	}
 
 	public int getSpeed() {

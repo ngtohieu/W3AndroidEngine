@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -26,11 +27,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.lan.LanSession;
+import com.etheller.warsmash.lan.LoopbackLanNetwork;
 import com.etheller.warsmash.lan.LanSessions;
 import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.LaunchGuard;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.MapIssue;
+import com.etheller.warsmash.util.ArgbImage;
 
 import net.warsmash.lan.LanGameSetup;
 import net.warsmash.lan.RejoinKey;
@@ -44,7 +47,6 @@ import net.warsmash.lan.protocol.LanMessage;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanTimings;
-import net.warsmash.lan.transport.DefaultLanNetwork;
 import net.warsmash.lan.transport.LanConnection;
 import net.warsmash.lan.transport.LanLoop;
 import net.warsmash.lan.transport.LanNetwork;
@@ -62,12 +64,7 @@ class LanLauncherModelTest {
 	private final List<java.util.function.Consumer<MapSeats>> seatQuestions = new CopyOnWriteArrayList<>();
 	private LanLauncherModel model;
 
-	private final LanNetwork network = new DefaultLanNetwork() {
-		@Override
-		public boolean isNetworkAvailable() {
-			return true;
-		}
-	};
+	private final LanNetwork network = new LoopbackLanNetwork();
 
 	private final RejoinStore keys = new RejoinStore() {
 		private final java.util.Map<Long, RejoinKey> held = new java.util.concurrent.ConcurrentHashMap<>();
@@ -184,6 +181,12 @@ class LanLauncherModelTest {
 		}
 
 		@Override
+		public void mapPicture(final File map, final java.util.function.Consumer<ArgbImage> done) {
+			LanLauncherModelTest.this.picturesRead.add(map);
+			LanLauncherModelTest.this.posted.add(() -> done.accept(LanLauncherModelTest.this.pictureInMap));
+		}
+
+		@Override
 		public boolean hasMapNamed(final String name) {
 			return true;
 		}
@@ -198,6 +201,17 @@ class LanLauncherModelTest {
 			return false;
 		}
 	};
+
+	private final List<File> picturesRead = new CopyOnWriteArrayList<>();
+	private final ArgbImage pictureInMap = picture(256);
+
+	private static ArgbImage picture(final int side) {
+		final int[] pixels = new int[side * side];
+		for (int i = 0; i < pixels.length; i++) {
+			pixels[i] = (i % side) < (side / 2) ? 0xFFFF0000 : 0xFF0000FF;
+		}
+		return new ArgbImage(side, side, pixels);
+	}
 
 	@AfterEach
 	void tearDown() {
@@ -277,7 +291,7 @@ class LanLauncherModelTest {
 	private volatile LanClient guestClient;
 
 	private void joinGuest(final int port) throws Exception {
-		this.guest = new LanSession(new LanTimings());
+		this.guest = new LanSession(new LanTimings(), this.network);
 		this.guest.addListener(new LanClient.Listener() {
 			@Override
 			public void onLobby(final LanMessages.LobbyState lobby) {
@@ -548,6 +562,56 @@ class LanLauncherModelTest {
 	}
 
 	@Test
+	void aGameThatCannotBeCreatedIsToldInTheLaunchersWords() throws Exception {
+		this.model = new LanLauncherModel(this.env);
+		final LanLauncherModel.CreateSettings taken = settings();
+		final List<ServerSocket> others = new ArrayList<>();
+		try {
+			taken.port = takePorts(others);
+			assertEquals("The game cannot be created: no network port could be opened for it.", this.model.create(taken));
+		}
+		finally {
+			for (final ServerSocket other : others) {
+				other.close();
+			}
+		}
+		assertFalse(this.model.inSession());
+
+		final LanLauncherModel.CreateSettings unknown = settings();
+		unknown.map = null;
+		assertEquals("The game cannot be created.", this.model.create(unknown));
+		assertFalse(this.model.inSession());
+		assertNull(LanSessions.current());
+	}
+
+	/** Takes every port a host that starts at the answered one tries. */
+	private static int takePorts(final List<ServerSocket> taken) throws Exception {
+		for (int first = 20000; first < 30000; first += LanProtocol.PORT_TRIES) {
+			try {
+				for (int i = 0; i < LanProtocol.PORT_TRIES; i++) {
+					taken.add(new ServerSocket(first + i));
+				}
+				return first;
+			}
+			catch (final java.net.BindException e) {
+				for (final ServerSocket socket : taken) {
+					socket.close();
+				}
+				taken.clear();
+			}
+		}
+		throw new AssertionError("no free ports to take");
+	}
+
+	@Test
+	void aRefusalWithoutAReasonOfItsOwnIsNotToldInTheHostsWords() {
+		for (final int reason : new int[] { LanProtocol.REJECT_BAD_HELLO, LanProtocol.REJECT_NOT_HOST, 99 }) {
+			assertEquals("The host refused the connection",
+					LanText.reject(new LanMessages.Reject(reason, "Unknown rejoin key")));
+		}
+	}
+
+	@Test
 	void aLobbyIsNotMadeOnAMapTheEngineCannotPlay() throws Exception {
 		this.model = new LanLauncherModel(this.env);
 		final LanLauncherModel.CreateSettings lua = settings();
@@ -716,6 +780,133 @@ class LanLauncherModelTest {
 		}
 		finally {
 			other.close();
+		}
+	}
+
+	private LanSession hostElsewhere() throws Exception {
+		final LanSession other = new LanSession(new LanTimings(), this.network);
+		final net.warsmash.lan.host.LanHost.Config hc = new net.warsmash.lan.host.LanHost.Config();
+		hc.engineVersion = "test";
+		hc.buildCommit = "abc";
+		hc.dataChecksum = 7;
+		hc.options.gameName = "Other Game";
+		hc.map = new LanMapIndex(null, this.tmp.resolve("other").toFile()).describe(map());
+		hc.mapFile = map();
+		hc.maxSlots = 4;
+		hc.port = 0;
+		hc.commandValidator = new com.etheller.warsmash.lan.LanCommandValidator();
+		other.openHost(hc);
+		other.announce();
+		return other;
+	}
+
+	/** The picture the list shows of the other host's game, once there is one. */
+	private ArgbImage pictureInTheList(final LanSession other) throws Exception {
+		this.model = new LanLauncherModel(this.env);
+		this.model.showJoin();
+		until("the picture", () -> {
+			this.model.update(0);
+			return (rowOf(other) != null) && (this.model.picture(rowOf(other)) != null);
+		});
+		return this.model.picture(rowOf(other));
+	}
+
+	@Test
+	void theListShowsThePictureOfAMapOfThePlayersOwn() throws Exception {
+		final LanSession other = hostElsewhere();
+		try {
+			this.env.mapIndex().addRoot(map().getParentFile());
+			assertSame(this.pictureInMap, pictureInTheList(other));
+			assertEquals(List.of(map()), this.picturesRead);
+			assertNull(rowOf(other).found.picture, "the host was not asked");
+		}
+		finally {
+			other.close();
+		}
+	}
+
+	@Test
+	void theListShowsThePictureOfAMapInTheGameData() throws Exception {
+		final LanSession other = hostElsewhere();
+		try {
+			final File file = map();
+			this.env.mapIndex().setVirtualMaps(new LanMapIndex.VirtualMaps() {
+				@Override
+				public List<String> pathsNamed(final String fileName) {
+					return fileName.equals("Echo.w3x") ? List.of("Maps\\Echo.w3x") : List.of();
+				}
+
+				@Override
+				public List<String> pathsOfSize(final long size) {
+					return List.of();
+				}
+
+				@Override
+				public File extract(final String path) {
+					return file;
+				}
+
+				@Override
+				public long stamp() {
+					return 1;
+				}
+			});
+			assertSame(this.pictureInMap, pictureInTheList(other));
+			assertEquals(List.of(file), this.picturesRead);
+		}
+		finally {
+			other.close();
+		}
+	}
+
+	@Test
+	void theListShowsThePictureTheHostSendsOfAnUnknownMap() throws Exception {
+		final LanSession other = hostElsewhere();
+		try {
+			final ArgbImage sent = picture(64);
+			other.setMapPicture(this.env.mapIndex().describe(map()).crc32, net.warsmash.lan.maps.MapPicture.encode(64, 64,
+					com.etheller.warsmash.launcher.LauncherImages.pixels(sent)));
+			final ArgbImage shown = pictureInTheList(other);
+			assertEquals(64, shown.getWidth());
+			assertEquals(0xFFFF0000, shown.getRGB(0, 0));
+			assertEquals(0xFF0000FF, shown.getRGB(63, 63));
+			assertTrue(this.picturesRead.isEmpty());
+			final int version = this.model.version();
+			assertSame(shown, this.model.picture(rowOf(other)));
+			assertEquals(version, this.model.version(), "the page is not redrawn again and again");
+		}
+		finally {
+			other.close();
+		}
+	}
+
+	@Test
+	void aHostGivesThePictureOfItsMapToWhoAsks() throws Exception {
+		this.model = new LanLauncherModel(this.env);
+		assertNull(this.model.create(settings()));
+		until("the lobby", () -> this.model.lobby() != null);
+		final int port = this.model.session().host().port();
+		final LanBrowser browser = new LanBrowser(this.network, new LanTimings());
+		try {
+			browser.start();
+			final java.util.function.Supplier<net.warsmash.lan.transport.LanDiscovery.Found> game = () -> {
+				for (final net.warsmash.lan.transport.LanDiscovery.Found g : browser.games()) {
+					if (g.info.tcpPort == port) {
+						return g;
+					}
+				}
+				return null;
+			};
+			until("the game", () -> game.get() != null);
+			browser.requestPicture(game.get().info.gameId);
+			until("the picture", () -> (game.get() != null) && (game.get().picture != null));
+			final net.warsmash.lan.maps.MapPicture got = net.warsmash.lan.maps.MapPicture.decode(game.get().picture);
+			assertEquals(128, got.width);
+			assertEquals(0xFFFF0000, got.pixels[0]);
+			assertEquals(1, this.picturesRead.size());
+		}
+		finally {
+			browser.close();
 		}
 	}
 

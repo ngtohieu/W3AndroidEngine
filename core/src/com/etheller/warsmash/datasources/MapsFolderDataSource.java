@@ -94,6 +94,11 @@ public class MapsFolderDataSource implements DataSource {
 	}
 
 	@Override
+	public boolean mayHaveFolder(final String folder) {
+		return DataSource.isInFolder(folder, PREFIX) || DataSource.isInFolder(PREFIX, folder);
+	}
+
+	@Override
 	public boolean has(final String filepath) {
 		final String path = inside(filepath);
 		final FolderDataSource maps = this.maps;

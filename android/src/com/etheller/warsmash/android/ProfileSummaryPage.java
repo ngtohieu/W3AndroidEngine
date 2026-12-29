@@ -16,6 +16,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.AchievementDefs;
+import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.ProfileLogic;
@@ -52,7 +53,7 @@ final class ProfileSummaryPage extends ProfileViews {
 
 		CampaignRow(final CampaignCatalog.Entry entry, final boolean frozen, final ProfileData.ProgressView view) {
 			this.entry = entry;
-			this.key = entry.getSection();
+			this.key = entry.getProgressSection();
 			this.frozen = frozen;
 			this.view = view;
 		}
@@ -270,11 +271,13 @@ final class ProfileSummaryPage extends ProfileViews {
 			}
 			final float nameX = x + d(192, 91);
 			final float xpW = d(170, 80);
-			CharSequence name = this.matches.matchName(game);
-			if (ProfileGame.SOURCE_LAN.equals(game.source)) {
-				name = name + " (" + getString(R.string.profile_mode_lan) + ")";
-			}
-			label(body, name, d(36, 19), text, nameX, cy, (x + w) - xpW - nameX - d(8, 4), LEFT);
+			final CharSequence name = this.matches.matchName(game);
+			final String kind = ProfileGame.SOURCE_LAN.equals(game.source)
+					? " (" + getString(R.string.profile_mode_lan) + ")" : "";
+			final float nameW = (x + w) - xpW - nameX - d(8, 4);
+			final int kept = FittedLine.kept(this.activity.dialogs.measure, name.toString(), kind, nameW, d(36, 19));
+			label(body, android.text.TextUtils.concat(name.subSequence(0, kept),
+					kept < name.length() ? FittedLine.ELLIPSIS : "", kind), d(36, 19), text, nameX, cy, nameW, LEFT, 1);
 			final TextView xp = label(body, this.matches.xpText(game), d(36, 19), game.xp > 0 ? gold : text2,
 					(x + w) - xpW, cy, xpW, RIGHT);
 			final View hit = new View(this.activity);
@@ -426,8 +429,8 @@ final class ProfileSummaryPage extends ProfileViews {
 			cy = d(910, 399) + (i * d(112, 31.5f));
 			final View row = new View(this.activity);
 			place(body, row, 0, cy - d(50, 16), columnEnd, d(100, 33));
-			final int percent = this.data.races[race][0] > 0
-					? Math.round((this.data.races[race][1] * 100f) / this.data.races[race][0]) : 0;
+			final int decided = this.data.races[race][0] - this.data.raceTies[race];
+			final int percent = decided > 0 ? Math.round((this.data.races[race][1] * 100f) / decided) : 0;
 			hint(row, glue("COLON_WIN_PERCENTAGE") + " " + percent + " %");
 			final ImageView mark = picture(SkinArt.raceIcon(race), ImageView.ScaleType.FIT_CENTER);
 			place(body, mark, d(20, 18), cy - (raceIcon / 2), raceIcon, raceIcon);

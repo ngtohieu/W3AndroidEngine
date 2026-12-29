@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
 
@@ -17,6 +18,7 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.DataSourceFileHandle;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.AudioBufferSource;
@@ -40,6 +42,8 @@ public final class UnitSound {
 	// Finding the file a path plays is a lookup in every data source, so it is done once for a prefetch and its play.
 	private final List<FileHandle> handles = new ArrayList<>();
 	private final List<Float> durations = new ArrayList<>();
+	// The lengths being read off this thread, by file index.
+	private final Map<Integer, Future<Float>> durationsRead = new HashMap<>();
 	// A sound device has a few dozen voices, which this many plays of one file would not leave to the rest.
 	private static final int MAX_SIMULTANEOUS_PLAYS = 6;
 	private static final int MAX_LINE_REDRAWS = 10;
@@ -138,7 +142,7 @@ public final class UnitSound {
 		// A set that still plays something is no problem: Blizzard's own sets name files that no folder holds (the
 		// Blizzard spell's "BlizzardBlizzardTarget2"), and the game plays the others.
 		if ((firstMissing != null) && this.sounds.isEmpty()) {
-			Log.warn("Sound file not found: " + firstMissing);
+			DataErrors.report(DataErrors.MISSING_SOUND, firstMissing, "Sound file not found: " + firstMissing);
 		}
 	}
 
@@ -263,8 +267,10 @@ public final class UnitSound {
 		resolveFiles();
 		if ((this.sounds.get(index) == null) && (this.handles.get(index) == null)) {
 			file(index).prefetch(handle(index));
-			// The first play reads the length too (a lookup and a file header), which would be in its frame.
-			getDuration(index);
+			// The first play needs the length too, which would be read in its frame.
+			if (!readDurationLater(index)) {
+				getDuration(index);
+			}
 		}
 	}
 
@@ -527,7 +533,8 @@ public final class UnitSound {
 				if (this.sounds.get(index) == null) {
 					final SharedSounds.File file = file(index);
 					if (!file.isMade()) {
-						Log.warn("Sound file not read: " + this.soundPaths.get(index));
+						DataErrors.report(DataErrors.MISSING_SOUND, this.soundPaths.get(index),
+								"Sound file not read: " + this.soundPaths.get(index));
 						return;
 					}
 					setSound(index, file.hold(handle(index)));
@@ -542,6 +549,7 @@ public final class UnitSound {
 		}
 		if (started) {
 			this.waitingPlays.put(index, plays);
+			readDurationLater(index);
 		}
 		return started;
 	}
@@ -567,13 +575,29 @@ public final class UnitSound {
 		return this.lastPlayedSound == null ? 0 : getDuration(this.lastPlayedIndex);
 	}
 
+	/** @return false when the length has to be read by this thread */
+	private boolean readDurationLater(final int index) {
+		if ((this.durations.get(index) != null) || this.durationsRead.containsKey(index)) {
+			return true;
+		}
+		final DataSource data = this.dataSource.graphicsIndependent();
+		final Future<Float> reading = SoundLengths.readLater(data, resolveSoundPath(data, this.labelPaths.get(index)));
+		if (reading != null) {
+			this.durationsRead.put(index, reading);
+		}
+		return reading != null;
+	}
+
 	/** @return the length in seconds of the label's file at this index */
 	public float getDuration(final int index) {
 		resolveFiles();
 		Float duration = this.durations.get(index);
 		if (duration == null) {
-			final DataSource data = this.dataSource.graphicsIndependent();
-			duration = SoundFileDuration.read(data, resolveSoundPath(data, this.labelPaths.get(index)));
+			duration = SoundLengths.take(this.durationsRead.remove(index));
+			if (duration == null) {
+				final DataSource data = this.dataSource.graphicsIndependent();
+				duration = SoundFileDuration.read(data, resolveSoundPath(data, this.labelPaths.get(index)));
+			}
 			this.durations.set(index, duration);
 		}
 		return duration;
@@ -646,6 +670,13 @@ public final class UnitSound {
 			this.sound = sound;
 			this.id = id;
 			this.endMillis = endMillis;
+		}
+	}
+
+	/** Plays that still wait for their file to be decoded are not to start any more. */
+	void cancelWaitingPlays() {
+		for (final List<Runnable> plays : this.waitingPlays.values()) {
+			plays.clear();
 		}
 	}
 

@@ -17,6 +17,7 @@ public abstract class Model<HANDLER extends ModelHandler> extends HandlerResourc
 	private static final int RELOAD_RETRY_DOUBLINGS = 5;
 	public final Bounds bounds;
 	public List<ModelInstance> preloadedInstances;
+	private List<UnmadeInstance> unmade;
 	private boolean pending;
 	/** Where the file of a pending model is read from, until a helper is started on it. */
 	String lazySource;
@@ -111,6 +112,24 @@ public abstract class Model<HANDLER extends ModelHandler> extends HandlerResourc
 			this.preloadedInstances.add(instance);
 		}
 		return instance;
+	}
+
+	/** Asks to be told once the model is built, see {@link UnmadeInstance#modelBuilt()}. */
+	public void addUnmade(final UnmadeInstance unmade) {
+		if (this.unmade == null) {
+			this.unmade = new ArrayList<>();
+		}
+		this.unmade.add(unmade);
+	}
+
+	void placeUnmade() {
+		final List<UnmadeInstance> placed = this.unmade;
+		this.unmade = null;
+		if ((placed != null) && this.ok) {
+			for (int i = 0, n = placed.size(); i < n; i++) {
+				placed.get(i).modelBuilt();
+			}
+		}
 	}
 
 	private ModelInstance addUnfinishedInstance(final int type) {

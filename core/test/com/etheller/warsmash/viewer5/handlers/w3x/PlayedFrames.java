@@ -26,6 +26,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.BufferedAnimationListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.BufferingRenderController;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventSink;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThread;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameSource;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameWriter;
@@ -170,6 +172,16 @@ public final class PlayedFrames {
 		}
 	}
 
+	/**
+	 * Waits until the steps the frames so far called for are made, or cannot be made now. A thread that gets no time
+	 * of a busy machine makes none of them while the frames go on, and their count would say nothing.
+	 */
+	public void finishSteps() {
+		if (this.viewer.isSimulationThreaded()) {
+			((SimThread) TestObjects.get(this.thread, "free")).awaitGranted();
+		}
+	}
+
 	private void selectNext() {
 		final List<CUnit> units = this.viewer.simulation.getUnits();
 		if (units.isEmpty()) {
@@ -198,6 +210,8 @@ public final class PlayedFrames {
 		Gdx.graphics = this.graphicsBefore;
 		if (this.thread != null) {
 			this.thread.shutdown();
+			// the next test may play its game on another thread
+			SimThreadGuard.reset();
 			TestObjects.set(this.viewer, "simThread", null);
 		}
 	}

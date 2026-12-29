@@ -20,6 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.mountainking.CAbilityThunderBolt;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CAbilityEnsnare;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CBuffEnsnare;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.lich.CAbilityFrostNova;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
@@ -57,6 +58,7 @@ class CreepCastingTest {
 		int tick;
 		CWorldCollision collision;
 		TestPlayer[] owners;
+		boolean campaign;
 
 		TestSimulation() {
 			super(null, 0, 0, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -80,7 +82,7 @@ class CreepCastingTest {
 
 		@Override
 		public boolean isNeutralAggressive(final int playerIndex) {
-			return playerIndex == CREEPS;
+			return !this.campaign && (playerIndex == CREEPS);
 		}
 
 		@Override
@@ -90,7 +92,7 @@ class CreepCastingTest {
 
 		@Override
 		public boolean isCampaignAiPlayer(final int playerIndex) {
-			return false;
+			return this.campaign && (playerIndex == CREEPS);
 		}
 	}
 
@@ -363,6 +365,21 @@ class CreepCastingTest {
 		assertEquals(1, first.casts.size() + second.casts.size(), first.casts + " " + second.casts);
 	}
 
+	/** Measured on 1.29: a Trapper that is ready never throws its net on a unit another one has netted. */
+	@Test
+	void anEnemyInANetIsNotEnsnaredAgain() {
+		final TestUnit trapper = trapper(0, 0);
+		final TestUnit netted = enemy(0, 1200);
+		netted.getAbilities().add(new CBuffEnsnare(500, War3ID.fromString("Beng"), 10f, false, 0));
+		final TestUnit attacked = enemy(100, 0);
+		run(2 * SECOND);
+		trapper.attack(attacked);
+		run(SECOND);
+		move(netted, 0, 600);
+		run(SECOND);
+		assertTrue(trapper.casts.isEmpty(), trapper.casts.toString());
+	}
+
 	@Test
 	void anotherSpellOfTheCampHoldsEnsnareBack() {
 		final TestUnit bolter = firebolter();
@@ -449,6 +466,37 @@ class CreepCastingTest {
 		caster.attack(enemy);
 		run(SECOND + HALF_SECOND);
 		return caster.casts.size();
+	}
+
+	@Test
+	void aCampaignHeroStrikesOnlyEnemiesThatStandTogether() {
+		final float edge = 200 + HULL;
+		assertEquals(List.of(), campaignCasts(OrderIds.flamestrike, 300), "a lone enemy");
+		assertEquals(List.of(3), campaignCasts(OrderIds.flamestrike, 300, (300 + edge) - 1), "two within the area");
+		assertEquals(List.of(), campaignCasts(OrderIds.flamestrike, 300, 300 + edge + 1), "the other one outside");
+		assertEquals(List.of(4), campaignCasts(OrderIds.flamestrike, 300, -200, 350), "past a lone one that is nearer");
+		assertEquals(List.of(2), campaignCasts(OrderIds.shadowstrike, 300), "another spell needs no group");
+	}
+
+	/** Whom a hero of a campaign at 0 first casts the spell on, of enemies 2, 3... at these places; he attacks the first. */
+	private List<Integer> campaignCasts(final int orderId, final float... enemies) {
+		setUp();
+		this.game.campaign = true;
+		final TestUnit caster = creep(0, 0, new CAbilityThunderBolt(100, War3ID.fromString("AHfs"), orderId) {
+			@Override
+			public float getUIAreaOfEffect() {
+				return 200;
+			}
+		});
+		caster.hero = TestObjects.allocate(CAbilityHero.class);
+		TestUnit first = null;
+		for (final float x : enemies) {
+			final TestUnit enemy = enemy(x, 0);
+			first = first == null ? enemy : first;
+		}
+		caster.attack(first);
+		run(SECOND + HALF_SECOND);
+		return targets(caster).subList(0, Math.min(caster.casts.size(), 1));
 	}
 
 	@Test

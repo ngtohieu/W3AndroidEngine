@@ -83,6 +83,27 @@ class KeptFileTest {
 		}
 	}
 
+	/** A write that was stopped leaves its unfinished file, of the text or of its copy; a later write clears both. */
+	@Test
+	void aWriteClearsWhatStoppedOnesLeft() throws IOException {
+		final File file = new File(this.temp, "profiles.txt");
+		final File ofText = AtomicFileWrite.temporary(file, ".tmp");
+		final File ofCopy = AtomicFileWrite.temporary(new File(this.temp, "profiles.txt" + KeptFile.COPY), ".tmp");
+		final File beingWritten = AtomicFileWrite.temporary(new File(this.temp, "profiles.txt" + KeptFile.COPY), ".tmp");
+		final File ofAnother = AtomicFileWrite.temporary(new File(this.temp, "other.txt"), ".tmp");
+		for (final File left : new File[] { ofText, ofCopy, beingWritten, ofAnother }) {
+			Files.write(left.toPath(), new byte[] { 1 });
+			if (left != beingWritten) {
+				left.setLastModified(System.currentTimeMillis() - (48L * 60 * 60 * 1000));
+			}
+		}
+		KeptFile.writeText(file, "text".getBytes(StandardCharsets.UTF_8));
+		assertFalse(ofText.exists());
+		assertFalse(ofCopy.exists());
+		assertEquals(true, beingWritten.exists());
+		assertEquals(true, ofAnother.exists());
+	}
+
 	@Test
 	void aDamagedCopyHarmsNothing() throws IOException {
 		final File file = new File(this.temp, "a.dat");

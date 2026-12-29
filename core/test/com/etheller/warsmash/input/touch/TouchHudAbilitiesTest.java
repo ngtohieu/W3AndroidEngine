@@ -103,4 +103,12 @@ class TouchHudAbilitiesTest {
 		editor.reset();
 		assertTrue(editor.layout().isUsual(Element.ABILITIES));
 	}
+
+	@Test
+	void mirrorIsOfferedOnlyWhereAnEditedButtonMoves() {
+		assertFalse(editor().canMirror(), "the stick and the block keep their side");
+		final TouchHudEditor buttons = editor();
+		buttons.restrictTo(Element.GROUPS, Element.SHIFT, Element.IDLE, Element.HEROES);
+		assertTrue(buttons.canMirror());
+	}
 }

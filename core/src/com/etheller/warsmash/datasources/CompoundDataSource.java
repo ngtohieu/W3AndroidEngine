@@ -108,11 +108,14 @@ public class CompoundDataSource implements DataSource {
 	// Data prepared as a folder has many files only under their alias target, and only CASC resolves aliases itself.
 	// The path as asked wins, so CASC sources behave as before.
 	private volatile Map<String, String> fileAliases = Collections.emptyMap();
+	/** Where {@link #fileAliases} are from; null when there are none. */
+	private volatile CascDataSource.ParsedAliases parsedAliases;
 	/** The hash codes of the alias sources, so that a path without an alias is answered without normalizing it. */
 	private volatile IntSet aliasHashes = new IntSet();
 
 	private void loadFileAliases() {
 		this.fileAliases = Collections.emptyMap();
+		this.parsedAliases = null;
 		this.aliasHashes = new IntSet();
 		final int index = findSourceIndex("filealiases.json");
 		if (index == MISSING) {
@@ -120,13 +123,15 @@ public class CompoundDataSource implements DataSource {
 		}
 		try (InputStream stream = this.mpqList.get(index).getResourceAsStream("filealiases.json")) {
 			if (stream != null) {
-				final Map<String, String> aliases = CascDataSource.cachedFileAliases(stream);
+				final CascDataSource.ParsedAliases parsed = CascDataSource.cachedFileAliases(stream);
+				final Map<String, String> aliases = parsed.aliases;
 				final IntSet hashes = new IntSet(aliases.size());
 				for (final String source : aliases.keySet()) {
 					hashes.add(source.hashCode());
 				}
 				this.aliasHashes = hashes;
 				this.fileAliases = aliases;
+				this.parsedAliases = parsed;
 			}
 		}
 		catch (final IOException | RuntimeException e) {
@@ -388,6 +393,17 @@ public class CompoundDataSource implements DataSource {
 			}
 		}
 		return this.mpqList.get(index).originOf(path);
+	}
+
+	@Override
+	public boolean mayHaveFolder(final String folder) {
+		for (final DataSource source : this.mpqList) {
+			if (source.mayHaveFolder(folder)) {
+				return true;
+			}
+		}
+		final CascDataSource.ParsedAliases aliases = this.parsedAliases;
+		return (aliases != null) && aliases.folders().contains(CascDataSource.normalizePath(folder));
 	}
 
 	@Override

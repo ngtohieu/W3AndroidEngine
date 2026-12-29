@@ -618,8 +618,11 @@ public class BattleNetUI {
 				final HostedGameVisibility hostedGameVisibility = BattleNetUI.this.publicGameRadio.isChecked()
 						? HostedGameVisibility.PUBLIC
 						: HostedGameVisibility.PRIVATE;
-				Jass2.loadConfig(BattleNetUI.this.customCreateCurrentMap, uiViewport, uiScene, rootFrame,
-						BattleNetUI.this.customCreateCurrentMapConfig, WarsmashConstants.JASS_FILE_LIST).config();
+				try (Jass2.ConfigEnvironment environment = Jass2.loadConfig(BattleNetUI.this.customCreateCurrentMap,
+						uiViewport, uiScene, rootFrame, BattleNetUI.this.customCreateCurrentMapConfig,
+						WarsmashConstants.JASS_FILE_LIST)) {
+					environment.config();
+				}
 				int mapPlayerSlots = 0;
 				for (int i = 0; (i < (WarsmashConstants.MAX_PLAYERS - 4))
 						&& (mapPlayerSlots < BattleNetUI.this.customCreateCurrentMapConfig.getPlayerCount()); i++) {
@@ -929,8 +932,10 @@ public class BattleNetUI {
 		this.gameChatroomMapConfig = war3MapConfig;
 		war3MapConfig.applyPlayerLayout(mapInfo);
 		war3MapConfig.applyPlayerNames(mapInfo, this.rootFrame::getTrigStr);
-		Jass2.loadConfig(map, this.uiViewport, this.uiScene, this.rootFrame, war3MapConfig,
-				WarsmashConstants.JASS_FILE_LIST).config();
+		try (Jass2.ConfigEnvironment environment = Jass2.loadConfig(map, this.uiViewport, this.uiScene, this.rootFrame,
+				war3MapConfig, WarsmashConstants.JASS_FILE_LIST)) {
+			environment.config();
+		}
 		final IntIntMap serverSlotToMapSlot = new IntIntMap(WarsmashConstants.MAX_PLAYERS);
 		final IntIntMap mapSlotToServerSlot = new IntIntMap(WarsmashConstants.MAX_PLAYERS);
 		int serverSlot = 0;

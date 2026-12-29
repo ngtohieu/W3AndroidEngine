@@ -204,6 +204,13 @@ final class LanStandby {
 		this.host = null;
 	}
 
+	/** This participant will not be the host: those that came to it look elsewhere. */
+	void turnAway() {
+		for (final LanConnection c : new ArrayList<LanConnection>(this.visitors)) {
+			c.close("no host here");
+		}
+	}
+
 	/** The host turned out not to be gone (or another participant took over): those that waited are sent to it. */
 	void hostFound() {
 		for (final Held h : new ArrayList<Held>(this.held)) {

@@ -32,6 +32,8 @@ import com.etheller.warsmash.parsers.w3x.UnpackedMapRestore;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.util.AtomicFileWrite;
 
+import net.warsmash.util.FileReplace;
+
 /**
  * Maps and campaigns the player gets from the map sites. What comes from there is untrusted data: it is only ever read
  * as an archive, never run, is kept under a name made safe, is limited in size and has to open as a map before it is
@@ -444,7 +446,7 @@ public final class MapDownloads {
 		final File aside = AtomicFileWrite.temporary(target, ASIDE);
 		// With the map's own date it would count at once as what a stopped process left.
 		target.setLastModified(System.currentTimeMillis());
-		Files.move(target.toPath(), aside.toPath());
+		FileReplace.replace(target, aside);
 		return aside;
 	}
 
@@ -465,7 +467,7 @@ public final class MapDownloads {
 			DataPackage.deleteTree(aside);
 		}
 		else {
-			Files.move(aside.toPath(), target.toPath());
+			FileReplace.replace(aside, target);
 		}
 	}
 
@@ -633,7 +635,7 @@ public final class MapDownloads {
 		final File target = new File(new File(root, CustomContent.DOWNLOAD_FOLDER), name);
 		final File before = setAside(target);
 		try {
-			Files.move(folder.staging.toPath(), target.toPath());
+			FileReplace.replace(folder.staging, target);
 		}
 		finally {
 			dropOrRestore(before, target);

@@ -3,13 +3,17 @@ package com.etheller.warsmash.parsers.jass.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CPathingTextures;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
 
 /** Units a map script moves itself: knockbacks, dashes and missiles made of units. */
 class ScriptedMovementTest {
@@ -89,6 +93,40 @@ class ScriptedMovementTest {
 		assertTrue(unit(map, "walk").getX() < 3000, "thrown back");
 		ComputerPlayerNativesTest.run(map.game, 200);
 		assertEquals(4000, unit(map, "walk").getX(), 16);
+	}
+
+	/** A pad of a map that throws whoever steps on it to another place, with a bend of the way just inside. */
+	@Test
+	@SuppressWarnings("unchecked")
+	void aUnitThrownElsewhereByARegionAtABendOfItsWayIsThrownOnce() throws Exception {
+		for (final boolean bend : new boolean[] { false, true }) {
+			final CSimulation game = ComputerPlayersEnduranceTest.newGame(0,
+					ComputerPlayersEnduranceTest.unit("walk", 420, 270, 31, 1, 90, 1.35f, false), "", "", "",
+					new CPathingTextures(null));
+			final ScriptedMap map = new ScriptedMap(game, "globals\nunit u\ninteger n = 0\nendglobals\n"
+					+ "function Pad takes nothing returns nothing\nset n = n + 1\ncall SetUnitX(u, 5000)\n"
+					+ "call SetUnitY(u, 5000)\nendfunction\nfunction main takes nothing returns nothing\n"
+					+ "local trigger a = CreateTrigger()\nlocal region r = CreateRegion()\n"
+					+ "call RegionAddRect(r, Rect(2896, 2800, 3096, 3200))\n"
+					+ "call TriggerRegisterEnterRegion(a, r, null)\ncall TriggerAddAction(a, function Pad)\n"
+					+ "set u = CreateUnit(Player(0), 'walk', 2600, 3000, 0)\n"
+					+ "if IssuePointOrder(u, \"move\", 3400, 3000) then\nendif\nendfunction\n");
+			ComputerPlayerNativesTest.run(game, 6);
+			final CUnit walker = unit(map, "walk");
+			if (bend) {
+				((List<CPathPoint>) TestObjects.get(walker.getMoveBehavior(), "path")).add(0,
+						new CPathPoint(2883, 3000));
+			}
+			for (int i = 0; (i < 60) && (map.integer("n") == 0); i++) {
+				game.update();
+			}
+			assertEquals(1, map.integer("n"));
+			assertEquals(5000, walker.getX(), 30, "bend: " + bend);
+			assertEquals(5000, walker.getY(), 30, "bend: " + bend);
+			ComputerPlayerNativesTest.run(game, 10);
+			assertEquals(1, map.integer("n"), "bend: " + bend);
+			assertTrue(walker.getY() < 5000, "it keeps its order");
+		}
 	}
 
 	@Test

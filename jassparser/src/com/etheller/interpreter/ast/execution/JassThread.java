@@ -15,6 +15,11 @@ public class JassThread {
 	public int instructionPtr;
 	public boolean sleeping = false;
 	/**
+	 * The time the wait that just ended was due, 0 for none. Read by the next wait of the same step's run, so it never
+	 * outlives a step and is not saved.
+	 */
+	public transient double wakeTime;
+	/**
 	 * Operations since the thread started or last waited, counted as in the original game (see
 	 * {@link com.etheller.interpreter.ast.util.JassSettings#OP_LIMIT}).
 	 */
@@ -63,6 +68,7 @@ public class JassThread {
 		this.instructionPtr = -1;
 		this.sleeping = false;
 		this.sleepEndsThread = false;
+		this.wakeTime = 0;
 		this.opCount = 0;
 		this.parent = null;
 	}

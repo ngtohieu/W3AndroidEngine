@@ -20,9 +20,9 @@ public class CFogModifierJassMulti extends AllocatedHandle implements CFogModifi
 	}
 
 	@Override
-	public void applyNow(final CSimulation game) {
+	public void show(final CSimulation game) {
 		for (final CFogModifierJass modifier : this.modifiers) {
-			modifier.applyNow(game);
+			modifier.show(game);
 		}
 	}
 

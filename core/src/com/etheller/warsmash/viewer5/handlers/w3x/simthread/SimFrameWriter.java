@@ -12,8 +12,6 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableChanges;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -24,7 +22,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityGoldMinable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityOverlayedMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
@@ -81,6 +82,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 	private long[] keys = new long[64];
 	private CUnit[] unitRows = new CUnit[64];
 	private CItem[] itemRows = new CItem[64];
+	private final DestructableRows destructableRows = new DestructableRows();
 
 	private CProjectile[] knownProjectiles = new CProjectile[16];
 	private int[] knownProjectileIds = new int[16];
@@ -89,8 +91,20 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 	private int[] nextProjectileIds = new int[16];
 	private int nextProjectileId = 1;
 
+	/** A unit nobody sees is written whole in one of so many frames. A power of two. */
+	private static final int UNSEEN_WHOLE_FRAMES = 16;
+	static final int UNSEEN_KEPT_FLAGS = UnitFrameState.HIDDEN | UnitFrameState.DEAD
+			| UnitFrameState.VISIBLE_TO_LOCAL | UnitFrameState.BUILDING;
+	/** The units of the frame before, for the rows that are taken over from it; emptied once its slot is used anew. */
+	private UnitFrameState lastUnits;
+	private int unitFrames;
+	private long wholeUnitRows;
+
 	private byte[] lastFog = new byte[0];
 	private int lastFogLength = -1;
+	/** The cells last looked at and their version then. */
+	private byte[] seenFogCells;
+	private int seenFogCellsVersion;
 	private int fogVersion;
 
 	private long steps;
@@ -130,6 +144,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 
 	public void setLocalPlayerIndex(final int localPlayerIndex) {
 		this.localPlayerIndex = localPlayerIndex;
+		this.lastUnits = null;
 	}
 
 	public int getLocalPlayerIndex() {
@@ -296,6 +311,11 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		}
 	}
 
+	/** How many rows of units were written whole and not taken over from the frame before. */
+	public long getWholeUnitRows() {
+		return this.wholeUnitRows;
+	}
+
 	private void report(final SimFrame frame) {
 		Log.info("SIMFRAME steps=" + this.steps + " dropped=" + this.droppedFrames + " avg_us="
 				+ ((this.totalNanos / this.steps) / 1000) + " window_us=" + ((this.windowNanos / REPORT_STEPS) / 1000)
@@ -319,7 +339,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		writeUnits(game, frame.units, local, fog, grid);
 		writeProjectiles(game, frame.projectiles);
 		writeItems(game, frame.items, fog, grid);
-		writeDestructables(game, frame.trees);
+		frame.trees = this.destructableRows.write(game.getDestructables(), game.getDestructableChanges());
 		writeFog(frame, fog);
 		if (this.uiPart != null) {
 			this.uiPart.accept(game, frame);
@@ -361,11 +381,103 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (!sorted) {
 			Arrays.sort(this.keys, 0, total);
 		}
+		final UnitFrameState last = (local != null) && (this.visionPlayer == VISION_NONE) && (this.lastUnits != state)
+				? this.lastUnits
+				: null;
+		final int frame = this.unitFrames++;
+		if (last != null) {
+			// Column by column all rows together cost less than a few of them one by one; most keep their number.
+			state.copyFrom(last);
+			state.clear();
+		}
+		int lastRow = 0;
 		for (int i = 0; i < total; i++) {
 			final CUnit unit = this.unitRows[sorted ? i : (int) this.keys[i]];
-			writeUnit(game, state, state.addRow(), unit, local, fog, grid);
+			final int row = state.addRow();
+			if (last != null) {
+				final int handle = unit.getHandleId();
+				while ((lastRow < last.count) && (last.handle[lastRow] < handle)) {
+					lastRow++;
+				}
+				if ((lastRow < last.count) && (last.handle[lastRow] == handle)
+						&& (((frame + handle) & (UNSEEN_WHOLE_FRAMES - 1)) != 0)
+						&& writeUnseen(game, state, row, unit, last, lastRow, local, fog, grid)) {
+					continue;
+				}
+			}
+			this.wholeUnitRows++;
+			writeUnit(game, state, row, unit, local, fog, grid);
+		}
+		this.lastUnits = (this.visionPlayer == VISION_NONE) ? state : null;
+		if (local != null) {
+			countMineWorkers(game, state, total);
 		}
 		Arrays.fill(this.unitRows, 0, total, null);
+	}
+
+	/**
+	 * A unit that the fog hides from the player, now as in the frame before, is not drawn: of its row its place, its
+	 * life and whether it is seen, dead or taken off the map are read anew, the rest is that of the frame before.
+	 * Reading all there is of every unit of a large map takes most of the time of a frame. False for a unit whose row
+	 * has to be written: one of the player's side, a building, which the player may remember, and one that changed.
+	 */
+	private boolean writeUnseen(final CSimulation game, final UnitFrameState state, final int row, final CUnit unit,
+			final UnitFrameState last, final int lastRow, final CPlayer local, final CPlayerFogOfWar fog,
+			final PathingGrid grid) {
+		final int kept = last.flags[lastRow] & UNSEEN_KEPT_FLAGS;
+		if ((kept & (UnitFrameState.VISIBLE_TO_LOCAL | UnitFrameState.BUILDING)) != 0) {
+			return false;
+		}
+		final int owner = unit.getPlayerIndex();
+		if ((last.serial[lastRow] != unit.getCreationSerial()) || (last.owner[lastRow] != owner)
+				|| (last.typeId[lastRow] != unit.getTypeId().getValue()) || local.hasAlliance(owner, CAllianceType.PASSIVE)
+				|| sharesControl(game, owner)) {
+			return false;
+		}
+		final boolean dead = unit.isDead() && !unit.isMadeWithoutLife();
+		if ((dead != ((kept & UnitFrameState.DEAD) != 0)) || (unit.isHidden() != ((kept & UnitFrameState.HIDDEN) != 0))) {
+			return false;
+		}
+		final float x = unit.getX();
+		final float y = unit.getY();
+		if (isVisibleToViewer(game, unit, dead, x, y, fog, grid)) {
+			return false;
+		}
+		if (row != lastRow) {
+			state.copyRow(last, lastRow, row);
+		}
+		state.x[row] = x;
+		state.y[row] = y;
+		state.z[row] = unit.getFlyHeight();
+		state.facing[row] = unit.getFacing();
+		state.life[row] = unit.getLife();
+		state.mineWorkers[row] = 0;
+		return true;
+	}
+
+	/** Adds each worker of the local player to the row of its gold mine, once every row is there. */
+	private void countMineWorkers(final CSimulation game, final UnitFrameState state, final int total) {
+		for (int i = 0; i < total; i++) {
+			final CUnit unit = this.unitRows[i];
+			if (unit.getPlayerIndex() != this.localPlayerIndex) {
+				continue;
+			}
+			final CUnit mine = MineWorkers.mineOf(unit);
+			if (mine != null) {
+				addMineWorkers(state, mine, 1);
+			}
+			final int comingIn = MineWorkers.comingIn(game, unit);
+			if (comingIn > 0) {
+				addMineWorkers(state, unit, comingIn);
+			}
+		}
+	}
+
+	private static void addMineWorkers(final UnitFrameState state, final CUnit mine, final int count) {
+		final int row = state.indexOf(mine.getHandleId(), mine.getCreationSerial());
+		if (row >= 0) {
+			state.mineWorkers[row] += count;
+		}
 	}
 
 	/** The unit's owner shares control with the local player (1.29: the green circle, as for the player's own). */
@@ -378,7 +490,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		final int owner = unit.getPlayerIndex();
 		final float x = unit.getX();
 		final float y = unit.getY();
-		final boolean dead = unit.isDead();
+		final boolean dead = unit.isDead() && !unit.isMadeWithoutLife();
 		final MovementType movementType = unit.getMovementType();
 		int flags = 0;
 		if (unit.isHidden()) {
@@ -395,15 +507,21 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		}
 		if (unit.isBuilding()) {
 			flags |= UnitFrameState.BUILDING;
+			if (unit.wasSeenAtStart(this.localPlayerIndex)) {
+				flags |= UnitFrameState.SEEN_AT_START;
+			}
 		}
 		final int queueFirst = unit.getQueueFirstTypeId();
+		final CAbilityHero heroData = unit.getHeroData();
+		final boolean hero = (heroData != null) && !heroData.isDisabled();
 		if (unit.getBuildQueueTypes()[0] != null) {
 			flags |= UnitFrameState.BUSY;
 		}
-		if (unit.isHero()) {
+		if (hero) {
 			flags |= UnitFrameState.HERO;
 		}
-		if (unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null)) {
+		if (UnitFrameState.showsHeroBar(hero, unit.isIllusion(),
+				(local == null) || local.hasAlliance(owner, CAllianceType.PASSIVE))) {
 			flags |= UnitFrameState.HERO_BAR;
 		}
 		if (unit.isPaused()) {
@@ -511,7 +629,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		state.life[row] = unit.getLife();
 		state.manaFraction[row] = maxMana > 0 ? unit.getMana() / maxMana : 0f;
 		state.playerColor[row] = ownerPlayer == null ? owner : ownerPlayer.getColor();
-		state.vertexColor[row] = packColor(unit.getVertexColor());
+		state.vertexColor[row] = packColor(unit.getShownVertexColor());
 		state.orderId[row] = unit.getCurrentOrderId();
 		state.queueFirstType[row] = queueFirst;
 		state.pathCount[row] = (byte) unit.copyPathPoints(state.path, row * UnitFrameState.PATH_POINTS * 2,
@@ -533,16 +651,24 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		state.relation[row] = (byte) (local == null ? 0
 				: AllyColorFilter.relation(game, this.localPlayerIndex, state.teamPlayer[row]));
 		state.level[row] = unit.getUnitType().getLevel();
-		state.heroLevel[row] = unit.getHeroData() != null ? unit.getHeroData().getHeroLevel() : 0;
+		state.heroLevel[row] = heroData != null ? heroData.getHeroLevel() : 0;
+		state.mineWorkers[row] = 0;
 		state.collisionSize[row] = unit.getUnitType().getCollisionSize();
 	}
 
 	/** The minimap landmark the unit is (see {@code RenderUnit.LANDMARK_*}), from its abilities and type. */
 	private static int landmarkKind(final CUnit unit) {
-		if (unit.getGoldMineData() != null) {
-			return 1;
+		final List<CAbility> abilities = unit.getAbilities();
+		CAbility overlayed = null;
+		for (int i = 0, n = abilities.size(); i < n; i++) {
+			final CAbility ability = abilities.get(i);
+			if (CAbilityGoldMinable.isGoldMinable(ability)) {
+				return 1;
+			}
+			if ((overlayed == null) && (ability instanceof CAbilityOverlayedMine)) {
+				overlayed = ability;
+			}
 		}
-		final CAbilityOverlayedMine overlayed = unit.getOverlayedGoldMineData();
 		if (overlayed != null) {
 			return overlayed instanceof CAbilityEntangledMine ? 2 : 3;
 		}
@@ -734,72 +860,6 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		Arrays.fill(this.itemRows, 0, total, null);
 	}
 
-	/**
-	 * A map has thousands of trees and most steps change none, so a frame takes up the rows its arrays still hold and
-	 * writes those that changed since; all of them for new arrays, a new or removed tree, a loaded game or too many changes.
-	 */
-	private void writeDestructables(final CSimulation game, final WorldObjectFrameState state) {
-		final List<CDestructable> destructables = game.getDestructables();
-		final CDestructableChanges changes = game.getDestructableChanges();
-		final int total = destructables.size();
-		if ((state.keptBy == this) && (state.keptRows == total) && (state.keptRestarts == changes.restarts())
-				&& changes.isKnownSince(state.keptChanges)) {
-			state.restoreRows(total);
-			for (long i = state.keptChanges; i < changes.count(); i++) {
-				final CDestructable destructable = changes.get(i);
-				writeDestructable(state, state.indexOf(destructable.getHandleId()), destructable);
-			}
-		}
-		else {
-			writeAllDestructables(destructables, state);
-			state.keptBy = this;
-			state.keptRows = total;
-			state.keptRestarts = changes.restarts();
-		}
-		state.keptChanges = changes.count();
-	}
-
-	private void writeAllDestructables(final List<CDestructable> destructables, final WorldObjectFrameState state) {
-		final int total = destructables.size();
-		if (this.keys.length < total) {
-			this.keys = new long[Math.max(total, this.keys.length * 2)];
-		}
-		boolean sorted = true;
-		int previous = Integer.MIN_VALUE;
-		for (int i = 0; i < total; i++) {
-			final int handle = destructables.get(i).getHandleId();
-			this.keys[i] = (((long) handle) << 32) | i;
-			if (handle <= previous) {
-				sorted = false;
-			}
-			previous = handle;
-		}
-		if (!sorted) {
-			Arrays.sort(this.keys, 0, total);
-		}
-		for (int i = 0; i < total; i++) {
-			writeDestructable(state, state.addRow(), destructables.get((int) this.keys[i]));
-		}
-	}
-
-	private static void writeDestructable(final WorldObjectFrameState state, final int row,
-			final CDestructable destructable) {
-		final float maxLife = destructable.getMaxLife();
-		state.handle[row] = destructable.getHandleId();
-		state.serial[row] = destructable.getCreationSerial();
-		state.x[row] = destructable.getX();
-		state.y[row] = destructable.getY();
-		state.z[row] = destructable.getFlyHeight();
-		state.speed[row] = 0f;
-		state.target[row] = 0;
-		state.life[row] = maxLife > 0 ? destructable.getLife() / maxLife : 0f;
-		state.flags[row] = WorldObjectFrameState.VISIBLE
-				| (destructable.isDead() ? WorldObjectFrameState.DEAD : 0)
-				| (destructable.isBlighted() ? WorldObjectFrameState.BLIGHTED : 0)
-				| (destructable.getDestType().getTargetedAs().contains(CTargetType.TREE)
-						? WorldObjectFrameState.TREE : 0);
-	}
-
 	private CPlayerFogOfWar viewedFog(final CSimulation game, final CPlayer local, final PathingGrid grid) {
 		if (this.visionPlayer == VISION_NONE) {
 			return local == null ? null : local.getFogOfWar();
@@ -871,6 +931,12 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			return;
 		}
 		final byte[] cells = fog.getFogOfWarBuffer().array();
+		if ((cells == this.seenFogCells) && (fog.getCellsVersion() == this.seenFogCellsVersion)) {
+			frame.fogVersion = this.fogVersion;
+			return;
+		}
+		this.seenFogCells = cells;
+		this.seenFogCellsVersion = fog.getCellsVersion();
 		final int length = cells.length;
 		boolean changed = length != this.lastFogLength;
 		if (!changed) {

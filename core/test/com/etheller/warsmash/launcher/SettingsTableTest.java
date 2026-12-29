@@ -35,6 +35,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.input.touch.MouseDirection;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.input.touch.ControlScheme;
@@ -216,6 +217,7 @@ class SettingsTableTest {
 		final GameOptions options = game();
 		// A started game tells its shadows, which the graphics decide while the player chose none.
 		options.noteStartedUnitShadows(LauncherOptions.unitShadowsDefault(launcher()));
+		options.noteStartedReforged(launcher().graphicsSet() != GraphicsSet.CLASSIC);
 		final Map<String, Integer> answers = answers(options);
 		for (final Map.Entry<LauncherOptions.Row, String> entry : names.entrySet()) {
 			final boolean opposite = entry.getValue().startsWith("!");
@@ -391,6 +393,35 @@ class SettingsTableTest {
 			assertEquals(percent, launcher().hudScalePercent());
 			assertEquals(percent / 100f, touch().hudScale);
 		}
+		assertEquals(100, launcher().groupButtonPercent());
+		assertEquals(1f, touch().groupButtonScale);
+		for (int percent = 100; percent <= 200; percent += TouchSettings.GROUP_BUTTON_STEP_PERCENT) {
+			launcher().setGroupButtonPercent(percent);
+			assertEquals(percent, launcher().groupButtonPercent());
+			assertEquals(percent / 100f, touch().groupButtonScale);
+		}
+	}
+
+	@Test
+	void aSavedGroupButtonSizeBetweenTheStepsIsTheNearestOne() throws Exception {
+		launcher().setTouch("GroupButtonScale", "1.33");
+		assertEquals(135, launcher().groupButtonPercent());
+		assertEquals(1.35f, touch().groupButtonScale);
+		assertEquals(5, TouchSettings.GROUP_BUTTON_STEP_PERCENT);
+	}
+
+	@Test
+	void theRemovedUpsideDownIsKeptAsBothMouseSwitches() throws Exception {
+		assertFalse(launcher().mouseInvertedX());
+		launcher().setTouch("MouseDirection", "UPSIDE_DOWN");
+		assertTrue(launcher().mouseInvertedX());
+		assertTrue(launcher().mouseInvertedY());
+		launcher().setMouseDirection(MouseDirection.TURNED_LEFT);
+		assertTrue(launcher().mouseInvertedX());
+		assertTrue(launcher().mouseInvertedY());
+		launcher().setMouseInverted(false, true);
+		assertFalse(launcher().mouseInvertedX());
+		assertTrue(launcher().mouseInvertedY());
 	}
 
 	@Test
@@ -403,7 +434,7 @@ class SettingsTableTest {
 	@Test
 	void anUnreadableTouchNumberIsTheDefaultAndNeverKeepsTheGameShut() throws Exception {
 		final TreeSet<String> keys = new TreeSet<>(touchNumbers(PAGES[0]).keySet());
-		keys.addAll(Arrays.asList("BoxHoldMs", "MagnetTapDp", "HudScale", "PenSlopDp", "TapMaxMs", "PinchStartRatio",
+		keys.addAll(Arrays.asList("BoxHoldMs", "MagnetTapDp", "HudScale", "GroupButtonScale", "PenSlopDp", "TapMaxMs", "PinchStartRatio",
 				"EdgeScrollSpeed"));
 		final Map<String, Object> unset = fields(touch());
 		for (final String key : keys) {
@@ -424,6 +455,8 @@ class SettingsTableTest {
 			assertEquals(launcher().boxHoldMs(), touch().boxHoldMs, odd);
 			launcher().setTouch("HudScale", odd);
 			assertEquals(launcher().hudScalePercent() / 100f, touch().hudScale, 0.01f, odd);
+			launcher().setTouch("GroupButtonScale", odd);
+			assertEquals(launcher().groupButtonPercent() / 100f, touch().groupButtonScale, 0.01f, odd);
 		}
 	}
 

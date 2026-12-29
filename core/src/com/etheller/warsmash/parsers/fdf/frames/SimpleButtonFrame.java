@@ -18,7 +18,7 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 	private boolean highlightOnMouseOver;
 	private boolean mouseOver = false;
 	private boolean pushed = false;
-	private boolean lit;
+	private float glow;
 
 	private UIFrame activeChild;
 	private UIFrame activeTextChild;
@@ -131,22 +131,23 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 		if (this.activeChild != null) {
 			this.activeChild.render(batch, baseFont, glyphLayout);
 		}
-		final UIFrame textChild = this.lit && this.enabled && !this.pushed && (this.highlightText != null)
-				? this.highlightText
-				: this.activeTextChild;
-		if (textChild != null) {
-			textChild.render(batch, baseFont, glyphLayout);
+		if (this.activeTextChild != null) {
+			this.activeTextChild.render(batch, baseFont, glyphLayout);
 		}
-		if ((this.mouseOver || this.lit) && (this.controlMouseOverHighlight != null)) {
+		if ((this.mouseOver || (this.glow > 0)) && (this.controlMouseOverHighlight != null)) {
+			if (this.controlMouseOverHighlight instanceof TextureFrame) {
+				((TextureFrame) this.controlMouseOverHighlight).setFaded(this.mouseOver ? 0 : 1 - this.glow);
+			}
 			this.controlMouseOverHighlight.render(batch, baseFont, glyphLayout);
 		}
 	}
 
 	/**
-	 * Shows the button as if the mouse were over it, as a button flashing to draw attention does.
+	 * Lays the light the button has under the mouse over it, at 0 to 1 of its strength, as a button flashing to draw
+	 * attention does.
 	 */
-	public void setLit(final boolean lit) {
-		this.lit = lit;
+	public void setGlow(final float glow) {
+		this.glow = glow;
 	}
 
 	@Override

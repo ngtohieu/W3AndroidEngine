@@ -147,9 +147,9 @@ public class CGameplayConstants {
 	private final float agiMoveBonus;
 	private final float agiAttackSpeedBonus;
 
-	private final int needHeroXPFormulaA;
-	private final int needHeroXPFormulaB;
-	private final int needHeroXPFormulaC;
+	private final float needHeroXPFormulaA;
+	private final float needHeroXPFormulaB;
+	private final float needHeroXPFormulaC;
 	private final int grantHeroXPFormulaA;
 	private final int grantHeroXPFormulaB;
 	private final int grantHeroXPFormulaC;
@@ -416,9 +416,9 @@ public class CGameplayConstants {
 		this.maxHeroLevel = miscData.getFieldValue("MaxHeroLevel");
 		this.maxUnitLevel = miscData.getFieldValue("MaxUnitLevel");
 
-		this.needHeroXPFormulaA = miscData.getFieldValue("NeedHeroXPFormulaA");
-		this.needHeroXPFormulaB = miscData.getFieldValue("NeedHeroXPFormulaB");
-		this.needHeroXPFormulaC = miscData.getFieldValue("NeedHeroXPFormulaC");
+		this.needHeroXPFormulaA = miscData.getFieldFloatValue("NeedHeroXPFormulaA");
+		this.needHeroXPFormulaB = miscData.getFieldFloatValue("NeedHeroXPFormulaB");
+		this.needHeroXPFormulaC = miscData.getFieldFloatValue("NeedHeroXPFormulaC");
 		this.grantHeroXPFormulaA = miscData.getFieldValue("GrantHeroXPFormulaA");
 		this.grantHeroXPFormulaB = miscData.getFieldValue("GrantHeroXPFormulaB");
 		this.grantHeroXPFormulaC = miscData.getFieldValue("GrantHeroXPFormulaC");
@@ -427,8 +427,8 @@ public class CGameplayConstants {
 		this.grantNormalXPFormulaC = miscData.getFieldValue("GrantNormalXPFormulaC");
 
 		// NeedHeroXP is the total experience for each level, starting at level 2 (200, 500, 900, 1400...).
-		this.needHeroXpSum = parseTable(miscData.getField("NeedHeroXP"), this.needHeroXPFormulaA,
-				this.needHeroXPFormulaB, this.needHeroXPFormulaC, this.maxHeroLevel, 2);
+		this.needHeroXpSum = parseHeroXpTable(miscData.getField("NeedHeroXP"), this.needHeroXPFormulaA,
+				this.needHeroXPFormulaB, this.needHeroXPFormulaC, this.maxHeroLevel);
 		// The last entry repeats the one before it: no level beyond the cap needs more experience.
 		if (this.needHeroXpSum.length > 1) {
 			this.needHeroXpSum[this.needHeroXpSum.length - 1] = this.needHeroXpSum[this.needHeroXpSum.length - 2];
@@ -1103,6 +1103,26 @@ public class CGameplayConstants {
 				result[i] = ABDataText.parseInt(splitTxt[i]);
 			} else {
 				result[i] = (formulaA * result[i - 1]) + (formulaB * (i + firstLevel)) + formulaC;
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * The hero table's factors may be fractions; each entry is worked out in single precision and cut to a whole
+	 * number before the next one builds on it.
+	 */
+	static int[] parseHeroXpTable(final String txt, final float formulaA, final float formulaB, final float formulaC,
+			final int tableSize) {
+		final String[] splitTxt = txt.split(",");
+		final int[] result = new int[tableSize];
+		for (int i = 0; i < tableSize; i++) {
+			if (i < splitTxt.length) {
+				result[i] = ABDataText.parseInt(splitTxt[i]);
+			} else {
+				// the first entry is level 2
+				result[i] = (int) ((float) ((float) (formulaA * result[i - 1]) + (float) (formulaB * (i + 2)))
+						+ formulaC);
 			}
 		}
 		return result;

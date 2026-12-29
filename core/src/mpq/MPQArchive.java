@@ -23,6 +23,7 @@ public class MPQArchive {
 	private BlockTable blockTable;
 	private short version;
 	private long archiveSize;
+	private boolean sectorChecksumsTold;
 	
 	/** The locale a file is read in when an archive holds it for several; Storm is told the language of the game. */
 	private static volatile int preferredLocale = 0x409;
@@ -38,6 +39,8 @@ public class MPQArchive {
 	// bytes of an archive header read at once: past the 8 of the identifier and size, enough for every format version
 	private static final int HEADER_READ = 256;
 	private static final int MAX_TABLE_ENTRIES = 1 << 22;
+	// the most read at once while the header is looked for, a multiple of the 512 bytes it is aligned to
+	private static final int MAX_SEARCH_WINDOW = 1 << 16;
 	
 	// how much of a header has to be right, see readHeaderAt
 	private static final int WHOLE_TABLES = 0;
@@ -87,10 +90,31 @@ public class MPQArchive {
 		return archiveheader;
 	}
 	
+	// the first offset at which an identifier of either kind stands, or -1 when there is none
+	private static long firstIdentifier(SeekableByteChannel in, long start, long size) throws IOException{
+		// most archives start with theirs: the window is small at first
+		int length = 512;
+		ByteBuffer window = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+		for( long offset = start ; offset + FileHeader.STRUCT_SIZE <= size ; offset+= length ){
+			if( offset > start && length < MAX_SEARCH_WINDOW ){
+				length = MAX_SEARCH_WINDOW;
+				window = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+			}
+			window.clear();
+			readFully(in, offset, window);
+			for( int at = 0 ; at + FileHeader.STRUCT_SIZE <= window.position() ; at+= 512 ){
+				int identifier = window.getInt(at);
+				if( identifier == FileHeader.ARCHIVE_IDENTIFIER_INT || identifier == FileHeader.USERDATA_IDENTIFIER_INT ) return offset + at;
+			}
+		}
+		return -1;
+	}
+	
 	// locates the archive header from within a SeekableByteChannel
 	private ArchiveHeader locateArchive(SeekableByteChannel in) throws IOException, MPQException{
 		long size = in.size();
-		long start = in.position() & ~(512 - 1);
+		long start = firstIdentifier(in, in.position() & ~(512 - 1), size);
+		if( start < 0 ) throw new MPQException("channel does not contain a MPQ archive");
 		ArchiveHeader archiveheader = locateArchive(in, start, size, WHOLE_TABLES);
 		if( archiveheader == null ) archiveheader = locateArchive(in, start, size, ANY_BLOCK_COUNT);
 		// no candidate passed: use the first identifier as before, and let loading its tables report what is wrong
@@ -104,7 +128,7 @@ public class MPQArchive {
 		FileHeader header = new FileHeader(id);
 		
 		// look for a header at every 512 bytes: the first that holds a plausible archive is the one
-		for( long offset = start ; offset + FileHeader.STRUCT_SIZE <= size ; offset+= 512 ){
+		for( long offset = start ; offset >= 0 ; offset = firstIdentifier(in, offset + 512, size) ){
 			id.clear();
 			if( !readFully(in, offset, id) ) break;
 			int identifier = header.getIdentifierInt();
@@ -328,6 +352,14 @@ public class MPQArchive {
 		if( version >= 2 ) Log.warn("het and bet tables not supported");
 	}
 	
+	/** Told once for an archive: a map may have them on each of its files. */
+	void sectorChecksumsNotRead(){
+		if( !sectorChecksumsTold ){
+			sectorChecksumsTold = true;
+			Log.warn("block sector CRC reading currently not supported");
+		}
+	}
+	
 	public MPQArchive(SeekableByteChannel in) throws MPQException, IOException{
 		loadArchive(in, false);
 	}
@@ -359,6 +391,12 @@ public class MPQArchive {
 	private boolean isFileBlock(int block){
 		int flags = blockTable.lookupEntry(block).flags;
 		return (flags & BlockTable.FLAG_EXISTS) != 0 && (flags & BlockTable.FLAG_DELETE_MARKER) == 0;
+	}
+	
+	/** How many files the archive has, one in several locales counted once. */
+	public int countFiles(){
+		if( hashTable == null || blockTable == null ) return 0;
+		return hashTable.countNames(blockTable.size(), this::isFileBlock);
 	}
 	
 	private int lookupBlock(HashLookup hash) throws MPQException{

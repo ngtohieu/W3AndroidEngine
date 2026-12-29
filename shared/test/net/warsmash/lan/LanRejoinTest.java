@@ -488,4 +488,66 @@ class LanRejoinTest {
 		waitFor("the end of the link", () -> told[0]);
 		assertEquals(java.util.Arrays.asList(LanClient.LEFT_REASON), b.rec.disconnects);
 	}
+
+	/** The try to come back that was under way when the player left breaks too: the next one tells the leave. */
+	@Test
+	void theHostHearsOfALeaveGivenWhileATryToComeBackWentUnanswered() throws Exception {
+		this.env.timings.silenceMs = 400;
+		this.env.timings.reconnectRetryMs = 30;
+		this.env.timings.absentAfterMs = 60000;
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final LanClient.Config config = LanTestSupport.clientConfig("B");
+		config.reconnectMs = 30000;
+		final Node b = this.env.join(config);
+		waitFor("welcome B", () -> b.rec.welcome != null);
+		this.env.startGame(a, b);
+		final LanFaultInjector faults = new LanFaultInjector(1);
+		b.loop.setFaultInjector(faults);
+		faults.freeze(60000);
+		waitFor("the loss", () -> b.rec.reconnecting > 0);
+		final java.lang.reflect.Field link = LanClient.class.getDeclaredField("conn");
+		link.setAccessible(true);
+		final boolean[] told = new boolean[1];
+		final boolean[] left = new boolean[1];
+		waitFor("a try to come back", () -> {
+			try {
+				return b.loop.call(() -> {
+					if (link.get(b.client) != null && !left[0]) {
+						b.client.leave(LanProtocol.LEAVE_QUIT);
+						left[0] = b.client.leaveWaits(() -> told[0] = true);
+					}
+					return left[0];
+				});
+			}
+			catch (final Exception e) {
+				throw new AssertionError(e);
+			}
+		});
+		faults.thaw();
+		waitFor("the leave", () -> this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_LEFT);
+		waitFor("the end of the link", () -> told[0]);
+		assertEquals(java.util.Arrays.asList(LanClient.LEFT_REASON), b.rec.disconnects);
+	}
+
+	/** The last one still loading leaves: nobody is waited for any more. */
+	@Test
+	void theGameBeginsWhenTheLastOneStillLoadingLeaves() throws Exception {
+		this.env.timings.loadTimeoutMs = 600000;
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final LanClient.Config slow = LanTestSupport.clientConfig("B");
+		slow.autoLoad = false;
+		final Node b = this.env.join(slow);
+		waitFor("welcome B", () -> b.rec.welcome != null);
+		a.client.setReady(true);
+		b.client.setReady(true);
+		waitFor("both ready", () -> a.rec.lobby != null
+				&& a.rec.lobby.slots.stream().filter(s -> s.kind == LanProtocol.SLOT_HUMAN && s.ready).count() == 2);
+		a.client.requestStart();
+		waitFor("the start", () -> a.rec.setup != null && b.rec.setup != null);
+		b.client.leave(LanProtocol.LEAVE_QUIT);
+		waitFor("the leave", () -> this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_LEFT);
+		waitFor("the game", () -> a.rec.go);
+	}
 }

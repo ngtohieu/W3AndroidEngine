@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -275,7 +276,7 @@ class AttackInItsEventsTest {
 			if (step == END) {
 				for (final CUnit unit : game.game.getUnitsIncludingNew()) {
 					if (!unit.isDead()) {
-						unit.setPaused(true);
+						unit.setPaused(true, game.game);
 					}
 				}
 			}
@@ -285,7 +286,7 @@ class AttackInItsEventsTest {
 				if (this.attackerWorks) {
 					for (final CUnit unit : new ArrayList<>(game.game.getUnitsIncludingNew())) {
 						if ((unit != attacker) && !unit.isDead() && (unit.getAbilities().size() > 0) && !unit.isHero()) {
-							unit.setPaused(true);
+							unit.setPaused(true, game.game);
 						}
 					}
 					final CUnit next = game.place("x0e3", 2, attacker.getX() + (this.kind.isMissile() ? 250 : 90),
@@ -330,7 +331,9 @@ class AttackInItsEventsTest {
 			if (!said[0].equals("event")) {
 				return;
 			}
-			final JassGameEventsWar3 event = JassGameEventsWar3.getByEventId(Integer.parseInt(said[1]));
+			final int heard = Integer.parseInt(said[1]);
+			final JassGameEventsWar3 event = Arrays.stream(JassGameEventsWar3.values())
+					.filter(one -> one.getHandleId() == heard).findFirst().orElseThrow();
 			hear(game, event, Integer.parseInt(said[2]), Integer.parseInt(said[3]));
 			if (this.nested > 0) {
 				final CUnit hurt = of(game, this.whom);
@@ -435,7 +438,7 @@ class AttackInItsEventsTest {
 				break;
 			case REMOVE:
 				if (!unit.isDead()) {
-					unit.beginBehavior(simulation, null, true);
+					unit.beginBehavior(simulation, unit.getStopBehavior(), true);
 				}
 				this.gone.add(unit.getHandleId());
 				simulation.removeUnit(unit);

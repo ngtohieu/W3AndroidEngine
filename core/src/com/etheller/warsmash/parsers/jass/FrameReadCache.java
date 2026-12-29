@@ -275,7 +275,11 @@ final class FrameReadCache implements FrameWatcher {
 		while (!queue.isEmpty() && (captures.size() < CAPTURE_LIMIT)) {
 			final Capture capture = captureOne(queue.poll());
 			captures.add(capture);
-			queue.addAll(capture.state.children);
+			for (final UIFrame child : capture.state.children) {
+				if (child != null) {
+					queue.add(child);
+				}
+			}
 		}
 		return captures;
 	}

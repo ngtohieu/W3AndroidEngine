@@ -23,7 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
  * from the rspi upgrades applied to the unit, and the spikes model shows while that amount is above zero.
  */
 public class CAbilitySpikedBarricades extends AbstractCAbilityPassiveNoOrders implements CUnitAttackDamageTakenListener {
-	private static final CDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
+	private static final CDamageFlags DAMAGE_FLAGS = CSpellDamageFlags.notOfASpell();
 
 	private final CUnitStateListener upgradesListener = new UpgradesListener();
 	private CSimulation game;

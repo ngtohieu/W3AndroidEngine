@@ -169,6 +169,16 @@
 						},
 						"thenActions": [{
 								"type": "createTimedBuff",
+								"areaIsOver": {
+									"type": "isNull",
+									"value": {
+										"type": "getStoredTimerByKey",
+										"key": {
+											"type": "rawString",
+											"value": "dmgTimer"
+										}
+									}
+								},
 								"buffId": {
 									"type": "getFirstBuffId"
 								},

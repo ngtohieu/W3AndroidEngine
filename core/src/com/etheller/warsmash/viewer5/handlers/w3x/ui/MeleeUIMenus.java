@@ -12,6 +12,7 @@ import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.RenderScaleStore;
+import com.etheller.warsmash.launcher.SavedMaps;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.PlayerPanelState;
@@ -48,6 +49,7 @@ final class MeleeUIMenus {
 	private FocusableFrame chatFocus;
 	private SimpleButtonFrame menuButton;
 	private SimpleButtonFrame alliesButton;
+	private boolean questsButtonAvailable = true;
 	private boolean alliesButtonAvailable = true;
 	private boolean upperBarLocked;
 	private SimpleButtonFrame chatButton;
@@ -62,8 +64,11 @@ final class MeleeUIMenus {
 	private int shownFoodUsed = Integer.MIN_VALUE;
 	private int shownFoodCap = Integer.MIN_VALUE;
 
+	final UpkeepNotice upkeepNotice;
+
 	MeleeUIMenus(final MeleeUI ui) {
 		this.ui = ui;
+		this.upkeepNotice = new UpkeepNotice(ui);
 	}
 
 	void createTopBar() {
@@ -111,6 +116,7 @@ final class MeleeUIMenus {
 					.getGameTurnManager()).play();
 			if (play != null) {
 				this.ui.scoreScreen.setKeyboardAndMouse(play::usesKeyboardAndMouse);
+				this.ui.allianceDialog.setDelays(play::delayOf);
 			}
 		}
 		this.alliesButton.setOnClick(this::toggleAllianceDialog);
@@ -190,18 +196,6 @@ final class MeleeUIMenus {
 		}
 		else {
 			this.chatButton.setOnClick(this::toggleChatDialog);
-		}
-		if (TouchInputRouter.isActive()) {
-			// A touch screen has no F9 to F12, so the hotkey hint in parentheses is dropped from the labels.
-			for (final SimpleButtonFrame button : new SimpleButtonFrame[] { this.ui.questsButton, this.menuButton,
-					this.alliesButton, this.chatButton }) {
-				for (final UIFrame label : new UIFrame[] { button.getButtonText(), button.getHighlightText() }) {
-					if ((label instanceof StringFrame) && (((StringFrame) label).getText() != null)) {
-						this.ui.rootFrame.setText((StringFrame) label,
-								((StringFrame) label).getText().replaceAll("\\s*\\([^()]*\\)\\s*$", ""));
-					}
-				}
-			}
 		}
 	}
 
@@ -302,11 +296,17 @@ final class MeleeUIMenus {
 					}
 
 					@Override
+					public SavedMaps savedMaps() {
+						return new SavedMaps(MeleeUIMenus.this.ui.war3MapViewer.dataSource, MeleeUIMenus.this.ui.configuration);
+					}
+
+					@Override
 					public void closed() {
 					}
 				}, () -> {
 					this.ui.musicPlayer.optionsChanged();
 					this.ui.multiboard.reloadArenaChoice();
+					this.ui.heatRelief.restore();
 					// The world is redrawn at the new scale from the next frame.
 					final RenderScaleStore store = RenderScaleStore.Holder.get();
 					if (store != null) {
@@ -484,6 +484,7 @@ final class MeleeUIMenus {
 				0);
 		this.ui.timeIndicator.setSequence(0); // play the stand
 		this.ui.timeIndicator.setAnimationSpeed(0.0f); // do not advance automatically
+		this.upkeepNotice.create();
 	}
 
 	/**
@@ -556,6 +557,11 @@ final class MeleeUIMenus {
 			if (!available) {
 				this.ui.allianceDialog.setVisible(false);
 			}
+		}
+		final boolean quests = isQuestsButtonAvailable(!locked && !this.ui.smashEscMenu.isVisible());
+		if (quests != this.questsButtonAvailable) {
+			this.questsButtonAvailable = quests;
+			this.ui.questsButton.setEnabled(quests);
 		}
 		if (this.ui.war3MapViewer.isObserverView()) {
 			this.ui.meleeUIMinimap.setObserverView(true);
@@ -654,13 +660,26 @@ final class MeleeUIMenus {
 		if (this.ui.resourceBarUpkeepText == null) {
 			return;
 		}
-		final PlayerPanelState panel = panel();
-		final int level = panel != null ? panel.upkeepLevel
-				: (liveBar() ? this.ui.war3MapViewer.simulation.getGameplayConstants()
-						.getUpkeepLevel(resourceBarPlayer().getFoodUsed()) : 0);
 		this.ui.resourceBarUpkeepText.setColor(Color.WHITE);
-		this.ui.rootFrame.setDecoratedText(this.ui.resourceBarUpkeepText,
-				level == 0 ? "UPKEEP_NONE" : (level == 1 ? "UPKEEP_LOW" : "UPKEEP_HIGH"));
+		this.ui.rootFrame.setDecoratedText(this.ui.resourceBarUpkeepText, upkeepKey(Math.max(0, upkeepLevel())));
+	}
+
+	/** The upkeep level of the player the bar shows, -1 while no frame has told it. */
+	private int upkeepLevel() {
+		final PlayerPanelState panel = panel();
+		if (panel != null) {
+			return panel.upkeepLevel;
+		}
+		return liveBar() ? this.ui.war3MapViewer.simulation.getGameplayConstants()
+				.getUpkeepLevel(resourceBarPlayer().getFoodUsed()) : -1;
+	}
+
+	static String upkeepKey(final int level) {
+		return level == 0 ? "UPKEEP_NONE" : (level == 1 ? "UPKEEP_LOW" : "UPKEEP_HIGH");
+	}
+
+	void updateUpkeepNotice(final long now) {
+		this.upkeepNotice.update(this.ui.war3MapViewer.getViewingPlayerIndex(), upkeepLevel(), now);
 	}
 
 	/** With the menu up the keys are its own: the game behind it takes no orders. */
@@ -767,15 +786,23 @@ final class MeleeUIMenus {
 		}
 	}
 
+	/** Grey while the map has no quest to list; a replay has Quests and Allies greyed out (measured). */
+	private boolean isQuestsButtonAvailable(final boolean barEnabled) {
+		return barEnabled && !this.ui.war3MapViewer.isReplayPlayback() && this.ui.questDialog.hasQuests();
+	}
+
 	private void setUpperButtonsEnabled(final boolean enabled) {
-		// A replay has Quests and Allies greyed out (measured).
-		this.ui.questsButton.setEnabled(enabled && !this.ui.war3MapViewer.isReplayPlayback());
+		this.questsButtonAvailable = isQuestsButtonAvailable(enabled);
+		this.ui.questsButton.setEnabled(this.questsButtonAvailable);
 		this.menuButton.setEnabled(enabled);
 		this.chatButton.setEnabled(enabled);
 		this.alliesButtonAvailable = enabled && this.ui.allianceDialog.isAvailable()
 				&& !this.ui.war3MapViewer.isReplayPlayback();
 		this.alliesButton.setEnabled(this.alliesButtonAvailable);
 		if (!enabled) {
+			if (this.ui.heroPanels.isVisible()) {
+				this.ui.heroPanels.close();
+			}
 			this.ui.allianceDialog.setVisible(false);
 			this.ui.questDialog.setVisible(false);
 			this.ui.messageLog.setVisible(false);
@@ -868,7 +895,7 @@ final class MeleeUIMenus {
 
 	private void toggleQuestDialog() {
 		this.ui.questButtonFlashTime = -1;
-		this.ui.questsButton.setLit(false);
+		this.ui.questsButton.setGlow(0);
 		this.ui.questDialog.setVisible(!this.ui.questDialog.isVisible());
 	}
 
@@ -895,8 +922,7 @@ final class MeleeUIMenus {
 				this.ui.quitMission();
 				return;
 			}
-			this.ui.messages.displayTimedText(0, 0, 10,
-					this.ui.rootFrame.getTemplates().getDecoratedString(SavedGameDialog.reasonKey(state)));
+			refuseLoad(this.ui.rootFrame.getTemplates().getDecoratedString(SavedGameDialog.reasonKey(state)), byScript);
 			return;
 		}
 		try {
@@ -904,7 +930,7 @@ final class MeleeUIMenus {
 			// A mission of a custom campaign is in the campaign's file and not among the maps.
 			if (!byScript && (header.customCampaign == null) && (MapIssue
 					.ofRecordedMap(this.ui.war3MapViewer.dataSource, header.mapFile) == MapIssue.MISSING)) {
-				this.ui.messages.displayTimedText(0, 0, 10, LauncherText.get(MapIssue.MISSING.message));
+				refuseLoad(LauncherText.inGame(MapIssue.MISSING.message), false);
 				return;
 			}
 			this.ui.war3MapViewer.getGameExit().setNextLevel(header.mapFile, null);
@@ -917,7 +943,15 @@ final class MeleeUIMenus {
 		}
 		catch (final IOException exc) {
 			Log.error(exc);
-			this.ui.messages.displayTimedText(0, 0, 10, exc.getMessage());
+			refuseLoad(exc.getMessage(), byScript);
 		}
+	}
+
+	/** The load list has gone by now: left open, the menu would be an empty box with nothing to press. */
+	private void refuseLoad(final String reason, final boolean byScript) {
+		if (!byScript && this.ui.smashEscMenu.isVisible()) {
+			this.closeMenuAction.run();
+		}
+		this.ui.messages.displayTimedText(0, 0, 10, reason);
 	}
 }

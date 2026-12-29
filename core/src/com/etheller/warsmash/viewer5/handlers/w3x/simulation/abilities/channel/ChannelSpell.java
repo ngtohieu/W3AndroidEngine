@@ -118,12 +118,13 @@ public final class ChannelSpell {
 	}
 
 	/**
-	 * Measured on 1.29: a Channel spell shows its Casterart on the caster at the effect even when it has no follow
-	 * through (the art a follow through repeats every art duration), and its Targetart on a unit target.
+	 * Measured on 1.29: a Channel spell shows its Casterart on the caster at the effect, with or without a follow
+	 * through and also with no art duration, and its Targetart on a unit target. With both, the channel's ticks
+	 * show the Casterart, at the effect and then every art duration.
 	 */
 	public void showCastArt(final CSimulation simulation, final CUnit caster, final CAbility self,
 			final AbilityTarget target) {
-		if ((this.followThroughTime <= 0) && (this.artDuration > 0)) {
+		if ((this.followThroughTime <= 0) || (this.artDuration <= 0)) {
 			simulation.createTemporarySpellEffectOnUnit(caster, self.getAlias(), CEffectType.CASTER);
 		}
 		final CUnit targetUnit = (target == null) ? null : target.visit(AbilityTargetVisitor.UNIT);

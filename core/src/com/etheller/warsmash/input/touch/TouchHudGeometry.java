@@ -1,5 +1,6 @@
 package com.etheller.warsmash.input.touch;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.MultiSelectionIcon;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
 
 /**
@@ -14,6 +15,9 @@ public final class TouchHudGeometry {
 	public static final float HERO_BAR_TOP = 0.034f;
 	public static final float HERO_BUTTON_SIZE = 0.038f;
 	public static final float HERO_BUTTON_STEP = 0.056f;
+	/** How far the health and mana bars of a hero button reach below it, as a part of its size. */
+	public static final float HERO_BARS_DEPTH = 2
+			* (MultiSelectionIcon.HP_BAR_HEIGHT_RATIO + MultiSelectionIcon.HP_BAR_SPACING_RATIO);
 	public static final float IDLE_WORKER_BOTTOM = 0.17f;
 	public static final int GROUP_SLOTS = 10;
 	public static final float GROUP_COLUMN_BOTTOM = 0.175f;
@@ -98,6 +102,11 @@ public final class TouchHudGeometry {
 				TouchSettings.MIN_HUD_PERCENT + (steps * TouchSettings.HUD_STEP_PERCENT)));
 	}
 
+	/** Whether the screen's shape ends the choice of sizes before the largest one there is, which the options explain. */
+	public static boolean endsEarly(final float aspect) {
+		return largestPercent(aspect) < Math.round(TouchSettings.MAX_HUD_SCALE * 100);
+	}
+
 	private static float fittingPercent(final float aspect) {
 		return fittingScale(aspect) * 100;
 	}
@@ -156,7 +165,7 @@ public final class TouchHudGeometry {
 	 * @param room the height from the top of the first button down to what the last one has to stay above
 	 */
 	public static float heroFit(final float room, final int buttons) {
-		final float needs = ((buttons - 1) * HERO_BUTTON_STEP) + HERO_BUTTON_SIZE;
+		final float needs = ((buttons - 1) * HERO_BUTTON_STEP) + (HERO_BUTTON_SIZE * (1 + HERO_BARS_DEPTH));
 		return (buttons <= 0) || (room <= 0) ? 1 : Math.min(1, room / needs);
 	}
 

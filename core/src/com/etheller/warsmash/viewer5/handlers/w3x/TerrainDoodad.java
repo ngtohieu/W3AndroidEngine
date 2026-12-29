@@ -8,6 +8,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxVertexLift;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 
 public class TerrainDoodad {
 	private static final float[] locationHeap = new float[3];
@@ -58,6 +59,7 @@ public class TerrainDoodad {
 				}
 			}
 		}
+		RenderDoodad.applyTeamColor(row, instance);
 		instance.groundShading = map.terrain;
 		instance.move(locationHeap);
 		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, fixedRotation));

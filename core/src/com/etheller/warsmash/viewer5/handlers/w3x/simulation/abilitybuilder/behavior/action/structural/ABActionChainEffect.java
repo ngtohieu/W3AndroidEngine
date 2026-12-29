@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
@@ -160,33 +161,73 @@ public class ABActionChainEffect implements ABAction {
 			delay = bounceDelay.callback(game, caster, localStore, castId);
 		}
 		if (delay > 0) {
-			CTimer runner = new CTimer() {
-				@Override
-				protected boolean isExactTiming() {
-					return true;
-				}
-
-				@Override
-				public void onFire(CSimulation simulation) {
-					CUnit nextUnit = jumpUnit;
-					if (nextUnit == null) {
-						// A jump on its way in a game saved when its target was chosen at the end of the delay.
-						nextUnit = chooseJumpTarget(game, caster, localStore, castId, originUnitTarget, multiBounce,
-								hitUnits);
-					}
-					if ((nextUnit != null) && !nextUnit.isRemovedFromGame()) {
-						performJump(game, caster, localStore, castId, nextUnit, multiBounce, hitUnits,
-								remainingJumps - 1);
-					}
-					else {
-						endChain(game, caster, localStore, castId);
-					}
-				}
-			};
+			final CTimer runner = new Jump(this, game, caster, localStore, castId, originUnitTarget, multiBounce,
+					hitUnits, remainingJumps, jumpUnit);
 			runner.setTimeoutTime(delay);
 			runner.start(game);
 		} else {
 			performJump(game, caster, localStore, castId, jumpUnit, multiBounce, hitUnits, remainingJumps - 1);
+		}
+	}
+
+	/** A class of its own, as saves keep it: one of an earlier version has no unit chosen for the jump. */
+	private static final class Jump extends CTimer {
+		@SavedFormerly("this$0")
+		private final ABActionChainEffect action;
+		@SavedFormerly("val$game")
+		private final CSimulation game;
+		@SavedFormerly("val$caster")
+		private final CUnit caster;
+		@SavedFormerly("val$localStore")
+		private final Map<String, Object> localStore;
+		@SavedFormerly("val$castId")
+		private final int castId;
+		@SavedFormerly("val$originUnitTarget")
+		private final CUnit originUnitTarget;
+		@SavedFormerly("val$multiBounce")
+		private final boolean multiBounce;
+		@SavedFormerly("val$hitUnits")
+		private final Set<CUnit> hitUnits;
+		@SavedFormerly("val$remainingJumps")
+		private final int remainingJumps;
+		@SavedFormerly("val$jumpUnit")
+		private final CUnit jumpUnit;
+
+		private Jump(final ABActionChainEffect action, final CSimulation game, final CUnit caster,
+				final Map<String, Object> localStore, final int castId, final CUnit originUnitTarget,
+				final boolean multiBounce, final Set<CUnit> hitUnits, final int remainingJumps, final CUnit jumpUnit) {
+			this.action = action;
+			this.game = game;
+			this.caster = caster;
+			this.localStore = localStore;
+			this.castId = castId;
+			this.originUnitTarget = originUnitTarget;
+			this.multiBounce = multiBounce;
+			this.hitUnits = hitUnits;
+			this.remainingJumps = remainingJumps;
+			this.jumpUnit = jumpUnit;
+		}
+
+		@Override
+		protected boolean isExactTiming() {
+			return true;
+		}
+
+		@Override
+		public void onFire(final CSimulation simulation) {
+			CUnit nextUnit = this.jumpUnit;
+			if (nextUnit == null) {
+				// A jump on its way in a game saved when its target was chosen at the end of the delay.
+				nextUnit = this.action.chooseJumpTarget(this.game, this.caster, this.localStore, this.castId,
+						this.originUnitTarget, this.multiBounce, this.hitUnits);
+			}
+			if ((nextUnit != null) && !nextUnit.isRemovedFromGame()) {
+				this.action.performJump(this.game, this.caster, this.localStore, this.castId, nextUnit,
+						this.multiBounce, this.hitUnits, this.remainingJumps - 1);
+			}
+			else {
+				this.action.endChain(this.game, this.caster, this.localStore, this.castId);
+			}
 		}
 	}
 

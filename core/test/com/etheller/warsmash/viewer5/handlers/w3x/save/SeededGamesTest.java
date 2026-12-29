@@ -28,10 +28,10 @@ class SeededGamesTest {
 		}
 	}
 
-	/** The arrays of a search are of the whole map; what a search has touched is a small part of them. */
+	/** The arrays of a search are of the whole map; what a search has touched is a part of them, so a save grows with the points visited. All of one take 532512 bytes; the parts of the map it looked up come to 120000. */
 	@Test
 	void aSaveInAPathSearchKeepsOnlyThePointsItTouched() throws IOException {
-		final ContinuedGame game = new ContinuedGame(new SeededGame(3));
+		final ContinuedGame game = new ContinuedGame(new SeededGame(1));
 		int searches = 0;
 		int between = 0;
 		for (int step = 5; searches < 20; step++) {
@@ -45,7 +45,9 @@ class SeededGamesTest {
 			else if (between != 0) {
 				searches++;
 				final int bytes = game.savedBytes() - between;
-				assertTrue(bytes < 300000, "step " + step + ": " + bytes + " bytes more");
+				final int visited = (Integer) TestObjects.get(TestObjects.get(graph, "owner"), "totalIterations");
+				assertTrue(bytes < (250000 + (100 * visited)),
+						"step " + step + ": " + bytes + " bytes more for " + visited + " points");
 			}
 		}
 		game.close();

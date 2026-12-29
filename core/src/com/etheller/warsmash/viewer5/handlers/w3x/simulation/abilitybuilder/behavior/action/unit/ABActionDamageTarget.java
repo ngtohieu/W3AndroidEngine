@@ -31,6 +31,8 @@ public class ABActionDamageTarget implements ABSingleAction {
 	private ABBooleanCallback explodeOnDeath;
 	private ABBooleanCallback onlyDamageSummons;
 	private ABBooleanCallback nonlethal;
+	private ABBooleanCallback unanswered;
+	private ABBooleanCallback callsForHelp;
 
 	@Override
 	public void runAction(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
@@ -40,6 +42,12 @@ public class ABActionDamageTarget implements ABSingleAction {
 		float theDamage = damage.callback(game, caster, localStore, castId);
 		final CDamageFlags flags = ABDamageFlagsBuilder.build(game, caster, localStore, castId, isAttack, isRanged,
 				damageInvulnerable, explodeOnDeath, onlyDamageSummons, nonlethal);
+		if (this.unanswered != null) {
+			flags.setUnanswered(this.unanswered.callback(game, caster, localStore, castId));
+		}
+		if (this.callsForHelp != null) {
+			flags.setHelpCalledUnanswered(this.callsForHelp.callback(game, caster, localStore, castId));
+		}
 
 		if (this.attackType != null) {
 			theAttackType = this.attackType.callback(game, caster, localStore, castId);

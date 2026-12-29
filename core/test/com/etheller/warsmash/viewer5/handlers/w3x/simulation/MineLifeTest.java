@@ -20,6 +20,7 @@ import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityUndeadBuild;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHoldEntangledMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityLoad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityAcolyteHarvest;
@@ -34,6 +35,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
 /** What becomes of the workers of a mine that ends, whatever ends it and wherever they are at that moment. */
@@ -269,7 +271,7 @@ class MineLifeTest extends SimulationTestWorld {
 		final CUnit overlay = create(type, OWNER, MINE_X, HALL_Y);
 		overlay.getOverlayedGoldMineData().setParentMine(this.mine, this.mine.getGoldMineData());
 		this.mine.setHidden(true);
-		this.mine.setPaused(true);
+		this.mine.setPaused(true, this.game);
 		return overlay;
 	}
 
@@ -325,6 +327,33 @@ class MineLifeTest extends SimulationTestWorld {
 		else {
 			overlay.getOverlayedGoldMineData().setGold(5);
 		}
+	}
+
+	/** A script orders the haunting of a mine at the mine itself; scripts are told of an order at the mine's place. */
+	@Test
+	void theOrderToHauntAMineIsToldAsAPointOrder() {
+		TestObjects.set(this.types.get(HAUNTED), "canBeBuiltOnThem", true);
+		TestObjects.set(this.types.get(MINE), "canBuildOnMe", true);
+		goldMine();
+		final CUnit acolyte = create(ACOLYTE, OWNER, MINE_X - 400, HALL_Y);
+		acolyte.add(this.game, new CAbilityUndeadBuild(this.game.getHandleIdAllocator().createHandleId(), List.of(HAUNTED)));
+		final List<String> told = new ArrayList<>();
+		for (final JassGameEventsWar3 type : new JassGameEventsWar3[] { JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER,
+				JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER,
+				JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER }) {
+			this.game.getPlayer(OWNER).addEvent(new CPlayerEvent(null, this.game.getPlayer(OWNER), null, type, null) {
+				@Override
+				public void fire(final CUnit unit, final TriggerExecutionScope scope) {
+					final CommonTriggerExecutionScope order = (CommonTriggerExecutionScope) scope;
+					told.add(type + " " + new War3ID(order.getIssuedOrderId()) + " " + order.getOrderPointX() + " "
+							+ order.getOrderPointY());
+				}
+			});
+		}
+		assertTrue(acolyte.order(this.game, HAUNTED.getValue(), this.mine));
+		assertEquals(List.of("EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER ugol " + this.mine.getX() + " " + this.mine.getY()), told);
+		run(8 * SECOND);
+		assertTrue(this.mine.isHidden(), "haunted");
 	}
 
 	@Test

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.FilenameFilter;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -26,6 +27,7 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.util.ProgramLockTest;
 
 /** An import that ends in the middle leaves the old data or the new, whole, and nothing beside it. */
@@ -130,15 +132,9 @@ public class StoppedImportTest {
 
 	/** Only the target and the zips are there; what is left over is removed in the background. */
 	private void assertNothingBeside() throws InterruptedException {
-		String[] beside = null;
-		for (int i = 0; i < 500; i++) {
-			beside = this.temp.list((folder, name) -> !name.endsWith(".zip") && !name.equals("data"));
-			if (beside.length == 0) {
-				return;
-			}
-			Thread.sleep(10);
-		}
-		assertEquals("[]", Arrays.toString(beside));
+		final FilenameFilter beside = (folder, name) -> !name.endsWith(".zip") && !name.equals("data");
+		assertTrue(Waiting.until(() -> this.temp.list(beside).length == 0),
+				() -> Arrays.toString(this.temp.list(beside)));
 	}
 
 	@Test

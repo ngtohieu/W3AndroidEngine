@@ -140,7 +140,7 @@ class StandingUnitsTest {
 
 	/** As a transport or a spell holds it: its timer runs on. */
 	private static void hold(final ContinuedGame game, final CUnit unit) {
-		unit.setPaused(true);
+		unit.setPaused(true, game.game);
 		final CTimer timer = new Unpause(unit);
 		timer.setTimeoutTime(2);
 		timer.start(game.game);
@@ -490,6 +490,8 @@ class StandingUnitsTest {
 	@Test
 	void theAuraOfACarrierThatDiesOfItsOwnBuffEnds() throws IOException {
 		final ContinuedGame game = new ContinuedGame(new Standing(Kind.HEALING, NOTHING, 0));
+		game.playTo(5);
+		maker(game).setLife(game.game, 1);
 		game.playTo(60);
 		final CUnit ward = made(game, Kind.HEALING).get(0);
 		assertTrue(auraIsOn(game));

@@ -46,6 +46,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
  */
 final class CustomMapNatives {
 	private final JassProgram program;
+	/** The map information format of 1.32. */
+	private static final int FIRST_ZERO_BASED_WEAPON_FORMAT = 31;
+
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
 
@@ -288,18 +291,23 @@ final class CustomMapNatives {
 
 	/**
 	 * Measured on 1.29: the weapon natives count weapons from 1 (index 1 is the first weapon, 0 reads 0 and sets
-	 * nothing), unlike the 0-based common.j of later patches.
+	 * nothing). The scripts of maps saved by 1.32 and later count from 0, as their weapon field natives do.
 	 */
-	private static CUnitAttack weapon(final CUnit unit, final int weaponIndex) {
+	private CUnitAttack weapon(final CUnit unit, final int weaponIndex) {
 		if (unit == null) {
 			return null;
 		}
 		final List<CUnitAttack> attacks = unit.getUnitSpecificAttacks();
-		final int listIndex = weaponIndex - 1;
+		final int listIndex = weaponListIndex(weaponIndex, this.simulation.getMapVersion());
 		if ((attacks == null) || (listIndex < 0) || (listIndex >= attacks.size())) {
 			return null;
 		}
 		return attacks.get(listIndex);
+	}
+
+	/** The place among the unit's attacks of a script's weapon number, in a map of this information format. */
+	static int weaponListIndex(final int weaponIndex, final int mapVersion) {
+		return mapVersion >= FIRST_ZERO_BASED_WEAPON_FORMAT ? weaponIndex : weaponIndex - 1;
 	}
 
 	private void registerWeapons() {

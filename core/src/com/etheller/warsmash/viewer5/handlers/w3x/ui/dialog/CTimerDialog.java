@@ -27,7 +27,7 @@ public class CTimerDialog extends AllocatedHandle {
 	private boolean visible;
 	private Integer titleColor;
 	private Integer timeColor;
-	/** Set by TimerDialogSetRealTimeRemaining: a dialog without a timer counts this down itself. */
+	/** Set by TimerDialogSetRealTimeRemaining: the dialog counts this down itself, also one that has a timer. */
 	private boolean realTime;
 	private float realTimeBase;
 	private double realTimeStart;
@@ -127,10 +127,10 @@ public class CTimerDialog extends AllocatedHandle {
 
 	/** The seconds the dialog counts down now, or -1 when it counts nothing. */
 	public float getRemainingSeconds(final CSimulation simulation) {
-		if (this.timer != null) {
-			return this.timer.getRemaining(simulation);
+		if (this.realTime) {
+			return getRealTimeRemaining(simulation);
 		}
-		return this.realTime ? getRealTimeRemaining(simulation) : -1;
+		return this.timer != null ? this.timer.getRemaining(simulation) : -1;
 	}
 
 	public void setValue(final GameUI rootFrame, final String value) {

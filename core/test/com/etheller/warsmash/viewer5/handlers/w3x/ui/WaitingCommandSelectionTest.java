@@ -32,7 +32,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameSource;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameWriter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
@@ -258,5 +260,74 @@ class WaitingCommandSelectionTest {
 		// the frame of the new unit is not the one the panel shows, so the panel and the card are made anew with it
 		assertNotEquals(next.getSimulationUnit().getHandleId(),
 				TestObjects.get(this.ui.infoPanel, "shownActiveUnit"));
+	}
+
+	private RenderUnit unit(final String typeId, final int priority, final boolean hero) {
+		final CUnitType type = TestObjects.allocate(CUnitType.class);
+		TestObjects.set(type, "typeId", War3ID.fromString(typeId));
+		TestObjects.set(type, "priority", priority);
+		TestObjects.set(type, "hero", hero);
+		final RenderUnit unit = unit(LOCAL);
+		TestObjects.set(unit.getSimulationUnit(), "unitType", type);
+		this.frame.units.typeId[this.frame.units.count - 1] = type.getTypeId().getValue();
+		return unit;
+	}
+
+	private RenderUnit another(final RenderUnit of) {
+		final RenderUnit unit = unit(LOCAL);
+		final CUnitType type = of.getSimulationUnit().getUnitType();
+		TestObjects.set(unit.getSimulationUnit(), "unitType", type);
+		this.frame.units.typeId[this.frame.units.count - 1] = type.getTypeId().getValue();
+		return unit;
+	}
+
+	@Test
+	void unitsAScriptSelectsStandByTypeAndPriorityAndItsEventsKeepTheirOrder() {
+		final List<Integer> told = new ArrayList<>();
+		TestObjects.set(this.viewer.simulation, "unitData", new CUnitData(null, null, null, null, null, 0, 1) {
+			@Override
+			public CUnitType getUnitType(final War3ID rawcode) {
+				return WaitingCommandSelectionTest.this.peers.keySet().stream().map(CUnit::getUnitType)
+						.filter(type -> (type != null) && type.getTypeId().equals(rawcode)).findFirst().get();
+			}
+		});
+		TestObjects.set(this.ui, "unitOrderListener", Proxy.newProxyInstance(getClass().getClassLoader(),
+				new Class<?>[] { CPlayerUnitOrderListener.class }, (proxy, method, args) -> {
+					if (method.getName().equals("selectUnits") && (((int[]) args[1]).length > 0)) {
+						told.add(((int[]) args[1])[0]);
+					}
+					return null;
+				}));
+		final RenderUnit archer = unit("earc", 3, false);
+		final RenderUnit dryad = unit("edry", 8, false);
+		final RenderUnit secondArcher = another(archer);
+		final RenderUnit huntress = unit("esen", 5, false);
+		final RenderUnit hero = unit("Emoo", 1, true);
+		final RenderUnit secondDryad = another(dryad);
+		final List<Integer> handles = new ArrayList<>();
+		for (final RenderUnit unit : Arrays.asList(archer, dryad, secondArcher, huntress, hero, secondDryad)) {
+			this.input.scriptSelectUnit(unit.getSimulationUnit(), true);
+			handles.add(unit.getSimulationUnit().getHandleId());
+		}
+		this.input.flushScriptSelection();
+		assertEquals(Arrays.asList(hero, dryad, secondDryad, huntress, archer, secondArcher), this.ui.selectedUnits);
+		assertSame(archer, this.ui.selectedUnit, "the type selected first is active");
+		assertEquals(handles, told);
+
+		// Tab goes on in the panel's order, from the last place to the first.
+		TestObjects.call(this.input, "advanceSelectedSubGroup", new Class<?>[0]);
+		assertSame(hero, this.ui.selectedUnit);
+		TestObjects.call(this.input, "advanceSelectedSubGroup", new Class<?>[0]);
+		assertSame(dryad, this.ui.selectedUnit);
+		// one more or one less leaves the active type
+		this.input.scriptSelectUnit(huntress.getSimulationUnit(), false);
+		this.input.flushScriptSelection();
+		assertSame(dryad, this.ui.selectedUnit);
+		this.input.scriptClearSelection();
+		this.input.scriptSelectUnit(huntress.getSimulationUnit(), true);
+		this.input.scriptSelectUnit(hero.getSimulationUnit(), true);
+		this.input.flushScriptSelection();
+		assertEquals(Arrays.asList(hero, huntress), this.ui.selectedUnits);
+		assertSame(huntress, this.ui.selectedUnit);
 	}
 }

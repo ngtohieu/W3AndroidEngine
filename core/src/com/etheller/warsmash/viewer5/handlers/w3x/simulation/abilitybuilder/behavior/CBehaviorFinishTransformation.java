@@ -3,7 +3,6 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beh
 import java.util.Map;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -16,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.hand
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
 public class CBehaviorFinishTransformation implements CBehavior {
@@ -70,7 +70,7 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		this.duration = duration;
 		this.transformationTime = transformationTime;
 		// Minus one tick, as we need to wait one tick to start this behavior
-		this.transformationTickDuration = Math.round(transformationTime / WarsmashConstants.SIMULATION_STEP_TIME) - 1;
+		this.transformationTickDuration = CTimer.wholeSteps(transformationTime) - 1;
 		this.altitudeAdjustmentDelay = altitudeAdjustmentDelay;
 		this.altitudeAdjustmentDuration = altitudeAdjustmentDuration;
 		this.landingDelay = landingDelay;
@@ -88,8 +88,7 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		this.landing = unit.getMovementType() == MovementType.FLY && newType.getMovementType() != MovementType.FLY;
 
 		if (this.landing) {
-			this.transformationTickDuration += Math
-					.round(altitudeAdjustmentDuration / WarsmashConstants.SIMULATION_STEP_TIME);
+			this.transformationTickDuration += CTimer.wholeSteps(altitudeAdjustmentDuration);
 		}
 	}
 
@@ -100,6 +99,9 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		}
 		if (!this.unit.getAbilities().contains(this.ability) && !isStillLeavingForm() && !hasTakenOff()) {
 			// The form goes with its ability, on the way into it as well.
+			if (this.addAlternateTagAfter && (this.castStartTick != 0)) {
+				TransformationHandler.dropMorph(game, this.localStore, this.unit, this.actions);
+			}
 			this.localStore.remove(ABLocalStoreKeys.PREVIOUSBEHAVIOR);
 			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability, null);
 			cleanupInputs();
@@ -198,6 +200,12 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		if (interrupted && this.unit.isDead() && this.takingOff && (this.castStartTick != 0)) {
 			// It has the form already, so it dies in it as after the morph.
 			startFormTime(game);
+		}
+		else if (interrupted && this.unit.isDead() && !this.transformed && (this.castStartTick != 0)
+				&& !this.actions.isKeepsType()
+				&& (this.newType.getStartFlyHeight() != this.unit.getUnitType().getStartFlyHeight())) {
+			// It has the height of the form already, but not its type.
+			this.unit.setDiedBetweenHeights();
 		}
 	}
 

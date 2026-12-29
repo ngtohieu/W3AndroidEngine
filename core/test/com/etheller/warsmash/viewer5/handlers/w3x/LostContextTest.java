@@ -322,7 +322,6 @@ class LostContextTest extends WorldFrameRig {
 				new ArrayList<>(Collections.singletonList(new float[] { 0, 0, 200, 200, 1 })), new float[2], null, false,
 				false, false, false));
 		final LightningEffectModel lightning = TestObjects.allocate(LightningEffectModel.class);
-		lightning.elementBuffer = Gdx.gl.glGenBuffer();
 		TestObjects.set(lightning, "viewer", this.map);
 		this.map.lightningTypeToModel = new HashMap<>(Collections.singletonMap("CLPB", lightning));
 		resources().add(new MapsOwnTexture(this.map));

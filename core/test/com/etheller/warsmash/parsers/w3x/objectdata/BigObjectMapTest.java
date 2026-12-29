@@ -51,7 +51,10 @@ class BigObjectMapTest {
 		return ids.size() + " objects, " + fields + " fields, " + Long.toHexString(digest);
 	}
 
-	/** The numbers are those of the loading that kept every object's changes, names and values apart. */
+	/**
+	 * The numbers are those of the loading that kept every object's changes, names and values apart; the abilities are
+	 * from after the levels above the fourth got the values of the standard fourth one.
+	 */
 	@Test
 	void everyFieldHasItsValue() throws Exception {
 		final Warcraft3MapRuntimeObjectData data = load();
@@ -64,7 +67,7 @@ class BigObjectMapTest {
 				"74 objects, 1702 fields, 99e0140c581f5cc6",
 				"67 objects, 1407 fields, b692878fe5c49acd",
 				"66 objects, 1396 fields, 4ca99ba958106108",
-				"152 objects, 10220 fields, 541eaec20b948195",
+				"152 objects, 10220 fields, ac403f59137cf78c",
 				"69 objects, 768 fields, ad2819180f5f1737",
 				"64 objects, 1223 fields, 83a3d9bdb66a3a35"),
 				String.join("\n", digests));

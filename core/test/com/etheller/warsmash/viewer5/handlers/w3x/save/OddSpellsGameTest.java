@@ -166,7 +166,7 @@ class OddSpellsGameTest {
 	@ParameterizedTest
 	@ValueSource(strings = { "", "-1", "0", "2147483647", "zzzz", "NaN", "1e40", "x001,x001" })
 	void spells(final String value) throws IOException {
-		goesOnTheSame(new Spells(value), "event 274 ", 190);
+		goesOnTheSame(new Spells(value), "event " + SpellStage.EFFECT + " ", 190);
 	}
 
 	/** Units that have every kind of upgrade when it is raised and taken back, and houses that research. */

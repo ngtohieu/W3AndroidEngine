@@ -16,6 +16,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
@@ -34,8 +35,13 @@ import mpq.MPQException;
 
 public class MpqDataSource implements DataSource {
 
+	/** The files an archive has beside the listed ones. */
+	private static final String[] LISTS = { "(listfile)", "(attributes)", "(signature)" };
+
 	private final MPQArchive archive;
 	private final SeekableByteChannel inputChannel;
+	private volatile Optional<Set<String>> allNames;
+	private volatile Set<String> folders;
 
 	public MpqDataSource(final MPQArchive archive, final SeekableByteChannel inputChannel) {
 		this.archive = archive;
@@ -210,6 +216,45 @@ public class MpqDataSource implements DataSource {
 	@Override
 	public File getDirectory(final String filepath) throws IOException {
 		return null;
+	}
+
+	@Override
+	public boolean mayHaveFolder(final String folder) {
+		Optional<Set<String>> names = this.allNames;
+		if (names == null) {
+			names = findAllNames();
+			this.allNames = names;
+		}
+		if (!names.isPresent()) {
+			return true;
+		}
+		Set<String> made = this.folders;
+		if (made == null) {
+			made = DataSource.foldersOf(names.get());
+			this.folders = made;
+		}
+		return made.contains(CascDataSource.normalizePath(folder));
+	}
+
+	/**
+	 * The names of all files, or empty when some are unknown: the archive itself tells only how many files it has, and
+	 * protected maps empty or thin out the list of their names.
+	 */
+	private Optional<Set<String>> findAllNames() {
+		final Set<String> names = new HashSet<>();
+		for (final String name : LISTS) {
+			addFound(names, name);
+		}
+		for (final String name : getListfile()) {
+			addFound(names, name);
+		}
+		return names.size() == this.archive.countFiles() ? Optional.of(names) : Optional.empty();
+	}
+
+	private void addFound(final Set<String> names, final String name) {
+		if (has(name)) {
+			names.add(name.replace('/', '\\').toUpperCase(Locale.ROOT));
+		}
 	}
 
 	@Override

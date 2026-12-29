@@ -120,6 +120,42 @@ class CustomCampaignProgressTest {
 		assertTrue(all.get("second.w3n").isCustomCampaignButtonVisible(1));
 	}
 
+	private static String openMissions(final CCampaignProgress.Snapshot progress) {
+		final List<CampaignMission> missions = new ArrayList<>();
+		for (int i = 0; i < 5; i++) {
+			missions.add(new CampaignMission("Chapter " + i, "Mission " + i, "Chapter" + i + ".w3x"));
+		}
+		final CampaignCatalog.Entry entry = CampaignCatalog.customEntry(new CampaignMenuData("", "Test", null, missions),
+				"", new File("test.w3n"), new boolean[] { true, false, false, true, false }, progress);
+		final StringBuilder open = new StringBuilder();
+		for (int i = 0; i < 5; i++) {
+			if (CampaignCatalog.isMissionOpen(entry, i, CCampaignProgress.emptySnapshot())) {
+				open.append(i);
+			}
+		}
+		return open.toString();
+	}
+
+	@Test
+	void lockedMissionsStayHiddenInATestBuildTooAndWonOnesStayInReach() throws IOException {
+		CCampaignProgress.setAllMissionsOpen(true);
+		try {
+			assertEquals("03", openMissions(CCampaignProgress.emptySnapshot()));
+			CCampaignProgress.setCustomCampaign("test.w3n");
+			CCampaignProgress.setCustomCampaignButtonVisible(1, true);
+			CCampaignProgress.setCustomCampaign(null);
+			assertEquals("013", openMissions(launcherView("test.w3n")));
+			CCampaignProgress.setCustomCampaign("test.w3n");
+			CCampaignProgress.setCustomMissionWon(CampaignCatalog.CUSTOM_CAMPAIGN, 4, "Chapter4.w3x", 1);
+			CCampaignProgress.setCustomCampaign(null);
+			assertEquals("0134", openMissions(launcherView("test.w3n")));
+			assertTrue(CCampaignProgress.emptySnapshot().isMissionAvailable(0, 7), "the game's own campaigns stay open");
+		}
+		finally {
+			CCampaignProgress.setAllMissionsOpen(false);
+		}
+	}
+
 	private CampaignCatalog catalog() throws IOException {
 		final File listFile = new File(this.temp, "data/UI/CampaignInfo.txt");
 		listFile.getParentFile().mkdirs();
@@ -187,6 +223,15 @@ class CustomCampaignProgressTest {
 		return CampaignCatalog.customEntry(
 				new CampaignMenuData("Someone", "Test", catalog().entryOfSection("Undead").getData(), missions), "Undead",
 				new File("test.w3n"), new boolean[maps.length], progress);
+	}
+
+	/** Only the game's own campaigns name the maps a chapter's hub travels to so; Act1_02 here is the next part. */
+	@Test
+	void aMapACustomCampaignGoesOnToIsNotTheChapterItsNameBeginsWith() throws IOException {
+		final CampaignCatalog catalog = catalog();
+		final CampaignCatalog.Entry entry = entryOf(CCampaignProgress.emptySnapshot(), "Act1.w3x", "Act2.w3x");
+		assertEquals(-1, CampaignResult.playedMission(catalog, entry, "Act1_02.w3x"));
+		assertEquals(0, CampaignResult.playedMission(catalog, entry, "Act1.w3x"));
 	}
 
 	private static String wins(final CampaignCatalog.Entry entry) {

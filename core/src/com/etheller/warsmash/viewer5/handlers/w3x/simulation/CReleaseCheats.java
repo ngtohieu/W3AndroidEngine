@@ -429,7 +429,7 @@ public final class CReleaseCheats {
 
 	/** The mana a spell costs its caster: nothing while thereisnospoon is on. */
 	public static int manaCost(final CSimulation simulation, final CUnit caster, final int manaCost) {
-		return isManaFree(simulation, caster) ? 0 : manaCost;
+		return isManaFree(simulation, caster) ? 0 : CUnitBonuses.manaCost(caster, manaCost);
 	}
 
 	public static boolean isManaFree(final CSimulation simulation, final CUnit caster) {

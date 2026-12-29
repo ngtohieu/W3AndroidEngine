@@ -36,6 +36,11 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	private boolean unloadingAll;
 	private CTimer unloadTimer;
 	private int cargoVersion;
+	/**
+	 * A bit for every place left empty between the passengers, who stand in the list in the order of their places.
+	 * The places close up only when the unload line empties.
+	 */
+	private long emptyPlaces;
 	private float duration;
 	private float castRange;
 	private float area;
@@ -144,7 +149,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 			next = this.unloadLine.get(0);
 		}
 		if (isDisabled()) {
-			this.unloadLine.clear();
+			clearUnloadLine();
 			return;
 		}
 		final int index = this.cargoUnits.indexOf(next);
@@ -156,7 +161,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 			dropUnitByIndex(game, caster, index, spot[0], spot[1]);
 		}
 		else {
-			this.unloadLine.remove(next);
+			leaveUnloadLine(next);
 		}
 		if (!this.unloadLine.isEmpty() && !this.unloadingAll && (this.unloadTimer == null)) {
 			startUnloadTimer(game, caster, this.unloadLine.get(0),
@@ -177,7 +182,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	public void stopUnloadingAll() {
 		if (this.unloadingAll) {
 			this.unloadingAll = false;
-			this.unloadLine.clear();
+			clearUnloadLine();
 		}
 	}
 
@@ -191,7 +196,42 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 
 	/** The front of the line cannot stand where it would come off: it stays aboard. */
 	public void skipNextDrop() {
-		this.unloadLine.remove(0);
+		leaveUnloadLine(this.unloadLine.get(0));
+	}
+
+	private void leaveUnloadLine(final CUnit passenger) {
+		if (this.unloadLine.remove(passenger) && this.unloadLine.isEmpty()) {
+			this.emptyPlaces = 0;
+		}
+	}
+
+	private void clearUnloadLine() {
+		if (!this.unloadLine.isEmpty()) {
+			this.unloadLine.clear();
+			this.emptyPlaces = 0;
+		}
+	}
+
+	/** Leaves the place of the passenger at the index empty. */
+	private CUnit takeOut(final int index) {
+		int place = 0;
+		// Past the last bit no empty places are kept.
+		for (int before = index; place < Long.SIZE; place++) {
+			if (((this.emptyPlaces >>> place) & 1) == 0) {
+				if (before == 0) {
+					break;
+				}
+				before--;
+			}
+		}
+		if (place < Long.SIZE) {
+			this.emptyPlaces |= 1L << place;
+		}
+		final CUnit removed = this.cargoUnits.remove(index);
+		if (this.cargoUnits.isEmpty()) {
+			this.emptyPlaces = 0;
+		}
+		return removed;
 	}
 
 	@Override
@@ -210,7 +250,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 		final CUnit firstUnit = removeUnitAtIndex(caster, targetIndex);
 		firstUnit.setPointAndCheckUnstuck(x, y, game);
 		firstUnit.setHidden(false);
-		firstUnit.setPaused(false);
+		firstUnit.setPaused(false, game);
 		return firstUnit;
 	}
 
@@ -356,14 +396,22 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	}
 
 	public void addUnit(final CUnit cargoHoldUnit, final CUnit target) {
-		this.cargoUnits.add(target);
+		if (this.emptyPlaces == 0) {
+			this.cargoUnits.add(target);
+		}
+		else {
+			// the lowest empty place: all below it are taken, so its number is also the index
+			final int place = Long.numberOfTrailingZeros(this.emptyPlaces);
+			this.cargoUnits.add(place, target);
+			this.emptyPlaces &= ~(1L << place);
+		}
 		this.cargoVersion++;
 		target.setLoadedIn(cargoHoldUnit);
 	}
 
 	public CUnit removeUnitAtIndex(final CUnit cargoHoldUnit, final int index) {
-		final CUnit removed = this.cargoUnits.remove(index);
-		this.unloadLine.remove(removed);
+		final CUnit removed = takeOut(index);
+		leaveUnloadLine(removed);
 		this.cargoVersion++;
 		removed.setLoadedIn(null);
 		return removed;
@@ -371,8 +419,10 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 
 	/** Measured on 1.29: a unit removed while aboard frees its place, so the next one goes in (Entangled Gold Mine). */
 	public void removeUnit(final CUnit passenger) {
-		if (this.cargoUnits.remove(passenger)) {
-			this.unloadLine.remove(passenger);
+		final int index = this.cargoUnits.indexOf(passenger);
+		if (index != -1) {
+			takeOut(index);
+			leaveUnloadLine(passenger);
 			this.cargoVersion++;
 			passenger.setLoadedIn(null);
 		}
@@ -439,7 +489,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 				final CUnit droppedUnit = removeUnitAtIndex(caster, cargoCount - i - 1);
 				droppedUnit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), game);
 				droppedUnit.setHidden(false);
-				droppedUnit.setPaused(false);
+				droppedUnit.setPaused(false, game);
 			}
 		}
 	}

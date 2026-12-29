@@ -97,7 +97,9 @@ class ScriptQuestionsTest {
 					if (method.getName().equals("equals")) {
 						return proxy == args[0];
 					}
-					return method.getReturnType() == boolean.class ? (Object) set.contains(method.getName()) : null;
+					final String name = method.getName().equals("isCountedAsMagic") ? "isMagic"
+							: method.getName().equals("isAutoDispelled") ? "isDispellable" : method.getName();
+					return method.getReturnType() == boolean.class ? (Object) set.contains(name) : null;
 				});
 	}
 
@@ -120,18 +122,34 @@ class ScriptQuestionsTest {
 		final CUnit unit = TestObjects.allocate(CUnit.class);
 		final CBuff slow = TestObjects.allocate(CBuffSlow.class);
 		assertTrue(slow.isMagic() && slow.isDispellable() && !slow.isPositive());
-		TestObjects.set(unit, "abilities", new ArrayList<>(Arrays.asList(slow, buff("isPhysical"),
-				buff("isPositive", "isTimedLifeBar"), buff("isPositive", "isAura"))));
-		assertEquals(4, count(world, unit, true, true, false, false, true, true, false));
+		TestObjects.set(unit, "abilities",
+				new ArrayList<>(Arrays.asList(slow, buff("isPhysical"), buff("isPositive", "isTimedLifeBar"),
+						buff("isPositive", "isAura", "isDispellable"), buff("isMagic", "isDispellable"))));
+		assertEquals(5, count(world, unit, true, true, false, false, true, true, false));
+		assertEquals(5, count(world, unit, false, false, false, false, true, true, false));
+		// the slow of Frost Nova is none of magic, physical and auto dispel
 		assertEquals(1, count(world, unit, true, true, true, false, true, true, false));
 		assertEquals(1, count(world, unit, true, true, false, true, true, true, false));
 		assertEquals(0, count(world, unit, true, true, true, true, true, true, false));
-		assertEquals(2, count(world, unit, false, true, false, false, true, true, false));
+		assertEquals(3, count(world, unit, false, true, false, false, true, true, false));
 		assertEquals(2, count(world, unit, true, false, false, false, true, true, false));
-		assertEquals(3, count(world, unit, true, true, false, false, false, true, false));
-		assertEquals(3, count(world, unit, true, true, false, false, true, false, false));
+		assertEquals(4, count(world, unit, true, true, false, false, false, true, false));
+		assertEquals(4, count(world, unit, true, true, false, false, true, false, false));
 		assertEquals(1, count(world, unit, true, true, false, false, true, true, true));
-		assertEquals(0, count(world, unit, false, false, false, false, true, true, false));
+		call(world, "UnitRemoveBuffs", handle(world, unit), BooleanJassValue.FALSE, BooleanJassValue.FALSE);
+		assertEquals(5, count(world, unit, true, true, false, false, true, true, false));
+	}
+
+	@Test
+	void aRaisedMaximumOfLifeLeavesTheLifeAndALowerOneCutsIt() throws Exception {
+		final NativeTestWorld world = new NativeTestWorld(true);
+		final CUnit unit = unit(world);
+		final int life = (int) unit.getLife();
+		call(world, "BlzSetUnitMaxHP", handle(world, unit), IntegerJassValue.of(life * 2));
+		assertEquals(life, unit.getLife(), 0.01f);
+		assertEquals(life * 2, unit.getMaximumLife());
+		call(world, "BlzSetUnitMaxHP", handle(world, unit), IntegerJassValue.of(life / 2));
+		assertEquals(life / 2, unit.getLife(), 0.01f);
 	}
 
 	/** The scripts of older versions have no constant for the equipment, so their last two are one lower. */

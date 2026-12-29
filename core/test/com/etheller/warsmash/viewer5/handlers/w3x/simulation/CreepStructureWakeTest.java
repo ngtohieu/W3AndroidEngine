@@ -79,6 +79,19 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 	}
 
 	@Test
+	void theCollisionSizeOfTheStructureIsAddedToTheDistance() throws IOException {
+		// a flying creep does not mind how long the walk is
+		assertTrue(wakes(FLYER, 1570));
+		makeGame();
+		assertFalse(wakes(FLYER, 1574));
+		makeGame();
+		TestObjects.set(this.types.get(HALL), "collisionSize", 16f);
+		assertFalse(wakes(FLYER, 1520));
+		makeGame();
+		assertTrue(wakes(FLYER, 1514));
+	}
+
+	@Test
 	void treesThatMakeTheWalkTooLongKeepItAsleep() {
 		treeLine(25);
 		assertFalse(wakes(GNOLL, 1325));
@@ -118,20 +131,32 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 	}
 
 	@Test
-	void aCreepAboveLevelSixNeedsTheRangeTooToWake() {
-		assertFalse(wakes(GIANT, 700));
+	void aCreepAboveLevelSixWakesWhateverItsRange() {
+		assertTrue(wakes(GIANT, 700));
 		assertTrue(wakes(STRONG, 700));
 	}
 
 	@Test
-	void anAwakeCreepAboveLevelSixNeedsTheRangeToo() {
+	void anAwakeCreepAboveLevelSixGoesForTheHallWhateverItsRange() {
 		setDay(true);
 		final CUnit giant = creep(GIANT, 1000);
 		final CUnit strong = create(STRONG, CREEPS, HALL_X - 1000, HALL_Y);
 		final CUnit hall = hall();
 		run(3 * SECOND);
-		assertNull(targetOf(giant));
+		assertEquals(hall, targetOf(giant));
 		assertEquals(hall, targetOf(strong));
+		assertTrue(giant.isGoingForFarStructure());
+		assertTrue(strong.isGoingForFarStructure());
+	}
+
+	@Test
+	void aStructureWithinTheRangeIsNoFarOne() {
+		setDay(true);
+		final CUnit creep = creep(GNOLL, 200);
+		final CUnit hall = hall();
+		run(3 * SECOND);
+		assertEquals(hall, targetOf(creep));
+		assertFalse(creep.isGoingForFarStructure());
 	}
 
 	@Test
@@ -242,6 +267,50 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 		assertTrue(walks >= 3, "left its place " + walks + " times");
 	}
 
+	/** How often five creeps that beat the building in the second before give it up within 40 seconds. */
+	private int timesLeftOff(final boolean townHall, final float distance) {
+		if (townHall) {
+			this.types.get(HALL).getClassifications().add(CUnitClassification.TOWNHALL);
+		}
+		setDay(true);
+		final CUnit[] creeps = new CUnit[5];
+		for (int i = 0; i < creeps.length; i++) {
+			creeps[i] = create(GNOLL, CREEPS, HALL_X + distance, HALL_Y + ((i - 2) * 60));
+		}
+		final CUnit hall = hall();
+		int left = 0;
+		int beaten = 0;
+		final boolean[] beat = new boolean[creeps.length];
+		for (int i = 0; i < (40 * SECOND); i++) {
+			run(1);
+			for (int k = 0; k < creeps.length; k++) {
+				if (beat[k] && (creeps[k].aggro.guardReturn == CUnit.GUARD_RETURN_GIVE_UP)) {
+					left++;
+				}
+				beat[k] = (creeps[k].getCurrentBehavior() == creeps[k].getAttackBehavior())
+						&& creeps[k].getAttackBehavior().isWithinRange(this.game) && (targetOf(creeps[k]) == hall);
+				beaten += beat[k] ? 1 : 0;
+			}
+		}
+		assertTrue(beaten > 0, "nobody came to it");
+		return left;
+	}
+
+	@Test
+	void creepsBeatingATownHallStayAtIt() {
+		assertEquals(0, timesLeftOff(true, 900));
+	}
+
+	@Test
+	void creepsGiveUpATownHallTooFarFromTheirPlace() {
+		assertTrue(timesLeftOff(true, 1400) > 0);
+	}
+
+	@Test
+	void creepsGiveUpAnyOtherStructure() {
+		assertTrue(timesLeftOff(false, 900) > 0);
+	}
+
 	@Test
 	void aHallOneCreepGaveUpStillWakesTheOthers() {
 		final CUnit creep = creep(GNOLL, 1400);
@@ -295,7 +364,7 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 		run(50);
 		setDay(false);
 		final CUnit enemy = create(MURLOC, OWNER, HALL_X + 1200, HALL_Y);
-		enemy.setPaused(true);
+		enemy.setPaused(true, this.game);
 		run(3 * SECOND);
 		assertTrue(creep.isNaturallyAsleep());
 		assertEquals(HALL_X + 1000, creep.getX());
@@ -307,7 +376,7 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 		run(5);
 		creep.wakeUp(this.game);
 		final CUnit enemy = create(MURLOC, OWNER, HALL_X + 1200, HALL_Y);
-		enemy.setPaused(true);
+		enemy.setPaused(true, this.game);
 		run(3 * SECOND);
 		assertFalse(creep.isNaturallyAsleep());
 		assertEquals(enemy, targetOf(creep));
@@ -378,7 +447,7 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 		final CUnit unit = create(GNOLL, OWNER, HALL_X, HALL_Y);
 		unit.setPriorityAttackTargets(EnumSet.of(CTargetType.GROUND));
 		final CUnit enemy = create(MURLOC, CREEPS, HALL_X + aside, HALL_Y + aside);
-		enemy.setPaused(true);
+		enemy.setPaused(true, this.game);
 		run(3);
 		return CUnitAcquisition.acquirePriorityAttackTarget(unit, this.game, false);
 	}
@@ -532,12 +601,12 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 	@Test
 	void aPausedSleeperStaysWhereItIs() {
 		final CUnit creep = creep(GNOLL, 1200);
-		creep.setPaused(true);
+		creep.setPaused(true, this.game);
 		run(2);
 		hall();
 		run(5 * SECOND);
 		assertTrue(creep.isNaturallyAsleep());
-		creep.setPaused(false);
+		creep.setPaused(false, this.game);
 		run((2 * SECOND) + 2);
 		assertFalse(creep.isNaturallyAsleep());
 	}
@@ -571,7 +640,7 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 	void theNearestStructureIsLookedAtFirstAndTheOthersOnlyIfItIsTooFarToWalk() {
 		setDay(true);
 		final CUnit creep = creep(GNOLL, 1200);
-		creep.setPaused(true);
+		creep.setPaused(true, this.game);
 		final CUnit hall = hall();
 		create(HALL, OWNER, HALL_X, HALL_Y - 700);
 		run(1);

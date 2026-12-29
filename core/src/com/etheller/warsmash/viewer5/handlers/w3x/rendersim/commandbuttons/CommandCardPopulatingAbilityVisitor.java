@@ -19,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
@@ -55,6 +56,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityQueue;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityRally;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityReviveHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CAbilityShadowmeld;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CAbilityDropCorpses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.upgrade.CAbilityUpgrade;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
@@ -282,6 +285,9 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 			// Measured: the book has no button on the command card; its menu opens from the inventory slot.
 			return null;
 		}
+		if ((ability instanceof CAbilityDropCorpses) && !CAbilityDropCorpses.hasCorpses(this.unit)) {
+			return null;
+		}
 		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
 			final AbilityUI ui = this.abilityDataUI.getUI(ability.getAlias());
 			if (ui == null) {
@@ -302,11 +308,6 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 
 	@Override
 	public Void accept(final GenericSingleIconPassiveAbility ability) {
-		// Passives that wait for a research (Pillage, research indicators) stay hidden until it is done.
-		if ((ability instanceof AbstractCAbility)
-				&& ((AbstractCAbility) ability).isDisabled(CAbilityDisableType.REQUIREMENTS)) {
-			return null;
-		}
 		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
 			final AbilityUI abilityUI = this.abilityDataUI.getUI(ability.getAlias());
 			// A passive whose data names no place on the card (Item Life Regeneration, a map's helper aura) has no button.
@@ -476,7 +477,8 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 					if (group != null && this.buffVisibleGroups.contains(group)) {
 						return;
 					}
-					if (iconUI != null) {
+					// A buff whose data names no icon has none in the status row.
+					if ((iconUI != null) && !iconUI.getIconPath().isEmpty()) {
 						this.commandButtonListener.buff(iconUI.getIcon(), buff.getLevel(), iconUI.getToolTip(),
 								iconUI.getUberTip(), buff.isPositive(), buff.isLeveled());
 					}
@@ -562,6 +564,9 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 			}
 		}
 		ability.checkCanUse(this.game, this.unit, this.localPlayerIndex, orderId, false, this.previewCallback.reset());
+		if ((ability instanceof CAbilityShadowmeld) && !((CAbilityShadowmeld) ability).isDark(this.game)) {
+			this.previewCallback.disabled();
+		}
 		if (!this.previewCallback.isOmitIconEntirely()) {
 			if (requiresPatron) {
 				this.previewCallback
@@ -570,6 +575,9 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 			final boolean active = (this.unit.getCurrentBehavior() != null)
 					&& (orderId == this.unit.getCurrentBehavior().getHighlightOrderId());
 			final boolean disabled = ((ability != null) && ability.isDisabled()) || this.previewCallback.isDisabled();
+			// Measured on 1.29 (Web, Abolish Magic): no frame of the autocast while the research is missing.
+			final int autoCastShown = (ability instanceof AbstractCAbility)
+					&& ((AbstractCAbility) ability).isDisabled(CAbilityDisableType.REQUIREMENTS) ? 0 : autoCastOrderId;
 			final boolean clickDisabled = ((ability != null) && ability.isClickDisabled())
 					|| this.previewCallback.isDisabled();
 			final float cooldownRemaining = this.previewCallback.getCooldownRemaining();
@@ -581,6 +589,7 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 				foodCost = 0;
 				manaCost = 0;
 			}
+			manaCost = CUnitBonuses.manaCost(this.unit, manaCost);
 			if (this.previewCallback.isOutOfStock()) {
 				uberTip = "|cffaaaaaa|r" + this.gameUI.getTemplates().getDecoratedString("COOLDOWNSTOCKTOOLTIP")
 						+ "|r|n" + uberTip;
@@ -590,7 +599,7 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 			}
 			this.commandButtonListener.commandButton(buttonPosX, buttonPosY,
 					(disabled || clickDisabled) ? iconDisabled : icon, handleId,
-					(disabled || clickDisabled) ? 0 : orderId, autoCastOrderId, active, autoCastActive, menuButton,
+					(disabled || clickDisabled) ? 0 : orderId, autoCastShown, active, autoCastActive, menuButton,
 					toolTip, uberTip, hotkey, goldCost, lumberCost, foodCost, manaCost, cooldownRemaining, cooldownMax,
 					numberOverlay);
 		}

@@ -49,8 +49,12 @@ public class DdsTexture extends RawOpenGLTextureResource {
 	}
 
 	@Override
-	protected void load(final InputStream src, final Object options) {
+	protected void load(final InputStream stored, final Object options) {
 		try {
+			final InputStream src = readSizeOnly(stored);
+			if (src == null) {
+				return;
+			}
 			final boolean shadow = isShadowTexture();
 			if (!shadow && (src instanceof IndependentStream)) {
 				// the helper reads the file too, which is most of what a texture costs on the game thread

@@ -38,7 +38,13 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 			return distanceBetweenCenters() < simulation.getGameplayConstants().getGiveItemRange();
 		}
 		if (this.targetHero.getFirstAbilityOfType(CAbilityShopPurhaseItem.class) != null) {
-			return this.unit.canReach(this.target, simulation.getGameplayConstants().getPawnItemRange());
+			// Measured on 1.29: a Hero sells from 225 off a merchant's centre and walks up from 235, the sizes of both
+			// plus the give range, not the pawn range counted from the building.
+			return (distanceBetweenCenters() - this.unit.getUnitType().getCollisionSize()
+					- this.targetHero.getUnitType().getCollisionSize()) <= simulation.getGameplayConstants()
+							.getGiveItemRange()
+					// a merchant whose walls reach further than its size is sold to from the wall
+					|| this.unit.isFootprintBeside(this.targetHero, simulation.getPathingGrid());
 		}
 		// Measured on 1.29: a unit without an inventory or a shop gets the item dropped at its feet, from the drop range.
 		return distanceBetweenCenters() <= simulation.getGameplayConstants().getDropItemRange();
@@ -112,12 +118,11 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 						CommandStringErrorKeys.ITEM_CANNOT_BE_PAWNED);
 			}
 			else if (shopPurchaseItemAbility != null) {
-				this.inventory.dropItem(simulation, this.unit, item, receiver.getX(),
-						receiver.getY(), true);
-				if (!isFree(item)) {
-					// A drop event's trigger took the item again: nothing is sold.
-					return;
-				}
+				// Measured: the pawn event comes before the drop event, and the item is paid for after both, whatever their
+				// triggers do with it.
+				CShopEvents.firePawnItemEvents(simulation, this.unit, item, receiver);
+				this.inventory.dropItem(simulation, this.unit, item, receiver.getX(), receiver.getY(), true);
+				simulation.removeItem(item);
 				final CPlayer player = simulation.getPlayer(this.unit.getPlayerIndex());
 
 				final int goldCost = item.getItemType().getGoldCost();
@@ -133,8 +138,6 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 					simulation.unitGainResourceEvent(receiver, player.getId(), ResourceType.LUMBER,
 							lumberGained);
 				}
-				CShopEvents.firePawnItemEvents(simulation, this.unit, item, receiver);
-				simulation.removeItem(item);
 				simulation.unitSoundEffectEvent(receiver, shopPurchaseItemAbility.getAlias());
 			}
 			else {
@@ -145,8 +148,7 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 	}
 
 	private boolean isItemHeldByGiver() {
-		return !this.targetItem.isRemoved() && ((this.inventory.getSlot(this.targetItem) >= 0)
-				|| (this.inventory.getLoadoutSlot(this.targetItem) >= 0));
+		return !this.targetItem.isRemoved() && this.inventory.isHeld(this.targetItem);
 	}
 
 	private static boolean isFree(final CItem item) {

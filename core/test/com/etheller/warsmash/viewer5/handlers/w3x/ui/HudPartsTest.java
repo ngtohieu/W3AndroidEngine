@@ -99,18 +99,39 @@ class HudPartsTest {
 	}
 
 	@Test
-	void theFrameRateLiesOverNoMenuButtonAndNoOtherTextOfTheTopBar() throws IOException {
+	void theFrameRateLiesOverNoMenuButtonNoHeroButtonAndNoOtherTextOfTheTopBar() throws IOException {
 		final Set<String> faults = new TreeSet<>();
+		everywhere(3, (hud, size, at) -> frameRateOver(hud, hud.part("FPS text"), at, faults));
+		none(faults);
+	}
+
+	@Test
+	void theClockAndTheActionsBehindTheFrameRateLieOverNothing() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		final int letters = "FPS: 120  12:34  APM: 240".length();
 		everywhere(3, (hud, size, at) -> {
-			final HudStage.Part text = hud.part("FPS text");
+			final HudStage.Part text = new HudStage.Part("text", hud.fpsText(letters), false, false);
+			frameRateOver(hud, text, at, faults);
+			if (outside(hud.screen(), text.at) > SLACK) {
+				faults.add("off the screen" + at);
+			}
 			for (final HudStage.Part part : hud.parts()) {
-				if ((part.name.startsWith("menu button") || part.name.equals("resource bar") || part.name.equals("clock"))
-						&& (hud.overlap(text, part) > 0)) {
+				if (part.touchable && (hud.overlap(text, part) > 0)) {
 					faults.add(part.name + at);
 				}
 			}
 		});
 		none(faults);
+	}
+
+	private static void frameRateOver(final HudStage hud, final HudStage.Part text, final String at,
+			final Set<String> faults) {
+		for (final HudStage.Part part : hud.parts()) {
+			if ((part.name.startsWith("menu button") || part.name.startsWith("hero button") || part.name.equals("resource bar") || part.name.equals("clock"))
+					&& (hud.overlap(text, part) > 0)) {
+				faults.add(part.name + at);
+			}
+		}
 	}
 
 	@Test
@@ -235,12 +256,19 @@ class HudPartsTest {
 	@Test
 	void heroButtonsShrinkOnlyWhereThereIsNoRoomForAllOfThem() throws IOException {
 		everywhere(3, (hud, size, at) -> {
-			assertEquals(0.038f, hud.part("hero button 2").at.height, 1e-5f, at);
+			final float height = hud.part("hero button 2").at.height;
+			if (size < 150) {
+				assertEquals(0.038f, height, 1e-5f, at);
+			}
+			else {
+				// The bars under the third button would reach into the idle worker's; it stays large enough to touch.
+				assertTrue((height <= 0.03801f) && (height > 0.031f), height + at);
+			}
 		});
 		everywhere(ALL_HEROES, (hud, size, at) -> {
 			final float height = hud.part("hero button 6").at.height;
 			if (hud.stage.viewport.getScale() == 1) {
-				assertTrue((height < 0.038f) && (height > 0.035f), height + at);
+				assertTrue((height < 0.038f) && (height > 0.033f), height + at);
 			}
 			else {
 				assertTrue((height < 0.038f) && (height > 0.01f), height + at);

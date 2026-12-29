@@ -33,6 +33,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
@@ -59,6 +60,10 @@ class ReplayedGameTest {
 	private static final float[] FAST = { 1 / 144f };
 	private static final float[] SLOW = { 0.24f };
 	private static final float[] UNEVEN = { 0.017f, 0.03f, 0.13f, 0.004f, 0.4f, 0.016f, 0.016f, 0.05f };
+
+	/** The simulation's thread runs beside so many frames, then they wait for it. */
+	private static final int STEPS_FINISHED = 25;
+	private static final int MOST_FRAMES = 20000;
 
 	private static final class Recorded {
 		private final int[] checksums;
@@ -180,10 +185,12 @@ class ReplayedGameTest {
 			turns = new Turns(game, recorded, new ReplayPlayback(recorded.replay, null, game.viewer(), skipTo));
 			game.frames.start(turns);
 			game.start();
-			final long deadline = System.nanoTime() + 60_000_000_000L;
 			for (int frame = 0; !turns.playback.isEnded() && (turns.differentStep < 0); frame++) {
 				game.frames.frame(frameTimes[frame % frameTimes.length]);
-				if (System.nanoTime() > deadline) {
+				if ((frame % STEPS_FINISHED) == (STEPS_FINISHED - 1)) {
+					game.frames.finishSteps();
+				}
+				if (frame > MOST_FRAMES) {
 					return "stopped at step " + game.game.getGameTurnTick();
 				}
 			}
@@ -611,16 +618,23 @@ class ReplayedGameTest {
 				game.frames.start(turns);
 				game.start();
 				final float[] speeds = { 0.5f, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
-				for (int frame = 0; !turns.playback.isEnded() && (frame < 20000); frame++) {
+				for (int frame = 0; !turns.playback.isEnded() && (frame < MOST_FRAMES); frame++) {
 					game.viewer().setReplaySpeed(speeds[(frame / 3) % speeds.length]);
-					if ((frame % 25) == 24) {
+					if ((frame % STEPS_FINISHED) == (STEPS_FINISHED / 2)) {
+						// between two pauses, which drop the steps not yet begun
+						game.frames.finishSteps();
+					}
+					if ((frame % STEPS_FINISHED) == (STEPS_FINISHED - 1)) {
 						game.viewer().setGamePaused(War3MapViewer.PauseSource.REPLAY, true);
 						game.frames.frame(0.016f);
 						game.frames.frame(0.016f);
+						// the step under way when the pause came
+						game.frames.finishSteps();
 						final int step = turns.lastStep;
 						for (int i = 0; i < 10; i++) {
 							game.frames.frame(0.1f);
 						}
+						game.frames.finishSteps();
 						assertEquals(step, turns.lastStep, "a step while paused");
 						game.viewer().setGamePaused(War3MapViewer.PauseSource.REPLAY, false);
 					}
@@ -678,6 +692,8 @@ class ReplayedGameTest {
 		}
 		finally {
 			CGameCache.dropUnsaved();
+			// they are written beside the games, into the folder that is deleted now
+			CSaveStorage.finishSmallWrites();
 			StorageRoot.set(rootBefore);
 			Gdx.files = filesBefore;
 		}

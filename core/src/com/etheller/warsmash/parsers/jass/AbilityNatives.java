@@ -15,6 +15,10 @@ import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemAttackBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemDefenseBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemStatBonus;
@@ -22,6 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.blight.CA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityDrop;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityLoad;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.moonwell.CAbilityMoonWell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityRoot;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityRally;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -42,12 +47,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaRegain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass.CBuffJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.bloodmage.phoenix.CAbilityPhoenixFire;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.sappers.CAbilityKaboom;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.GetABAbilityByRawcodeVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import java.util.List;
 
 /**
@@ -244,6 +251,9 @@ final class AbilityNatives extends CommonNatives {
 						}
 					}
 					whichUnit.add(this.simulation, ability);
+					if (isAutocastOnAsGiven(whichUnit, ability)) {
+						whichUnit.turnOnGivenAutocast(this.simulation, (CAutocastAbility) ability);
+					}
 					if (rawcode.equals(REVIVE_CODE) && (whichUnit.getFirstAbilityOfType(CAbilityRally.class) == null)) {
 						// Measured (1.29): a unit given the revive ability takes a rally point like an altar.
 						whichUnit.add(this.simulation,
@@ -394,8 +404,15 @@ final class AbilityNatives extends CommonNatives {
 							.visit(ObjectJassValueVisitor.getInstance());
 					final int newLevel = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					if (whichAbility != null) {
-						applyLevel(this.simulation, whichUnit, whichAbility.getAlias(), whichAbility, newLevel);
-						return IntegerJassValue.of(newLevel);
+						final War3ID alias = whichAbility.getAlias();
+						final int levelCount = this.simulation.getAbilityData().getLevelCount(alias);
+						// The nearest level the data has, as SetUnitAbilityLevel.
+						final int level = Math.max(1, levelCount >= 0 ? Math.min(newLevel, levelCount) : newLevel);
+						applyLevel(this.simulation, whichUnit, alias, whichAbility, level);
+						if (whichAbility instanceof AbstractCAbility) {
+							((AbstractCAbility) whichAbility).setScriptLevel(1);
+						}
+						return IntegerJassValue.of(level);
 					}
 					return IntegerJassValue.of(newLevel);
 				});
@@ -715,7 +732,10 @@ final class AbilityNatives extends CommonNatives {
 			// Measured on 1.29: a code the unit has no ability for reads 0 (the ability's own id and the code it is made
 			// from, such as the cooldown group of an item, both find it).
 			if (!hasAbilityFor(theUnit, aliasId)) {
-				return RealJassValue.ZERO;
+				final CAbility spent = spentItemSpell(theUnit, aliasId, triggerScope);
+				return spent == null ? RealJassValue.ZERO
+						: RealJassValue.of(theUnit.getCooldownRemainingTicks(this.simulation, cooldownKey(spent))
+								* WarsmashConstants.SIMULATION_STEP_TIME);
 			}
 			final CAbility itemAbility = itemAbilityWithCooldown(theUnit, aliasId);
 			if (itemAbility != null) {
@@ -793,6 +813,21 @@ final class AbilityNatives extends CommonNatives {
 		return true;
 	}
 
+	/**
+	 * Measured: the events at the end of a spell still read the cooldown of an item whose last charge the spell took. Null
+	 * unless this is such an event.
+	 */
+	private static CAbility spentItemSpell(final CUnit unit, final War3ID rawcode,
+			final TriggerExecutionScope triggerScope) {
+		if (!(triggerScope instanceof CommonTriggerExecutionScope)) {
+			return null;
+		}
+		final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.of(triggerScope);
+		final CAbility spell = scope.getSpellAbility();
+		return (spell != null) && (spell.getItem() != null) && (scope.getSpellAbilityUnit() == unit)
+				&& (rawcode.equals(spell.getAlias()) || rawcode.equals(spell.getCode())) ? spell : null;
+	}
+
 	private static boolean hasAbilityFor(final CUnit unit, final War3ID rawcode) {
 		if (unit.getAbilityByRawcode(rawcode) != null) {
 			return true;
@@ -835,5 +870,15 @@ final class AbilityNatives extends CommonNatives {
 			level += step;
 			applyLevel(this.simulation, unit, id, ability, level);
 		}
+	}
+
+	/**
+	 * Measured on 1.29: a computer player's Priest given Slow by a script casts it by himself at once. A Kaboom of a
+	 * player's unit is off as it is made (measured); repairing and Moon Wells are not spells.
+	 */
+	private boolean isAutocastOnAsGiven(final CUnit unit, final CAbility ability) {
+		return (ability instanceof CAutocastAbility) && !ability.isDisabled() && !(ability instanceof CAbilityKaboom)
+				&& !(ability instanceof AbstractCAbilityRepair) && !(ability instanceof CAbilityMoonWell)
+				&& (this.simulation.getPlayer(unit.getPlayerIndex()).getController() == CMapControl.COMPUTER);
 	}
 }

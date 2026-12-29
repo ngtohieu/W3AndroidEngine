@@ -32,6 +32,8 @@ public class TextureFrame extends AbstractRenderableFrame {
 	private final boolean decorateFileNames;
 	private final Vector4Definition texCoord;
 	private Color color;
+	/** How much of the picture is taken away, 0 for none. */
+	private float faded;
 
 	public TextureFrame(final String name, final UIFrame parent, final boolean decorateFileNames,
 			final Vector4Definition texCoord) {
@@ -45,18 +47,26 @@ public class TextureFrame extends AbstractRenderableFrame {
 		if (this.texture == null) {
 			return;
 		}
-		if (this.color != null) {
+		if (this.faded > 0) {
+			final Color shown = this.color == null ? Color.WHITE : this.color;
+			batch.setColor(shown.r, shown.g, shown.b, shown.a * (1 - this.faded));
+		}
+		else if (this.color != null) {
 			batch.setColor(this.color);
 		}
 		batch.draw(this.texture, this.renderBounds.x, this.renderBounds.y, this.renderBounds.width,
 				this.renderBounds.height);
-		if (this.color != null) {
+		if ((this.color != null) || (this.faded > 0)) {
 			batch.setColor(1f, 1f, 1f, 1f);
 		}
 	}
 
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
+	}
+
+	void setFaded(final float faded) {
+		this.faded = faded;
 	}
 
 	public void setColor(final Color color) {

@@ -31,7 +31,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
  * calls on request (the scripts' natives), and then the peers are built before it returns, as they were when the
  * render controller made everything.
  */
-final class MapViewerSimWorld implements BufferingRenderController.WorldFactory {
+class MapViewerSimWorld implements BufferingRenderController.WorldFactory {
 	private final War3MapViewer viewer;
 	private final RenderEventSink sink;
 	private final PeerQueue peers;
@@ -106,7 +106,8 @@ final class MapViewerSimWorld implements BufferingRenderController.WorldFactory 
 		final GameObject row = this.viewer.allObjectData.getDestructibles().get(typeId);
 		final float snappedX = row == null ? x : this.viewer.snapRunTimeDestructableX(row, x, facing);
 		final float snappedY = row == null ? y : this.viewer.snapRunTimeDestructableY(row, y, facing);
-		return createDestructableZ(typeId, snappedX, snappedY, Float.NaN, facing, scale, variation);
+		return createDestructableZ(typeId, snappedX, snappedY,
+				MapViewerDoodads.getScriptedHeight(this.viewer.simulation, row, x, y), facing, scale, variation);
 	}
 
 	@Override

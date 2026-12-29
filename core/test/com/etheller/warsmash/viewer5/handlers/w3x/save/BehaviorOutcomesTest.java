@@ -362,6 +362,10 @@ class BehaviorOutcomesTest {
 				this.world.orders.add(() -> this.game.order(this.caster, this.id,
 						((AbilityBuilderActiveAbility) BehaviorSpells.ability(this.caster, this.id)).getUICastOrderId(), this.item.getHandleId(), false));
 			}
+			else if (this.id.equals("AIrd")) {
+				// Raise Dead takes no body whose death animation still plays.
+				this.world.later.put(USE + 45, () -> BehaviorSpells.order(this.game, this.caster, this.id, this.friend, false));
+			}
 			else if (!is("has")) {
 				final CUnit target = is("foe") ? this.foe : is("self") ? this.caster : this.friend;
 				this.world.orders.add(() -> BehaviorSpells.order(this.game, this.caster, this.id, target, false));
@@ -506,13 +510,13 @@ class BehaviorOutcomesTest {
 				"ANrg", "self", "E=5 F=40", //
 				"caster type y066 > z066 3.95s > y066; caster mana 500 > 490; caster armor 0 > 40 3.95s > 0; caster buffs  > BNrg 1.95s > ; 1x effect ANrg caster; 1x effect ANrg effect;", //
 				"Aave", "self", "", //
-				"caster type y108 > z108 3.95s > y108; caster mana 500 > 490 1.95s > 1000; caster buffs  > Bave 1.95s > ; 1x effect Aave caster; 1x effect Aave effect;", //
+				"caster type y109 > z109 3.95s > y109; caster mana 500 > 490 1.95s > 1000; caster buffs  > Bave 1.95s > ; 1x effect Aave caster; 1x effect Aave effect;", //
 				"Acpf", "self", "", //
-				"caster type y121 > z121 3.95s > y121; caster mana 500 > 490; caster states [ETHEREAL ] > [] 3.95s > [ETHEREAL ]; caster buffs  > Bcpf 1.95s > ; 1x effect Acpf caster; 1x effect Acpf effect;", //
+				"caster type y122 > z122 3.95s > y122; caster mana 500 > 490; caster states [ETHEREAL ] > [] 3.95s > [ETHEREAL ]; caster buffs  > Bcpf 1.95s > ; 1x effect Acpf caster; 1x effect Acpf effect;", //
 				"Astn", "self", "E=6", //
-				"caster type y194 > z194 3.95s > y194; caster life 5000 > 5000.3 .. 5023.68 in 79 changes, 3.9s; caster mana 500 > 490; caster buffs  > Bstn 1.95s > ; 1x effect Astn caster; 1x effect Astn effect;", //
+				"caster type y195 > z195 3.95s > y195; caster life 5000 > 5000.3 .. 5023.68 in 79 changes, 3.9s; caster mana 500 > 490; caster buffs  > Bstn 1.95s > ; 1x effect Astn caster; 1x effect Astn effect;", //
 				"Arav", "self", "", //
-				"caster type y174 > z174 3.95s > y174; caster mana 500 > 490; caster buffs  > Brav 1.95s > ; 1x effect Arav caster; 1x effect Arav effect;");
+				"caster type y175 > z175 3.95s > y175; caster mana 500 > 490; caster buffs  > Brav 1.95s > ; 1x effect Arav caster; 1x effect Arav effect;");
 	}
 
 	@Test
@@ -523,23 +527,23 @@ class BehaviorOutcomesTest {
 				"AEar", "has", "A=0.5 B=1 C=1 D=0", //
 				"caster has damage 14; caster has buffs BEar; friend has damage 14; friend has buffs BEar; foe has damage 14; foe has buffs BEar; 1x effect AEar target; 2x effect BEar target;", //
 				"AHab", "has", "A=2 B=0", //
-				"caster has mana 502.9; caster has buffs BHab; friend has mana 503; friend has buffs BHab; foe has mana 503; foe has buffs BHab; caster mana 502.9 > 503 .. 524.9 in 220 changes, 10.95s; friend mana 503 > 503.1 .. 525 in 220 changes, 10.95s; foe mana 503 > 503.1 .. 525 in 220 changes, 10.95s; 1x effect AHab target; 2x effect BHab target;", //
+				"caster has mana 503.8; caster has buffs BHab; friend has mana 502.8; friend has buffs BHab; foe has mana 502.8; foe has buffs BHab; caster mana 503.8 > 503.9 .. 525.8 in 220 changes, 10.95s; friend mana 502.8 > 502.9 .. 524.8 in 220 changes, 10.95s; foe mana 502.8 > 502.9 .. 524.8 in 220 changes, 10.95s; 1x effect AHab target; 2x effect BHab target;", //
 				"AIrm", "has", "A=2 B=0", //
 				"caster has mana 505.7; caster has buffs BIrm; caster mana 505.7 > 505.85 .. 538.7 in 220 changes, 10.95s; friend mana 501.9 > 501.95 .. 512.9 in 220 changes, 10.95s; foe mana 501.9 > 501.95 .. 512.9 in 220 changes, 10.95s; 1x effect AIrm target; 1x effect BIrm target;", //
 				"AUau", "has", "A=0.1 B=2", //
-				"caster has life 5004.8; caster has speed 297; caster has buffs BUau; friend has life 5004.9; friend has speed 297; friend has buffs BUau; foe has life 5004.9; foe has speed 297; foe has buffs BUau; caster life 5004.8 > 5004.95 .. 5037.77 in 220 changes, 10.95s; friend life 5004.9 > 5005.05 .. 5037.87 in 220 changes, 10.95s; foe life 5004.9 > 5005.05 .. 5037.87 in 220 changes, 10.95s; 1x effect AUau target; 2x effect BUau target;", //
+				"caster has life 5005.7; caster has speed 297; caster has buffs BUau; friend has life 5004.7; friend has speed 297; friend has buffs BUau; foe has life 5004.7; foe has speed 297; foe has buffs BUau; caster life 5005.7 > 5005.85 .. 5038.67 in 220 changes, 10.95s; friend life 5004.7 > 5004.85 .. 5037.67 in 220 changes, 10.95s; foe life 5004.7 > 5004.85 .. 5037.67 in 220 changes, 10.95s; 1x effect AUau target; 2x effect BUau target;", //
 				"AUav", "has attacks", "A=0.5", //
 				"caster has buffs BUav; friend has buffs BUav; foe has buffs BUav; caster life 5000 > 5005 0.6s > 4995; friend life 5000 > 5005; foe life 5000 > 4990 0.6s > 4995 0.8s > 4985; 1x effect AUav target; 2x effect BUav target;", //
 				"Aabr", "has", "A=0.01 B=1", //
-				"caster has life 5130.5; caster has buffs Babr; friend has life 5135; friend has buffs Babr; foe has life 5135; foe has buffs Babr; caster life 5130.5 > 5135 .. 6120.5 in 220 changes, 10.95s; friend life 5135 > 5139.5 .. 6125 in 220 changes, 10.95s; foe life 5135 > 5139.5 .. 6125 in 220 changes, 10.95s; 1x effect Aabr target; 2x effect Babr target;", //
+				"caster has life 5171; caster has buffs Babr; friend has life 5126; friend has buffs Babr; foe has life 5126; foe has buffs Babr; caster life 5171 > 5175.5 .. 6161 in 220 changes, 10.95s; friend life 5126 > 5130.5 .. 6116 in 220 changes, 10.95s; foe life 5126 > 5130.5 .. 6116 in 220 changes, 10.95s; 1x effect Aabr target; 2x effect Babr target;", //
 				"Aakb", "has", "A=0.5 B=1 C=1 D=0", //
 				"caster has damage 14; caster has buffs Bakb; friend has damage 14; friend has buffs Bakb; foe has damage 14; foe has buffs Bakb; 1x effect Aakb target; 2x effect Bakb target;", //
 				"Aarm", "has", "A=0.01 B=1", //
-				"caster has mana 514.5; caster has buffs Barm; friend has mana 515; friend has buffs Barm; foe has mana 515; foe has buffs Barm; caster mana 514.5 > 515 .. 624.5 in 220 changes, 10.95s; friend mana 515 > 515.5 .. 625 in 220 changes, 10.95s; foe mana 515 > 515.5 .. 625 in 220 changes, 10.95s; 1x effect Aarm target; 2x effect Barm target;", //
+				"caster has mana 513.5; caster has buffs Barm; friend has mana 514; friend has buffs Barm; foe has mana 514; foe has buffs Barm; caster mana 513.5 > 514 .. 623.5 in 220 changes, 10.95s; friend mana 514 > 514.5 .. 624 in 220 changes, 10.95s; foe mana 514 > 514.5 .. 624 in 220 changes, 10.95s; 1x effect Aarm target; 2x effect Barm target;", //
 				"Aasl", "has", "A=-0.2 B=-0.3", //
 				"caster has speed 216; caster has attack rate 0.7; caster has buffs Basl; friend has speed 216; friend has attack rate 0.7; friend has buffs Basl; foe has speed 216; foe has attack rate 0.7; foe has buffs Basl; 1x effect Aasl target; 2x effect Basl target;", //
 				"Aoar", "has", "A=0.01 B=1", //
-				"caster has life 5130.5; caster has buffs Boar; friend has life 5135; friend has buffs Boar; foe has life 5135; foe has buffs Boar; caster life 5130.5 > 5135 .. 6120.5 in 220 changes, 10.95s; friend life 5135 > 5139.5 .. 6125 in 220 changes, 10.95s; foe life 5135 > 5139.5 .. 6125 in 220 changes, 10.95s; 1x effect Aoar target; 2x effect Boar target;", //
+				"caster has life 5121.5; caster has buffs Boar; friend has life 5126; friend has buffs Boar; foe has life 5126; foe has buffs Boar; caster life 5121.5 > 5126 .. 6111.5 in 220 changes, 10.95s; friend life 5126 > 5130.5 .. 6116 in 220 changes, 10.95s; foe life 5126 > 5130.5 .. 6116 in 220 changes, 10.95s; 1x effect Aoar target; 2x effect Boar target;", //
 				"Arel", "has", "A=3", //
 				"caster has life 5005.7; caster has buffs Brel; caster life 5005.7 > 5005.85 .. 5038.67 in 220 changes, 10.95s; 1x effect Arel target; 1x effect Brel target;");
 	}
@@ -604,7 +608,7 @@ class BehaviorOutcomesTest {
 				"AIob", "has attacks", "A=5 E=1 Dur=2", //
 				"caster has damage 14; caster has states [ENABLE_ATTACK ]; caster life 5000 > 4990; foe life 5000 > 4985 1.6s > 4975; foe speed 270 > 162 2s > 270; foe attack rate 1 > 0.7 2s > 1; foe buffs  > BIob 2s > ; 1x effect AIob special; 1x effect AIob target; 1x effect BIob target;", //
 				"AIpb", "has attacks", "A=5 E=1 Dur=2", //
-				"caster has damage 14; caster has states [ENABLE_ATTACK ]; caster life 5000 > 4990; foe life 5000 > 4985 1.05s > 4982 0.55s > 4972; foe speed 270 > 189 2s > 270; foe attack rate 1 > 0.7 2s > 1; foe buffs  > Bpo2 Bpo2 2s > ; 1x effect AIpb special; 1x effect AIpb target; 1x effect Bpo2 target;", //
+				"caster has damage 14; caster has states [ENABLE_ATTACK ]; caster life 5000 > 4990; foe life 5000 > 4985 0.05s > 4982 1s > 4979 0.55s > 4969; foe speed 270 > 189 2s > 270; foe attack rate 1 > 0.7 2s > 1; foe buffs  > Bpo2 Bpo2 2s > ; 1x effect AIpb special; 1x effect AIpb target; 1x effect Bpo2 target;", //
 				"AIzb", "has attacks", "A=5 E=1 Dur=2", //
 				"caster has damage 14; caster has states [ENABLE_ATTACK ]; caster life 5000 > 4990; foe life 5000 > 4985 3.4s > 4975; foe states [] > [STUN ] 2s > []; foe buffs  > BIzb 2s > ; 1x effect AIzb special; 1x effect AIzb target; 1x effect BIzb target;");
 	}
@@ -629,7 +633,7 @@ class BehaviorOutcomesTest {
 				"AIrv", "used", "Dur=2", //
 				"caster mana 500 > 490; the map is seen for 2.4s; 1x effect AIrv effect;", //
 				"AIvu", "used", "Dur=2", //
-				"caster mana 500 > 490; caster states [] > [INVULNERABLE ] 2s > []; caster buffs  > BIvu 2s > ; 1x effect AIvu effect; 1x effect AIvu target; 1x effect BIvu target;", //
+				"caster mana 500 > 490; caster states [] > [MAGIC_IMMUNE_TYPE INVULNERABLE ] 2s > []; caster buffs  > BIvu 2s > ; 1x effect AIvu effect; 1x effect AIvu target; 1x effect BIvu target;", //
 				"ANbr", "used", "A=4 B=2 C=0 D=0 Dur=2", //
 				"caster mana 500 > 490; caster armor 0 > 2 2s > 0; caster damage 9 > 13 2s > 9; caster buffs  > BNbr 2s > ; friend armor 0 > 2 2s > 0; friend damage 9 > 13 2s > 9; friend buffs  > BNbr 2s > ; foe armor 0 > 2 2s > 0; foe damage 9 > 13 2s > 9; foe buffs  > BNbr 2s > ; 1x effect ANbr caster; 1x effect ANbr effect; 3x effect BNbr target;", //
 				"Aroa", "used", "A=0.3 B=2 C=0 D=0 Dur=2", //

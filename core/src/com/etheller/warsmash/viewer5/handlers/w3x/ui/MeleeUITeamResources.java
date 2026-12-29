@@ -87,7 +87,7 @@ final class MeleeUITeamResources {
 			final int foodCap = panel.teamFoodCap[row];
 			final String food = foodCap == 0 ? Integer.toString(panel.teamFoodUsed[row])
 					: panel.teamFoodUsed[row] + "/" + foodCap;
-			changed |= set(row, FOOD_COLUMN, food, foodColor(panel.teamUpkeepLevel[row]));
+			changed |= set(row, FOOD_COLUMN, food, upkeepColor(panel.teamUpkeepLevel[row]));
 		}
 		if (changed) {
 			this.board.itemChanged();
@@ -109,7 +109,7 @@ final class MeleeUITeamResources {
 		return MeleeChat.playerTextColorRgba(playerColor);
 	}
 
-	private static int foodColor(final int upkeepLevel) {
+	static int upkeepColor(final int upkeepLevel) {
 		return UPKEEP_COLORS[Math.min(upkeepLevel, UPKEEP_COLORS.length - 1)];
 	}
 

@@ -351,7 +351,7 @@ public class MdlxLayer extends MdlxAnimatedObject {
 		layer.shaderTypeId = this.shaderTypeId;
 		layer.timelines.addAll(this.timelines);
 
-		Texture texture = this.textures.isEmpty() ? null : this.textures.get(0);
+		Texture texture = (slot != 0) || this.textures.isEmpty() ? null : this.textures.get(0);
 		for (final Texture candidate : this.textures) {
 			if (candidate.slot == slot) {
 				texture = candidate;
@@ -363,6 +363,11 @@ public class MdlxLayer extends MdlxAnimatedObject {
 			if (texture.flipbook != null) {
 				layer.timelines.add(texture.flipbook);
 			}
+		}
+		else if (slot != 0) {
+			// the other maps are of other kinds than the colour map, which cannot stand in for them
+			layer.textureId = -1;
+			layer.timelines.removeIf(timeline -> timeline.name.equals(AnimationMap.KMTF.getWar3id()));
 		}
 		return layer;
 	}

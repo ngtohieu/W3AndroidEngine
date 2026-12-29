@@ -7,7 +7,9 @@ import java.util.List;
 import java.util.Set;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
@@ -55,6 +57,8 @@ final class MeleeUIOriginFrames {
 	private SimpleFrame portraitProxy;
 	private final Rectangle portraitFollowed = new Rectangle();
 	private boolean portraitFollowedVisible = true;
+	private final Rectangle portraitBounds = new Rectangle();
+	private final Rectangle proxyBounds = new Rectangle();
 	private final Rectangle tempBounds = new Rectangle();
 
 	MeleeUIOriginFrames(final MeleeUI ui) {
@@ -130,6 +134,48 @@ final class MeleeUIOriginFrames {
 	}
 
 	/**
+	 * The numbers by which map scripts reach the parts of the interface that have no ORIGIN_FRAME_* number, as map makers
+	 * tell them of 1.32: child 5 of the game's interface holds the clock, its child 0; the console's are its two halves,
+	 * the bars and the holder of the idle worker button, the button being its child 0. What stands at the other numbers
+	 * is not known.
+	 */
+	void numberChildren() {
+		final GameUI root = this.ui.rootFrame;
+		final int clockPlace = root.getChildFrames().indexOf(this.ui.timeIndicator);
+		if (clockPlace >= 0) {
+			final SimpleFrame clockHolder = new SimpleFrame("SmashClockHolder", root);
+			clockHolder.setSetAllPoints(true);
+			root.remove(this.ui.timeIndicator);
+			this.ui.timeIndicator.setParent(clockHolder);
+			clockHolder.add(this.ui.timeIndicator);
+			root.add(clockPlace, clockHolder);
+			root.setScriptNumber(5, clockHolder, root);
+		}
+		if (this.ui.consoleUI instanceof AbstractUIFrame) {
+			final AbstractUIFrame console = (AbstractUIFrame) this.ui.consoleUI;
+			number(console, 0, root.getFrameByName("ConsoleTopBar", 0));
+			number(console, 1, root.getFrameByName("ConsoleBottomBar", 0));
+			number(console, 2, this.ui.resourceBar);
+			number(console, 3, this.ui.upperButtonBar);
+			number(console, 4, this.ui.minimapButtonBar);
+			number(console, 6, this.ui.heroBar);
+			number(console, 7, this.ui.groups.getIdleWorkerHolder());
+		}
+		for (final UIFrame bar : new UIFrame[] { this.ui.resourceBar, this.ui.upperButtonBar, this.ui.minimapButtonBar }) {
+			if (bar instanceof AbstractUIFrame) {
+				((AbstractUIFrame) bar).uncountPicturesAndTexts();
+			}
+		}
+	}
+
+	private void number(final AbstractUIFrame parent, final int number, final UIFrame child) {
+		final AbstractUIFrame holder = child == null ? null : this.ui.rootFrame.holderOf(child);
+		if (holder != null) {
+			parent.setScriptNumber(number, child, holder);
+		}
+	}
+
+	/**
 	 * A frame of the interface by the name the data gives it. The boards the game makes when a script shows one are
 	 * made when the script asks for one by name, so that it can hide, place and resize it before it is shown; the
 	 * buttons of the command card and of the inventory are CommandButton_<n> and InventoryButton_<n>.
@@ -194,7 +240,7 @@ final class MeleeUIOriginFrames {
 
 	/** Where a map script put the portrait, or null while it keeps its place. */
 	Rectangle scriptPortraitBounds() {
-		return this.portraitProxy == null ? null : this.portraitProxy.getRenderBounds();
+		return this.portraitProxy == null ? null : this.portraitProxy.getHudBounds(this.portraitBounds);
 	}
 
 	boolean isPortraitScriptVisible() {
@@ -205,13 +251,13 @@ final class MeleeUIOriginFrames {
 	void update() {
 		if (this.minimapProxy != null) {
 			this.minimapProxy.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
-			final Rectangle bounds = this.minimapProxy.getRenderBounds();
+			final Rectangle bounds = this.minimapProxy.getHudBounds(this.proxyBounds);
 			this.ui.meleeUIMinimap.setDisplayArea(bounds.x, bounds.y, bounds.width, bounds.height);
 			this.ui.meleeUIMinimap.setScriptVisible(this.minimapProxy.isVisible());
 		}
 		if (this.portraitProxy != null) {
 			this.portraitProxy.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
-			final Rectangle bounds = this.portraitProxy.getRenderBounds();
+			final Rectangle bounds = this.portraitProxy.getHudBounds(this.proxyBounds);
 			final boolean visible = this.portraitProxy.isVisible();
 			if (!bounds.equals(this.portraitFollowed) || (visible != this.portraitFollowedVisible)) {
 				this.portraitFollowed.set(bounds);

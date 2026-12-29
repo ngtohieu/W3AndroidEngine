@@ -1,7 +1,13 @@
 package com.etheller.warsmash.viewer5.gl;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +52,53 @@ public class UniformCacheTest {
 		assertTrue(cache.changed(7, values, 1, 4));
 		assertFalse(cache.changed(7, values, 1, 4));
 		assertTrue(cache.changed(7, values, 1, 2));
+	}
+
+	/** All values lie in one array: none may reach into those of another location. */
+	@Test
+	public void manyLocationsOfAllLengthsKeepTheirOwnValues() {
+		final UniformCache cache = new UniformCache();
+		final Map<Integer, String> sent = new HashMap<>();
+		final Random random = new Random(5);
+		int skipped = 0;
+		for (int i = 0; i < 200000; i++) {
+			final int location = random.nextInt(300);
+			if (random.nextInt(50) == 0) {
+				cache.forget(location);
+				sent.remove(location);
+				continue;
+			}
+			if (random.nextInt(50000) == 0) {
+				cache.clear();
+				sent.clear();
+			}
+			final float[] values = new float[1 + random.nextInt(random.nextBoolean() ? 2 : UniformCache.MAX_CACHED_LENGTH)];
+			for (int k = 0; k < values.length; k++) {
+				values[k] = random.nextInt(10) == 0 ? 1 : 0;
+			}
+			final boolean changed;
+			switch (random.nextBoolean() ? values.length : 0) {
+			case 1:
+				changed = cache.changed(location, values[0]);
+				break;
+			case 2:
+				changed = cache.changed(location, values[0], values[1]);
+				break;
+			case 3:
+				changed = cache.changed(location, values[0], values[1], values[2]);
+				break;
+			case 4:
+				changed = cache.changed(location, values[0], values[1], values[2], values[3]);
+				break;
+			default:
+				changed = cache.changed(location, values, 0, values.length);
+				break;
+			}
+			final String asText = Arrays.toString(values);
+			assertEquals(!asText.equals(sent.put(location, asText)), changed);
+			skipped += changed ? 0 : 1;
+		}
+		assertTrue(skipped > 10000, skipped + " skipped");
 	}
 
 	@Test

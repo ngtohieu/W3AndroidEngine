@@ -259,6 +259,8 @@ class RevivalLifeTest extends LifeWorld {
 		this.scales.clear();
 		this.models.clear();
 		this.altar = this.world.place("x0b1", 0, 400, 1500);
+		// Else a hero that belongs to an enemy leaves the auras its twin stands in, to attack it.
+		this.altar.setInvulnerable(game, true);
 		game.getPlayer(0).setUnitFoodMade(this.altar, 90);
 		this.altar.add(game, new CAbilityReviveHero(game.getHandleIdAllocator().createId()));
 		this.altar.add(game, new CAbilityQueue(
@@ -599,7 +601,8 @@ class RevivalLifeTest extends LifeWorld {
 				}
 				steps(5);
 				corpse.kill(game);
-				steps(3);
+				// Raise Dead takes no body whose death animation still plays.
+				steps(43);
 				final int before = game.getUnitsIncludingNew().size();
 				for (int i = 0; i < 2; i++) {
 					if (!cast(casters.get(i), casters.get(i).getAbilityByRawcode(War3ID.fromString(i == 0 ? first : second)),
@@ -650,7 +653,7 @@ class RevivalLifeTest extends LifeWorld {
 			}
 			steps(5);
 			corpse.kill(game);
-			steps(3);
+			steps(43);
 			eater.setLife(game, 100);
 			other.setLife(game, 100);
 			final int before = game.getUnitsIncludingNew().size();

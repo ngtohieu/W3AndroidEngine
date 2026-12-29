@@ -75,6 +75,15 @@ public final class TapOrders {
 	 * The Hero Arena scheme leaves walking to the stick: open ground takes no order, and a target that the hero would
 	 * act on gets the smart order, from the hero when the selection holds nothing of the player's that moves.
 	 */
+	public static Action chooseArena(final PointKind kind, final boolean ownOrderTarget, final int roles,
+			final boolean wayGate) {
+		if (wayGate && (kind == PointKind.OTHER)) {
+			// The stick has no order of its own for a Way Gate, so a tap on one is the order to go through.
+			return (roles & MOVABLE) == 0 ? Action.HERO_SMART : Action.SMART;
+		}
+		return chooseArena(kind, ownOrderTarget, roles);
+	}
+
 	public static Action chooseArena(final PointKind kind, final boolean ownOrderTarget, final int roles) {
 		switch (kind) {
 		case GROUND:

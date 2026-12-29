@@ -72,6 +72,10 @@ class StepBenchmarkTest {
 			final String state = first.describe() + ScriptBenchWorld.describe(first);
 			assertTrue(state.matches("alive [1-9]\\d+ .* attacking [1-9]\\d+ .* missiles [1-9].* hits [1-9]\\d+ found "
 					+ (map.endsWith("fight") ? "[1-9]\\d+" : "\\d+")), map + ": " + state);
+			if (first.lua != null) {
+				first.lua.close();
+				second.lua.close();
+			}
 		}
 	}
 

@@ -358,8 +358,7 @@ public final class ProfileStorage {
 			return false;
 		}
 		try {
-			Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING,
-					StandardCopyOption.ATOMIC_MOVE);
+			AtomicFileWrite.replace(part, file);
 		}
 		catch (final IOException | RuntimeException e) {
 			try {

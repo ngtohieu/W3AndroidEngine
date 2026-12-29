@@ -117,6 +117,24 @@ class OrderedTargetOutOfSightTest {
 	}
 
 	@Test
+	void anAttackOnATargetNeverSeenEndsWhereItStoodAtTheOrder() {
+		moveTargetTo(X + 900);
+		see(false);
+		CUnitTargetChoiceTest.attack(this.game, this.unit, this.target);
+		TestObjects.set(this.unit.orders, "lastStartedOrder",
+				new COrderTargetWidget(CUnitTargetChoiceTest.OWN, 0, OrderIds.attack, this.target.getHandleId(), false));
+		// an order goes on to the walk at once, on a target it has not seen
+		this.unit.orders.currentBehavior = this.unit.getMoveBehavior().reset(this.target, this.unit.getAttackBehavior(),
+				false);
+		step(2);
+		moveTargetTo(X + 1900);
+		step(120);
+		assertTrue(isIdle());
+		assertEquals(X + 900, this.unit.getX(), 1);
+		assertEquals(Y, this.unit.getY(), 1);
+	}
+
+	@Test
 	void aTargetFoundAgainNearbyIsAttackedAgain() {
 		order();
 		see(false);

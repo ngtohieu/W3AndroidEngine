@@ -1,10 +1,13 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CStatChanges;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
@@ -23,6 +26,8 @@ public class CBuffEnsnare extends CBuffTimed {
 	private boolean addedGroundType;
 	private boolean removedFlyingType;
 	private float scriptFlyHeight;
+	/** Null for a net that only holds the unit. */
+	private final CStatChanges additions;
 
 	public CBuffEnsnare(final int handleId, final War3ID alias, final float duration, final boolean flying,
 			final float airUnitHeight) {
@@ -31,15 +36,24 @@ public class CBuffEnsnare extends CBuffTimed {
 
 	public CBuffEnsnare(final int handleId, final War3ID alias, final float duration, final boolean flying,
 			final float airUnitHeight, final float airUnitLowerDuration) {
+		this(handleId, alias, duration, flying, airUnitHeight, airUnitLowerDuration, null);
+	}
+
+	public CBuffEnsnare(final int handleId, final War3ID alias, final float duration, final boolean flying,
+			final float airUnitHeight, final float airUnitLowerDuration, final CStatChanges additions) {
 		super(handleId, alias, alias, duration);
 		this.snareBuff = new StateModBuff(StateModBuffType.SNARED, 1);
 		this.flying = flying;
 		this.airUnitHeight = airUnitHeight;
 		this.airUnitLowerDuration = airUnitLowerDuration;
+		this.additions = additions;
 	}
 
 	@Override
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
+		if (this.additions != null) {
+			this.additions.give(game, unit);
+		}
 		// the snare drops the height to 0 as it is added: the unit comes down from where it flew
 		final float flyHeightBefore = unit.getFlyHeight();
 		unit.addStateModBuff(this.snareBuff);
@@ -67,6 +81,9 @@ public class CBuffEnsnare extends CBuffTimed {
 
 	@Override
 	protected void onBuffRemove(final CSimulation game, final CUnit unit) {
+		if (this.additions != null) {
+			this.additions.take(game, unit);
+		}
 		unit.removeStateModBuff(this.snareBuff);
 		unit.computeUnitState(game, StateModBuffType.SNARED);
 		if (this.addedGroundType) {
@@ -115,6 +132,11 @@ public class CBuffEnsnare extends CBuffTimed {
 	public static boolean isScriptUnitType(final CUnit unit, final CUnitTypeJass type) {
 		if (((type == CUnitTypeJass.FLYING) || (type == CUnitTypeJass.GROUND)) && (getFlyingSnare(unit) != null)) {
 			return type == CUnitTypeJass.FLYING;
+		}
+		if ((type == CUnitTypeJass.FLYING) && !unit.getUnitType().getTargetedAs().contains(CTargetType.AIR)
+				&& (unit.getUnitType().getMovementType() == MovementType.FLY)) {
+			// Measured on 1.29: a Goblin Zeppelin is a flying unit for a script, alive or dead.
+			return true;
 		}
 		return unit.isUnitType(type);
 	}

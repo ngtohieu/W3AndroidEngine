@@ -84,6 +84,9 @@ public interface AbilityBuilderActiveAbility
 
 	public void runEndChannelActions(CSimulation game, CUnit caster, int orderId);
 
+	/** @param castId the cast whose channel ends; a new one may have begun */
+	public void runEndChannelActions(CSimulation game, CUnit caster, int orderId, int castId);
+
 	public void runCancelPreCastActions(CSimulation game, CUnit caster, int orderId);
 
 	public boolean isSeparateOnAndOff();

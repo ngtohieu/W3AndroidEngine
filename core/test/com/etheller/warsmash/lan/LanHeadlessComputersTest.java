@@ -48,6 +48,21 @@ class LanHeadlessComputersTest {
 	}
 
 	@Test
+	void aSeatTheMapHasNoPlayerInDoesNotHoldTheStartBack() {
+		final List<SlotInfo> slots = lobby(LanProtocol.SLOT_HUMAN, LanProtocol.SLOT_HUMAN, LanProtocol.SLOT_UNUSED);
+		assertTrue(LanHeadless.computersSettled(slots, new int[] { 2 }));
+	}
+
+	@Test
+	void noLobbyIsWaitedForWhenTheMapFixesEverySeatAskedFor() {
+		final List<SlotInfo> slots = lobby(LanProtocol.SLOT_HUMAN, LanProtocol.SLOT_HUMAN, LanProtocol.SLOT_COMPUTER,
+				LanProtocol.SLOT_OPEN);
+		slots.get(2).fixed = SlotInfo.FIXED_CONTROLLER;
+		assertFalse(LanHeadless.lobbyWillAnswer(slots, new int[] { 2, 9 }));
+		assertTrue(LanHeadless.lobbyWillAnswer(slots, new int[] { 2, 3 }));
+	}
+
+	@Test
 	void itsGamesHaveTheTurnsOfEveryOther(@TempDir final Path folder) throws Exception {
 		final LanHeadless headless = TestObjects.allocate(LanHeadless.class);
 		TestObjects.set(headless, "data", new FolderDataSource(folder));

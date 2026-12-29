@@ -73,7 +73,20 @@ final class CUnitTypes {
 		}
 	}
 
-	private static boolean isPoisoned(final CUnit self) {
+	/** Whether the unit's own attack leaves a poison. */
+	static boolean hasPoisonAttack(final CUnit self) {
+		final List<CAbility> abilities = self.getAbilities();
+		for (int i = 0, n = abilities.size(); i < n; i++) {
+			final War3ID code = abilities.get(i).getCode();
+			// Shadow Strike's buff poisons too, but it is a spell
+			if ((code != null) && isPoisonCode(code) && !"AEsh".equals(code.asStringValue())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static boolean isPoisoned(final CUnit self) {
 		for (final CAbility ability : self.getAbilities()) {
 			if (ability instanceof CBuff) {
 				final CAbility source = ((CBuff) ability).getSourceAbility();
@@ -114,10 +127,13 @@ final class CUnitTypes {
 			player.addTechtreeUnlocked(game, self.typeId);
 		}
 		final float lifeBefore = self.life;
+		final float manaBefore = self.stats.mana;
 		final float lifeRatio = self.stats.maximumLife == 0 ? 1 : self.life / self.stats.maximumLife;
 		final float manaRatio = self.stats.maximumMana == 0 ? Float.NaN : self.stats.mana / self.stats.maximumMana;
 		final CUnitType previousUnitType = self.getUnitType();
+		final float sightBefore = CUnitVisibility.getSightTarget(self, game);
 		self.unitType = game.getUnitData().getUnitType(typeId);
+		self.glideSightFrom(game, sightBefore);
 		UnitGroup.unitTypeChanged();
 		self.stats.baseMaximumMana += self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
 		self.stats.baseMaximumLife += self.unitType.getMaxLife() - previousUnitType.getMaxLife();
@@ -128,6 +144,8 @@ final class CUnitTypes {
 		CUnitStats.computeAllDerivedFields(self);
 
 		if (updateArt) {
+			TransformationHandler.dropHeightChanges(game, self);
+			game.dropFlyHeightChanges(self);
 			self.placement.flyHeight = self.unitType.getStartFlyHeight();
 		}
 		self.placement.turnRate = self.unitType.getTurnRate();
@@ -264,7 +282,14 @@ final class CUnitTypes {
 			if (Float.isNaN(manaRatio)) {
 				self.stats.mana = self.unitType.getManaInitial();
 			} else {
-				self.stats.mana += self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
+				final int manaGrowth = self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
+				if (manaGrowth < 0) {
+					// Measured on 1.29: the unit keeps the mana it has. The new maximum already holds the loss.
+					self.stats.mana = Math.min(manaBefore, self.stats.maximumMana);
+				}
+				else {
+					self.stats.mana += manaGrowth;
+				}
 			}
 		}
 		revivedTypeChanged(self, game, previousUnitType);
@@ -428,6 +453,7 @@ final class CUnitTypes {
 		case "Awar": // Pulverize
 		case "ANca": // Cleaving Attack
 		case "AUts": // Spiked Carapace
+		case "AUss":
 		case "Amim": // Magic Immunity
 		case "Apiv": // Permanent Invisibility
 		case "Agho": // Ghost
@@ -528,7 +554,9 @@ final class CUnitTypes {
 		case ETHEREAL:
 			return hasState(self, StateModBuffType.ETHEREAL);
 		case MAGIC_IMMUNE:
-			return self.isMagicImmune() || self.isLimitedMagicImmune();
+			// Measured on 1.29: true under Divine Shield and the invulnerability potion, which share their buff.
+			return self.isMagicImmune() || self.isLimitedMagicImmune()
+					|| hasState(self, StateModBuffType.MAGIC_IMMUNE_TYPE);
 		}
 		return false;
 	}

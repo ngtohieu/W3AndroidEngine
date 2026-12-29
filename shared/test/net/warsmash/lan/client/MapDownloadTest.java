@@ -136,6 +136,23 @@ class MapDownloadTest {
 		assertEquals(1, countOf(this.events, "verifying"));
 	}
 
+	/** A virus scanner looks at the map of that name that is there already, for a moment. */
+	@Test
+	void aMapThatAnotherProgramHoldsForAMomentIsReplaced() throws Exception {
+		this.dir.mkdirs();
+		final File old = new File(this.dir, this.info.name);
+		Files.write(old.toPath(), new byte[1]);
+		LanTestSupport.whileHeld(old, () -> {
+			final MapDownload d = create(10000);
+			assertEquals(0, (int) onLoop(d::begin));
+			feed(d, 0, this.bytes.length);
+			waitFor("the end", () -> this.finished != null || this.failure != 0);
+			return null;
+		});
+		assertEquals(0, this.failure);
+		assertArrayEquals(this.bytes, Files.readAllBytes(old.toPath()));
+	}
+
 	/** Two programs that share the folder take the same map from the host. */
 	@Test
 	void theSameMapFetchedByAnotherProgramHasAPartOfItsOwn() throws Exception {

@@ -35,6 +35,8 @@ public class AbilityBuilderSpecialConfigFields {
 	private ABBooleanCallback orderPairedUnit;
 	private ABOrderIdCallback orderPairedUnitOrderId;
 	private ABOrderIdCallback orderPairedUnitOffOrderId;
+	/** Whether a smart order on a partner does what the button does. */
+	private ABBooleanCallback takesSmartOrder;
 	
 	private CBehaviorCategory behaviorCategory;
 
@@ -83,6 +85,8 @@ public class AbilityBuilderSpecialConfigFields {
 			this.orderPairedUnitOrderId = parent.orderPairedUnitOrderId;
 		if (this.orderPairedUnitOffOrderId == null)
 			this.orderPairedUnitOffOrderId = parent.orderPairedUnitOffOrderId;
+		if (this.takesSmartOrder == null)
+			this.takesSmartOrder = parent.takesSmartOrder;
 
 		if (this.behaviorCategory == null)
 			this.behaviorCategory = parent.behaviorCategory;
@@ -192,6 +196,10 @@ public class AbilityBuilderSpecialConfigFields {
 
 	public ABOrderIdCallback getPairingOrderId() {
 		return pairingOrderId;
+	}
+
+	public ABBooleanCallback getTakesSmartOrder() {
+		return takesSmartOrder;
 	}
 
 	public ABOrderIdCallback getPairingOffOrderId() {

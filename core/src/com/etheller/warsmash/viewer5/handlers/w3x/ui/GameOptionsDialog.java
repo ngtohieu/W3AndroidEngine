@@ -12,6 +12,8 @@ import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.input.touch.CapturedMouse;
+import com.etheller.warsmash.input.touch.TouchSettings;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.launcher.ArenaOptions;
 import com.etheller.warsmash.launcher.LauncherText;
@@ -29,6 +31,7 @@ import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.FloatFrameDefinitionField;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.StringFrameDefinitionField;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.TextJustifyFrameDefinitionField;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
@@ -74,6 +77,21 @@ final class GameOptionsDialog {
 	private static final float PANEL_WIDTH = 0.288f;
 	private static final float PANEL_HEIGHT = 0.384f;
 	private static final float TOUCH_ROWS_HEIGHT = 0.07f;
+	private static final float GROUP_ROW_HEIGHT = 0.046f;
+	private static final float MOUSE_ROWS_HEIGHT = 0.05f;
+	private static final float TEAM_BARS_ROW_HEIGHT = 0.024f;
+	private static final float GOLDMINE_ROW_HEIGHT = 0.024f;
+	private static final float COOLDOWN_NUMBERS_ROW_HEIGHT = 0.024f;
+	private static final float TOUCH_POINT_ROW_HEIGHT = 0.026f;
+	/** The line of the Hero Arena button, which other layouts do not show. */
+	private static final float ARENA_BUTTON_ROW_HEIGHT = 0.032f;
+	private static final float CLOCK_ROW_GAP = 0.014f;
+	private static final float HERO_COLORS_ROWS_HEIGHT = 0.06f;
+	private static final float CUSTOM_FOLDER_ROWS_HEIGHT = 0.052f;
+	private static final float COLUMN_WIDTH = 0.264f;
+	private static final float COLUMN_LEFT = 0.024f;
+	/** Under the panel's title. */
+	private static final float SECOND_COLUMN_TOP = 0.055f;
 
 	private final GameUI rootFrame;
 	private final Viewport uiViewport;
@@ -91,6 +109,8 @@ final class GameOptionsDialog {
 	private UIFrame videoPanel;
 	private UIFrame soundPanel;
 	private boolean touchRows;
+	/** Whether the size of the group buttons hangs under the Hero Arena button, which most layouts hide. */
+	private boolean underArenaButton;
 	private int optionButtons;
 	private GlueTextButtonFrame schemeButton;
 	private GlueTextButtonFrame arenaButton;
@@ -108,6 +128,7 @@ final class GameOptionsDialog {
 	private ArenaSettings arenaBase = ArenaSettings.DEFAULTS;
 	private ArenaSettings arenaPending = ArenaSettings.DEFAULTS;
 	private GlueTextButtonFrame debuggingButton;
+	private StringFrame debuggingTitle;
 	private CheckBoxFrame debugPaths;
 	private Runnable activeWrite;
 	private boolean showing;
@@ -120,12 +141,27 @@ final class GameOptionsDialog {
 	private CheckBoxFrame formationToggle;
 	private CheckBoxFrame cinematicPortraits;
 	private CheckBoxFrame newHeroBars;
+	private CheckBoxFrame teamHealthBars;
+	private CheckBoxFrame goldmineCounter;
+	private CheckBoxFrame cooldownNumbers;
+	private GlueTextButtonFrame heroColorsButton;
+	/** The first of the rows that stand under the panel's own, or beside them where the screen is too low. */
+	private UIFrame furtherRows;
+	private boolean customFolderRow;
+	private int heroColors;
+	private StringFrame groupSizeLabel;
+	private ScrollBarFrame groupSize;
+	private CheckBoxFrame touchPoint;
+	private CheckBoxFrame invertMouseX;
+	private CheckBoxFrame invertMouseY;
 
 	private ScrollBarFrame gamma;
 	private CheckBoxFrame vSync;
 	private int particles;
 	private int fireQuality;
 	private PopupMenuFrame fireQualityMenu;
+	private CheckBoxFrame showClock;
+	private CheckBoxFrame showActions;
 	private int unitShadows;
 	private int renderScale;
 	private int frameCap;
@@ -321,8 +357,159 @@ final class GameOptionsDialog {
 		this.newHeroBars = addCheckBox("NewHeroBarsCheckBox", "CinematicPortraitsCheckBox",
 				"OPTIONS_NEW_HERO_BARS",
 				this.rootFrame.smashString("SMASH_NEW_HERO_BARS", "Reforged Hero bars"));
+		this.teamHealthBars = addCheckBox("TeamHealthBarsCheckBox", "NewHeroBarsCheckBox", "OPTIONS_TEAM_HEALTH_BARS",
+				this.rootFrame.smashString("SMASH_TEAM_HEALTH_BARS", "Team colored HP bars"));
+		this.goldmineCounter = addCheckBox("GoldmineCounterCheckBox", "TeamHealthBarsCheckBox",
+				"SMASH_GOLDMINE_COUNTER", LauncherText.inGame("options_goldmine_counter"));
+		this.cooldownNumbers = addCheckBox("CooldownNumbersCheckBox", "GoldmineCounterCheckBox",
+				"SMASH_COOLDOWN_NUMBERS", LauncherText.inGame(LauncherOptions.COOLDOWN_NUMBERS.label));
+		addHeroColorsRows();
 		addCustomFolderRow();
 		addTouchLayoutRow();
+		addPointerRows();
+	}
+
+	/** The colours of the heroes on the minimap: their name and a button that goes to the next choice at each press. */
+	private void addHeroColorsRows() {
+		final UIFrame above = frame("CooldownNumbersCheckBox");
+		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
+		if ((above == null) || !(above.getParent() instanceof AbstractUIFrame) || (labelTemplate == null)
+				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
+			return;
+		}
+		final StringFrame label = arenaLabel((AbstractUIFrame) above.getParent(), labelTemplate, "SmashHeroColorsLabel",
+				new SetPointDefinition(FramePoint.TOPLEFT, above.getName(), FramePoint.BOTTOMLEFT, 0, -0.004f), 0.26f);
+		if (label == null) {
+			return;
+		}
+		this.furtherRows = label;
+		this.rootFrame.setText(label, LauncherText.inGame(LauncherOptions.HERO_MINIMAP_COLORS.label) + ":");
+		this.heroColorsButton = textButton("SmashHeroColorsButton", "", label);
+		if (this.heroColorsButton != null) {
+			this.heroColorsButton.setOnClick(
+					() -> showHeroColors((this.heroColors + 1) % LauncherOptions.HERO_MINIMAP_COLORS.choices.size()));
+		}
+	}
+
+	/** What the rows only some games have hang under. */
+	private UIFrame lastCommonRow() {
+		return this.heroColorsButton != null ? this.heroColorsButton : frame("CooldownNumbersCheckBox");
+	}
+
+	private void showHeroColors(final int colors) {
+		this.heroColors = colors;
+		if ((this.heroColorsButton != null) && (this.heroColorsButton.getButtonText() instanceof StringFrame)) {
+			this.rootFrame.setText((StringFrame) this.heroColorsButton.getButtonText(),
+					LauncherText.inGame(LauncherOptions.HERO_MINIMAP_COLORS.choices.get(colors)));
+		}
+	}
+
+	/**
+	 * In a game: the size of the control group buttons and the touch point under the touch scheme, and the switches of the captured mouse's
+	 * axes where the platform has one, as a wrong way only shows while playing. Under the touch buttons where they are.
+	 */
+	private void addPointerRows() {
+		final TouchInputRouter router = TouchInputRouter.installedRouter();
+		UIFrame above = this.arenaButton != null ? this.arenaButton
+				: this.schemeButton != null ? this.schemeButton : lastCommonRow();
+		if (!this.host.offersTouchLayoutEditor() || (router == null) || (above == null)
+				|| !(above.getParent() instanceof AbstractUIFrame)) {
+			return;
+		}
+		final AbstractUIFrame panel = (AbstractUIFrame) above.getParent();
+		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
+		if (TouchInputRouter.isActive() && (labelTemplate != null)
+				&& (this.rootFrame.getTemplates().getFrame("EscMenuSliderTemplate") != null)) {
+			final boolean underArena = above == this.arenaButton;
+			above = addGroupSizeSlider(panel, labelTemplate, above);
+			this.underArenaButton = underArena && (this.groupSizeLabel != null);
+		}
+		if (TouchInputRouter.isActive()) {
+			this.touchPoint = addCheckBox(panel, "SmashTouchPoint", FramePoint.BOTTOMLEFT, above.getName(), 0, -0.002f,
+					"SMASH_TOUCH_POINT", LauncherText.inGame("options_touch_point"), 0.23f);
+			above = this.touchPoint != null ? this.touchPoint : above;
+		}
+		// Made wherever a mouse may be captured; shown while one is, as nothing else turns its axes.
+		if (TouchHudLayoutStore.Holder.get() != null) {
+			this.invertMouseX = addCheckBox(panel, "SmashMouseInvertX", FramePoint.BOTTOMLEFT, above.getName(), 0,
+					-0.002f, "SMASH_MOUSE_INVERT_X", LauncherText.inGame("options_mouse_invert_x"), 0.23f);
+			if (this.invertMouseX != null) {
+				this.invertMouseY = addCheckBox(panel, "SmashMouseInvertY", FramePoint.BOTTOMLEFT, "SmashMouseInvertX",
+						0, 0, "SMASH_MOUSE_INVERT_Y", LauncherText.inGame("options_mouse_invert_y"), 0.23f);
+			}
+		}
+	}
+
+	/** @return what the next line hangs under */
+	private UIFrame addGroupSizeSlider(final AbstractUIFrame panel, final FrameDefinition labelTemplate,
+			final UIFrame above) {
+		final StringFrame label = arenaLabel(panel, labelTemplate, "SmashGroupSizeValue",
+				new SetPointDefinition(FramePoint.TOPLEFT, above.getName(), FramePoint.BOTTOMLEFT, 0, -0.004f), 0.26f);
+		if (label == null) {
+			return above;
+		}
+		final FrameDefinition definition = new FrameDefinition(FrameClass.Frame, "SLIDER", "SmashGroupSizeSlider");
+		definition.inheritFrom(this.rootFrame.getTemplates().getFrame("EscMenuSliderTemplate"), true);
+		definition.set("Width", new FloatFrameDefinitionField(0.2f));
+		definition.add(new SetPointDefinition(FramePoint.TOPLEFT, "SmashGroupSizeValue", FramePoint.BOTTOMLEFT, 0,
+				-0.002f));
+		final UIFrame made = this.rootFrame.inflate(definition, panel, null, definition.has("DecorateFileNames"));
+		if (!(made instanceof ScrollBarFrame)) {
+			return label;
+		}
+		panel.add(made);
+		final ScrollBarFrame slider = (ScrollBarFrame) made;
+		slider.setMinValue(0);
+		slider.setMaxValue((Math.round(TouchSettings.MAX_GROUP_BUTTON_SCALE * 100) - 100)
+				/ TouchSettings.GROUP_BUTTON_STEP_PERCENT);
+		slider.setStepSize(1);
+		slider.setChangeListener((gameUI, viewport, value) -> showGroupSize(value));
+		this.groupSizeLabel = label;
+		this.groupSize = slider;
+		return slider;
+	}
+
+	private void showGroupSize(final int steps) {
+		this.rootFrame.setText(this.groupSizeLabel, LauncherText.inGame("options_cell_group_buttons") + ": "
+				+ LauncherText.inGame("options_percent", 100 + (steps * TouchSettings.GROUP_BUTTON_STEP_PERCENT)));
+	}
+
+	private void readPointerRows() {
+		if (this.groupSize != null) {
+			final int steps = Math.round((TouchInputRouter.groupButtonScale() - 1) * 100)
+					/ TouchSettings.GROUP_BUTTON_STEP_PERCENT;
+			setSlider(this.groupSize, steps);
+			showGroupSize(steps);
+		}
+		final boolean mouse = CapturedMouse.isActive();
+		setVisible(this.invertMouseX, mouse);
+		setVisible(this.invertMouseY, mouse);
+		setVisible(frame("SmashMouseInvertXLabel"), mouse);
+		setVisible(frame("SmashMouseInvertYLabel"), mouse);
+		check(this.invertMouseX, CapturedMouse.isInvertedX());
+		check(this.invertMouseY, CapturedMouse.isInvertedY());
+	}
+
+	private void writePointerRows() {
+		final TouchInputRouter router = TouchInputRouter.installedRouter();
+		final TouchHudLayoutStore store = TouchHudLayoutStore.Holder.get();
+		if ((this.groupSize != null) && (router != null)) {
+			final int percent = 100 + (this.groupSize.getValue() * TouchSettings.GROUP_BUTTON_STEP_PERCENT);
+			if (percent != Math.round(router.groupButtonScale() * 100)) {
+				router.setGroupButtonScale(percent / 100f);
+				if (store != null) {
+					store.saveGroupButtons(percent);
+				}
+			}
+		}
+		final boolean x = checked(this.invertMouseX, CapturedMouse.isInvertedX());
+		final boolean y = checked(this.invertMouseY, CapturedMouse.isInvertedY());
+		if ((x != CapturedMouse.isInvertedX()) || (y != CapturedMouse.isInvertedY())) {
+			CapturedMouse.setInverted(x, y);
+			if (store != null) {
+				store.saveMouseInverted(x, y);
+			}
+		}
 	}
 
 	/**
@@ -331,7 +518,7 @@ final class GameOptionsDialog {
 	 * and the editor of the touch buttons.
 	 */
 	private void addTouchLayoutRow() {
-		final UIFrame above = frame("NewHeroBarsCheckBox");
+		final UIFrame above = lastCommonRow();
 		if (!this.host.offersTouchLayoutEditor() || !TouchInputRouter.isActive() || (above == null)
 				|| !(above.getParent() instanceof AbstractUIFrame)
 				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
@@ -358,7 +545,7 @@ final class GameOptionsDialog {
 			}
 			showTouchScheme(scheme);
 		});
-		final GlueTextButtonFrame arena = touchButton(scheme, LauncherText.get("options_arena_open"), null);
+		final GlueTextButtonFrame arena = touchButton(scheme, LauncherText.inGame("options_arena_open"), null);
 		this.arenaButton = arena;
 		if (arena != null) {
 			createArenaPage();
@@ -427,7 +614,7 @@ final class GameOptionsDialog {
 	 */
 	private void addCustomFolderRow() {
 		final CustomFolderChooser chooser = CustomFolderChooser.Holder.get();
-		final UIFrame above = frame("NewHeroBarsCheckBox");
+		final UIFrame above = lastCommonRow();
 		final FrameDefinition buttonTemplate = this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate");
 		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
 		if ((chooser == null) || !this.host.offersCustomFolder() || (above == null) || !(above.getParent() instanceof AbstractUIFrame)
@@ -449,6 +636,7 @@ final class GameOptionsDialog {
 		label.add(new SetPointDefinition(FramePoint.TOPLEFT, button.getName(), FramePoint.BOTTOMLEFT, 0, 0));
 		final UIFrame value = this.rootFrame.inflate(label, panel, null, label.has("DecorateFileNames"));
 		panel.add(value);
+		this.customFolderRow = true;
 		button.setOnClick(() -> chooser.choose(kept -> {
 			if (kept != null) {
 				this.host.customFolderChosen(kept);
@@ -577,7 +765,7 @@ final class GameOptionsDialog {
 				this.arenaRows.add(row);
 			}
 			if (page == (groups.length - 1)) {
-				this.arenaStickButton = textButton("SmashArenaStickButton", LauncherText.get("options_arena_stick_edit"),
+				this.arenaStickButton = textButton("SmashArenaStickButton", LauncherText.inGame("options_arena_stick_edit"),
 						previous);
 				if (this.arenaStickButton != null) {
 					this.arenaFrames.add(this.arenaStickButton);
@@ -634,7 +822,7 @@ final class GameOptionsDialog {
 	private UIFrame createArenaCheck(final AbstractUIFrame panel, final ArenaRow row, final UIFrame previous) {
 		final String name = "SmashArena" + row.setting.name();
 		final CheckBoxFrame box = addCheckBox(panel, name, FramePoint.BOTTOMLEFT, previous.getName(), 0, -0.002f,
-				row.setting.label(), LauncherText.get(row.setting.label()), 0.225f);
+				row.setting.label(), LauncherText.inGame(row.setting.label()), 0.225f);
 		if (box == null) {
 			return null;
 		}
@@ -822,7 +1010,7 @@ final class GameOptionsDialog {
 		this.arenaTitle.setVisible(true);
 		setVisible(this.arenaPrevious, true);
 		setVisible(this.arenaNext, true);
-		this.rootFrame.setText(this.arenaTitle, LauncherText.get(groups[this.arenaPage].label) + " ("
+		this.rootFrame.setText(this.arenaTitle, LauncherText.inGame(groups[this.arenaPage].label) + " ("
 				+ (this.arenaPage + 1) + "/" + groups.length + ")");
 		this.arenaFilling = false;
 		showArenaEnabled();
@@ -848,7 +1036,7 @@ final class GameOptionsDialog {
 			if (row.box != null) {
 				row.box.setEnabled(live);
 				if (row.label != null) {
-					this.rootFrame.setText(row.label, LauncherText.get(setting.label()));
+					this.rootFrame.setText(row.label, LauncherText.inGame(setting.label()));
 				}
 				continue;
 			}
@@ -863,12 +1051,12 @@ final class GameOptionsDialog {
 				showButtonText(row.plus, "+");
 			}
 			this.rootFrame.setText(row.label,
-					LauncherText.get(setting.label()) + ": " + LauncherText.get(ArenaOptions.unit(setting), value));
+					LauncherText.inGame(setting.label()) + ": " + LauncherText.inGame(ArenaOptions.unit(setting), value));
 		}
 		showButtonText(this.arenaPrevious, "<");
 		showButtonText(this.arenaNext, ">");
 		if (this.arenaStickButton != null) {
-			showButtonText(this.arenaStickButton, LauncherText.get("options_arena_stick_edit"));
+			showButtonText(this.arenaStickButton, LauncherText.inGame("options_arena_stick_edit"));
 		}
 	}
 
@@ -889,18 +1077,30 @@ final class GameOptionsDialog {
 		for (final UIFrame child : panel.getChildFrames()) {
 			child.setVisible(false);
 		}
-		this.debugPaths = addCheckBox(panel, "DebugPathsCheckBox", FramePoint.TOPLEFT, "NetworkPanel", 0.03f, -0.04f,
-				"SMASH_DEBUG_PATHS", this.rootFrame.smashString("SMASH_DEBUG_PATHS", "Show paths of selected units"));
+		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
+		if (labelTemplate == null) {
+			return;
+		}
+		// The network panel's own frame has no extent of its own, so the page hangs from the box drawn around it.
+		this.debuggingTitle = arenaLabel(panel, labelTemplate, "SmashDebuggingLabel", new SetPointDefinition(
+				FramePoint.TOPLEFT, "OptionsPanel", FramePoint.TOPLEFT, COLUMN_LEFT, -0.03f), 0.24f);
+		this.debugPaths = addCheckBox(panel, "SmashDebugPaths", FramePoint.BOTTOMLEFT, "SmashDebuggingLabel", 0, -0.002f,
+				"SMASH_DEBUG_PATHS", this.rootFrame.smashString("SMASH_DEBUG_PATHS", "Show paths of selected units"),
+				0.21f);
+	}
+
+	private String debuggingText() {
+		return this.rootFrame.smashString("SMASH_DEBUGGING", "Debugging");
 	}
 
 	private void showDebuggingLabel() {
-		if ((this.debuggingButton != null) && (this.debuggingButton.getButtonText() instanceof StringFrame)) {
-			this.rootFrame.setText((StringFrame) this.debuggingButton.getButtonText(),
-					this.rootFrame.smashString("SMASH_DEBUGGING", "Debugging"));
-		}
+		showButtonText(this.debuggingButton, debuggingText());
 	}
 
 	private void readDebugging() {
+		if (this.debuggingTitle != null) {
+			this.rootFrame.setText(this.debuggingTitle, debuggingText());
+		}
 		check(this.debugPaths, GameOptions.get().isDebugPaths());
 	}
 
@@ -941,7 +1141,7 @@ final class GameOptionsDialog {
 		if ((shadows != null) && (shadows.getPopupMenuFrame() instanceof MenuFrame)) {
 			final List<MenuItem> modes = new ArrayList<>();
 			for (final String name : LauncherOptions.SHADOW_QUALITY.choices) {
-				modes.add(new MenuItem(LauncherText.get(name), -2));
+				modes.add(new MenuItem(LauncherText.inGame(name), -2));
 			}
 			((MenuFrame) shadows.getPopupMenuFrame()).setItems(this.uiViewport, modes);
 		}
@@ -983,6 +1183,15 @@ final class GameOptionsDialog {
 				"TextureQualityValue", "ResolutionValue", "SpellFilterLabel", "SpellFilterValue",
 				"SpellDetailLabel", "SpellDetailValue", "GammaValue");
 		addFireQualityLine();
+		// Under the last line, in the room the hidden lines leave too.
+		// The buttons of the lists above reach lower than their names, which the box hangs under.
+		final UIFrame lastLine = this.fireQualityMenu != null ? frame("SmashFireQualityLabel") : frame("OcclusionLabel");
+		this.showClock = (lastLine == null) || !(lastLine.getParent() instanceof AbstractUIFrame) ? null
+				: addCheckBox((AbstractUIFrame) lastLine.getParent(), "SmashShowClock", FramePoint.BOTTOMLEFT,
+						lastLine.getName(), 0, -CLOCK_ROW_GAP, "SMASH_SHOW_CLOCK",
+						LauncherText.inGame(LauncherOptions.SHOW_CLOCK.label));
+		this.showActions = addCheckBox("SmashShowActions", "SmashShowClock", "SMASH_SHOW_APM",
+				LauncherText.inGame(LauncherOptions.SHOW_ACTIONS.label));
 	}
 
 	/**
@@ -1021,10 +1230,10 @@ final class GameOptionsDialog {
 		videoPanel.add(labelFrame);
 		videoPanel.add(menuFrame);
 		this.rootFrame.setText((StringFrame) labelFrame, this.rootFrame.smashString("SMASH_FIRE_QUALITY",
-				LauncherText.get(LauncherOptions.FIRE_QUALITY.label) + ":"));
+				LauncherText.inGame(LauncherOptions.FIRE_QUALITY.label) + ":"));
 		final List<MenuItem> levels = new ArrayList<>();
 		for (final String name : LauncherOptions.FIRE_QUALITY.choices) {
-			levels.add(new MenuItem(LauncherText.get(name), -2));
+			levels.add(new MenuItem(LauncherText.inGame(name), -2));
 		}
 		((MenuFrame) ((PopupMenuFrame) menuFrame).getPopupMenuFrame()).setItems(this.uiViewport, levels);
 		this.fireQualityMenu = (PopupMenuFrame) menuFrame;
@@ -1217,9 +1426,43 @@ final class GameOptionsDialog {
 	}
 
 	private void fit() {
-		// The two touch buttons take two lines under the usual ones, so the gameplay panel is taller with them.
-		final float extra = (this.touchRows && (this.activePanel == this.gameplayPanel)) ? TOUCH_ROWS_HEIGHT : 0;
-		this.optionsPanel.setHeight(GameUI.convertY(this.uiViewport, PANEL_HEIGHT + extra));
+		if (this.activePanel != this.gameplayPanel) {
+			fit(PANEL_WIDTH, PANEL_HEIGHT + (this.activePanel == this.videoPanel ? CLOCK_ROW_GAP : 0));
+			return;
+		}
+		final float own = PANEL_HEIGHT + (this.teamHealthBars != null ? TEAM_BARS_ROW_HEIGHT : 0)
+				+ (this.goldmineCounter != null ? GOLDMINE_ROW_HEIGHT : 0)
+				+ (this.cooldownNumbers != null ? COOLDOWN_NUMBERS_ROW_HEIGHT : 0);
+		if (this.arenaMode || (this.furtherRows == null)) {
+			fit(PANEL_WIDTH, own);
+			return;
+		}
+		float further = HERO_COLORS_ROWS_HEIGHT + (this.customFolderRow ? CUSTOM_FOLDER_ROWS_HEIGHT : 0)
+				+ (this.touchRows ? TOUCH_ROWS_HEIGHT : 0) + (this.groupSize != null ? GROUP_ROW_HEIGHT : 0)
+				+ (this.touchPoint != null ? TOUCH_POINT_ROW_HEIGHT : 0)
+				+ ((this.invertMouseY != null) && this.invertMouseY.isVisible() ? MOUSE_ROWS_HEIGHT : 0);
+		if (this.underArenaButton) {
+			// The lines below move up into the place of the button that is not shown.
+			final boolean arena = this.arenaButton.isVisible();
+			((AbstractRenderableFrame) this.groupSizeLabel).addSetPoint(new SetPoint(FramePoint.TOPLEFT,
+					arena ? this.arenaButton : this.schemeButton, FramePoint.BOTTOMLEFT, 0,
+					GameUI.convertY(this.uiViewport, -0.004f)));
+			further -= arena ? 0 : ARENA_BUTTON_ROW_HEIGHT;
+		}
+		this.furtherRows.addSetPoint(new SetPoint(FramePoint.TOPLEFT, frame("CooldownNumbersCheckBox"),
+				FramePoint.BOTTOMLEFT, 0, GameUI.convertY(this.uiViewport, -0.004f)));
+		fit(PANEL_WIDTH, own + further);
+		if (this.holder.getFramePointY(FramePoint.BOTTOM) < this.rootFrame.getFramePointY(FramePoint.BOTTOM)) {
+			this.furtherRows.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.optionsPanel, FramePoint.TOPLEFT,
+					GameUI.convertX(this.uiViewport, COLUMN_LEFT + COLUMN_WIDTH),
+					GameUI.convertY(this.uiViewport, -SECOND_COLUMN_TOP)));
+			fit(PANEL_WIDTH + COLUMN_WIDTH, own);
+		}
+	}
+
+	private void fit(final float width, final float height) {
+		this.optionsPanel.setWidth(GameUI.convertX(this.uiViewport, width));
+		this.optionsPanel.setHeight(GameUI.convertY(this.uiViewport, height));
 		SavedGameDialog.fit(this.holder, this.backdrop, this.optionsPanel, this.rootFrame, this.uiViewport);
 	}
 
@@ -1245,7 +1488,7 @@ final class GameOptionsDialog {
 			showTouchScheme(this.schemeButton);
 		}
 		if ((this.arenaButton != null) && (this.arenaButton.getButtonText() instanceof StringFrame)) {
-			this.rootFrame.setText((StringFrame) this.arenaButton.getButtonText(), LauncherText.get("options_arena_open"));
+			this.rootFrame.setText((StringFrame) this.arenaButton.getButtonText(), LauncherText.inGame("options_arena_open"));
 		}
 		setSlider(this.mouseScroll, options.getMouseScroll());
 		setSlider(this.keyScroll, options.getKeyboardScroll());
@@ -1255,6 +1498,12 @@ final class GameOptionsDialog {
 		check(this.formationToggle, options.isFormationToggle());
 		check(this.cinematicPortraits, options.isCinematicPortraits());
 		check(this.newHeroBars, options.isNewHeroBars());
+		check(this.teamHealthBars, options.isTeamColoredHealthBars());
+		check(this.goldmineCounter, options.isGoldmineCounter());
+		check(this.cooldownNumbers, options.isCooldownNumbers());
+		showHeroColors(options.getHeroMinimapColors());
+		check(this.touchPoint, options.isShowTouchPoint());
+		readPointerRows();
 	}
 
 	private void writeGameplay() {
@@ -1267,6 +1516,15 @@ final class GameOptionsDialog {
 		options.setFormationToggle(checked(this.formationToggle, options.isFormationToggle()));
 		options.setCinematicPortraits(checked(this.cinematicPortraits, options.isCinematicPortraits()));
 		options.setNewHeroBars(checked(this.newHeroBars, options.isNewHeroBars()));
+		options.setTeamColoredHealthBars(checked(this.teamHealthBars, options.isTeamColoredHealthBars()));
+		// Kept unset while the player leaves it, so that it goes on following the graphics.
+		if (checked(this.goldmineCounter, options.isGoldmineCounter()) != options.isGoldmineCounter()) {
+			options.setGoldmineCounter(!options.isGoldmineCounter());
+		}
+		options.setCooldownNumbers(checked(this.cooldownNumbers, options.isCooldownNumbers()));
+		options.setHeroMinimapColors(this.heroColors);
+		options.setShowTouchPoint(checked(this.touchPoint, options.isShowTouchPoint()));
+		writePointerRows();
 	}
 
 	private void readVideo() {
@@ -1292,6 +1550,8 @@ final class GameOptionsDialog {
 			this.perfIndicator = options.getPerfIndicator();
 			showPopupValue(this.perfIndicatorMenu, this.perfIndicator);
 		}
+		check(this.showClock, options.isShowClock());
+		check(this.showActions, options.isShowActions());
 	}
 
 	private void writeVideo() {
@@ -1318,6 +1578,8 @@ final class GameOptionsDialog {
 		if (this.perfIndicatorMenu != null) {
 			options.setPerfIndicator(this.perfIndicator);
 		}
+		options.setShowClock(checked(this.showClock, options.isShowClock()));
+		options.setShowActions(checked(this.showActions, options.isShowActions()));
 	}
 
 	private void readSound() {

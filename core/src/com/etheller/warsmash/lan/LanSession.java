@@ -3,6 +3,7 @@ package com.etheller.warsmash.lan;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.badlogic.gdx.Gdx;
@@ -38,6 +39,8 @@ public final class LanSession {
 	private LanDiscovery searching;
 	private LanDiscovery announcing;
 	private boolean announce;
+	private int mapPictureOf;
+	private byte[] mapPicture;
 	private boolean sessionLockHeld;
 	private volatile boolean closed;
 	private volatile Runnable catchUp;
@@ -199,8 +202,20 @@ public final class LanSession {
 		final LanDiscovery discovery = new LanDiscovery(this.hostLoop != null ? this.hostLoop : this.clientLoop,
 				this.network);
 		discovery.open();
+		if (this.mapPicture != null) {
+			discovery.setPicture(this.mapPictureOf, this.mapPicture);
+		}
 		this.announcing = discovery;
 		h.setDiscovery(discovery);
+	}
+
+	/** The picture of the map with this sum, for those who look for games ({@link LanDiscovery#setPicture}). */
+	public synchronized void setMapPicture(final int mapCrc32, final byte[] picture) {
+		this.mapPictureOf = mapCrc32;
+		this.mapPicture = picture;
+		if (this.announcing != null) {
+			this.announcing.setPicture(mapCrc32, picture);
+		}
 	}
 
 	/** Holds the network's session lock (Wi-Fi lock, foreground service) until the session closes. */
@@ -539,6 +554,13 @@ public final class LanSession {
 		public void onPlayerState(final int participant, final int controlScheme) {
 			for (final LanClient.Listener l : LanSession.this.listeners) {
 				l.onPlayerState(participant, controlScheme);
+			}
+		}
+
+		@Override
+		public void onDelays(final Map<Integer, Integer> delays) {
+			for (final LanClient.Listener l : LanSession.this.listeners) {
+				l.onDelays(delays);
 			}
 		}
 

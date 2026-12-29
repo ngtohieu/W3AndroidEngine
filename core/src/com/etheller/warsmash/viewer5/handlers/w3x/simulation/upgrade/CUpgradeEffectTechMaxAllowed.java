@@ -20,8 +20,7 @@ public class CUpgradeEffectTechMaxAllowed implements CUpgradeEffect {
 
 	@Override
 	public void apply(CSimulation simulation, int playerIndex, int level) {
-		final CPlayer player = simulation.getPlayer(playerIndex);
-		player.setTechtreeMaxAllowed(rawcode, player.getTechtreeMaxAllowed(rawcode) + maxAllowedChange);
+		change(simulation.getPlayer(playerIndex), maxAllowedChange);
 	}
 
 	@Override
@@ -30,7 +29,14 @@ public class CUpgradeEffectTechMaxAllowed implements CUpgradeEffect {
 
 	@Override
 	public void unapply(CSimulation simulation, int playerIndex, int level) {
-		final CPlayer player = simulation.getPlayer(playerIndex);
-		player.setTechtreeMaxAllowed(rawcode, player.getTechtreeMaxAllowed(rawcode) - maxAllowedChange);
+		change(simulation.getPlayer(playerIndex), -maxAllowedChange);
+	}
+
+	/** A tech without a limit (below 0) stays without one. */
+	private void change(final CPlayer player, final int by) {
+		final int maximum = player.getTechtreeMaxAllowed(rawcode);
+		if (maximum >= 0) {
+			player.setTechtreeMaxAllowed(rawcode, maximum + by);
+		}
 	}
 }

@@ -22,6 +22,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Matrix4;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.launcher.LauncherSlot;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.parsers.fdf.GameSkin;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -93,7 +94,6 @@ final class MenuLoadingScreen {
 	private StringFrame loadingSubtitleText;
 	private StringFrame loadingText;
 	private StringFrame loadingBarText;
-	private Color loadingBarTextColor;
 	private SpriteFrame loadingBar;
 	private SpriteFrame loadingBackground;
 	/** The map's own model on {@link #loadingBackground}, with its textures; empty for a model of the game's data. */
@@ -142,6 +142,7 @@ final class MenuLoadingScreen {
 		this.loadingText = (StringFrame) rootFrame.getFrameByName("LoadingText", 0);
 		this.loadingBar = (SpriteFrame) rootFrame.getFrameByName("LoadingBar", 0);
 		this.loadingBarText = (StringFrame) rootFrame.getFrameByName("LoadingBarText", 0);
+		giveBarTextAShadow();
 		this.loadingBackground = (SpriteFrame) rootFrame.getFrameByName("LoadingBackground", 0);
 
 		this.loadingMeleePanel = rootFrame.getFrameByName("LoadingMeleePanel", 0);
@@ -235,14 +236,11 @@ final class MenuLoadingScreen {
 		if (!this.waitingTextShown) {
 			this.waitingTextShown = true;
 			setLoadingRatio(1.0f);
-			this.menu.rootFrame.setText(this.loadingBarText, LanText.waitingForPlayers());
-			this.loadingBarText.setColor(new Color(0.99f, 0.827f, 0.0705f, 1.0f));
+			this.menu.rootFrame.setText(this.loadingBarText, LauncherText.inGame("lan_waiting_for_players"));
 		}
-		this.tapPulse = (this.tapPulse + deltaTime) % TAP_PULSE_SECONDS;
-		final float alpha = 0.6f + (0.4f * (float) Math.cos((this.tapPulse / TAP_PULSE_SECONDS) * 2 * Math.PI));
-		this.loadingBarText.setAlpha(alpha);
+		pulseBarText(deltaTime);
 		if (this.reforgedLoading != null) {
-			this.reforgedLoading.setBarText(LanText.waitingForPlayers(), alpha);
+			this.reforgedLoading.setBarText(LauncherText.inGame("lan_waiting_for_players"));
 		}
 	}
 
@@ -337,13 +335,29 @@ final class MenuLoadingScreen {
 		if (this.tapPulse == 0) {
 			setLoadingRatio(1.0f);
 			this.menu.rootFrame.setText(this.loadingBarText, continueText());
-			this.loadingBarText.setColor(new Color(0.99f, 0.827f, 0.0705f, 1.0f));
 		}
-		this.tapPulse = (this.tapPulse + deltaTime) % TAP_PULSE_SECONDS;
-		final float alpha = 0.6f + (0.4f * (float) Math.cos((this.tapPulse / TAP_PULSE_SECONDS) * 2 * Math.PI));
-		this.loadingBarText.setAlpha(alpha);
+		pulseBarText(deltaTime);
 		if (this.reforgedLoading != null) {
-			this.reforgedLoading.setBarText(continueText(), alpha);
+			this.reforgedLoading.setBarText(continueText());
+		}
+	}
+
+	/**
+	 * The bar's text goes from the color of its definition towards white and back. It never lets the bar through: gold
+	 * over the bright blue of a full bar is olive.
+	 */
+	private void pulseBarText(final float deltaTime) {
+		this.tapPulse = (this.tapPulse + deltaTime) % TAP_PULSE_SECONDS;
+		final float white = 0.5f - (0.5f * (float) Math.cos((this.tapPulse / TAP_PULSE_SECONDS) * 2 * Math.PI));
+		this.loadingBarText.setColor(new Color(this.loadingBarText.getFontOriginalColor()).lerp(Color.WHITE, white));
+	}
+
+	/** The bar is bright when it is full; the shadow its text needs there when the definition gives it none. */
+	private void giveBarTextAShadow() {
+		if (this.loadingBarText.getFontShadowColor() == null) {
+			this.loadingBarText.setFontShadowColor(new Color(0, 0, 0, 0.9f));
+			this.loadingBarText.setFontShadowOffsetX(GameUI.convertX(this.menu.uiViewport, 0.001f));
+			this.loadingBarText.setFontShadowOffsetY(GameUI.convertY(this.menu.uiViewport, -0.001f));
 		}
 	}
 
@@ -422,13 +436,10 @@ final class MenuLoadingScreen {
 		}
 		this.continueTapped = true;
 		this.tapPulse = 0;
-		this.loadingBarText.setAlpha(1.0f);
-		if (this.loadingBarTextColor != null) {
-			this.loadingBarText.setColor(this.loadingBarTextColor);
-		}
+		this.loadingBarText.setColor(this.loadingBarText.getFontOriginalColor());
 		this.menu.rootFrame.setDecoratedText(this.loadingBarText, "LOADING_LOADING");
 		if (this.reforgedLoading != null) {
-			this.reforgedLoading.setBarText(reforgedLoadingString(), 1);
+			this.reforgedLoading.setBarText(reforgedLoadingString());
 		}
 		return true;
 	}
@@ -438,9 +449,6 @@ final class MenuLoadingScreen {
 		this.loadingMapDone = false;
 		this.continueTapped = false;
 		this.tapPulse = 0;
-		if (this.loadingBarTextColor == null) {
-			this.loadingBarTextColor = new Color(this.loadingBarText.getColor());
-		}
 		this.loadingFrame.setVisible(true);
 		this.loadingBar.setVisible(this.reforgedLoading == null);
 	}
@@ -611,7 +619,7 @@ final class MenuLoadingScreen {
 					getStringWithWTS(wts, mapInfo.getLoadingScreenSubtitle()),
 					getStringWithWTS(wts, mapInfo.getLoadingScreenText()));
 			if (this.reforgedLoading != null) {
-				this.reforgedLoading.setBarText(reforgedLoadingString(), 1);
+				this.reforgedLoading.setBarText(reforgedLoadingString());
 				this.loadingBackground.setVisible(false);
 				this.loadingBar.setVisible(false);
 			}
@@ -936,7 +944,7 @@ final class MenuLoadingScreen {
 				getStringWithWTS(wts, mapInfo.getLoadingScreenSubtitle()),
 				getStringWithWTS(wts, mapInfo.getLoadingScreenText()));
 		if (this.reforgedLoading != null) {
-			this.reforgedLoading.setBarText(reforgedLoadingString(), 1);
+			this.reforgedLoading.setBarText(reforgedLoadingString());
 			this.loadingBar.setVisible(false);
 		}
 	}

@@ -82,6 +82,15 @@ class SavedByHotfixWorldTest {
 		assertEquals(178.7f, tower.getLife(), 0.01f);
 	}
 
+	/** The save has no list of them either; the computer players would find nobody to creep. */
+	@Test
+	void itsCreepsAreInCampsAgain() {
+		assertNull(TestObjects.get(this.world.game, "wayGates"), "looked for when a search asks for them");
+		assertEquals(1, this.world.game.creepCamps().size());
+		this.world.step(3);
+		assertEquals(1, this.world.game.creepCamps().size());
+	}
+
 	/** The save has no places of units: they come from the order the units were made in. */
 	@Test
 	void itsUnitsHavePlacesForTheOrderOfGroups() {

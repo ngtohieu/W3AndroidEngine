@@ -13,10 +13,12 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer.ShapeType;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
+import com.etheller.warsmash.util.KeyMarks;
 import com.etheller.warsmash.util.TextLines;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
@@ -49,6 +51,11 @@ public class StringFrame extends AbstractRenderableFrame {
 	private final Color fontDisabledColor;
 	private final Color fontColor;
 	private boolean passwordField;
+	/** Whether the text names a button, see {@link #setButtonLabel}. */
+	private boolean buttonLabel;
+	private boolean laidOutForTouch;
+	private GameUI labelUi;
+	private Viewport labelViewport;
 	// What the internal frames were last laid out from: positionBounds runs for every frame of a tree each time it
 	// moves, and the same text in the same frame lays out the same lines.
 	private String layoutText;
@@ -101,8 +108,21 @@ public class StringFrame extends AbstractRenderableFrame {
 		return this.text;
 	}
 
+	/**
+	 * The name of a button is shown without the key at its end while the game is played by touch. The text, which a
+	 * script can read and which tells the button's key, stays whole.
+	 */
+	public void setButtonLabel(final boolean buttonLabel) {
+		this.buttonLabel = buttonLabel;
+	}
+
 	public String getDisplayText() {
 		return this.displayText;
+	}
+
+	/** What is drawn in the place of the text, until the text is set again; laid out by the next positionBounds. */
+	public void setDisplayText(final String displayText) {
+		this.displayText = displayText;
 	}
 
 	public void setText(final String text, final GameUI gameUI, final Viewport viewport) {
@@ -123,6 +143,28 @@ public class StringFrame extends AbstractRenderableFrame {
 			this.displayText = text.replace("\t", "    ");
 		}
 		positionBounds(gameUI, viewport);
+	}
+
+	/**
+	 * A scaled text between two points stays at the side it is set against and grows away from it: maps place a title
+	 * by two corners and scale it to fill them.
+	 */
+	@Override
+	public float getScalePivotX() {
+		if (!isPlacedBySeveralPoints()) {
+			return super.getScalePivotX();
+		}
+		final float fraction = this.justifyH == TextJustify.LEFT ? 0 : this.justifyH == TextJustify.RIGHT ? 1 : 0.5f;
+		return this.renderBounds.x + (this.renderBounds.width * fraction);
+	}
+
+	@Override
+	public float getScalePivotY() {
+		if (!isPlacedBySeveralPoints()) {
+			return super.getScalePivotY();
+		}
+		final float fraction = this.justifyV == TextJustify.TOP ? 1 : this.justifyV == TextJustify.BOTTOM ? 0 : 0.5f;
+		return this.renderBounds.y + (this.renderBounds.height * fraction);
 	}
 
 	public void setColor(final Color color) {
@@ -159,6 +201,15 @@ public class StringFrame extends AbstractRenderableFrame {
 		return this.fontHighlightColor;
 	}
 
+	public Color getFontShadowColor() {
+		return this.fontShadowColor;
+	}
+
+	/** The part of its own size the text is shown at: its shadow comes nearer as the letters get smaller. */
+	private float shownShare() {
+		return this.frameFont == this.ownFont ? 1 : this.frameFont.getLineHeight() / this.ownFont.getLineHeight();
+	}
+
 	public void setFontShadowColor(final Color fontShadowColor) {
 		this.fontShadowColor = fontShadowColor;
 		for (final SingleStringFrame internalFrame : this.internalFrames) {
@@ -169,19 +220,23 @@ public class StringFrame extends AbstractRenderableFrame {
 	public void setFontShadowOffsetX(final float fontShadowOffsetX) {
 		this.fontShadowOffsetX = fontShadowOffsetX;
 		for (final SingleStringFrame internalFrame : this.internalFrames) {
-			internalFrame.setFontShadowOffsetX(fontShadowOffsetX);
+			internalFrame.setFontShadowOffsetX(fontShadowOffsetX * shownShare());
 		}
 	}
 
 	public void setFontShadowOffsetY(final float fontShadowOffsetY) {
 		this.fontShadowOffsetY = fontShadowOffsetY;
 		for (final SingleStringFrame internalFrame : this.internalFrames) {
-			internalFrame.setFontShadowOffsetY(fontShadowOffsetY);
+			internalFrame.setFontShadowOffsetY(fontShadowOffsetY * shownShare());
 		}
 	}
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+		if ((this.labelUi != null) && (this.laidOutForTouch != TouchInputRouter.isActive())) {
+			// The control scheme was changed in the game.
+			positionBounds(this.labelUi, this.labelViewport);
+		}
 		this.internalFramesContainer.render(batch, baseFont, glyphLayout);
 
 		if (GameUI.DEBUG) {
@@ -203,6 +258,11 @@ public class StringFrame extends AbstractRenderableFrame {
 
 	@Override
 	public void positionBounds(final GameUI gameUI, final Viewport viewport) {
+		if (this.buttonLabel) {
+			this.laidOutForTouch = TouchInputRouter.isActive();
+			this.labelUi = gameUI;
+			this.labelViewport = viewport;
+		}
 		createInternalFrames(gameUI.getGlyphLayout(),
 				this.wrapToAnchors ? anchoredWidth(gameUI, viewport) : getAssignedWidth());
 		if (getAssignedHeight() == 0) {
@@ -253,10 +313,11 @@ public class StringFrame extends AbstractRenderableFrame {
 	private void createInternalFrames(final GlyphLayout glyphLayout, final float wrapWidth) {
 		// text layout shares libGDX state across all layouts (its run pool)
 		SimThreadGuard.assertGl();
+		final String text = this.buttonLabel ? KeyMarks.shown(this.displayText) : this.displayText;
 		final float fontScale = this.frameFont.getScaleX();
 		final float fontLineHeight = this.frameFont.getLineHeight();
 		final float lineSpacing = getLineSpacing();
-		if ((this.layoutText != null) && this.layoutText.equals(this.displayText) && (this.layoutFont == this.frameFont)
+		if ((this.layoutText != null) && this.layoutText.equals(text) && (this.layoutFont == this.frameFont)
 				&& (this.layoutFontScale == fontScale) && (this.layoutFontLineHeight == fontLineHeight)
 				&& (this.layoutWidth == wrapWidth) && (this.layoutLineSpacing == lineSpacing)
 				&& (this.layoutJustifyH == this.justifyH) && (this.layoutLineJustifyH == this.lineJustifyH)
@@ -264,7 +325,7 @@ public class StringFrame extends AbstractRenderableFrame {
 			return;
 		}
 		this.linesPlaced = false;
-		this.layoutText = this.displayText;
+		this.layoutText = text;
 		this.layoutFont = this.frameFont;
 		this.layoutFontScale = fontScale;
 		this.layoutFontLineHeight = fontLineHeight;
@@ -280,7 +341,6 @@ public class StringFrame extends AbstractRenderableFrame {
 		this.internalFrames.clear();
 		final FramePen pen = new FramePen(glyphLayout);
 		final TextLines line = new TextLines(wrapWidth, pen, this.color);
-		final String text = this.displayText;
 		final int length = text.length();
 		for (int i = 0; i < length; i++) {
 			final char c = text.charAt(i);
@@ -429,8 +489,8 @@ public class StringFrame extends AbstractRenderableFrame {
 			frame.setWidth(width);
 			frame.setAlpha(StringFrame.this.alpha);
 			frame.setFontShadowColor(StringFrame.this.fontShadowColor);
-			frame.setFontShadowOffsetX(StringFrame.this.fontShadowOffsetX);
-			frame.setFontShadowOffsetY(StringFrame.this.fontShadowOffsetY);
+			frame.setFontShadowOffsetX(StringFrame.this.fontShadowOffsetX * shownShare());
+			frame.setFontShadowOffsetY(StringFrame.this.fontShadowOffsetY * shownShare());
 			frame.addAnchor(new AnchorDefinition(FramePoint.TOPLEFT, x, -this.lineTop));
 			StringFrame.this.internalFrames.add(frame);
 		}

@@ -16,34 +16,24 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import com.badlogic.gdx.utils.IntSet;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.ManyFiles;
 
 public class FolderDataSource implements DataSource {
 
 	private final Path folderPath;
-	private volatile Set<String> listfile;
+	private volatile FolderIndex index;
 	/**
-	 * Lower case relative path to the path as stored on disk. Lookups are frequent
+	 * Finds the path as stored on disk by the lower case relative path. Lookups are frequent
 	 * and mostly miss, so they must not touch the disk, and game data paths do not
 	 * match the case of the files on case sensitive file systems.
 	 */
-	private volatile Map<String, String> lowerCaseToStoredPath;
-	/** The hash codes of the keys of {@link #lowerCaseToStoredPath}, which answer most misses without a key. */
-	private volatile IntSet keyHashes;
-	/**
-	 * The stored paths that differ from another one in case alone, which a case sensitive file system has; null when
-	 * there are none. A path spelled as one of them is that file.
-	 */
-	private volatile Set<String> caseTwins;
+	private volatile StoredPaths paths;
 
 	public FolderDataSource(final Path folderPath) {
 		this.folderPath = folderPath;
@@ -59,10 +49,8 @@ public class FolderDataSource implements DataSource {
 				INDEXES.put(this.folderPath, index);
 			}
 		}
-		this.keyHashes = index.keyHashes;
-		this.lowerCaseToStoredPath = index.lowerCaseToStoredPath;
-		this.listfile = index.listfile;
-		this.caseTwins = index.caseTwins;
+		this.index = index;
+		this.paths = index.paths;
 	}
 
 	/**
@@ -128,10 +116,9 @@ public class FolderDataSource implements DataSource {
 
 	private static final class FolderIndex {
 		// In the order of the walk, so that names that differ in case alone are resolved as they were the first time.
-		private final Set<String> listfile = new LinkedHashSet<>();
-		private final Map<String, String> lowerCaseToStoredPath = new HashMap<>();
-		private final IntSet keyHashes = new IntSet();
-		private Set<String> caseTwins;
+		private final StoredPaths paths;
+		/** The folders that hold a file, made when first asked for. */
+		private volatile Set<String> folders;
 		private final FolderSignature signature = new FolderSignature();
 		private final File folder;
 		/**
@@ -146,35 +133,30 @@ public class FolderDataSource implements DataSource {
 			final FolderIndexStore.Kept kept = FolderIndexStore.load(this.folder);
 			if (kept != null) {
 				this.signature.copyFrom(kept.signature);
-				for (final String relativePath : kept.files) {
-					add(relativePath);
-				}
+				this.paths = new StoredPaths(kept.files);
 				return;
 			}
-			walk(folderPath);
+			final List<String> files = new ArrayList<>();
+			walk(folderPath, files);
+			this.paths = new StoredPaths(files);
 			if (this.settled && this.complete) {
-				FolderIndexStore.save(this.folder, this.signature, this.listfile);
+				FolderIndexStore.save(this.folder, this.signature, files);
 			}
 			else {
 				FolderIndexStore.remove(this.folder);
 			}
 		}
 
-		private void add(final String relativePath) {
-			this.listfile.add(relativePath);
-			final String key = relativePath.toLowerCase(Locale.US);
-			final String twin = this.lowerCaseToStoredPath.put(key, relativePath);
-			if ((twin != null) && !twin.equals(relativePath)) {
-				if (this.caseTwins == null) {
-					this.caseTwins = new HashSet<>();
-				}
-				this.caseTwins.add(twin);
-				this.caseTwins.add(relativePath);
+		private Set<String> folders() {
+			Set<String> made = this.folders;
+			if (made == null) {
+				made = DataSource.foldersOf(this.paths.list());
+				this.folders = made;
 			}
-			this.keyHashes.add(key.hashCode());
+			return made;
 		}
 
-		private void walk(final Path folderPath) {
+		private void walk(final Path folderPath, final List<String> files) {
 			WALKS.incrementAndGet();
 			final long listedAt = System.currentTimeMillis();
 			final BasicFileAttributes attributes = attributesOf(folderPath);
@@ -188,7 +170,7 @@ public class FolderDataSource implements DataSource {
 					}
 					level = below;
 				}
-				add(folderPath, listings);
+				add(folderPath, listings, files);
 			}
 			this.settled = this.signature.settled(listedAt);
 		}
@@ -250,7 +232,7 @@ public class FolderDataSource implements DataSource {
 		}
 
 		/** Takes the files of a folder and those in it, each where the folder lists it. */
-		private void add(final Path dir, final Map<Path, Listing> listings) {
+		private void add(final Path dir, final Map<Path, Listing> listings, final List<String> files) {
 			final Listing listing = listings.remove(dir);
 			final String relative = FolderSignature.relative(this.folder, dir.toFile());
 			if (relative == null) {
@@ -261,11 +243,11 @@ public class FolderDataSource implements DataSource {
 			}
 			for (final Object found : listing.found) {
 				if (found instanceof Path) {
-					add((Path) found, listings);
+					add((Path) found, listings, files);
 					continue;
 				}
 				final String relativePath = (String) found;
-				add(relativePath);
+				files.add(relativePath);
 				final String slashed = relativePath.replace(File.separatorChar, '/');
 				if (FolderSignature.isOpenedFile(slashed)) {
 					final File file = new File(this.folder, relativePath);
@@ -296,7 +278,7 @@ public class FolderDataSource implements DataSource {
 			// A large folder that had just changed when it was walked is not walked at every call until it has settled
 			// (seconds over the shared storage of a phone): its index is used meanwhile and made once more then. A
 			// small one is walked at once, so that a file added right after the listing is never missed.
-			return this.settled || (this.listfile.size() >= FolderIndexStore.MIN_FILES
+			return this.settled || (this.paths.list().size() >= FolderIndexStore.MIN_FILES
 					&& (System.currentTimeMillis() - this.signature.newest() < FolderSignature.settleMillis));
 		}
 
@@ -376,30 +358,34 @@ public class FolderDataSource implements DataSource {
 	}
 
 	@Override
+	public boolean mayHaveFolder(final String folder) {
+		return this.index.folders().contains(CascDataSource.normalizePath(folder));
+	}
+
+	@Override
 	public boolean has(final String filepath) {
 		return findStoredPath(filepath) != null;
 	}
 
 	private String findStoredPath(final String filepath) {
+		final StoredPaths paths = this.paths;
 		final int hash = asciiKeyHash(filepath);
-		if ((hash != NOT_ASCII) && !this.keyHashes.contains(hash)) {
+		if ((hash != NOT_ASCII) && !paths.hasHash(hash)) {
 			return null;
 		}
-		final Set<String> twins = this.caseTwins;
-		if (twins != null) {
-			final String exact = fixFilepath(filepath);
-			if (twins.contains(exact)) {
-				return exact;
-			}
+		final Set<String> twins = paths.caseTwins;
+		final String local = fixFilepath(filepath);
+		if ((twins != null) && twins.contains(local)) {
+			return local;
 		}
-		return this.lowerCaseToStoredPath.get(lookupKey(filepath));
+		return paths.find(local, hash != NOT_ASCII ? hash : local.toLowerCase(Locale.US).hashCode());
 	}
 
 	private static final int NOT_ASCII = 0;
 
 	/**
-	 * The hash code of lookupKey(filepath) without making the key, or NOT_ASCII for a path that is not plain ASCII
-	 * (or whose key happens to hash to it), which is looked up the long way.
+	 * The hash code of the path in lower case with the separators of the disk, without making that path, or NOT_ASCII
+	 * for one that is not plain ASCII (or happens to hash to it), which is looked up the long way.
 	 */
 	private static int asciiKeyHash(final String filepath) {
 		final KeyHash last = lastKeyHash;
@@ -446,32 +432,11 @@ public class FolderDataSource implements DataSource {
 		return hash;
 	}
 
-	// The same key as fixFilepath(filepath).toLowerCase(Locale.US), built in one pass for ASCII paths: every file
-	// request asks each folder source in turn, which made the three copies a visible part of game start on phones.
-	private static String lookupKey(final String filepath) {
-		final int length = filepath.length();
-		final char[] key = new char[length];
-		for (int i = 0; i < length; i++) {
-			char c = filepath.charAt(i);
-			if (c >= 128) {
-				return fixFilepath(filepath).toLowerCase(Locale.US);
-			}
-			if ((c == '\\') || (c == '/') || (c == ':')) {
-				c = File.separatorChar;
-			}
-			else if ((c >= 'A') && (c <= 'Z')) {
-				c += 'a' - 'A';
-			}
-			key[i] = c;
-		}
-		return new String(key);
-	}
-
 	@Override
 	public Collection<String> getListfile() {
 		// A source kept open while files were added or removed (a map dropped into the data folder) lists them anew.
 		useCurrentIndex();
-		return this.listfile;
+		return this.paths.list();
 	}
 
 	@Override

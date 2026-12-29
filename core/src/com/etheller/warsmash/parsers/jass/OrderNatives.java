@@ -12,6 +12,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
@@ -21,7 +22,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.AutocastType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.archmage.CAbilityMassTeleport;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
@@ -38,6 +41,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.un
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveFlexTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveNoTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.SingleOrderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
@@ -160,8 +165,19 @@ final class OrderNatives extends CommonNatives {
 			this.refusedForMissingRequirement = false;
 			this.orderUsable = false;
 			final boolean issued = issuePointOrder(whichUnit.getPlayerIndex(), whichUnit, unitId, siteX, siteY);
-			// Measured on 1.29: a structure whose tech requirement is not met reports true, and no order is given.
-			return BooleanJassValue.of(issued || this.refusedForMissingRequirement
+			// Measured on 1.29: a structure whose tech requirement is not met reports true and its order event fires,
+			// but no order is given: nothing is paid or built.
+			if (!issued && this.refusedForMissingRequirement) {
+				if (!whichUnit.isDead()) {
+					final AbilityPointTarget site = new AbilityPointTarget(siteX, siteY);
+					AbstractCAbilityBuild.roundTargetPoint(site,
+							this.simulation.getUnitData().getUnitType(new War3ID(unitId)));
+					whichUnit.fireOrderEvents(this.simulation,
+							new COrderTargetPoint(whichUnit.getPlayerIndex(), 0, unitId, site, false));
+				}
+				return BooleanJassValue.TRUE;
+			}
+			return BooleanJassValue.of(issued
 					|| (mineOnly && this.orderUsable && isMineStructureFootprintFree(whichUnit, unitId, siteX, siteY)));
 		};
 		jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrderById", issueBuildOrderById);
@@ -437,7 +453,7 @@ final class OrderNatives extends CommonNatives {
 					if (item == null) {
 						return BooleanJassValue.FALSE;
 					}
-					if (!isCarried(item)) {
+					if (!isCarried(item) || whichUnit.isScriptPaused()) {
 						return BooleanJassValue.FALSE;
 					}
 					final CPlayerUnitOrderExecutor defaultPlayerUnitOrderExecutor = this.simulation
@@ -501,7 +517,7 @@ final class OrderNatives extends CommonNatives {
 			if (item == null) {
 				return BooleanJassValue.FALSE;
 			}
-			if (!isCarried(item)) {
+			if (!isCarried(item) || whichUnit.isScriptPaused()) {
 				return BooleanJassValue.FALSE;
 			}
 			CWidget whichTarget = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
@@ -544,7 +560,7 @@ final class OrderNatives extends CommonNatives {
 					if (item == null) {
 						return BooleanJassValue.FALSE;
 					}
-					if (!isCarried(item)) {
+					if (!isCarried(item) || whichUnit.isScriptPaused()) {
 						return BooleanJassValue.FALSE;
 					}
 					final AbilityPointTarget whichLocation = arguments.get(2)
@@ -698,7 +714,13 @@ final class OrderNatives extends CommonNatives {
 		boolean success = false;
 		// The triggers of an order may change the group.
 		for (final CUnit unit : new ArrayList<>(group)) {
-			success |= unit.order(this.simulation, orderId, null);
+			if (!unit.isScriptPaused() || (orderId == OrderIds.stop)) {
+				final boolean taken = unit.order(this.simulation, orderId, null);
+				if (taken && isAutocastOfArrows(unit, orderId)) {
+					unit.endWalk(this.simulation);
+				}
+				success |= taken;
+			}
 		}
 		return success;
 	}
@@ -707,7 +729,40 @@ final class OrderNatives extends CommonNatives {
 		final List<CUnit> units = new ArrayList<>(group.subList(0,
 				Math.min(group.size(), CGroupMove.MAX_SCRIPT_GROUP_ORDER_UNITS)));
 		return CGroupMove.order(this.simulation, units, orderId, x, y,
-				(unit, slotX, slotY) -> unit.order(this.simulation, orderId, new AbilityPointTarget(slotX, slotY)));
+				(unit, slotX, slotY) -> isCastUnderway(unit, orderId) ? !unit.getCurrentBehavior().isChanneling()
+						: unit.order(this.simulation, orderId, new AbilityPointTarget(slotX, slotY)));
+	}
+
+	/**
+	 * Measured on 1.29: a script that orders the spell its unit already casts, on the same or another target, changes
+	 * nothing and tells of no order, also when the unit took the cast up by itself. From the turn to the target to the end
+	 * of the cast time (Holy Light, Storm Bolt, Heal, Slow) the order is answered with true, in the channel (Blizzard,
+	 * Earthquake, Aerial Shackles, Starfall, Tranquility) with false. A channelled spell without a cooldown in its data
+	 * is not held by this: ordering it again ends it and begins it anew.
+	 */
+	private boolean isCastUnderway(final CUnit unit, final int orderId) {
+		final CBehavior behavior = unit.getCurrentBehavior();
+		return (behavior != null) && behavior.isTakenUp(this.simulation) && (behavior.isAboutToCast() || behavior.isInCastTime()
+				|| (behavior.isChanneling() && !hasNoCooldown(behavior.getCastAbility())))
+				&& (behavior.getHighlightOrderId() == orderId);
+	}
+
+	private static boolean hasNoCooldown(final CAbility ability) {
+		if (ability instanceof CAbilitySpellBase) {
+			return ((CAbilitySpellBase) ability).getCooldown() <= 0;
+		}
+		return (ability instanceof CAbilityAbilityBuilderGenericActive)
+				&& (((CAbilityAbilityBuilderGenericActive) ability).getCooldown() <= 0);
+	}
+
+	/** A channelled toggle shows its off order while it runs: that order ends the cast. */
+	private boolean isSwitchingOff(final int abilityHandleId, final int orderId) {
+		final CAbility ability = this.simulation.getAbility(abilityHandleId);
+		if (!(ability instanceof GenericSingleIconActiveAbility)) {
+			return false;
+		}
+		final GenericSingleIconActiveAbility toggle = (GenericSingleIconActiveAbility) ability;
+		return toggle.isToggleOn() && (toggle.getBaseOrderId() == orderId);
 	}
 
 	// Measured on 1.29: a point build order for a structure that goes on a gold mine (Haunted Gold Mine) is refused
@@ -890,6 +945,9 @@ final class OrderNatives extends CommonNatives {
 				}
 			}
 		}
+		if ((abilityHandleId != 0) && !queue && isCastUnderway(whichUnit, orderId)) {
+			return !whichUnit.getCurrentBehavior().isChanneling();
+		}
 		if (abilityHandleId != 0) {
 			this.simulation.getDefaultPlayerUnitOrderExecutor(orderingPlayerIndex).issuePointOrder(
 					whichUnit.getHandleId(), abilityHandleId, orderId, targetAsPoint.x, targetAsPoint.y, queue);
@@ -957,6 +1015,9 @@ final class OrderNatives extends CommonNatives {
 					}
 				}
 			}
+			if ((abilityHandleId != 0) && !queue && isCastUnderway(whichUnit, orderId)) {
+				return !whichUnit.getCurrentBehavior().isChanneling();
+			}
 			if (abilityHandleId != 0) {
 				this.simulation.getDefaultPlayerUnitOrderExecutor(orderingPlayerIndex).issueTargetOrder(
 						whichUnit.getHandleId(), abilityHandleId, orderId, whichTarget.getHandleId(), queue);
@@ -1008,6 +1069,9 @@ final class OrderNatives extends CommonNatives {
 				}
 			}
 		}
+		if ((abilityHandleId != 0) && !queue && isCastUnderway(whichUnit, orderId)) {
+			return !whichUnit.getCurrentBehavior().isChanneling();
+		}
 		if (abilityHandleId != 0) {
 			this.simulation.getDefaultPlayerUnitOrderExecutor(orderingPlayerIndex).issuePointOrder(
 					whichUnit.getHandleId(), abilityHandleId, orderId, targetAsPoint.x, targetAsPoint.y, queue);
@@ -1039,8 +1103,29 @@ final class OrderNatives extends CommonNatives {
 		}
 	}
 
+	/**
+	 * Measured on 1.29 with Searing Arrows and Black Arrow: a script that switches their autocast on or off ends the walk
+	 * of the unit. The other attacks of this kind are taken to do the same.
+	 */
+	private static boolean isAutocastOfArrows(final CUnit unit, final int orderId) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if (ability instanceof CAbilityAbilityBuilderGenericActive) {
+				final CAbilityAbilityBuilderGenericActive arrows = (CAbilityAbilityBuilderGenericActive) ability;
+				if ((arrows.getAutocastType() == AutocastType.NOAUTOCASTBEHAVIOR) && (orderId != 0)
+						&& ((orderId == arrows.getAutoCastOnOrderId()) || (orderId == arrows.getAutoCastOffOrderId()))) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 	private boolean issueImmediateOrderAliased(final int orderingPlayerIndex, final CUnit whichUnit,
 			final int scriptOrderId, final boolean queue) {
+		// Measured on 1.29: a unit that a script paused refuses these orders as well; stop is still accepted.
+		if (whichUnit.isScriptPaused() && (scriptOrderId != OrderIds.stop)) {
+			return false;
+		}
 		final int orderId = abilityOrderId(whichUnit, scriptOrderId);
 		if (whichUnit.isLoaded() || CAbilityMirrorImage.isHidingCaster(whichUnit)) {
 			return orderId == OrderIds.stop;
@@ -1071,9 +1156,16 @@ final class OrderNatives extends CommonNatives {
 				}
 			}
 		}
+		if ((abilityHandleId != 0) && !queue && isCastUnderway(whichUnit, orderId)
+				&& !isSwitchingOff(abilityHandleId, orderId)) {
+			return !whichUnit.getCurrentBehavior().isChanneling();
+		}
 		// Orders without an ability, such as stop, are still issued.
 		this.simulation.getDefaultPlayerUnitOrderExecutor(orderingPlayerIndex).issueImmediateOrder(
 				whichUnit.getHandleId(), abilityHandleId, orderId, queue);
+		if ((abilityHandleId != 0) && !queue && isAutocastOfArrows(whichUnit, orderId)) {
+			whichUnit.endWalk(this.simulation);
+		}
 		// Measured on 1.29: stop is accepted (true) although no ability carries it.
 		// Measured on 1.29: the order of a spell that needs a target is accepted without one and does nothing.
 		return (abilityHandleId != 0) || targetOrderAccepted || ((orderId == OrderIds.stop) && !whichUnit.isDead());

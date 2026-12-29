@@ -7,6 +7,8 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.Quadtree;
@@ -56,6 +58,11 @@ public class CWorldCollision implements SavedAddedFields {
 	/** Made when a script first searches, and again after a load; the units know in which order they came in. */
 	@SavedTransient
 	private CUnitCells cells;
+	/** Made as those of the units are. */
+	@SavedTransient
+	private CWidgetCells<CItem> itemCells;
+	@SavedTransient
+	private CWidgetCells<CDestructable> destructableCells;
 	private final EnumCollector enumCollector = new EnumCollector();
 	@SavedTransient
 	private PassingCollector passingCollector;
@@ -208,10 +215,8 @@ public class CWorldCollision implements SavedAddedFields {
 			return DYING_TREE;
 		}
 		if (unit.isBuilding()) {
-			// A building without a footprint stands in the way with its collision size, like a unit.
-			final CUnitType type = unit.getUnitType();
-			return (type.getBuildingPathingPixelMap() == null) && (type.getCollisionSize() > 0)
-					? ANY_TREE | BUILDING_TREE | GROUND_TREE : ANY_TREE | BUILDING_TREE;
+			// Only its footprint stands in the way: one without a footprint is walked through, whatever its size.
+			return ANY_TREE | BUILDING_TREE;
 		}
 		final MovementType movementType = unit.getMovementType();
 		if (movementType == null) {
@@ -273,22 +278,36 @@ public class CWorldCollision implements SavedAddedFields {
 
 	public void addDestructable(final CDestructable dest) {
 		final Rectangle bounds = dest.getOrCreateRegisteredEnumRectangle();
+		dest.cellEntry = ++this.cellEntries;
 		this.destructablesForEnum.add(dest, bounds);
+		if (this.destructableCells != null) {
+			this.destructableCells.add(dest, bounds);
+		}
 	}
 
 	public void removeDestructable(final CDestructable dest) {
 		final Rectangle bounds = dest.getOrCreateRegisteredEnumRectangle();
 		this.destructablesForEnum.remove(dest, bounds);
+		if (this.destructableCells != null) {
+			this.destructableCells.remove(dest, bounds);
+		}
 	}
 
 	public void addItem(final CItem item) {
 		final Rectangle bounds = item.getOrCreateRegisteredEnumRectangle();
+		item.cellEntry = ++this.cellEntries;
 		this.itemsForEnum.add(item, bounds);
+		if (this.itemCells != null) {
+			this.itemCells.add(item, bounds);
+		}
 	}
 
 	public void removeItem(final CItem item) {
 		final Rectangle bounds = item.getOrCreateRegisteredEnumRectangle();
 		this.itemsForEnum.remove(item, bounds);
+		if (this.itemCells != null) {
+			this.itemCells.remove(item, bounds);
+		}
 	}
 
 	public void removeUnit(final CUnit unit) {
@@ -350,6 +369,11 @@ public class CWorldCollision implements SavedAddedFields {
 		finally {
 			walker.callback = null;
 		}
+	}
+
+	/** Half the side a unit is found by at the most, whatever its collision size. */
+	float getMaxCollisionRadius() {
+		return this.maxCollisionRadius;
 	}
 
 	/** A unit changed owner while in the world. */
@@ -578,8 +602,7 @@ public class CWorldCollision implements SavedAddedFields {
 		final Set<Object> seen = acquireOtherEnumSet();
 		try {
 			this.itemsForEnum.intersect(rect, (item) -> {
-				// Measured on 1.29: an item a script hid still counts; only held ones do not.
-				if ((item.getContainedInventory() == null) && seen.add(item)) {
+				if (isFoundOnGround(item) && seen.add(item)) {
 					found.add(item);
 				}
 				return false;
@@ -588,18 +611,55 @@ public class CWorldCollision implements SavedAddedFields {
 		finally {
 			this.otherEnumSetDepth--;
 		}
+		callForItems(found, callback);
+	}
+
+	/**
+	 * As a script searches: by the cells units are searched by ({@link CUnitCells}), row by row from the south, in a row
+	 * from the west, and in a cell the one that came into it last first.
+	 */
+	public void enumItemsByCells(final Rectangle rect, final CItemEnumFunction callback) {
+		if (this.itemCells == null) {
+			this.itemCells = cellsOf(this.itemsForEnum, item -> item.cellEntry, CItem::getOrCreateRegisteredEnumRectangle);
+		}
+		final List<CItem> found = new ArrayList<>();
+		this.itemCells.collect(rect,
+				item -> isFoundOnGround(item) && item.getOrCreateRegisteredEnumRectangle().overlaps(rect), found);
+		callForItems(found, callback);
+	}
+
+	// Measured on 1.29: an item a script hid still counts; only held ones do not.
+	private static boolean isFoundOnGround(final CItem item) {
+		return item.getContainedInventory() == null;
+	}
+
+	private static void callForItems(final List<CItem> found, final CItemEnumFunction callback) {
 		for (final CItem item : found) {
 			// One that an earlier callback removed or gave to a unit is no longer on the ground.
-			if ((item.getContainedInventory() == null) && !item.isRemoved() && callback.call(item)) {
+			if (isFoundOnGround(item) && !item.isRemoved() && callback.call(item)) {
 				return;
 			}
 		}
 	}
 
+	private static <W extends CWidget> CWidgetCells<W> cellsOf(final Quadtree<W> tree,
+			final ToLongFunction<W> cellEntry, final Function<W, Rectangle> boundsOf) {
+		final Rectangle map = tree.getBounds();
+		final CWidgetCells<W> cells = new CWidgetCells<>(map, cellEntry);
+		final Set<W> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		// one of no size may stand on the very edge
+		tree.intersect(new Rectangle(map.x - 1, map.y - 1, map.width + 2, map.height + 2), (widget) -> {
+			if (seen.add(widget)) {
+				cells.add(widget, boundsOf.apply(widget));
+			}
+			return false;
+		});
+		return cells;
+	}
+
 	public void enumDestructablesInRect(final Rectangle rect, final CDestructableEnumFunction callback) {
 		// The ones in the rect are taken first: a callback that makes new destructables there (a script that
-		// swaps every tree for another) must not meet them in the same enumeration. One a callback removed
-		// before its turn is not visited (measured).
+		// swaps every tree for another) must not meet them in the same enumeration.
 		final List<CDestructable> found = new ArrayList<>();
 		final Set<Object> seen = acquireOtherEnumSet();
 		try {
@@ -613,7 +673,24 @@ public class CWorldCollision implements SavedAddedFields {
 		finally {
 			this.otherEnumSetDepth--;
 		}
+		callForDestructables(found, callback);
+	}
+
+	/** As a script searches, see {@link #enumItemsByCells}. */
+	public void enumDestructablesByCells(final Rectangle rect, final CDestructableEnumFunction callback) {
+		if (this.destructableCells == null) {
+			this.destructableCells = cellsOf(this.destructablesForEnum, dest -> dest.cellEntry,
+					CDestructable::getOrCreateRegisteredEnumRectangle);
+		}
+		final List<CDestructable> found = new ArrayList<>();
+		this.destructableCells.collect(rect, dest -> dest.getOrCreateRegisteredEnumRectangle().overlaps(rect), found);
+		callForDestructables(found, callback);
+	}
+
+	private static void callForDestructables(final List<CDestructable> found,
+			final CDestructableEnumFunction callback) {
 		for (final CDestructable dest : found) {
+			// One a callback removed before its turn is not visited (measured).
 			if (dest.isRemovedFromGame() || dest.isRemovalQueued()) {
 				continue;
 			}
@@ -761,6 +838,30 @@ public class CWorldCollision implements SavedAddedFields {
 				NOT_A_TICK);
 	}
 
+	/**
+	 * As intersectsFootprintOtherThan for a unit that steps away from a place it holds now. A unit that was shown or put
+	 * where this one already stands does not block a step that brings it onto no more of that unit's cells or further
+	 * away from it; otherwise neither could ever walk off. PathingGrid.isPathableFrom does the same for the ground.
+	 */
+	public boolean intersectsFootprintFrom(final PathingGrid pathingGrid, final float fromX, final float fromY,
+			final float x, final float y, final int footprintCells, final CUnit sourceUnitToIgnore,
+			final MovementType movementType) {
+		final AnyUnitExceptTwoIntersector intersector = this.anyUnitExceptTwoIntersector;
+		intersector.stepsFrom = true;
+		intersector.fromX = fromX;
+		intersector.fromY = fromY;
+		intersector.toX = x;
+		intersector.toY = y;
+		intersector.fromFootprintX = pathingGrid.getFootprintCellX(fromX, footprintCells);
+		intersector.fromFootprintY = pathingGrid.getFootprintCellY(fromY, footprintCells);
+		try {
+			return intersectsFootprintOtherThan(pathingGrid, x, y, footprintCells, sourceUnitToIgnore, movementType);
+		}
+		finally {
+			intersector.stepsFrom = false;
+		}
+	}
+
 	/** The unit that made the last intersectsFootprintOtherThan call true, null when it was false. */
 	public CUnit getFootprintBlocker() {
 		return this.anyUnitExceptTwoIntersector.footprintHit;
@@ -822,11 +923,14 @@ public class CWorldCollision implements SavedAddedFields {
 
 	/**
 	 * Adds the units whose square overlaps the area and that count for a footprint test at all (all but the ones the
-	 * caller leaves out itself and the footprint comparison): what intersectsFootprintOtherThan goes through.
+	 * caller leaves out itself and the footprint comparison): what intersectsFootprintOtherThan goes through. The
+	 * mover is among them, but is not a held up unit it has met.
 	 */
 	public void collectFootprintCandidates(final Rectangle area, final boolean amphibious, final int gameTurnTick,
-			final List<CUnit> out) {
+			final CUnit mover, final List<CUnit> out) {
 		final AnyUnitExceptTwoIntersector intersector = this.anyUnitExceptTwoIntersector;
+		final boolean metBefore = intersector.metHeldUp;
+		final int first = out.size();
 		intersector.ignoreControlledBy(null, -1);
 		intersector.reset(null, null, false);
 		intersector.footprint(null, 0, 0, 0);
@@ -836,6 +940,15 @@ public class CWorldCollision implements SavedAddedFields {
 		}
 		finally {
 			intersector.walkingTick = NOT_A_TICK;
+		}
+		if (!metBefore && intersector.metHeldUp) {
+			intersector.metHeldUp = false;
+			for (int i = first; i < out.size(); i++) {
+				if ((out.get(i) != mover) && CBehaviorMove.isUnderWay(out.get(i))) {
+					intersector.metHeldUp = true;
+					break;
+				}
+			}
 		}
 	}
 
@@ -952,7 +1065,19 @@ public class CWorldCollision implements SavedAddedFields {
 	public void translate(final CItem item, final float xShift, final float yShift) {
 		final Rectangle bounds = item.getOrCreateRegisteredEnumRectangle();
 		if (!item.isDead()) {
+			final Rectangle map = this.itemsForEnum.getBounds();
+			final float oldX = bounds.x + (bounds.width / 2);
+			final float oldY = bounds.y + (bounds.height / 2);
+			if (CUnitCells.cellOf(map, oldX, oldY) != CUnitCells.cellOf(map, oldX + xShift, oldY + yShift)) {
+				item.cellEntry = ++this.cellEntries;
+			}
+			if (this.itemCells != null) {
+				this.itemCells.remove(item, bounds);
+			}
 			this.itemsForEnum.translate(item, bounds, xShift, yShift);
+			if (this.itemCells != null) {
+				this.itemCells.add(item, bounds);
+			}
 		}
 	}
 
@@ -974,6 +1099,20 @@ public class CWorldCollision implements SavedAddedFields {
 		private int footprintY;
 		private int footprintCells;
 		private CUnit footprintHit;
+		@SavedTransient
+		private boolean stepsFrom;
+		@SavedTransient
+		private float fromX;
+		@SavedTransient
+		private float fromY;
+		@SavedTransient
+		private float toX;
+		@SavedTransient
+		private float toY;
+		@SavedTransient
+		private int fromFootprintX;
+		@SavedTransient
+		private int fromFootprintY;
 
 		public void footprint(final PathingGrid pathingGrid, final int firstX, final int firstY, final int cells) {
 			this.footprintGrid = pathingGrid;
@@ -1013,10 +1152,12 @@ public class CWorldCollision implements SavedAddedFields {
 					if (this.leavesOutHeldUp) {
 						return false;
 					}
-					this.metHeldUp = true;
+					if ((intersectingObject != this.firstUnit) && (intersectingObject != this.secondUnit)) {
+						this.metHeldUp = true;
+					}
 				}
 			}
-			if ((this.ignoredControllerIndex >= 0) && !intersectingObject.isBuilding()) {
+			if (this.ignoredControllerIndex >= 0) {
 				final int ownerIndex = intersectingObject.getPlayerIndex();
 				if ((ownerIndex == this.ignoredControllerIndex) || this.simulation.getPlayer(ownerIndex)
 						.hasAlliance(this.ignoredControllerIndex, CAllianceType.SHARED_CONTROL)) {
@@ -1042,10 +1183,36 @@ public class CWorldCollision implements SavedAddedFields {
 			final int otherY = this.footprintGrid.getFootprintCellY(intersectingObject.getY(), cells);
 			final boolean shares = (otherX < (this.footprintX + this.footprintCells)) && (this.footprintX < (otherX + cells))
 					&& (otherY < (this.footprintY + this.footprintCells)) && (this.footprintY < (otherY + cells));
+			if (shares && this.stepsFrom && (sharesNoMoreThanBefore(otherX, otherY, cells)
+					|| walksOff(intersectingObject, otherX, otherY, cells))) {
+				return false;
+			}
 			if (shares) {
 				this.footprintHit = intersectingObject;
 			}
 			return shares;
+		}
+
+		/** The unit already shares cells with the other one and comes no nearer to it. */
+		private boolean walksOff(final CUnit other, final int otherX, final int otherY, final int cells) {
+			if ((otherX >= (this.fromFootprintX + this.footprintCells)) || (this.fromFootprintX >= (otherX + cells))
+					|| (otherY >= (this.fromFootprintY + this.footprintCells)) || (this.fromFootprintY >= (otherY + cells))) {
+				return false;
+			}
+			final float beforeX = this.fromX - other.getX();
+			final float beforeY = this.fromY - other.getY();
+			final float afterX = this.toX - other.getX();
+			final float afterY = this.toY - other.getY();
+			return ((afterX * afterX) + (afterY * afterY)) >= ((beforeX * beforeX) + (beforeY * beforeY));
+		}
+
+		private boolean sharesNoMoreThanBefore(final int otherX, final int otherY, final int cells) {
+			return (Math.max(otherX, this.footprintX) >= this.fromFootprintX)
+					&& (Math.max(otherY, this.footprintY) >= this.fromFootprintY)
+					&& (Math.min(otherX + cells, this.footprintX + this.footprintCells) <= (this.fromFootprintX
+							+ this.footprintCells))
+					&& (Math.min(otherY + cells, this.footprintY + this.footprintCells) <= (this.fromFootprintY
+							+ this.footprintCells));
 		}
 	}
 

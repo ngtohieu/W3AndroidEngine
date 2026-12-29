@@ -8,12 +8,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.launcher.EngineSettings;
 
 class ControlSchemeTest {
+	/** Another test may have had a finger on the screen last. */
+	@BeforeEach
+	void noFinger() {
+		VirtualCursor.setFingerInput(false);
+	}
+
 	@AfterEach
 	void reset() {
 		TouchInputRouter.install(null);

@@ -18,6 +18,7 @@ import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMenuData;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
 /** The Forsaken Kingdom section of the campaign list comes only with data that has its campaigns. */
 class CampaignChoiceTest {
@@ -182,6 +183,21 @@ class CampaignChoiceTest {
 		assertEquals("Ashenvale", details.facts(""));
 		details.size = GameCatalog.sizeText(84, 96);
 		assertEquals("1v1 \u00b7 84 x 96 \u00b7 Ashenvale", details.facts("1v1"));
+	}
+
+	@Test
+	void aGameOfACustomCampaignIsNamedByItsMissionWhileTheCampaignIsThere() {
+		final CampaignCatalog.Entry tale = CampaignCatalog.customEntry(
+				new CampaignMenuData("", "Tale", null,
+						java.util.Arrays.asList(new CampaignMission("Chapter One", "The Ford", "Maps\\Ford01.w3x"))),
+				"", new File("Tale.w3n"), new boolean[1], CCampaignProgress.emptySnapshot());
+		final GameCatalog.Campaigns campaigns = new GameCatalog.Campaigns(null, CCampaignProgress.emptySnapshot(), null,
+				null, java.util.Arrays.asList(tale), null, java.util.Collections.emptyMap());
+		assertEquals("The Ford", ProfileLogic.customMissionOf(campaigns, "custom:tale.w3n:ford01.w3x").getMissionName());
+		assertNull(ProfileLogic.customMissionOf(campaigns, "custom:Tale.w3n:other.w3x"));
+		assertNull(ProfileLogic.customMissionOf(campaigns, "custom:Gone.w3n:ford01.w3x"));
+		assertNull(ProfileLogic.customMissionOf(campaigns, "ford01.w3x"));
+		assertNull(ProfileLogic.customMissionOf(null, "custom:Tale.w3n:ford01.w3x"));
 	}
 
 	@Test

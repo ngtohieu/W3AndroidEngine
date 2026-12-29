@@ -56,6 +56,12 @@ public class CAbilitySentinel extends CAbilityTargetSpellBase {
 		this.effectId = AbstractCAbilityTypeDefinition.getEffectId(worldEditorAbility, level);
 	}
 
+	/** The number in the corner of the button. */
+	@Override
+	public int getUsesRemaining() {
+		return this.numberOfOwls > 0 ? this.numberOfOwls : -1;
+	}
+
 	@Override
 	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {

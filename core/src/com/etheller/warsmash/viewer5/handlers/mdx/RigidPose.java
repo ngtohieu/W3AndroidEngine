@@ -281,7 +281,7 @@ final class RigidPose {
 
 	private boolean varies(final int sequence) {
 		for (final GenericObject object : this.chain) {
-			if (object.variants.generic[sequence]) {
+			if (object.variants.of(sequence) != 0) {
 				return true;
 			}
 		}

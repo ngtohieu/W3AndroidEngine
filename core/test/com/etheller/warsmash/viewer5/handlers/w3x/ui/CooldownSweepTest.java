@@ -1,11 +1,14 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.badlogic.gdx.graphics.Color;
 
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
@@ -24,9 +27,15 @@ class CooldownSweepTest {
 		private float speed;
 		private float ratio;
 		private int placed;
+		private Color color;
 
 		private Sweep() {
 			super("sweep", null, null, null);
+		}
+
+		@Override
+		public void setVertexColor(final Color color) {
+			this.color = color;
 		}
 
 		@Override
@@ -99,6 +108,14 @@ class CooldownSweepTest {
 		final long then = TimeUtils.millis() + afterMillis;
 		assertEquals(seconds / 10, this.icon.cooldownLeft(then), 0.02f);
 		assertEquals(seconds / 10, this.item.cooldownLeft(then), 0.02f);
+	}
+
+	@Test
+	void aRunningSweepHasTheShadeItsDataAskFor() {
+		final Color shade = new Color(0, 0, 0, 0.5f);
+		this.icon.setSweepShade(shade);
+		show(this.icon);
+		assertSame(shade, this.sweep.color);
 	}
 
 	@Test

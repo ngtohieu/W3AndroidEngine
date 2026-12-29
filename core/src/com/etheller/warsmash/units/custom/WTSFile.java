@@ -1,9 +1,9 @@
 package com.etheller.warsmash.units.custom;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,7 +24,6 @@ import com.etheller.warsmash.util.DataErrors;
  *
  */
 public class WTSFile implements WTS {
-	private final InputStream source;
 	private static final String HEADER = "STRING";
 	private final Map<Integer, String> trigStrings = new Hashtable<>();
 	private int unclosed;
@@ -53,24 +52,12 @@ public class WTSFile implements WTS {
 		END_OF_DATA;
 	}
 
-	private void parse() throws IOException {
-		try (BufferedReader sourceReader = new BufferedReader(
-				new InputStreamReader(this.source, Charset.forName("utf-8")))) {
-			parse(sourceReader);
-		}
-	}
-
-	private void parse(final BufferedReader sourceReader) throws IOException {
+	private void parse(final Lines lines) throws IOException {
 		ParseState state = ParseState.NEXT_TRIGSTR;
 
-		// WTS files may start with a Byte Order Mark, which we will have to skip.
-		sourceReader.mark(4);
-		if (sourceReader.read() != 0xFEFF) {
-			// first character not a BOM, unread the character.
-			sourceReader.reset();
-		}
-
-		String currentLine = sourceReader.readLine();
+		String currentLine = lines.next();
+		// A text of several lines keeps the breaks the file has, as in the game.
+		String pendingEnd = "";
 		int id = 0;
 		final StringBuilder data = new StringBuilder();
 
@@ -98,6 +85,7 @@ public class WTSFile implements WTS {
 					}
 					else {
 						data.append(rest);
+						pendingEnd = lines.end;
 					}
 				}
 				break;
@@ -109,7 +97,7 @@ public class WTSFile implements WTS {
 				if (close >= 0) {
 					if (close > 0) {
 						if (data.length() > 0) {
-							data.append('\n');
+							data.append(pendingEnd);
 						}
 						data.append(currentLine, 0, close);
 					}
@@ -120,15 +108,75 @@ public class WTSFile implements WTS {
 				}
 				else {
 					if (data.length() > 0) {
-						data.append('\n');
+						data.append(pendingEnd);
 					}
 					data.append(currentLine);
+					pendingEnd = lines.end;
 				}
 				break;
 			}
-			currentLine = sourceReader.readLine();
+			currentLine = lines.next();
 		}
 		this.unclosed = state == ParseState.END_OF_DATA ? id : -1;
+	}
+
+	/** As {@link java.io.BufferedReader#readLine()}, keeping what ended the line. */
+	private static final class Lines {
+		private final Reader reader;
+		/** Looked through here: asking the reader for each letter took ten times as long as the rest of the parsing. */
+		private final char[] buffer = new char[8192];
+		private int at;
+		private int limit;
+		/** What ended the line read last. */
+		private String end = "";
+
+		private Lines(final Reader reader) throws IOException {
+			this.reader = reader;
+			// WTS files may start with a Byte Order Mark, which is no part of the first line.
+			if (fill() && (this.buffer[0] == 0xFEFF)) {
+				this.at = 1;
+			}
+		}
+
+		private boolean fill() throws IOException {
+			this.at = 0;
+			this.limit = Math.max(0, this.reader.read(this.buffer, 0, this.buffer.length));
+			return this.limit > 0;
+		}
+
+		/** Null after the last one. */
+		private String next() throws IOException {
+			StringBuilder begun = null;
+			while ((this.at < this.limit) || fill()) {
+				final int from = this.at;
+				int i = from;
+				while ((i < this.limit) && (this.buffer[i] != '\n') && (this.buffer[i] != '\r')) {
+					i++;
+				}
+				this.at = i;
+				if (i == this.limit) {
+					begun = begun == null ? new StringBuilder() : begun;
+					begun.append(this.buffer, from, i - from);
+					continue;
+				}
+				final String line = begun == null ? new String(this.buffer, from, i - from)
+						: begun.append(this.buffer, from, i - from).toString();
+				this.at++;
+				if (this.buffer[i] == '\n') {
+					this.end = "\n";
+				}
+				else if (((this.at < this.limit) || fill()) && (this.buffer[this.at] == '\n')) {
+					this.at++;
+					this.end = "\r\n";
+				}
+				else {
+					this.end = "\r";
+				}
+				return line;
+			}
+			this.end = "";
+			return begun == null ? null : begun.toString();
+		}
 	}
 
 	private static int firstNonBlank(final String line) {
@@ -177,8 +225,13 @@ public class WTSFile implements WTS {
 	}
 
 	public WTSFile(final InputStream inputStream) throws IOException {
-		this.source = inputStream;
-		parse();
+		this(new InputStreamReader(inputStream, Charset.forName("utf-8")));
+	}
+
+	WTSFile(final Reader source) throws IOException {
+		try (Reader reader = source) {
+			parse(new Lines(reader));
+		}
 	}
 
 	public WTSFile(final Path source) throws IOException {

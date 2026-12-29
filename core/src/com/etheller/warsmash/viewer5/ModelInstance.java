@@ -26,6 +26,8 @@ public abstract class ModelInstance extends Node {
 	/** Whether the instance moved after its nodes were last worked out, e.g. with a unit updated later in the frame. */
 	private boolean movedSinceUpdate;
 	public int cullFrame;
+	/** The place among the instances of a scene that hold nodes, or -1, see {@link #nodesHeld()}. */
+	int nodesPlace = -1;
 	public Model<?> model;
 	public TextureMapper textureMapper;
 	public boolean paused;
@@ -166,7 +168,7 @@ public abstract class ModelInstance extends Node {
 		if (this.updateFrame < this.model.viewer.frame) {
 			// An instance parented to a node of another instance is updated with that node's children, whether
 			// or not its own model has been built and the instance loaded; scenes only hold loaded ones.
-			if (this.rendered && !this.paused && this.model.ok && !this.waiting) {
+			if (this.rendered && !this.paused && this.model.ok && !this.waiting && !isTakenOff()) {
 				if (this.movedSinceUpdate) {
 					this.movedSinceUpdate = false;
 					this.wasDirty = true;
@@ -178,6 +180,11 @@ public abstract class ModelInstance extends Node {
 		this.updateLights(scene);
 
 		this.updateFrame = this.model.viewer.frame;
+	}
+
+	/** Whether it still hangs on a carrier that left the world without it, and is in no scene itself. */
+	final boolean isTakenOff() {
+		return (this.parent != null) && (this.scene == null) && !this.waiting;
 	}
 
 	protected abstract void updateLights(Scene scene2);
@@ -387,8 +394,31 @@ public abstract class ModelInstance extends Node {
 	public void beginAfterlife() {
 	}
 
+	/** Whether marks this instance's events made on the ground, which are drawn with it, are still there. */
+	public boolean hasGroundMarksAlive() {
+		return false;
+	}
+
+	/** As {@link #beginAfterlife}, for the marks on the ground alone. */
+	public void beginAfterlifeOfMarks() {
+	}
+
 	/** To be called when the instance left its scene for good: what it is made of may serve the next one of its model. */
 	public void retire() {
+	}
+
+	/** How many nodes the instance has made for itself. */
+	public int nodesHeld() {
+		return 0;
+	}
+
+	/**
+	 * Gives the nodes of an instance that stays in its scene back until it is in view again or one of them is asked for.
+	 *
+	 * @return false when something still hangs on them
+	 */
+	public boolean letGoOfNodes() {
+		return false;
 	}
 
 	public boolean isBatched() {

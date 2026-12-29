@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
@@ -37,6 +38,7 @@ final class ArenaLockMarker extends AbstractRenderableFrame {
 	private AbstractRenderableFrame top;
 	private AbstractRenderableFrame bottom;
 	private UIFrame shown;
+	private boolean bright;
 	private final Rectangle box = new Rectangle();
 
 	ArenaLockMarker(final UIFrame parent) {
@@ -73,6 +75,11 @@ final class ArenaLockMarker extends AbstractRenderableFrame {
 		this.cursorHalf = half;
 	}
 
+	/** Whether the mark is drawn over itself once more as light, and the outline without its pulse. */
+	void setBright(final boolean bright) {
+		this.bright = bright;
+	}
+
 	/** The outline's outer edge: round the upper bar's top and sides and the lower bar's bottom, a gap and a line out. */
 	static Rectangle outline(final Rectangle upper, final Rectangle lower, final Rectangle out) {
 		final float pad = GAP + LINE;
@@ -105,9 +112,12 @@ final class ArenaLockMarker extends AbstractRenderableFrame {
 		}
 		if (this.cursor != null) {
 			batch.setColor(1f, 1f, 1f, 1f);
-			batch.draw(this.cursor, this.cursorX - this.cursorHalf, this.cursorY - this.cursorHalf,
-					2 * this.cursorHalf, 2 * this.cursorHalf, CURSOR_COLUMN / 8f, (CURSOR_ROW + 1) / 4f,
-					(CURSOR_COLUMN + 1) / 8f, CURSOR_ROW / 4f);
+			drawCursor(batch);
+			if (this.bright) {
+				batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
+				drawCursor(batch);
+				batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+			}
 			return;
 		}
 		final Rectangle box = outline(this.top.getRenderBounds(), this.bottom.getRenderBounds(), this.box);
@@ -116,11 +126,16 @@ final class ArenaLockMarker extends AbstractRenderableFrame {
 		final float w = box.width;
 		final float h = box.height;
 		final float line = Math.min(LINE, Math.min(w, h) / 2);
-		batch.setColor(1f, 0.16f, 0.12f, pulseAlpha(TimeUtils.millis()));
+		batch.setColor(1f, 0.16f, 0.12f, this.bright ? 1f : pulseAlpha(TimeUtils.millis()));
 		batch.draw(this.white, x, y + h - line, w, line);
 		batch.draw(this.white, x, y, w, line);
 		batch.draw(this.white, x, y + line, line, h - (2 * line));
 		batch.draw(this.white, x + w - line, y + line, line, h - (2 * line));
 		batch.setColor(1f, 1f, 1f, 1f);
+	}
+
+	private void drawCursor(final SpriteBatch batch) {
+		batch.draw(this.cursor, this.cursorX - this.cursorHalf, this.cursorY - this.cursorHalf, 2 * this.cursorHalf,
+				2 * this.cursorHalf, CURSOR_COLUMN / 8f, (CURSOR_ROW + 1) / 4f, (CURSOR_COLUMN + 1) / 8f, CURSOR_ROW / 4f);
 	}
 }

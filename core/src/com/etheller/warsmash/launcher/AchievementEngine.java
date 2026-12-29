@@ -168,8 +168,10 @@ final class AchievementEngine {
 			if (total <= 0) {
 				continue;
 			}
+			// Without the campaign in the data nothing tells which of its missions the list means.
+			final boolean known = (this.inputs.catalog == null) || (listed != null);
 			int won = 0;
-			for (int at = 0; at < total; at++) {
+			for (int at = 0; known && (at < total); at++) {
 				final CampaignMastery.Mission state = this.progress.missions
 						.get(AchievementRules.missionKey(edition, chapter, listed != null ? listed[at] : at));
 				if ((state != null) && reaches(state, difficulties)) {

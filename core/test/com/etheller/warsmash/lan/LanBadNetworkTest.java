@@ -472,7 +472,7 @@ class LanBadNetworkTest {
 			final File part = net.warsmash.lan.client.MapDownload.partFile(full,
 					new net.warsmash.lan.maps.LanMapIndex(null, null).describe(storm.map));
 			// a device on which every write says there is no space; where none can be made, a file that cannot be opened
-			if (new ProcessBuilder("mknod", part.getPath(), "c", "1", "7").redirectErrorStream(true).start().waitFor() != 0) {
+			if (File.separatorChar == '\\' || new ProcessBuilder("mknod", part.getPath(), "c", "1", "7").redirectErrorStream(true).start().waitFor() != 0) {
 				new File(part, "in the way").mkdirs();
 			}
 			final Machine m = storm.comes(null, prepared -> prepared.downloads = full);

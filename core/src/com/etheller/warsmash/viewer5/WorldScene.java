@@ -34,6 +34,16 @@ public class WorldScene extends Scene {
 	private final List<ModelInstance> cellInstances = new ArrayList<>();
 	/** Instances whose sequence stops at its end; they keep their clock while out of view. */
 	private final List<ModelInstance> clockInstances = new ArrayList<>();
+	/** So many frames an instance was not in view before it may lose its nodes. */
+	static final int FRAMES_OUT_OF_VIEW = 60;
+	/** So many nodes (about 4 MB) stay made in all, so that looking to and fro makes none anew. */
+	static final int KEPT_NODES = 20000;
+	/** Of the instances with nodes so many are looked at in a frame, and so many lose them, which takes some time. */
+	private static final int LOOKED_AT_IN_A_FRAME = 32;
+	private static final int LET_GO_IN_A_FRAME = 8;
+	private final List<ModelInstance> nodeInstances = new ArrayList<>();
+	private int nodesMade;
+	private int nextNodeInstance;
 	/** Seconds the scene has been updated for; the clocks of lazy instances are caught up to it when they are seen. */
 	private double sceneTime;
 
@@ -49,6 +59,11 @@ public class WorldScene extends Scene {
 	public void setGridBounds(final float x, final float y, final int width, final int depth) {
 		final List<ModelInstance> existing = new ArrayList<>();
 		for (final GridCell cell : this.grid.cells) {
+			if (cell.unmade != null) {
+				makeInstances(cell);
+			}
+		}
+		for (final GridCell cell : this.grid.cells) {
 			for (int i = 0, n = cell.instances.size(); i < n; i++) {
 				final ModelInstance instance = cell.instances.get(i);
 				if (instance.left != -1) {
@@ -63,6 +78,20 @@ public class WorldScene extends Scene {
 		}
 	}
 
+	/** To get its instance when one of the cells the instance would be in first comes into view. */
+	public void addUnmade(final UnmadeInstance unmade, final Bounds bounds, final float x, final float y,
+			final float scaleX, final float scaleY) {
+		this.grid.add(unmade, bounds, x, y, scaleX, scaleY);
+	}
+
+	private static void makeInstances(final GridCell cell) {
+		final List<UnmadeInstance> unmade = cell.unmade;
+		cell.unmade = null;
+		for (int i = 0, n = unmade.size(); i < n; i++) {
+			unmade.get(i).makeInstance();
+		}
+	}
+
 	@Override
 	public void instanceMoved(final ModelInstance instance, final float x, final float y) {
 		this.grid.moved(instance, x, y);
@@ -72,11 +101,55 @@ public class WorldScene extends Scene {
 	protected void instanceAdded(final ModelInstance instance) {
 		instance.clockTime = this.sceneTime;
 		trackClock(instance);
+		trackNodes(instance);
+	}
+
+	/** To be called when an instance has made its nodes. */
+	public void trackNodes(final ModelInstance instance) {
+		if ((instance.nodesPlace == -1) && (instance.nodesHeld() > 0)) {
+			instance.nodesPlace = this.nodeInstances.size();
+			this.nodeInstances.add(instance);
+			this.nodesMade += instance.nodesHeld();
+		}
+	}
+
+	private void untrackNodes(final ModelInstance instance, final int nodes) {
+		if (instance.nodesPlace != -1) {
+			this.nodesMade -= nodes;
+			final ModelInstance last = this.nodeInstances.remove(this.nodeInstances.size() - 1);
+			if (last != instance) {
+				this.nodeInstances.set(instance.nodesPlace, last);
+				last.nodesPlace = instance.nodesPlace;
+			}
+			instance.nodesPlace = -1;
+		}
+	}
+
+	/** Without it every place somebody looked at once would hold the nodes of all that stands there for good. */
+	private void letGoOfNodesOutOfView(final int frame) {
+		int letGo = 0;
+		for (int i = 0; (i < LOOKED_AT_IN_A_FRAME) && (this.nodesMade > KEPT_NODES)
+				&& (letGo < LET_GO_IN_A_FRAME); i++) {
+			if (this.nextNodeInstance >= this.nodeInstances.size()) {
+				this.nextNodeInstance = 0;
+			}
+			final ModelInstance instance = this.nodeInstances.get(this.nextNodeInstance);
+			if ((frame - instance.updateFrame) >= FRAMES_OUT_OF_VIEW) {
+				final int nodes = instance.nodesHeld();
+				if (instance.letGoOfNodes()) {
+					untrackNodes(instance, nodes);
+					letGo++;
+					continue;
+				}
+			}
+			this.nextNodeInstance++;
+		}
 	}
 
 	@Override
 	protected void innerRemove(final ModelInstance instance) {
 		this.grid.remove(instance);
+		untrackNodes(instance, instance.nodesHeld());
 		if (instance.clockTracked) {
 			// Without it the list keeps the instance until the next scene update, which a game that does not draw
 			// never runs.
@@ -99,6 +172,12 @@ public class WorldScene extends Scene {
 			}
 		}
 
+		for (final ModelInstance instance : this.nodeInstances) {
+			instance.nodesPlace = -1;
+		}
+		this.nodeInstances.clear();
+		this.nodesMade = 0;
+
 		// Then remove references to the instances.
 		this.grid.clear();
 	}
@@ -114,6 +193,9 @@ public class WorldScene extends Scene {
 		for (final GridCell cell : this.grid.cells) {
 			if (cell.isVisible(this.camera)) {
 				this.visibleCells += 1;
+				if (cell.unmade != null) {
+					makeInstances(cell);
+				}
 
 				// An update can move an instance to another cell, so the cell's list is copied first.
 				this.cellInstances.clear();
@@ -126,6 +208,7 @@ public class WorldScene extends Scene {
 			}
 		}
 		advanceClocksOutOfView(dt, frame);
+		letGoOfNodesOutOfView(frame);
 	}
 
 	/** Keeps the clock of an instance running while it is out of view, until its sequence ends. */
@@ -170,7 +253,16 @@ public class WorldScene extends Scene {
 			while (root.parent != null) {
 				root = root.parent;
 			}
-			return (root instanceof ModelInstance) && !((ModelInstance) root).rendered;
+			// A carrier that was never worked out has its nodes in the middle of the map: a unit that was not in view
+			// yet, with art on its points, would show that art there. One that moved while out of view has them where
+			// it was last seen.
+			if (!(root instanceof ModelInstance)) {
+				return false;
+			}
+			final ModelInstance carrier = (ModelInstance) root;
+			return !carrier.rendered || (carrier.updateFrame == 0)
+					|| ((carrier.updateFrame < carrier.model.viewer.frame) && ((carrier.worldLocation.x != carrier.localLocation.x)
+							|| (carrier.worldLocation.y != carrier.localLocation.y)));
 		}
 		if (this.fogFilter == null) {
 			return false;
@@ -272,7 +364,10 @@ public class WorldScene extends Scene {
 
 				visibleInstances += 1;
 				for (int i = 0, l = instance.childrenInstances.size(); i < l; i++) {
-					call(instance.childrenInstances.get(i));
+					final ModelInstance child = instance.childrenInstances.get(i);
+					if (!child.isTakenOff()) {
+						call(child);
+					}
 				}
 			}
 		}

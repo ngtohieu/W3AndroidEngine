@@ -185,7 +185,7 @@ class SightTableTest extends BuildingTestWorld {
 		made.setEnabled(false);
 		made.setSharedVision(shared);
 		player(owner).addFogModifer(this.game, made, afterUnits);
-		new CFogModifierJassSingle(owner, made).applyNow(this.game);
+		new CFogModifierJassSingle(owner, made).show(this.game);
 		script.place = made.getPlace();
 		this.scripts.add(script);
 	}
@@ -234,9 +234,8 @@ class SightTableTest extends BuildingTestWorld {
 	}
 
 	private int sightOf(final CUnit unit) {
-		final boolean far = this.game.isDay()
-				|| unit.getAbilities().stream().anyMatch(ability -> ability instanceof CAbilityUltravision);
-		float sight = far ? unit.getUnitType().getSightRadiusDay() : unit.getUnitType().getSightRadiusNight();
+		// the radius as it is now: changes of it run over some seconds
+		float sight = unit.getCurrentSightRadius(this.game);
 		if (!isSeenWithByHuman(unit) && (unit.getUnitType().getDefaultAcquisitionRange() >= 1)) {
 			sight = Math.min(sight, unit.getUnitType().getDefaultAcquisitionRange() + 32);
 		}

@@ -1,0 +1,284 @@
+package com.etheller.warsmash.parsers.jass;
+
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The constants that newer game versions added to common.j. Each entry is the type, the native that makes its values
+ * and the names with their numbers; a number in quotes is an object editor id.
+ */
+final class CommonConstants {
+	private static final String[] ENTRIES = {
+		"playercolor ConvertPlayerColor PLAYER_COLOR_MAROON=12 PLAYER_COLOR_NAVY=13 PLAYER_COLOR_TURQUOISE=14 "
+				+ "PLAYER_COLOR_VIOLET=15 PLAYER_COLOR_WHEAT=16 PLAYER_COLOR_PEACH=17 PLAYER_COLOR_MINT=18 "
+				+ "PLAYER_COLOR_LAVENDER=19 PLAYER_COLOR_COAL=20 PLAYER_COLOR_SNOW=21 PLAYER_COLOR_EMERALD=22 "
+				+ "PLAYER_COLOR_PEANUT=23",
+		"gameevent ConvertGameEvent EVENT_GAME_CUSTOM_UI_FRAME=310",
+		"playerevent ConvertPlayerEvent EVENT_PLAYER_MOUSE_DOWN=305 EVENT_PLAYER_MOUSE_UP=306 "
+				+ "EVENT_PLAYER_MOUSE_MOVE=307 EVENT_PLAYER_SYNC_DATA=309 EVENT_PLAYER_KEY=311 EVENT_PLAYER_KEY_DOWN=312 "
+				+ "EVENT_PLAYER_KEY_UP=313",
+		"playerunitevent ConvertPlayerUnitEvent EVENT_PLAYER_UNIT_DAMAGED=308 EVENT_PLAYER_UNIT_DAMAGING=315 "
+				+ "EVENT_PLAYER_UNIT_STACK_ITEM=319",
+		"unitevent ConvertUnitEvent EVENT_UNIT_DAMAGING=314 EVENT_UNIT_STACK_ITEM=318",
+		"mousebuttontype ConvertMouseButtonType MOUSE_BUTTON_TYPE_LEFT=1 MOUSE_BUTTON_TYPE_MIDDLE=2 "
+				+ "MOUSE_BUTTON_TYPE_RIGHT=3",
+		"camerafield ConvertCameraField CAMERA_FIELD_NEARZ=7 CAMERA_FIELD_LOCAL_PITCH=8 CAMERA_FIELD_LOCAL_YAW=9 "
+				+ "CAMERA_FIELD_LOCAL_ROLL=10",
+		"animtype ConvertAnimType ANIM_TYPE_BIRTH=0 ANIM_TYPE_DEATH=1 ANIM_TYPE_DECAY=2 ANIM_TYPE_DISSIPATE=3 "
+				+ "ANIM_TYPE_STAND=4 ANIM_TYPE_WALK=5 ANIM_TYPE_ATTACK=6 ANIM_TYPE_MORPH=7 ANIM_TYPE_SLEEP=8 ANIM_TYPE_SPELL=9 "
+				+ "ANIM_TYPE_PORTRAIT=10",
+		"subanimtype ConvertSubAnimType SUBANIM_TYPE_ROOTED=11 SUBANIM_TYPE_ALTERNATE_EX=12 SUBANIM_TYPE_LOOPING=13 "
+				+ "SUBANIM_TYPE_SLAM=14 SUBANIM_TYPE_THROW=15 SUBANIM_TYPE_SPIKED=16 SUBANIM_TYPE_FAST=17 SUBANIM_TYPE_SPIN=18 "
+				+ "SUBANIM_TYPE_READY=19 SUBANIM_TYPE_CHANNEL=20 SUBANIM_TYPE_DEFEND=21 SUBANIM_TYPE_VICTORY=22 "
+				+ "SUBANIM_TYPE_TURN=23 SUBANIM_TYPE_LEFT=24 SUBANIM_TYPE_RIGHT=25 SUBANIM_TYPE_FIRE=26 SUBANIM_TYPE_FLESH=27 "
+				+ "SUBANIM_TYPE_HIT=28 SUBANIM_TYPE_WOUNDED=29 SUBANIM_TYPE_LIGHT=30 SUBANIM_TYPE_MODERATE=31 "
+				+ "SUBANIM_TYPE_SEVERE=32 SUBANIM_TYPE_CRITICAL=33 SUBANIM_TYPE_COMPLETE=34 SUBANIM_TYPE_GOLD=35 "
+				+ "SUBANIM_TYPE_LUMBER=36 SUBANIM_TYPE_WORK=37 SUBANIM_TYPE_TALK=38 SUBANIM_TYPE_FIRST=39 "
+				+ "SUBANIM_TYPE_SECOND=40 SUBANIM_TYPE_THIRD=41 SUBANIM_TYPE_FOURTH=42 SUBANIM_TYPE_FIFTH=43 "
+				+ "SUBANIM_TYPE_ONE=44 SUBANIM_TYPE_TWO=45 SUBANIM_TYPE_THREE=46 SUBANIM_TYPE_FOUR=47 SUBANIM_TYPE_FIVE=48 "
+				+ "SUBANIM_TYPE_SMALL=49 SUBANIM_TYPE_MEDIUM=50 SUBANIM_TYPE_LARGE=51 SUBANIM_TYPE_UPGRADE=52 "
+				+ "SUBANIM_TYPE_DRAIN=53 SUBANIM_TYPE_FILL=54 SUBANIM_TYPE_CHAINLIGHTNING=55 SUBANIM_TYPE_EATTREE=56 "
+				+ "SUBANIM_TYPE_PUKE=57 SUBANIM_TYPE_FLAIL=58 SUBANIM_TYPE_OFF=59 SUBANIM_TYPE_SWIM=60 SUBANIM_TYPE_ENTANGLE=61 "
+				+ "SUBANIM_TYPE_BERSERK=62",
+		"framepointtype ConvertFramePointType FRAMEPOINT_TOPLEFT=0 FRAMEPOINT_TOP=1 FRAMEPOINT_TOPRIGHT=2 "
+				+ "FRAMEPOINT_LEFT=3 FRAMEPOINT_CENTER=4 FRAMEPOINT_RIGHT=5 FRAMEPOINT_BOTTOMLEFT=6 FRAMEPOINT_BOTTOM=7 "
+				+ "FRAMEPOINT_BOTTOMRIGHT=8",
+		"textaligntype ConvertTextAlignType TEXT_JUSTIFY_TOP=0 TEXT_JUSTIFY_MIDDLE=1 TEXT_JUSTIFY_BOTTOM=2 "
+				+ "TEXT_JUSTIFY_LEFT=3 TEXT_JUSTIFY_CENTER=4 TEXT_JUSTIFY_RIGHT=5",
+		"originframetype ConvertOriginFrameType ORIGIN_FRAME_GAME_UI=0 ORIGIN_FRAME_COMMAND_BUTTON=1 "
+				+ "ORIGIN_FRAME_HERO_BAR=2 ORIGIN_FRAME_HERO_BUTTON=3 ORIGIN_FRAME_HERO_HP_BAR=4 ORIGIN_FRAME_HERO_MANA_BAR=5 "
+				+ "ORIGIN_FRAME_HERO_BUTTON_INDICATOR=6 ORIGIN_FRAME_ITEM_BUTTON=7 ORIGIN_FRAME_MINIMAP=8 "
+				+ "ORIGIN_FRAME_MINIMAP_BUTTON=9 ORIGIN_FRAME_SYSTEM_BUTTON=10 ORIGIN_FRAME_TOOLTIP=11 "
+				+ "ORIGIN_FRAME_UBERTOOLTIP=12 ORIGIN_FRAME_CHAT_MSG=13 ORIGIN_FRAME_UNIT_MSG=14 ORIGIN_FRAME_TOP_MSG=15 "
+				+ "ORIGIN_FRAME_PORTRAIT=16 ORIGIN_FRAME_WORLD_FRAME=17 ORIGIN_FRAME_SIMPLE_UI_PARENT=18 "
+				+ "ORIGIN_FRAME_PORTRAIT_HP_TEXT=19 ORIGIN_FRAME_PORTRAIT_MANA_TEXT=20 ORIGIN_FRAME_UNIT_PANEL_BUFF_BAR=21 "
+				+ "ORIGIN_FRAME_UNIT_PANEL_BUFF_BAR_LABEL=22",
+		"frameeventtype ConvertFrameEventType FRAMEEVENT_CONTROL_CLICK=1 FRAMEEVENT_MOUSE_ENTER=2 "
+				+ "FRAMEEVENT_MOUSE_LEAVE=3 FRAMEEVENT_MOUSE_UP=4 FRAMEEVENT_MOUSE_DOWN=5 FRAMEEVENT_MOUSE_WHEEL=6 "
+				+ "FRAMEEVENT_CHECKBOX_CHECKED=7 FRAMEEVENT_CHECKBOX_UNCHECKED=8 FRAMEEVENT_EDITBOX_TEXT_CHANGED=9 "
+				+ "FRAMEEVENT_POPUPMENU_ITEM_CHANGED=10 FRAMEEVENT_MOUSE_DOUBLECLICK=11 FRAMEEVENT_SPRITE_ANIM_UPDATE=12 "
+				+ "FRAMEEVENT_SLIDER_VALUE_CHANGED=13 FRAMEEVENT_DIALOG_CANCEL=14 FRAMEEVENT_DIALOG_ACCEPT=15 "
+				+ "FRAMEEVENT_EDITBOX_ENTER=16",
+		"oskeytype ConvertOsKeyType OSKEY_BACKSPACE=8 OSKEY_TAB=9 OSKEY_CLEAR=12 OSKEY_RETURN=13 OSKEY_SHIFT=16 "
+				+ "OSKEY_CONTROL=17 OSKEY_ALT=18 OSKEY_PAUSE=19 OSKEY_CAPSLOCK=20 OSKEY_ESCAPE=27 OSKEY_SPACE=32 "
+				+ "OSKEY_PAGEUP=33 OSKEY_PAGEDOWN=34 OSKEY_END=35 OSKEY_HOME=36 OSKEY_LEFT=37 OSKEY_UP=38 OSKEY_RIGHT=39 "
+				+ "OSKEY_DOWN=40 OSKEY_SELECT=41 OSKEY_PRINT=42 OSKEY_EXECUTE=43 OSKEY_PRINTSCREEN=44 OSKEY_INSERT=45 "
+				+ "OSKEY_DELETE=46 OSKEY_HELP=47 OSKEY_0=48 OSKEY_1=49 OSKEY_2=50 OSKEY_3=51 OSKEY_4=52 OSKEY_5=53 OSKEY_6=54 "
+				+ "OSKEY_7=55 OSKEY_8=56 OSKEY_9=57 OSKEY_A=65 OSKEY_B=66 OSKEY_C=67 OSKEY_D=68 OSKEY_E=69 OSKEY_F=70 "
+				+ "OSKEY_G=71 OSKEY_H=72 OSKEY_I=73 OSKEY_J=74 OSKEY_K=75 OSKEY_L=76 OSKEY_M=77 OSKEY_N=78 OSKEY_O=79 "
+				+ "OSKEY_P=80 OSKEY_Q=81 OSKEY_R=82 OSKEY_S=83 OSKEY_T=84 OSKEY_U=85 OSKEY_V=86 OSKEY_W=87 OSKEY_X=88 "
+				+ "OSKEY_Y=89 OSKEY_Z=90 OSKEY_LMETA=91 OSKEY_RMETA=92 OSKEY_APPS=93 OSKEY_SLEEP=95 OSKEY_NUMPAD0=96 "
+				+ "OSKEY_NUMPAD1=97 OSKEY_NUMPAD2=98 OSKEY_NUMPAD3=99 OSKEY_NUMPAD4=100 OSKEY_NUMPAD5=101 OSKEY_NUMPAD6=102 "
+				+ "OSKEY_NUMPAD7=103 OSKEY_NUMPAD8=104 OSKEY_NUMPAD9=105 OSKEY_MULTIPLY=106 OSKEY_ADD=107 OSKEY_SEPARATOR=108 "
+				+ "OSKEY_SUBTRACT=109 OSKEY_DECIMAL=110 OSKEY_DIVIDE=111 OSKEY_F1=112 OSKEY_F2=113 OSKEY_F3=114 OSKEY_F4=115 "
+				+ "OSKEY_F5=116 OSKEY_F6=117 OSKEY_F7=118 OSKEY_F8=119 OSKEY_F9=120 OSKEY_F10=121 OSKEY_F11=122 OSKEY_F12=123 "
+				+ "OSKEY_F13=124 OSKEY_F14=125 OSKEY_F15=126 OSKEY_F16=127 OSKEY_F17=128 OSKEY_F18=129 OSKEY_F19=130 "
+				+ "OSKEY_F20=131 OSKEY_F21=132 OSKEY_F22=133 OSKEY_F23=134 OSKEY_F24=135 OSKEY_NUMLOCK=144 OSKEY_SCROLLLOCK=145 "
+				+ "OSKEY_LSHIFT=160 OSKEY_RSHIFT=161 OSKEY_LCONTROL=162 OSKEY_RCONTROL=163 OSKEY_LALT=164 OSKEY_RALT=165 "
+				+ "OSKEY_OEM_1=186 OSKEY_OEM_PLUS=187 OSKEY_OEM_COMMA=188 OSKEY_OEM_MINUS=189 OSKEY_OEM_PERIOD=190 "
+				+ "OSKEY_OEM_2=191 OSKEY_OEM_3=192 OSKEY_OEM_4=219 OSKEY_OEM_5=220 OSKEY_OEM_6=221 OSKEY_OEM_7=222 "
+				+ "OSKEY_OEM_8=223 OSKEY_OEM_102=226",
+		"armortype ConvertArmorType ARMOR_TYPE_WHOKNOWS=0 ARMOR_TYPE_FLESH=1 ARMOR_TYPE_METAL=2 ARMOR_TYPE_WOOD=3 "
+				+ "ARMOR_TYPE_ETHREAL=4 ARMOR_TYPE_STONE=5",
+		"defensetype ConvertDefenseType DEFENSE_TYPE_LIGHT=0 DEFENSE_TYPE_MEDIUM=1 DEFENSE_TYPE_LARGE=2 "
+				+ "DEFENSE_TYPE_FORT=3 DEFENSE_TYPE_NORMAL=4 DEFENSE_TYPE_HERO=5 DEFENSE_TYPE_DIVINE=6 DEFENSE_TYPE_NONE=7",
+		"regentype ConvertRegenType REGENERATION_TYPE_NONE=0 REGENERATION_TYPE_ALWAYS=1 REGENERATION_TYPE_BLIGHT=2 "
+				+ "REGENERATION_TYPE_DAY=3 REGENERATION_TYPE_NIGHT=4",
+		"heroattribute ConvertHeroAttribute HERO_ATTRIBUTE_STR=1 HERO_ATTRIBUTE_INT=2 HERO_ATTRIBUTE_AGI=3",
+		"unitcategory ConvertUnitCategory UNIT_CATEGORY_GIANT=1 UNIT_CATEGORY_UNDEAD=2 UNIT_CATEGORY_SUMMONED=4 "
+				+ "UNIT_CATEGORY_MECHANICAL=8 UNIT_CATEGORY_PEON=16 UNIT_CATEGORY_SAPPER=32 UNIT_CATEGORY_TOWNHALL=64 "
+				+ "UNIT_CATEGORY_ANCIENT=128 UNIT_CATEGORY_NEUTRAL=256 UNIT_CATEGORY_WARD=512 UNIT_CATEGORY_STANDON=1024 "
+				+ "UNIT_CATEGORY_TAUREN=2048",
+		"targetflag ConvertTargetFlag TARGET_FLAG_NONE=1 TARGET_FLAG_GROUND=2 TARGET_FLAG_AIR=4 "
+				+ "TARGET_FLAG_STRUCTURE=8 TARGET_FLAG_WARD=16 TARGET_FLAG_ITEM=32 TARGET_FLAG_TREE=64 TARGET_FLAG_WALL=128 "
+				+ "TARGET_FLAG_DEBRIS=256 TARGET_FLAG_DECORATION=512 TARGET_FLAG_BRIDGE=1024",
+		"movetype ConvertMoveType MOVE_TYPE_UNKNOWN=0 MOVE_TYPE_FOOT=1 MOVE_TYPE_FLY=2 MOVE_TYPE_HORSE=4 "
+				+ "MOVE_TYPE_HOVER=8 MOVE_TYPE_FLOAT=16 MOVE_TYPE_AMPHIBIOUS=32 MOVE_TYPE_UNBUILDABLE=64",
+		"pathingflag ConvertPathingFlag PATHING_FLAG_UNWALKABLE=2 PATHING_FLAG_UNFLYABLE=4 PATHING_FLAG_UNBUILDABLE=8 "
+				+ "PATHING_FLAG_UNPEONHARVEST=16 PATHING_FLAG_BLIGHTED=32 PATHING_FLAG_UNFLOATABLE=64 "
+				+ "PATHING_FLAG_UNAMPHIBIOUS=128 PATHING_FLAG_UNITEMPLACABLE=256",
+		"abilityintegerfield ConvertAbilityIntegerField ABILITY_IF_BUTTON_POSITION_NORMAL_X='abpx' "
+				+ "ABILITY_IF_BUTTON_POSITION_NORMAL_Y='abpy' ABILITY_IF_BUTTON_POSITION_ACTIVATED_X='aubx' "
+				+ "ABILITY_IF_BUTTON_POSITION_ACTIVATED_Y='auby' ABILITY_IF_BUTTON_POSITION_RESEARCH_X='arpx' "
+				+ "ABILITY_IF_BUTTON_POSITION_RESEARCH_Y='arpy' ABILITY_IF_MISSILE_SPEED='amsp' "
+				+ "ABILITY_IF_TARGET_ATTACHMENTS='atac' ABILITY_IF_CASTER_ATTACHMENTS='acac' ABILITY_IF_PRIORITY='apri' "
+				+ "ABILITY_IF_LEVELS='alev' ABILITY_IF_REQUIRED_LEVEL='arlv' ABILITY_IF_LEVEL_SKIP_REQUIREMENT='alsk'",
+		"abilitybooleanfield ConvertAbilityBooleanField ABILITY_BF_HERO_ABILITY='aher' ABILITY_BF_ITEM_ABILITY='aite' "
+				+ "ABILITY_BF_CHECK_DEPENDENCIES='achd'",
+		"abilityrealfield ConvertAbilityRealField ABILITY_RF_ARF_MISSILE_ARC='amac'",
+		"abilitystringfield ConvertAbilityStringField ABILITY_SF_NAME='anam' ABILITY_SF_ICON_ACTIVATED='auar' "
+				+ "ABILITY_SF_ICON_RESEARCH='arar' ABILITY_SF_EFFECT_SOUND='aefs' ABILITY_SF_EFFECT_SOUND_LOOPING='aefl'",
+		"abilityintegerlevelfield ConvertAbilityIntegerLevelField ABILITY_ILF_MANA_COST='amcs'",
+		"abilityreallevelfield ConvertAbilityRealLevelField ABILITY_RLF_CASTING_TIME='acas' "
+				+ "ABILITY_RLF_DURATION_NORMAL='adur' ABILITY_RLF_DURATION_HERO='ahdu' ABILITY_RLF_COOLDOWN='acdn' "
+				+ "ABILITY_RLF_AREA_OF_EFFECT='aare' ABILITY_RLF_CAST_RANGE='aran'",
+		"abilitystringlevelfield ConvertAbilityStringLevelField ABILITY_SLF_ICON_NORMAL='aart' "
+				+ "ABILITY_SLF_CASTER='acat' ABILITY_SLF_TARGET='atat' ABILITY_SLF_SPECIAL='asat' ABILITY_SLF_EFFECT='aeat' "
+				+ "ABILITY_SLF_AREA_EFFECT='aaea' ABILITY_SLF_LIGHTNING_EFFECTS='alig' ABILITY_SLF_MISSILE_ART='amat' "
+				+ "ABILITY_SLF_TOOLTIP_LEARN='aret' ABILITY_SLF_TOOLTIP_LEARN_EXTENDED='arut' ABILITY_SLF_TOOLTIP_NORMAL='atp1' "
+				+ "ABILITY_SLF_TOOLTIP_TURN_OFF='aut1' ABILITY_SLF_TOOLTIP_NORMAL_EXTENDED='aub1' "
+				+ "ABILITY_SLF_TOOLTIP_TURN_OFF_EXTENDED='auu1'",
+		"itemintegerfield ConvertItemIntegerField ITEM_IF_LEVEL='ilev' ITEM_IF_NUMBER_OF_CHARGES='iuse' "
+				+ "ITEM_IF_COOLDOWN_GROUP='icid' ITEM_IF_MAX_HIT_POINTS='ihtp' ITEM_IF_HIT_POINTS='ihpc' "
+				+ "ITEM_IF_PRIORITY='ipri' ITEM_IF_ARMOR_TYPE='iarm' ITEM_IF_TINTING_COLOR_RED='iclr' "
+				+ "ITEM_IF_TINTING_COLOR_GREEN='iclg' ITEM_IF_TINTING_COLOR_BLUE='iclb' ITEM_IF_TINTING_COLOR_ALPHA='ical'",
+		"itemrealfield ConvertItemRealField ITEM_RF_SCALING_VALUE='isca'",
+		"itembooleanfield ConvertItemBooleanField ITEM_BF_DROPPED_WHEN_CARRIER_DIES='idrp' "
+				+ "ITEM_BF_CAN_BE_DROPPED='idro' ITEM_BF_PERISHABLE='iper' ITEM_BF_INCLUDE_AS_RANDOM_CHOICE='iprn' "
+				+ "ITEM_BF_USE_AUTOMATICALLY_WHEN_ACQUIRED='ipow' ITEM_BF_CAN_BE_SOLD_TO_MERCHANTS='ipaw' "
+				+ "ITEM_BF_ACTIVELY_USED='iusa'",
+		"itemstringfield ConvertItemStringField ITEM_SF_MODEL_USED='ifil'",
+		"unitintegerfield ConvertUnitIntegerField UNIT_IF_DEFENSE_TYPE='udty' UNIT_IF_ARMOR_TYPE='uarm' "
+				+ "UNIT_IF_LOOPING_FADE_IN_RATE='ulfi' UNIT_IF_LOOPING_FADE_OUT_RATE='ulfo' UNIT_IF_AGILITY='uagc' "
+				+ "UNIT_IF_INTELLIGENCE='uinc' UNIT_IF_STRENGTH='ustc' UNIT_IF_AGILITY_PERMANENT='uagm' "
+				+ "UNIT_IF_INTELLIGENCE_PERMANENT='uinm' UNIT_IF_STRENGTH_PERMANENT='ustm' UNIT_IF_AGILITY_WITH_BONUS='uagb' "
+				+ "UNIT_IF_INTELLIGENCE_WITH_BONUS='uinb' UNIT_IF_STRENGTH_WITH_BONUS='ustb' "
+				+ "UNIT_IF_GOLD_BOUNTY_AWARDED_NUMBER_OF_DICE='ubdi' UNIT_IF_GOLD_BOUNTY_AWARDED_BASE='ubba' "
+				+ "UNIT_IF_GOLD_BOUNTY_AWARDED_SIDES_PER_DIE='ubsi' UNIT_IF_LUMBER_BOUNTY_AWARDED_NUMBER_OF_DICE='ulbd' "
+				+ "UNIT_IF_LUMBER_BOUNTY_AWARDED_BASE='ulba' UNIT_IF_LUMBER_BOUNTY_AWARDED_SIDES_PER_DIE='ulbs' "
+				+ "UNIT_IF_LEVEL='ulev' UNIT_IF_FORMATION_RANK='ufor' UNIT_IF_ORIENTATION_INTERPOLATION='uori' "
+				+ "UNIT_IF_ELEVATION_SAMPLE_POINTS='uept' UNIT_IF_TINTING_COLOR_RED='uclr' UNIT_IF_TINTING_COLOR_GREEN='uclg' "
+				+ "UNIT_IF_TINTING_COLOR_BLUE='uclb' UNIT_IF_TINTING_COLOR_ALPHA='ucal' UNIT_IF_MOVE_TYPE='umvt' "
+				+ "UNIT_IF_TARGETED_AS='utar' UNIT_IF_UNIT_CLASSIFICATION='utyp' UNIT_IF_HIT_POINTS_REGENERATION_TYPE='uhrt' "
+				+ "UNIT_IF_PLACEMENT_PREVENTED_BY='upar' UNIT_IF_PRIMARY_ATTRIBUTE='upra'",
+		"unitrealfield ConvertUnitRealField UNIT_RF_STRENGTH_PER_LEVEL='ustp' UNIT_RF_AGILITY_PER_LEVEL='uagp' "
+				+ "UNIT_RF_INTELLIGENCE_PER_LEVEL='uinp' UNIT_RF_HIT_POINTS_REGENERATION_RATE='uhpr' "
+				+ "UNIT_RF_MANA_REGENERATION='umpr' UNIT_RF_DEATH_TIME='udtm' UNIT_RF_FLY_HEIGHT='ufyh' "
+				+ "UNIT_RF_TURN_RATE='umvr' UNIT_RF_ELEVATION_SAMPLE_RADIUS='uerd' UNIT_RF_FOG_OF_WAR_SAMPLE_RADIUS='ufrd' "
+				+ "UNIT_RF_MAXIMUM_PITCH_ANGLE_DEGREES='umxp' UNIT_RF_MAXIMUM_ROLL_ANGLE_DEGREES='umxr' "
+				+ "UNIT_RF_SCALING_VALUE='usca' UNIT_RF_ANIMATION_RUN_SPEED='urun' UNIT_RF_SELECTION_SCALE='ussc' "
+				+ "UNIT_RF_SELECTION_CIRCLE_HEIGHT='uslz' UNIT_RF_SHADOW_IMAGE_HEIGHT='ushh' UNIT_RF_SHADOW_IMAGE_WIDTH='ushw' "
+				+ "UNIT_RF_SHADOW_IMAGE_CENTER_X='ushx' UNIT_RF_SHADOW_IMAGE_CENTER_Y='ushy' "
+				+ "UNIT_RF_ANIMATION_WALK_SPEED='uwal' UNIT_RF_DEFENSE='udfc' UNIT_RF_SIGHT_RADIUS='usir' "
+				+ "UNIT_RF_PRIORITY='upri' UNIT_RF_SPEED='umvc' UNIT_RF_OCCLUDER_HEIGHT='uocc' UNIT_RF_HP='uhpc' "
+				+ "UNIT_RF_MANA='umpc' UNIT_RF_ACQUISITION_RANGE='uacq' UNIT_RF_CAST_BACK_SWING='ucbs' "
+				+ "UNIT_RF_CAST_POINT='ucpt' UNIT_RF_MINIMUM_ATTACK_RANGE='uamn'",
+		"unitbooleanfield ConvertUnitBooleanField UNIT_BF_RAISABLE='urai' UNIT_BF_DECAYABLE='udec' "
+				+ "UNIT_BF_IS_A_BUILDING='ubdg' UNIT_BF_USE_EXTENDED_LINE_OF_SIGHT='ulos' "
+				+ "UNIT_BF_NEUTRAL_BUILDING_SHOWS_MINIMAP_ICON='unbm' UNIT_BF_HERO_HIDE_HERO_INTERFACE_ICON='uhhb' "
+				+ "UNIT_BF_HERO_HIDE_HERO_MINIMAP_DISPLAY='uhhm' UNIT_BF_HERO_HIDE_HERO_DEATH_MESSAGE='uhhd' "
+				+ "UNIT_BF_HIDE_MINIMAP_DISPLAY='uhom' UNIT_BF_SCALE_PROJECTILES='uscb' "
+				+ "UNIT_BF_SELECTION_CIRCLE_ON_WATER='usew' UNIT_BF_HAS_WATER_SHADOW='ushr'",
+		"unitstringfield ConvertUnitStringField UNIT_SF_NAME='unam' UNIT_SF_PROPER_NAMES='upro' "
+				+ "UNIT_SF_GROUND_TEXTURE='uubs' UNIT_SF_SHADOW_IMAGE_UNIT='ushu'",
+		"unitweaponintegerfield ConvertUnitWeaponIntegerField UNIT_WEAPON_IF_ATTACK_DAMAGE_NUMBER_OF_DICE='ua1d' "
+				+ "UNIT_WEAPON_IF_ATTACK_DAMAGE_BASE='ua1b' UNIT_WEAPON_IF_ATTACK_DAMAGE_SIDES_PER_DIE='ua1s' "
+				+ "UNIT_WEAPON_IF_ATTACK_MAXIMUM_NUMBER_OF_TARGETS='utc1' UNIT_WEAPON_IF_ATTACK_ATTACK_TYPE='ua1t' "
+				+ "UNIT_WEAPON_IF_ATTACK_WEAPON_SOUND='ucs1' UNIT_WEAPON_IF_ATTACK_AREA_OF_EFFECT_TARGETS='ua1p' "
+				+ "UNIT_WEAPON_IF_ATTACK_TARGETS_ALLOWED='ua1g'",
+		"unitweaponrealfield ConvertUnitWeaponRealField UNIT_WEAPON_RF_ATTACK_BACKSWING_POINT='ubs1' "
+				+ "UNIT_WEAPON_RF_ATTACK_DAMAGE_POINT='udp1' UNIT_WEAPON_RF_ATTACK_BASE_COOLDOWN='ua1c' "
+				+ "UNIT_WEAPON_RF_ATTACK_DAMAGE_LOSS_FACTOR='udl1' UNIT_WEAPON_RF_ATTACK_DAMAGE_FACTOR_MEDIUM='uhd1' "
+				+ "UNIT_WEAPON_RF_ATTACK_DAMAGE_FACTOR_SMALL='uqd1' UNIT_WEAPON_RF_ATTACK_DAMAGE_SPILL_DISTANCE='usd1' "
+				+ "UNIT_WEAPON_RF_ATTACK_DAMAGE_SPILL_RADIUS='usr1' UNIT_WEAPON_RF_ATTACK_PROJECTILE_SPEED='ua1z' "
+				+ "UNIT_WEAPON_RF_ATTACK_PROJECTILE_ARC='uma1' UNIT_WEAPON_RF_ATTACK_AREA_OF_EFFECT_FULL_DAMAGE='ua1f' "
+				+ "UNIT_WEAPON_RF_ATTACK_AREA_OF_EFFECT_MEDIUM_DAMAGE='ua1h' "
+				+ "UNIT_WEAPON_RF_ATTACK_AREA_OF_EFFECT_SMALL_DAMAGE='ua1q' UNIT_WEAPON_RF_ATTACK_RANGE='ua1r'",
+		"unitweaponbooleanfield ConvertUnitWeaponBooleanField UNIT_WEAPON_BF_ATTACK_SHOW_UI='uwu1' "
+				+ "UNIT_WEAPON_BF_ATTACKS_ENABLED='uaen' UNIT_WEAPON_BF_ATTACK_PROJECTILE_HOMING_ENABLED='umh1'",
+		"unitweaponstringfield ConvertUnitWeaponStringField UNIT_WEAPON_SF_ATTACK_PROJECTILE_ART='ua1m'"
+	};
+
+	/** The fields of single spells end in the object editor id of the field: ABILITY_RLF_DAMAGE_HBZ2 is 'Hbz2'. */
+	private static final Pattern SPELL_FIELD = Pattern
+			.compile("\\bABILITY_([IRBS])LF_[A-Z0-9_]*_([A-Z])([A-Z0-9]{3})\\b");
+	private static final Pattern DECLARED = Pattern.compile("(?m)^[ \\t]*constant[ \\t]+\\w+[ \\t]+([A-Za-z]\\w*)");
+
+	private static final Pattern NATIVE = Pattern.compile("(?m)^[ \\t]*(?:constant[ \\t]+)?native[ \\t]+(\\w+)");
+
+	private CommonConstants() {
+	}
+
+	/** The names in the order of their declaration, each with its type, a space and its value. */
+	private static Map<String, String> listed() {
+		final Map<String, String> constants = new LinkedHashMap<>();
+		for (final String entry : ENTRIES) {
+			final String[] words = entry.split(" ");
+			for (int i = 2; i < words.length; i++) {
+				final int equals = words[i].indexOf('=');
+				constants.put(words[i].substring(0, equals),
+						words[0] + " " + words[1] + "(" + words[i].substring(equals + 1) + ")");
+			}
+		}
+		return constants;
+	}
+
+	static Set<String> names() {
+		return listed().keySet();
+	}
+
+	/** The names of the types the listed constants have. */
+	static Set<String> types() {
+		final Set<String> types = new java.util.LinkedHashSet<>();
+		for (final String entry : ENTRIES) {
+			types.add(entry.substring(0, entry.indexOf(' ')));
+		}
+		return types;
+	}
+
+	/**
+	 * @param commonJ the text of the game data's common.j without its comments, and what is declared after it
+	 * @param mapScript the script of the map in JASS, or an empty text
+	 * @return the globals block with what the file does not declare, or an empty string
+	 */
+	static String missingFrom(final String commonJ, final String mapScript) {
+		final Set<String> declared = new HashSet<>();
+		final Matcher declarations = DECLARED.matcher(commonJ);
+		while (declarations.find()) {
+			declared.add(declarations.group(1));
+		}
+		final Map<String, String> constants = listed();
+		for (final Map.Entry<String, String> field : spellFields(mapScript).entrySet()) {
+			constants.putIfAbsent(field.getKey(), field.getValue());
+		}
+		constants.keySet().removeAll(declared);
+		final Set<String> natives = new HashSet<>();
+		final Matcher nativeDeclarations = NATIVE.matcher(commonJ);
+		while (nativeDeclarations.find()) {
+			natives.add(nativeDeclarations.group(1));
+		}
+		constants.values().removeIf(value -> !natives.contains(value.substring(value.indexOf(' ') + 1, value.indexOf('('))));
+		if (constants.isEmpty()) {
+			return "";
+		}
+		final StringBuilder source = new StringBuilder("globals\n");
+		for (final Map.Entry<String, String> constant : constants.entrySet()) {
+			final String value = constant.getValue();
+			final int space = value.indexOf(' ');
+			source.append("constant ").append(value, 0, space).append(' ').append(constant.getKey()).append(" = ")
+					.append(value, space + 1, value.length()).append('\n');
+		}
+		return source.append("endglobals\n").toString();
+	}
+
+	/** The fields of single spells a script names, which are too many and too rarely used to list. */
+	static Map<String, String> spellFields(final String script) {
+		final Map<String, String> fields = new LinkedHashMap<>();
+		final Matcher matcher = SPELL_FIELD.matcher(script);
+		while (matcher.find()) {
+			final String kind = kind(matcher.group(1));
+			fields.put(matcher.group(), "ability" + kind.toLowerCase(Locale.US) + "levelfield ConvertAbility" + kind
+					+ "LevelField('" + matcher.group(2) + matcher.group(3).toLowerCase(Locale.US) + "')");
+		}
+		fields.keySet().removeAll(names());
+		return fields;
+	}
+
+	private static String kind(final String letter) {
+		switch (letter) {
+		case "I":
+			return "Integer";
+		case "R":
+			return "Real";
+		case "B":
+			return "Boolean";
+		default:
+			return "String";
+		}
+	}
+}

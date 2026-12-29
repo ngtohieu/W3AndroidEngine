@@ -8,6 +8,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -91,12 +92,16 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 	 * order and waits. One without acts inside the order, and so does an item that is used as it is picked up.
 	 */
 	private boolean waitsForItemCastTime(CUnit unit) {
-		final Object slot = this.localStore.get(ABLocalStoreKeys.ITEMSLOT);
-		final boolean carried = (slot != null) && (((Integer) slot) >= 0);
 		final boolean instant = this.config.getDisplayFields() != null
 				&& this.config.getDisplayFields().getInstantCast() != null
 				&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId);
-		return carried && !instant && (this.castTime > 0) && !ignoreCastTime();
+		return isCarried() && !instant && (this.castTime > 0) && !ignoreCastTime();
+	}
+
+	/** Whether the item is in a slot of the unit, not one that is used as it is picked up. */
+	private boolean isCarried() {
+		final Object slot = this.localStore.get(ABLocalStoreKeys.ITEMSLOT);
+		return (slot != null) && (((Integer) slot) >= 0);
 	}
 
 	@Override
@@ -119,6 +124,12 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 		return null;
 	}
 
+	/** Measured: the order event of a spell done at once comes before its spell events. */
+	@Override
+	public boolean firesOrderEventsBeforeQueueCheck(final int orderId) {
+		return this.castless && (orderId == getBaseOrderId());
+	}
+
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, int playerIndex, final int orderId, boolean autoOrder,
 			final AbilityTarget target) {
@@ -139,14 +150,15 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 			if (this.toggleable && this.active) {
 				return false;
 			}
-			if (!caster.chargeMana(CReleaseCheats.manaCost(game, caster, this.getChargedManaCost()))) {
+			final int manaCost = CReleaseCheats.manaCost(game, caster, this.getChargedManaCost());
+			if (caster.getMana() < manaCost) {
 				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
 						CommandStringErrorKeys.NOT_ENOUGH_MANA);
 				return false;
 			}
 			this.castingInOrder = true;
 			try {
-				castInsideOrder(game, caster, orderId);
+				castInsideOrder(game, caster, orderId, manaCost);
 			}
 			finally {
 				this.castingInOrder = false;
@@ -156,11 +168,50 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 		return super.checkBeforeQueue(game, caster, playerIndex, orderId, autoOrder, target);
 	}
 
-	private void castInsideOrder(final CSimulation game, final CUnit caster, final int orderId) {
+	/**
+	 * Measured on 1.29: the effect event sees the mana from before the cast, and the cooldown begins only after the
+	 * endcast event; that of a used item runs in its finish event already. The effect event of a carried item sees the
+	 * life and mana from before what the item gives.
+	 */
+	private void castInsideOrder(final CSimulation game, final CUnit caster, final int orderId, final int manaCost) {
+		caster.endChannelForItem(game, this);
 		// The actions may take the ability from the unit or change its numbers.
 		final War3ID cooldownKey = CBehaviorAbilityBuilderBase.cooldownKey(this);
-		final float cooldown = getCooldown();
+		final float cooldown = CUnitBonuses.cooldown(caster, this, getCooldown());
+		// A script may take the item away in an event.
+		final boolean itemUsed = this.item != null;
+		final boolean actsAfterEffectEvent = itemUsed && isCarried() && !firesNoSpellEvents(caster);
 		this.runBeginCastingActions(game, caster, orderId);
+		if (!actsAfterEffectEvent) {
+			act(game, caster, orderId);
+		}
+		if (!firesNoSpellEvents(caster)) {
+			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this, null);
+			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this, null);
+			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, null);
+			pay(caster, manaCost);
+			if (actsAfterEffectEvent) {
+				act(game, caster, orderId);
+			}
+			if (itemUsed) {
+				beginCooldownAfterEffect(game, caster, cooldownKey, cooldown);
+			}
+			if (!firesNoFinishEvent(caster)) {
+				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this, null);
+			}
+			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this, null);
+		}
+		else {
+			pay(caster, manaCost);
+			beginCooldownAfterEffect(game, caster, cooldownKey, cooldown);
+			return;
+		}
+		if (!itemUsed) {
+			beginCooldownAfterEffect(game, caster, cooldownKey, cooldown);
+		}
+	}
+
+	private void act(final CSimulation game, final CUnit caster, final int orderId) {
 		final boolean attackedByItself = caster.isAttackingByItself();
 		final boolean inOwnFight = caster.isInFightOfItsOwn();
 		this.runEndCastingActions(game, caster, orderId);
@@ -173,22 +224,16 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 		if (attackedByItself && !caster.isAttackingByItself()) {
 			caster.setCastInOwnFight(inOwnFight);
 		}
-		if (!firesNoSpellEvents(caster)) {
-			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this, null);
-			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this, null);
-			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, null);
-			beginCooldownAfterEffect(game, caster, cooldownKey, cooldown);
-			if (!firesNoFinishEvent(caster)) {
-				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this, null);
-			}
-			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this, null);
-		}
-		else {
-			beginCooldownAfterEffect(game, caster, cooldownKey, cooldown);
+	}
+
+	/** A script may have taken some of the mana in the events before. */
+	private static void pay(final CUnit caster, final int manaCost) {
+		if (manaCost > 0) {
+			caster.setMana(Math.max(0, caster.getMana() - manaCost));
 		}
 	}
 
-	/** As for the spells with a cast point: a reset in the effect event or before it does not end this cooldown. */
+	/** A reset of the cooldown in the events of the cast does not end this cooldown. */
 	private void beginCooldownAfterEffect(final CSimulation game, final CUnit caster, final War3ID cooldownKey,
 			final float cooldown) {
 		this.castingInOrder = false;

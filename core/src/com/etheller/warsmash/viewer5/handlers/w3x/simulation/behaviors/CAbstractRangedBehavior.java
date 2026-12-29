@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -17,6 +18,12 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	/** Measured on 1.29: a cast starts once the caster's heading is within 0.2 rad of its target. */
 	private static final float CAST_HALF_ANGLE = (float) StrictMath.toDegrees(0.2);
 	private static final double TIME_EPSILON = 1e-6;
+	/**
+	 * Measured on 1.29: a caster that walks after a unit judges its cast range against the place it last read of the unit,
+	 * about every 0.5 s. A Heal that reaches 290 on a standing unit begins at 359 on one walking away at 150 and at 387 to
+	 * 408 at 220 to 250; a Storm Bolt at 764 on one walking away and at 556 on one coming nearer.
+	 */
+	private static final int TARGET_READ_TICKS = CTimer.wholeSteps(0.5f);
 
 	protected final CUnit unit;
 
@@ -36,6 +43,13 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	private float castTurnStartFacing;
 	/** Turn ticks of the current cast turn; 0 in games saved before the heading kept its last tick's turn. */
 	private int castTurnTicks;
+	/** When the place of the unit walked after is read next; 0 while the caster has not walked after it. */
+	@SavedDefault("0")
+	private int nextTargetReadTick;
+	@SavedDefault("0")
+	private float targetReadX;
+	@SavedDefault("0")
+	private float targetReadY;
 
 	protected final CBehavior innerReset(CSimulation game, final AbilityTarget target) {
 		return innerReset(game, target, false);
@@ -45,6 +59,7 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 		this.target = target;
 		this.wasWithinPropWindow = false;
 		this.wasInRange = false;
+		this.nextTargetReadTick = 0;
 		cancelCastTurn(game);
 		this.disableCollision = disableCollision;
 		CBehaviorMove moveBehavior;
@@ -61,6 +76,7 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 			}
 			this.wasInRange = false;
 			resetBeforeMoving(game);
+			beginFollowing(game);
 			return this.moveBehavior;
 		}
 		return this;
@@ -134,6 +150,7 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 			this.wasInRange = false;
 			cancelCastTurn(simulation);
 			resetBeforeMoving(simulation);
+			beginFollowing(simulation);
 			return walk;
 		}
 		this.wasInRange = true;
@@ -198,10 +215,44 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	 * only the behavior a unit is in is told how it ended.
 	 */
 	protected final void endWalkToTarget(final CSimulation simulation) {
+		this.nextTargetReadTick = 0;
 		final CBehavior current = this.unit.getCurrentBehavior();
 		if ((current instanceof CBehaviorMove) && (((CBehaviorMove) current).getRangedBehavior() == this)) {
 			this.unit.beginBehavior(simulation, this);
 		}
+	}
+
+	/**
+	 * Not measured is where in the 0.5 s a reading falls: they are counted from the moment the order begins to move the
+	 * caster, which reads the first place.
+	 */
+	private void beginFollowing(final CSimulation simulation) {
+		if ((this.nextTargetReadTick == 0) && usesCastTurn() && (this.target instanceof CUnit)) {
+			this.nextTargetReadTick = simulation.getGameTurnTick() + TARGET_READ_TICKS;
+			this.targetReadX = this.target.getX();
+			this.targetReadY = this.target.getY();
+		}
+	}
+
+	/** Whether the caster has walked after its target for this cast, which has not begun yet. */
+	protected final boolean isFollowingTarget() {
+		return this.nextTargetReadTick != 0;
+	}
+
+	/** Whether a cast reaches its target, for a caster that follows a unit where it last read the unit to be. */
+	protected final boolean reachesTarget(final CSimulation simulation, final float range) {
+		if (isFollowingTarget()) {
+			final int late = simulation.getGameTurnTick() - this.nextTargetReadTick;
+			if (late >= 0) {
+				this.nextTargetReadTick += ((late / TARGET_READ_TICKS) + 1) * TARGET_READ_TICKS;
+				this.targetReadX = this.target.getX();
+				this.targetReadY = this.target.getY();
+			}
+			if ((this.targetReadX != this.target.getX()) || (this.targetReadY != this.target.getY())) {
+				return this.unit.canCastReachAt((CUnit) this.target, this.targetReadX, this.targetReadY, range);
+			}
+		}
+		return this.unit.canCastReach(this.target, range);
 	}
 
 	/** The cast under way is dropped, and begins anew after a walk to the target. */

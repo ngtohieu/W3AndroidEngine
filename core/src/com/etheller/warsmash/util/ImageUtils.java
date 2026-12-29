@@ -13,11 +13,10 @@ import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -34,6 +33,7 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Pixmap.Format;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.Texture.TextureFilter;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
@@ -49,8 +49,8 @@ import com.etheller.warsmash.viewer5.handlers.tga.TgaFile;
 public final class ImageUtils {
 	private static final int BYTES_PER_PIXEL = 4;
 	/**
-	 * False on platforms without javax.imageio (Android), where formats that only
-	 * the ImageIO plugins decode are skipped instead of failing.
+	 * False on platforms without javax.imageio (Android), where libGDX decodes the
+	 * pictures that are neither BLP nor DDS nor TGA, see {@link #decodeWithoutImageIo}.
 	 */
 	public static final boolean IMAGE_IO_AVAILABLE = isClassPresent("javax.imageio.ImageIO");
 	public static final String DEFAULT_ICON_PATH = "ReplaceableTextures\\CommandButtons\\BTNTemp.blp";
@@ -65,15 +65,33 @@ public final class ImageUtils {
 	}
 
 	public static Texture getAnyExtensionTexture(final DataSource dataSource, final String path) {
+		return loadAnyExtensionTexture(dataSource, path, false, false);
+	}
+
+	/**
+	 * The texture of a picture of an interface.
+	 *
+	 * @param linearAlpha true where the game blends the interface in linear light, see {@link UiLinearAlpha}
+	 */
+	public static Texture getAnyExtensionTexture(final DataSource dataSource, final String path,
+			final boolean linearAlpha) {
+		return loadAnyExtensionTexture(dataSource, path, linearAlpha, true);
+	}
+
+	private static Texture loadAnyExtensionTexture(final DataSource dataSource, final String path,
+			final boolean linearAlpha, final boolean ofInterface) {
 		BufferedImage image;
 		if ((recordedTextures != null) && (Thread.currentThread() == recordingThread)) {
-			recordedTextures.add(path);
+			// Not linearAlpha: a list written with the classic graphics serves the next game with the newer ones too.
+			recordedTextures.putIfAbsent(path, ofInterface);
 		}
-		final Prefetch prefetched = takePrefetched(dataSource, path);
+		final Prefetch prefetched = takePrefetched(dataSource, path, linearAlpha);
 		if (prefetched != null) {
 			try {
 				final RgbaImage ready = prefetched.take();
 				cleanConsoleTileEdges(path, ready.getWidth(), ready.getHeight(), ready.getPixels());
+				applyLinearAlpha(linearAlpha && !prefetched.rewritten, ready.getWidth(), ready.getHeight(),
+						ready.getPixels());
 				return getTexture(ready.getWidth(), ready.getHeight(), ready.getPixels());
 			}
 			finally {
@@ -85,6 +103,7 @@ public final class ImageUtils {
 			final DdsDecoder ddsImage = readDds(dataSource, file, 0);
 			if (ddsImage != null) {
 				cleanConsoleTileEdges(path, ddsImage.getWidth(), ddsImage.getHeight(), ddsImage.getRgba());
+				applyLinearAlpha(linearAlpha, ddsImage.getWidth(), ddsImage.getHeight(), ddsImage.getRgba());
 				return getTexture(ddsImage.getWidth(), ddsImage.getHeight(), ddsImage.getRgba());
 			}
 			final BlpDecoder blpImage = readBlp(dataSource, file, 0);
@@ -92,6 +111,7 @@ public final class ImageUtils {
 				// Raw palette colors in a plain texture match the ImageIO path, which reads
 				// them as linear and then uploads with an sRGB format.
 				cleanConsoleTileEdges(path, blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba());
+				applyLinearAlpha(linearAlpha, blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba());
 				return getTexture(blpImage.getWidth(), blpImage.getHeight(), blpImage.getRgba());
 			}
 			final ArgbImage tgaImage = readTga(dataSource, file);
@@ -99,8 +119,12 @@ public final class ImageUtils {
 				return getTextureNoColorCorrection(tgaImage);
 			}
 			if (!IMAGE_IO_AVAILABLE && hasExtension(file, ".blp") && dataSource.has(file)) {
-				Log.warn("No decoder for " + path + " on this platform");
-				return null;
+				final RgbaImage picture = decodeWithoutImageIo(readFully(dataSource, file).array());
+				if (picture == null) {
+					Log.warn("The texture " + path + " does not read: it is no image");
+					return null;
+				}
+				return getTexture(picture.getWidth(), picture.getHeight(), picture.getPixels(), true);
 			}
 			final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource,
 					hasExtension(file, ".blp") ? file : path, "texture");
@@ -114,6 +138,34 @@ public final class ImageUtils {
 			Log.warn("The texture " + path + " does not read: " + e);
 		}
 		return null;
+	}
+
+	/** Whether the pixels are rewritten now. */
+	private static boolean applyLinearAlpha(final boolean linearAlpha, final int width, final int height,
+			final ByteBuffer rgba) {
+		if (!linearAlpha || rgba.isReadOnly()) {
+			return false;
+		}
+		UiLinearAlpha.apply(rgba, width, height);
+		return true;
+	}
+
+	/** Whether nothing of the picture is seen; one that was decoded ahead for its texture is not decoded again. */
+	public static boolean isFullyTransparent(final DataSource dataSource, final String path) throws IOException {
+		final Prefetch prefetch = PREFETCHED.get(path);
+		if ((prefetch != null) && (prefetch.dataSource == dataSource) && prefetch.await()) {
+			return prefetch.fullyTransparent;
+		}
+		return isFullyTransparent(getAnyExtensionRgbaImage(dataSource, path, "texture", true).getPixels());
+	}
+
+	private static boolean isFullyTransparent(final ByteBuffer pixels) {
+		for (int i = pixels.position() + 3; i < pixels.limit(); i += 4) {
+			if (pixels.get(i) != 0) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static final Pattern CONSOLE_TILE = Pattern
@@ -141,15 +193,24 @@ public final class ImageUtils {
 
 	private static final String UI_TEXTURE_LIST = "ui-textures.lst";
 	private static final int MAX_UI_TEXTURES = 400;
+	/** Ends the line of a picture that the interface asked for. */
+	private static final String LINEAR_MARK = "|linear";
 	private static final Map<String, Prefetch> PREFETCHED = new ConcurrentHashMap<>();
 	private static ExecutorService prefetchExecutor;
-	/** The paths textured during the game screen's setup, on the thread that began it; null outside it. */
-	private static Set<String> recordedTextures;
+	/**
+	 * The paths textured during the game screen's setup, on the thread that began it, and whether by the interface;
+	 * null outside it.
+	 */
+	private static Map<String, Boolean> recordedTextures;
 	private static Thread recordingThread;
 
 	private static final class Prefetch {
 		private final DataSource dataSource;
+		private final boolean linearAlpha;
 		private Future<RgbaImage> future;
+		/** Set before the future is done: whether {@link UiLinearAlpha} went over the pixels, and what the file had. */
+		private boolean rewritten;
+		private boolean fullyTransparent;
 		/** The decoded pixels; kept outside the Java heap on Android, where this holds tens of megabytes. */
 		private RgbaImage decoded;
 		private OffHeapBlock pixels;
@@ -157,8 +218,9 @@ public final class ImageUtils {
 		/** The thread that uploads the pixels has them, and lets go of them itself. */
 		private boolean taken;
 
-		private Prefetch(final DataSource dataSource) {
+		private Prefetch(final DataSource dataSource, final boolean linearAlpha) {
 			this.dataSource = dataSource;
+			this.linearAlpha = linearAlpha;
 		}
 
 		/** Keeps the decoded image, unless this prefetch is already let go. */
@@ -216,17 +278,19 @@ public final class ImageUtils {
 	}
 
 	/**
-	 * The paths the last game screen's setup textured, which the loading screen of the next game decodes ahead.
-	 * Empty before the first game or where the file cannot be read.
+	 * The paths the last game screen's setup textured, which the loading screen of the next game decodes ahead, and
+	 * whether each was a picture of the interface. Empty before the first game or where the file cannot be read.
 	 */
-	public static List<String> readUiTextureList() {
-		final List<String> paths = new ArrayList<>();
+	public static Map<String, Boolean> readUiTextureList() {
+		final Map<String, Boolean> paths = new LinkedHashMap<>();
 		try {
 			if ((Gdx.files != null) && Gdx.files.local(UI_TEXTURE_LIST).exists()) {
 				for (final String line : Gdx.files.local(UI_TEXTURE_LIST).readString("UTF-8").split("\n")) {
-					final String path = line.trim();
+					final String entry = line.trim();
+					final boolean linear = entry.endsWith(LINEAR_MARK);
+					final String path = linear ? entry.substring(0, entry.length() - LINEAR_MARK.length()) : entry;
 					if (!path.isEmpty() && (paths.size() < MAX_UI_TEXTURES)) {
-						paths.add(path);
+						paths.put(path, linear);
 					}
 				}
 			}
@@ -240,26 +304,27 @@ public final class ImageUtils {
 	/** Starts recording the texture paths loaded from here until {@link #endUiTextureRecording()}. */
 	public static void beginUiTextureRecording() {
 		recordingThread = Thread.currentThread();
-		recordedTextures = new LinkedHashSet<>();
+		recordedTextures = new LinkedHashMap<>();
 	}
 
 	/** Saves the recorded paths for the next game's loading screen and drops the textures decoded ahead and unused. */
 	public static void endUiTextureRecording() {
-		final Set<String> recorded = recordedTextures;
+		final Map<String, Boolean> recorded = recordedTextures;
 		recordedTextures = null;
 		recordingThread = null;
 		dropPrefetched();
+		UiLinearAlpha.dropTables();
 		if ((recorded == null) || recorded.isEmpty() || (Gdx.files == null)) {
 			return;
 		}
 		try {
 			final StringBuilder text = new StringBuilder();
 			int count = 0;
-			for (final String path : recorded) {
+			for (final Map.Entry<String, Boolean> entry : recorded.entrySet()) {
 				if (count++ == MAX_UI_TEXTURES) {
 					break;
 				}
-				text.append(path).append('\n');
+				text.append(entry.getKey()).append(entry.getValue() ? LINEAR_MARK : "").append('\n');
 			}
 			final String content = text.toString();
 			final com.badlogic.gdx.files.FileHandle file = Gdx.files.local(UI_TEXTURE_LIST);
@@ -276,8 +341,10 @@ public final class ImageUtils {
 	 * Has the file read and decoded on another thread, where the data source cannot be read there only decoded, so
 	 * that the getAnyExtensionTexture of the same path only has to upload it. Takes the same file the lookup there
 	 * does, and leaves paths that need ImageIO to it.
+	 *
+	 * @param linearAlpha as it will be asked for; the pixels are rewritten on the other thread too
 	 */
-	public static void prefetchTexture(final DataSource dataSource, final String path) {
+	public static void prefetchTexture(final DataSource dataSource, final String path, final boolean linearAlpha) {
 		if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
 			return;
 		}
@@ -295,7 +362,7 @@ public final class ImageUtils {
 			}
 			final IndependentStream.Opener opener = dataSource.opener(found);
 			if (opener != null) {
-				prefetchFrom(dataSource, path, opener, dds);
+				prefetchFrom(dataSource, path, opener, dds, linearAlpha);
 				return;
 			}
 			final ByteBuffer read = readFully(dataSource, dds ? ddsPath : path);
@@ -304,7 +371,7 @@ public final class ImageUtils {
 			}
 			// The file waits for a helper outside the Java heap too; the decoded one is kept by the prefetch itself.
 			final OffHeapBlock file = OffHeapBlock.copyOf(read.array());
-			final Prefetch prefetch = new Prefetch(dataSource);
+			final Prefetch prefetch = new Prefetch(dataSource, linearAlpha);
 			prefetch.future = prefetchExecutor().submit(() -> {
 				final ByteBuffer data;
 				try {
@@ -337,8 +404,8 @@ public final class ImageUtils {
 	}
 
 	private static void prefetchFrom(final DataSource dataSource, final String path,
-			final IndependentStream.Opener opener, final boolean dds) {
-		final Prefetch prefetch = new Prefetch(dataSource);
+			final IndependentStream.Opener opener, final boolean dds, final boolean linearAlpha) {
+		final Prefetch prefetch = new Prefetch(dataSource, linearAlpha);
 		prefetch.future = prefetchExecutor().submit(() -> {
 			final InputStream opened = opener.open();
 			if (opened == null) {
@@ -356,11 +423,16 @@ public final class ImageUtils {
 			throws IOException {
 		if (dds) {
 			final DdsDecoder image = DdsDecoder.decode(data, 0, false);
-			return image == null ? null
-					: prefetch.keep(new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false));
+			return image == null ? null : finish(prefetch, image.getWidth(), image.getHeight(), image.getRgba());
 		}
 		final BlpDecoder image = BlpDecoder.decode(data, 0, false);
-		return prefetch.keep(new RgbaImage(image.getWidth(), image.getHeight(), image.getRgba(), false));
+		return finish(prefetch, image.getWidth(), image.getHeight(), image.getRgba());
+	}
+
+	private static RgbaImage finish(final Prefetch prefetch, final int width, final int height, final ByteBuffer rgba) {
+		prefetch.fullyTransparent = isFullyTransparent(rgba);
+		prefetch.rewritten = applyLinearAlpha(prefetch.linearAlpha, width, height, rgba);
+		return prefetch.keep(new RgbaImage(width, height, rgba, false));
 	}
 
 	/** Whether the file of a {@link #prefetchTexture} is still being read or decoded. */
@@ -387,7 +459,7 @@ public final class ImageUtils {
 		return prefetchExecutor;
 	}
 
-	private static Prefetch takePrefetched(final DataSource dataSource, final String path) {
+	private static Prefetch takePrefetched(final DataSource dataSource, final String path, final boolean linearAlpha) {
 		if (PREFETCHED.isEmpty()) {
 			return null;
 		}
@@ -396,7 +468,7 @@ public final class ImageUtils {
 			return null;
 		}
 		PREFETCHED.remove(path);
-		if (!prefetch.await() || (prefetch.take() == null)) {
+		if (!prefetch.await() || (prefetch.rewritten && !linearAlpha) || (prefetch.take() == null)) {
 			prefetch.release();
 			return null;
 		}
@@ -539,7 +611,12 @@ public final class ImageUtils {
 	 * @param rgba width * height RGBA pixels, rows from the top
 	 */
 	public static Texture getTexture(final int width, final int height, final ByteBuffer rgba) {
-		final Pixmap pixmap = new Pixmap(width, height, Format.RGBA8888);
+		return getTexture(width, height, rgba, false);
+	}
+
+	private static Texture getTexture(final int width, final int height, final ByteBuffer rgba,
+			final boolean sRGBFix) {
+		final Pixmap pixmap = newPixmap(width, height, sRGBFix);
 		final ByteBuffer pixels = pixmap.getPixels();
 		pixels.position(0);
 		pixels.put(rgba.duplicate());
@@ -549,6 +626,48 @@ public final class ImageUtils {
 		pixmap.dispose();
 		texture.setFilter(TextureFilter.Linear, TextureFilter.Linear);
 		return texture;
+	}
+
+	private static Pixmap newPixmap(final int width, final int height, final boolean sRGBFix) {
+		return sRGBFix ? new Pixmap(width, height, Format.RGBA8888) {
+			@Override
+			public int getGLInternalFormat() {
+				return GL30.GL_SRGB8_ALPHA8;
+			}
+		} : new Pixmap(width, height, Format.RGBA8888);
+	}
+
+	/**
+	 * A picture of a common kind (a map's PNG or JPEG under the name of a BLP), decoded with libGDX where there is no
+	 * javax.imageio. Its colors are those ImageIO gives, and need the sRGB format as those do.
+	 *
+	 * @return null when the bytes are no picture libGDX reads
+	 */
+	public static RgbaImage decodeWithoutImageIo(final byte[] file) {
+		final Pixmap decoded;
+		try {
+			decoded = new Pixmap(file, 0, file.length);
+		}
+		catch (final GdxRuntimeException e) {
+			return null;
+		}
+		try {
+			final int width = decoded.getWidth();
+			final int height = decoded.getHeight();
+			final ByteBuffer pixels = ByteBuffer.allocateDirect(width * height * BYTES_PER_PIXEL)
+					.order(ByteOrder.nativeOrder());
+			for (int y = 0; y < height; y++) {
+				for (int x = 0; x < width; x++) {
+					final int pixel = decoded.getPixel(x, y);
+					pixels.put((byte) (pixel >>> 24)).put((byte) (pixel >> 16)).put((byte) (pixel >> 8)).put((byte) pixel);
+				}
+			}
+			pixels.flip();
+			return new RgbaImage(width, height, pixels, true);
+		}
+		finally {
+			decoded.dispose();
+		}
 	}
 
 	/**
@@ -642,6 +761,13 @@ public final class ImageUtils {
 			pixels.flip();
 			return new RgbaImage(tgaImage.getWidth(), tgaImage.getHeight(), pixels, false);
 		}
+		if (!IMAGE_IO_AVAILABLE && hasExtension(file, ".blp") && dataSource.has(file)) {
+			final RgbaImage picture = decodeWithoutImageIo(readFully(dataSource, file).array());
+			if (picture == null) {
+				throw new IOException("The " + errorType + " " + path + " is no image");
+			}
+			return picture;
+		}
 		final AnyExtensionImage imageInfo = getAnyExtensionImageFixRGB(dataSource,
 				hasExtension(file, ".blp") ? file : path, errorType);
 		if (imageInfo.getImageData() == null) {
@@ -650,6 +776,23 @@ public final class ImageUtils {
 		final BufferedImage image = sRGBCorrect ? imageInfo.getRGBCorrectImageData() : imageInfo.getImageData();
 		return new RgbaImage(image.getWidth(), image.getHeight(), (ByteBuffer) getTextureBuffer(image),
 				imageInfo.isNeedsSRGBFix());
+	}
+
+	/** The mean red, green and blue, 0 to 1, of the first pixelCount RGBA pixels, each by how much it covers. */
+	public static float[] meanColor(final ByteBuffer rgba, final int pixelCount) {
+		final int count = Math.min(pixelCount, rgba.limit() / BYTES_PER_PIXEL);
+		final long[] sums = new long[3];
+		long covered = 0;
+		for (int i = 0; i < count; i++) {
+			final int pixel = i * BYTES_PER_PIXEL;
+			final int alpha = rgba.get(pixel + 3) & 0xFF;
+			covered += alpha;
+			for (int part = 0; part < 3; part++) {
+				sums[part] += (rgba.get(pixel + part) & 0xFF) * alpha;
+			}
+		}
+		final float whole = 255f * Math.max(1, covered);
+		return new float[] { sums[0] / whole, sums[1] / whole, sums[2] / whole };
 	}
 
 	/** The mean alpha, 0 to 1, of the first pixelCount RGBA pixels. */
@@ -731,12 +874,7 @@ public final class ImageUtils {
 		// for
 		// RGB
 
-		final Pixmap pixmap = sRGBFix ? new Pixmap(image.getWidth(), image.getHeight(), Format.RGBA8888) {
-			@Override
-			public int getGLInternalFormat() {
-				return GL30.GL_SRGB8_ALPHA8;
-			}
-		} : new Pixmap(image.getWidth(), image.getHeight(), Format.RGBA8888);
+		final Pixmap pixmap = newPixmap(image.getWidth(), image.getHeight(), sRGBFix);
 		for (int y = 0; y < image.getHeight(); y++) {
 			for (int x = 0; x < image.getWidth(); x++) {
 				final int pixel = pixels[(y * image.getWidth()) + x];

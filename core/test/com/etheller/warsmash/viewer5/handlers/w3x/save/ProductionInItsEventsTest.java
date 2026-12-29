@@ -14,6 +14,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -192,9 +193,9 @@ class ProductionInItsEventsTest {
 			}
 			if ((step == 450) && (this.act == Act.PAUSE)) {
 				for (final CUnit building : this.buildings) {
-					building.setPaused(false);
+					building.setPaused(false, game.game);
 				}
-				this.otherLab.setPaused(false);
+				this.otherLab.setPaused(false, game.game);
 			}
 			if ((step == 450) && (this.act == Act.FULL_FOOD)) {
 				player.setFoodUsed(player.getFoodUsed() - this.foodUsedMoved);
@@ -223,7 +224,7 @@ class ProductionInItsEventsTest {
 			if (name.equals("event")) {
 				name = said[1];
 				for (final JassGameEventsWar3 event : JassGameEventsWar3.values()) {
-					if (event.name().startsWith("EVENT_PLAYER_") && (event.getEventId() == Integer.parseInt(said[1]))) {
+					if (event.name().startsWith("EVENT_PLAYER_") && (event.getHandleId() == Integer.parseInt(said[1]))) {
 						name = event.name();
 					}
 				}
@@ -495,5 +496,57 @@ class ProductionInItsEventsTest {
 		}
 		assertEquals("", String.join("\n", wrong));
 		assertTrue(scenes > 1800, "only " + scenes + " scenes came about");
+	}
+
+	/** The type a script reads of a building, and when it is told of the upgrade. */
+	@Test
+	void anUpgradedBuildingHasItsNewTypeForScriptsFromTheStart() throws IOException {
+		final List<String> read = new ArrayList<>();
+		final ContinuedGame game = new ContinuedGame(new Town() {
+			@Override
+			String script() {
+				return "native GetUnitTypeId takes unit u returns integer\n" + super.script().replace("call HearAllUnits()",
+						"set t = CreateTrigger()\ncall TriggerAddAction(t, function SaidType)\n" + hear(
+								JassGameEventsWar3.EVENT_PLAYER_UNIT_UPGRADE_START)
+								+ hear(JassGameEventsWar3.EVENT_PLAYER_UNIT_UPGRADE_CANCEL)
+								+ hear(JassGameEventsWar3.EVENT_PLAYER_UNIT_UPGRADE_FINISH))
+						.replace("function main ", "function SaidType takes nothing returns nothing\n"
+								+ "call Say(I2S(GetUnitTypeId(GetTriggerUnit())))\nendfunction\nfunction main ");
+			}
+
+			private String hear(final JassGameEventsWar3 event) {
+				return "call TriggerRegisterPlayerUnitEvent(t, Player(0), ConvertPlayerUnitEvent(" + event.getEventId()
+						+ "), null)\n";
+			}
+
+			@Override
+			void whileSaid(final String what, final ContinuedGame told) {
+				if (what.matches("[0-9]+")) {
+					read.add(new War3ID(Integer.parseInt(what)).toString());
+				}
+			}
+		});
+		game.playTo(2);
+		game.game.getPlayer(0).setGold(ALL_GOLD);
+		game.game.getPlayer(0).setLumber(ALL_GOLD);
+		final CUnit building = Scene.put(game, "x0b1", 1000, 1600);
+		final int newType = War3ID.fromString("x0b3").getValue();
+		game.playTo(4);
+		game.call("IssueImmediateOrderById", building, newType);
+		game.playTo(10);
+		assertEquals(List.of("x0b3"), read);
+		assertEquals("x0b3", type(game, building));
+		assertEquals("x0b1", building.getTypeId().toString());
+		game.call("IssueImmediateOrderById", building, OrderIds.cancel);
+		assertEquals(List.of("x0b3", "x0b1"), read);
+		assertEquals("x0b1", type(game, building));
+		game.call("IssueImmediateOrderById", building, newType);
+		game.playTo(200);
+		assertEquals(List.of("x0b3", "x0b1", "x0b3", "x0b3"), read);
+		assertEquals("x0b3", building.getTypeId().toString());
+	}
+
+	private static String type(final ContinuedGame game, final CUnit unit) {
+		return new War3ID(((IntegerJassValue) game.call("GetUnitTypeId", unit)).getValue()).toString();
 	}
 }

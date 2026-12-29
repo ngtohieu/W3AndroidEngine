@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -26,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CCreepCastAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster.CBuffWhirlWindCaster;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
@@ -33,11 +35,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.AltitudeAdjustmentTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABTargetingBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedComponent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitStateListener.CUnitStateNotifier;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.ChannelAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityEngineeringUpgrade;
@@ -159,6 +163,12 @@ public class CUnit extends CWidget implements GoneFromGame {
 	float handicap = 1f;
 	/** Vertex color {r, g, b, a} the game gave the unit (abilities, scripts), or null for its type's tint. */
 	private float[] vertexColor;
+	/** The red, green and blue a script gave the unit, or null; a change of type keeps them. */
+	private float[] scriptColor;
+	// What spells lay on the color, apart from the one the game or a script gives, so that neither loses the other.
+	private float[] spellAlphas;
+	private boolean etherealTint;
+	private float[] shownVertexColor;
 	private Float scalingOverride;
 	/** Null while no script has given the unit such a value. */
 	private CUnitTypeOverrides typeOverrides;
@@ -301,6 +311,9 @@ public class CUnit extends CWidget implements GoneFromGame {
 	private boolean limitedMagicImmune = false;
 	/** The order a structure reads as its current one while the events of that order run; 0 outside them. */
 	private int eventOrderId;
+	/** The rally order of a unit just trained, while the events of the end of its training run; null outside them. */
+	@SavedTransient
+	private transient COrder unseenRallyOrder;
 	/** The order the unit was on when its last spell began; its finish and end events still see it. */
 	private int castOrderId;
 	// Measured on 1.29: a Channel ability that answers to "channel" by script reports that id as its order. The alias
@@ -351,6 +364,10 @@ public class CUnit extends CWidget implements GoneFromGame {
 	final List<CUnitAttackDamageTakenModificationListener> damageTakenModificationListeners = new ArrayList<>();
 	final List<CUnitAttackFinalDamageTakenModificationListener> finalDamageTakenModificationListeners = new ArrayList<>();
 	final List<CUnitAttackDamageTakenListener> damageTakenListeners = new ArrayList<>();
+	/** Null for a unit that never had one. */
+	List<CUnitBonusSource> bonusSources;
+	/** Null for a unit without one. */
+	private List<CAbilityCastOnEvent> eventCasts;
 	private float healingReceivedFactor = 1f;
 	private final List<Float> healingReceivedFactors = new ArrayList<>();
 	final Map<CUnitDeathReplacementEffectPriority, List<CUnitDeathReplacementEffect>> deathReplacementEffects = new HashMap<>();
@@ -374,6 +391,8 @@ public class CUnit extends CWidget implements GoneFromGame {
 	private final IntIntMap rawcodeToCooldownExpireTime = new IntIntMap(4);
 	private final IntIntMap rawcodeToCooldownStartTime = new IntIntMap(4);
 	private final List<CAbilityCooldown> ownCooldowns = new ArrayList<>(0);
+	/** The ability of a power up while it acts, within the moment it is taken. */
+	private transient CAbility powerUpAbility;
 	private CAbility spellEffectAbility;
 
 	private CTimer fadeTimer;
@@ -573,6 +592,12 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return this.formChangingBack;
 	}
 
+	/** The form the unit has without a buff, or is changing back from; null if there is none. */
+	public ABTimedTransformationBuff getFormWithoutBuff() {
+		final EndFormTimer form = this.formEndTimer != null ? this.formEndTimer : this.formChangingBack;
+		return form == null ? null : form.getForm();
+	}
+
 	/** The change back takes a while, in which the unit is still in the form. */
 	public void setFormChangingBack(final EndFormTimer form) {
 		this.formChangingBack = form;
@@ -591,19 +616,19 @@ public class CUnit extends CWidget implements GoneFromGame {
 		}
 	}
 
-	/** A dying hero ends the form it has without a buff, or is changing back from, as it does one with its buff. */
+	/**
+	 * A dying unit ends the form it has without a buff, or is changing back from, as it does one with its buff; only a hero
+	 * that of an ability without a button.
+	 */
 	void endFormsWithoutBuffOnDeath(final CSimulation game) {
-		if (!isHero()) {
-			return;
-		}
 		final EndFormTimer changingBack = this.formChangingBack;
-		this.formChangingBack = null;
-		if (changingBack != null) {
+		if ((changingBack != null) && (isHero() || (changingBack.getForm() != null))) {
+			this.formChangingBack = null;
 			changingBack.endForm(game);
 		}
 		final EndFormTimer timer = this.formEndTimer;
-		this.formEndTimer = null;
-		if (timer != null) {
+		if ((timer != null) && (isHero() || (timer.getForm() != null))) {
+			this.formEndTimer = null;
 			timer.kill(game);
 			timer.endForm(game);
 		}
@@ -944,8 +969,18 @@ public class CUnit extends CWidget implements GoneFromGame {
 		if ((this.autocastAbility == null) && (ability instanceof CAutocastAbility)
 				&& (((CAutocastAbility) ability).getAutocastType() != AutocastType.NONE)
 				&& (((CAutocastAbility) ability).getAutocastType() != AutocastType.NOAUTOCASTBEHAVIOR)) {
-			CUnitAcquisition.restartAutocastLooks(this, simulation);
+			CUnitAcquisition.startAutocastLooks(this, simulation, (CAutocastAbility) ability);
 		}
+	}
+
+	/** The autocast spell the unit was just given takes the place of the one that was on, and looks at once. */
+	public void turnOnGivenAutocast(final CSimulation simulation, final CAutocastAbility ability) {
+		if ((ability.getAutocastType() == AutocastType.NONE)
+				|| (ability.getAutocastType() == AutocastType.NOAUTOCASTBEHAVIOR)) {
+			return;
+		}
+		ability.setAutoCastOn(simulation, this, true, true);
+		CUnitAcquisition.startAutocastLooks(this, simulation, ability);
 	}
 
 	/** Called by a behavior when an autocast begins, not when the unit sets out for its target. */
@@ -993,12 +1028,29 @@ public class CUnit extends CWidget implements GoneFromGame {
 				break;
 			}
 		}
-		if (!removed) {
-			this.abilities.remove(ability);
+		if (!removed && !this.abilities.remove(ability)) {
+			// It never took hold (of a unit that is being removed) or is gone already, so there is nothing of it to end.
+			return;
 		}
 		simulation.onAbilityRemovedFromUnit(this, ability);
-		ability.onRemove(simulation, this);
+		if (forgetDisabledBuff(ability)) {
+			ability.onRemoveDisabled(simulation, this);
+		}
+		else {
+			ability.onRemove(simulation, this);
+		}
 		this.stateNotifier.abilitiesChanged();
+	}
+
+	/** Whether the buff was switched off, so that its effect has ended before; by identity, as above. */
+	private boolean forgetDisabledBuff(final CBuff buff) {
+		for (int i = 0; i < this.disabledAbilities.size(); i++) {
+			if (this.disabledAbilities.get(i) == buff) {
+				this.disabledAbilities.remove(i);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Another object of the same handle stands in for an ability the unit has, in its place. */
@@ -1139,8 +1191,82 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return this.vertexColor;
 	}
 
+	float[] getScriptColor() {
+		return this.scriptColor;
+	}
+
+	void setScriptColor(final float[] scriptColor) {
+		this.scriptColor = scriptColor;
+	}
+
 	public void setVertexColor(final float[] vertexColor) {
 		this.vertexColor = vertexColor;
+		updateShownVertexColor();
+	}
+
+	/** The color the unit is seen in: its vertex color with what spells lay on it. */
+	public float[] getShownVertexColor() {
+		return this.shownVertexColor != null ? this.shownVertexColor : this.vertexColor;
+	}
+
+	/** A spell dims the unit by this much until it takes the same part back. Needs a vertex color to be set. */
+	void holdSpellAlpha(final float factor) {
+		final int count = this.spellAlphas == null ? 0 : this.spellAlphas.length;
+		final float[] parts = new float[count + 1];
+		if (count > 0) {
+			System.arraycopy(this.spellAlphas, 0, parts, 0, count);
+		}
+		parts[count] = factor;
+		this.spellAlphas = parts;
+		updateShownVertexColor();
+	}
+
+	/** False if no such part is held: a game saved before they were held apart has it in the vertex color. */
+	boolean releaseSpellAlpha(final float factor) {
+		final int count = this.spellAlphas == null ? 0 : this.spellAlphas.length;
+		for (int i = count - 1; i >= 0; i--) {
+			if (this.spellAlphas[i] == factor) {
+				float[] parts = null;
+				if (count > 1) {
+					parts = new float[count - 1];
+					System.arraycopy(this.spellAlphas, 0, parts, 0, i);
+					System.arraycopy(this.spellAlphas, i + 1, parts, i, count - 1 - i);
+				}
+				this.spellAlphas = parts;
+				updateShownVertexColor();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	boolean isEtherealTint() {
+		return this.etherealTint;
+	}
+
+	void setEtherealTint(final boolean etherealTint) {
+		this.etherealTint = etherealTint;
+		updateShownVertexColor();
+	}
+
+	private void updateShownVertexColor() {
+		if ((this.vertexColor == null) || ((this.spellAlphas == null) && !this.etherealTint)) {
+			this.shownVertexColor = null;
+			return;
+		}
+		final float[] shown = this.vertexColor.clone();
+		if (this.etherealTint) {
+			shown[0] *= RenderUnit.ETHEREAL.r;
+			shown[1] *= RenderUnit.ETHEREAL.g;
+			shown[2] *= RenderUnit.ETHEREAL.b;
+			shown[3] *= RenderUnit.ETHEREAL.a;
+		}
+		if (this.spellAlphas != null) {
+			for (final float part : this.spellAlphas) {
+				shown[3] *= part;
+			}
+		}
+		this.shownVertexColor = shown;
 	}
 
 	public int getGoldBountyAwardedBase() {
@@ -1213,6 +1339,27 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	public void setMinimumAttackRange(final float value) {
 		typeOverrides().minimumAttackRange = value;
+	}
+
+	/** The time from the start of a cast to its effect. */
+	public float getCastPoint() {
+		return (this.typeOverrides != null) && (this.typeOverrides.castPoint != null) ? this.typeOverrides.castPoint
+				: this.unitType.getCastPoint();
+	}
+
+	public void setCastPoint(final float value) {
+		typeOverrides().castPoint = value;
+	}
+
+	/** The time a cast goes on after its effect. */
+	public float getCastBackswingPoint() {
+		return (this.typeOverrides != null) && (this.typeOverrides.castBackswingPoint != null)
+				? this.typeOverrides.castBackswingPoint
+				: this.unitType.getCastBackswingPoint();
+	}
+
+	public void setCastBackswingPoint(final float value) {
+		typeOverrides().castBackswingPoint = value;
 	}
 
 	public String getArmorType() {
@@ -1423,11 +1570,23 @@ public class CUnit extends CWidget implements GoneFromGame {
 	}
 
 	/**
+	 * The data of its type give it no life and nothing has added any: it counts as dead for the game, but it has never
+	 * died, so it is shown as the unit that stands there until its body goes.
+	 */
+	public boolean isMadeWithoutLife() {
+		return (this.stats.maximumLife <= 0) && !hasEverDied() && !this.death.corpse;
+	}
+
+	/**
 	 * After a change of the maximum: a living unit keeps its share of it, one whose maximum is gone dies of it, and a
 	 * dead one stays dead.
 	 */
 	public void keepLifeShare(final CSimulation game, final float oldLife, final int oldMaximumLife) {
-		if (oldLife > 0) {
+		if ((oldMaximumLife <= 0) && !hasEverDied()) {
+			// A type without hit points of its own has only those it is given (Strength, an item, an upgrade), all of them.
+			setLife(game, Math.max(0, getMaximumLife()));
+		}
+		else if (oldLife > 0) {
 			// The new maximum has cut the life already; the unit has to be alive still to die of what is set now.
 			this.life = oldLife;
 			setLife(game, Math.max(0, (oldLife * getMaximumLife()) / oldMaximumLife));
@@ -1511,7 +1670,26 @@ public class CUnit extends CWidget implements GoneFromGame {
 	}
 
 	void computeFinalSpeed() {
-		this.finalSpeed = Math.max(Math.min(this.stats.baseSpeed + this.stats.speedBonus, this.stats.maxSpeed), this.stats.minSpeed);
+		this.finalSpeed = Math.max(Math.min(this.stats.baseSpeed + this.stats.speedBonus, speedLimit()), lowestSpeed());
+	}
+
+	/**
+	 * The gold worker's own pace is no slow: the least speed a slow leaves a unit is multiplied by it like any other, or
+	 * a worker whose mine is near the hall could not make its round last.
+	 */
+	private float lowestSpeed() {
+		return this.stats.minSpeed * Math.min(1, 1 + this.nonStackingStatBuffs.value(NonStackingStatBuffType.MVSPDPCT,
+				CAbilityHarvest.MINE_SPEED_KEY));
+	}
+
+	/**
+	 * Measured on 1.29: Wind Walk passes the limit the gameplay constants set for bonuses (a Blademaster of 300 walks at
+	 * 510), up to the speed no unit passes. A limit of the unit's own type stays.
+	 */
+	private float speedLimit() {
+		return this.nonStackingStatBuffs.has(NonStackingStatBuffType.MVSPDPCT, "windwalk")
+				&& (this.unitType.getMaxSpeed() == 0) && !this.unitType.isBuilding()
+						? Math.max(this.stats.maxSpeed, CUnitData.HIGHEST_UNIT_SPEED) : this.stats.maxSpeed;
 	}
 
 	public float getSpeed() {
@@ -1536,6 +1714,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return CUnitAcquisition.autoAcquireTargets(this, game, disableMove);
 	}
 
+	/** Whether the unit would go for the other one by itself, as near as they are, if it looked round. */
+	public boolean wouldTake(final CSimulation game, final CUnit target) {
+		return CUnitAcquisition.canTakeWithin(game, this, target, this.acquisitionRange);
+	}
+
 	/** The attack on a target it could not reach is over: the unit looks for another one only a while later. */
 	public void delayNextIdleLook(final CSimulation game, final boolean walked) {
 		this.acquisition.idleLookHeldUntilTick = game.getGameTurnTick()
@@ -1558,6 +1741,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return CUnitAcquisition.isKnownUnreachable(this, game, target);
 	}
 
+	/** Whether the last search for a way to the target found none, and neither has moved far since. */
+	public boolean hasFoundNoWayTo(final CUnit target) {
+		return CUnitAcquisition.hasFoundNoWayTo(this, target);
+	}
+
 	public boolean isIdleLookHeld(final int tick) {
 		return tick < this.acquisition.idleLookHeldUntilTick;
 	}
@@ -1569,6 +1757,16 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	public boolean autoAcquireIdleTargets(final CSimulation game, final boolean disableMove) {
 		return CUnitAcquisition.autoAcquireIdleTargets(this, game, disableMove);
+	}
+
+	/** Whether a script has told a ghost without a weapon to go for nobody. */
+	public void setGhostApproachOff(final boolean off) {
+		this.acquisition.ghostApproachOff = off;
+	}
+
+	/** What a ghost without a weapon goes for by itself; null for none. */
+	public CUnit findEnemyToApproach(final CSimulation game) {
+		return CUnitAcquisition.findEnemyToApproach(this, game);
 	}
 
 	/** Whether a new unit's first look for targets has come; before it no order of the unit looks for any. */
@@ -1690,6 +1888,21 @@ public class CUnit extends CWidget implements GoneFromGame {
 		this.orders.lastStartedOrder = null;
 	}
 
+	/** Ends the walk the unit is on, if it is on one, with the orders waiting behind it. */
+	public void endWalk(final CSimulation game) {
+		if ((this.orders.currentBehavior != null) && (this.orders.currentBehavior == this.moveBehavior)) {
+			clearQueuedOrders(game);
+			setDefaultBehavior(this.stopBehavior);
+			beginBehavior(game, endOrderAtOnce(), true);
+		}
+	}
+
+	/** For an order that is carried out as it begins: the unit has none then and stands. */
+	public CBehavior endOrderAtOnce() {
+		this.orders.lastStartedOrder = null;
+		return this.orders.currentBehavior == null ? null : this.stopBehavior;
+	}
+
 	/** Whether the unit carries out the order with the ability after what scripts did in its events. */
 	public boolean goesOnWithOrder(final COrder order, final CAbility ability) {
 		return CUnitOrders.goesOnWithOrder(this, order, ability);
@@ -1705,6 +1918,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return CUnitOrders.order(this, simulation, orderId, target);
 	}
 
+	/** An order of the unit's own ability, carried out like the first id but told and shown as the second. */
+	public boolean orderShownAs(final CSimulation simulation, final int orderId, final int shownId,
+			final AbilityTarget target) {
+		return CUnitOrders.orderShownAs(this, simulation, orderId, shownId, target);
+	}
 	public boolean order(final CSimulation simulation, final int orderId, final AbilityTarget target,
 			final boolean autoOrder) {
 		return CUnitOrders.order(this, simulation, orderId, target, autoOrder);
@@ -1757,6 +1975,34 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	public void setFlyHeight(final float flyHeight) {
 		this.placement.flyHeight = flyHeight;
+	}
+
+	/**
+	 * Measured on 1.29: a script reads the height the unit is going to have from the order to change its form on, while
+	 * it still rises or sinks to it.
+	 */
+	public float getScriptFlyHeight() {
+		final AltitudeAdjustmentTimer change = this.placement.formHeightChange;
+		return change != null ? change.getTargetHeight() : getFlyHeight();
+	}
+
+	public void beginFormHeightChange(final AltitudeAdjustmentTimer change) {
+		this.placement.formHeightChange = change;
+	}
+
+	public void endFormHeightChange() {
+		this.placement.formHeightChange = null;
+	}
+
+	public boolean isFormHeightChanging() {
+		return this.placement.formHeightChange != null;
+	}
+
+	void dropFormHeightChange(final CSimulation game) {
+		if (this.placement.formHeightChange != null) {
+			this.placement.formHeightChange.drop(game);
+			this.placement.formHeightChange = null;
+		}
 	}
 
 	public float getTurnRate() {
@@ -1826,6 +2072,13 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return this.creationOrder;
 	}
 
+	/** Sorts the unit made first first; a handle id says nothing about it, as a later unit gets that of one gone. */
+	public static int compareCreation(final CUnit a, final CUnit b) {
+		// units of a save from before they were counted have no number
+		return a.creationOrder != b.creationOrder ? Integer.compare(a.creationOrder, b.creationOrder)
+				: Integer.compare(a.getHandleId(), b.getHandleId());
+	}
+
 	public void setCreationOrder(final int creationOrder) {
 		this.creationOrder = creationOrder;
 	}
@@ -1864,6 +2117,13 @@ public class CUnit extends CWidget implements GoneFromGame {
 	/** Notes that a spell of its new owner's units (Charm, Control Magic, Possession, Animate Dead) took the unit now. */
 	public void markTakenBySpell(final CSimulation simulation) {
 		this.spellOwnerChangeStep = simulation.getGameTurnTick();
+	}
+
+	/** Measured: a unit that a spell takes (Charm, Possession, Devour) tells of a stop order it did not get. */
+	public void fireStopOrderEvents(final CSimulation simulation) {
+		if (!isDead() && !this.removedFromGame) {
+			fireOrderEvents(simulation, new COrderNoTarget(this.playerIndex, 0, OrderIds.stop, false));
+		}
 	}
 
 	/** The game step a spell last gave the unit to another player, -1 for never. */
@@ -1947,6 +2207,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 		CUnitPlacement.checkRegionEvents(this, regionManager);
 	}
 
+	/** Puts the unit where it can start to walk from: beside others it stands on, or off closed ground when that is near. */
+	public void placeToWalk(final CSimulation game) {
+		CUnitPlacement.placeToWalk(this, game);
+	}
+
 	public void setPointAndCheckUnstuck(final float newX, final float newY, final CSimulation game) {
 		CUnitPlacement.setPointAndCheckUnstuck(this, newX, newY, game);
 	}
@@ -1961,6 +2226,17 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	public float[] findFreePoint(final float x, final float y, final CSimulation game) {
 		return CUnitPlacement.findFreePoint(this, x, y, game);
+	}
+
+	/** Moves a unit that has no movement of its own off ground a walking unit could not stand on. */
+	public void standBesideUnwalkableGround(final CSimulation game) {
+		final float size = getUnitType().getCollisionSize();
+		if (!game.getPathingGrid().isPathable(getX(), getY(), MovementType.FOOT, size)) {
+			final float[] free = CUnitPlacement.findNearestFreeCell(this, getX(), getY(), game, size,
+					MovementType.FOOT);
+			setPoint(free[0], free[1], game.getWorldCollision(), game.getRegionManager());
+			game.unitRepositioned(this);
+		}
 	}
 
 	/** Where this unit would stand put at the point with the cells up to skipCells round the point's own taken; null when none is free. */
@@ -2316,7 +2592,8 @@ public class CUnit extends CWidget implements GoneFromGame {
 	/** The idle creeps near a shop come for the unit that bought there. */
 	public static void alertCreepsToPurchase(final CSimulation simulation, final CUnit shop, final float range,
 			final CUnit target, final CUnit buyer) {
-		CUnitAggro.alertCreepsToPurchase(simulation, shop.getX(), shop.getY(), range, target, buyer);
+		CUnitAggro.alertCreepsToPurchase(simulation, shop.getX(), shop.getY(),
+				range + shop.getUnitType().getCollisionSize(), target, buyer);
 	}
 
 	boolean answerAlert(final CSimulation simulation, final CUnit target) {
@@ -2380,14 +2657,25 @@ public class CUnit extends CWidget implements GoneFromGame {
 	 * Whether a spell cast on the target can begin. Measured on 1.29: a point is in range once its distance to the
 	 * caster's centre is within the cast range (a Paladin plants a mine 100 from the point, a Tauren Chieftain starts
 	 * Blizzard 788 from it); a unit's range is counted between the edges, and units without a size reach each other
-	 * from half a cell.
+	 * from half a cell. A cast of no range on a building begins once the caster's cells touch the building's, at a
+	 * corner too, on whichever side of it: an Acolyte sacrifices itself from all eight.
 	 */
 	public boolean canCastReach(final AbilityTarget target, final float range) {
 		if (target instanceof AbilityPointTarget) {
 			return distanceSquaredNoCollision(target.getX(), target.getY()) <= (range * range);
 		}
+		if ((range <= 0) && (target instanceof CUnit) && ((CUnit) target).isBuilding()
+				&& isBesideBuilding((CUnit) target)) {
+			return true;
+		}
 		return canReach(target, range) || (distanceSquaredNoCollision(target.getX(),
 				target.getY()) <= (MIN_CAST_REACH * MIN_CAST_REACH));
+	}
+
+	/** {@link #canCastReach} as if the target, not a standing building, were at the place. */
+	public boolean canCastReachAt(final CUnit target, final float x, final float y, final float range) {
+		return ((distance(x, y) - target.getUnitType().getCollisionSize()) <= range)
+				|| (distanceSquaredNoCollision(x, y) <= (MIN_CAST_REACH * MIN_CAST_REACH));
 	}
 
 	public boolean canReachByFootprint(final CUnit target, final PathingGrid pathingGrid, final float range) {
@@ -2396,6 +2684,15 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	public boolean canReach(final float x, final float y, final float range) {
 		return CUnitPlacement.canReach(this, x, y, range);
+	}
+
+	/** Whether the cells of the other one, unit or building, touch those this unit stands on, at a corner too. */
+	public boolean isFootprintBeside(final CUnit other, final PathingGrid pathingGrid) {
+		return CUnitPlacement.isFootprintBeside(this, other, pathingGrid);
+	}
+
+	public boolean isFootprintBeside(final CDestructable other) {
+		return CUnitPlacement.isFootprintBeside(this, other);
 	}
 
 	public boolean isBesideBuilding(final CUnit building) {
@@ -2425,6 +2722,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 			return;
 		}
 		this.stateListenersUpdates.add(new StateListenerUpdate(listener, StateListenerUpdateType.REMOVE));
+	}
+
+	/** The screen's listeners not yet subscribed when a save was written: the save left them out. */
+	public void forgetUnsavedStateListeners() {
+		this.stateListenersUpdates.removeIf(update -> update.listener == null);
 	}
 
 	public boolean isCorpse() {
@@ -2505,6 +2807,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 				IgnoringAbilityTargetCheckReceiver.<CWidget>getInstance());
 	}
 
+	/** Held by a net or the like, which has pulled it down. */
+	public boolean isSnared() {
+		return this.movement.moveDisabled;
+	}
+
 	public boolean isMovementDisabled() {
 		return (this.moveBehavior == null) || this.movement.moveDisabled;
 		// TODO this used to directly return the state of whether our unit was a
@@ -2512,8 +2819,17 @@ public class CUnit extends CWidget implements GoneFromGame {
 		// I was trying to fix attack move on stationary units which was crashing
 	}
 
+	/**
+	 * Whether the unit is at home on the water: held in place, or with its collision off for a while, a ship or a naga
+	 * still swims.
+	 */
 	public boolean isMovementOnWaterAllowed() {
-		return !isMovementDisabled() && getMovementType().isPathable((short) ~PathingFlags.UNSWIMABLE);
+		return (this.moveBehavior != null) && getOwnMovementType().isPathable((short) ~PathingFlags.UNSWIMABLE);
+	}
+
+	/** How the unit moves when nothing holds it and its collision is on. */
+	private MovementType getOwnMovementType() {
+		return this.scriptMovementOverride != null ? this.scriptMovementOverride : getUnitType().getMovementType();
 	}
 
 	public MovementType getMovementType() {
@@ -2615,7 +2931,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 		final float bonus = (lifeToRegain > 0) && isUnitType(CUnitTypeJass.ETHEREAL)
 				? game.getGameplayConstants().getEtherealHealBonus()
 				: 1f;
-		setLife(game, Math.min(getLife() + (lifeToRegain * bonus * this.healingReceivedFactor), getMaximumLife()));
+		float healing = lifeToRegain * bonus * this.healingReceivedFactor;
+		if ((this.bonusSources != null) && (healing > 0)) {
+			healing *= Math.max(0, 1 + CUnitBonuses.get(this, CUnitBonus.HEALING_RECEIVED_SHARE));
+		}
+		setLife(game, Math.min(getLife() + healing, getMaximumLife()));
 	}
 
 	public void addHealingReceivedFactor(final float factor) {
@@ -2897,12 +3217,36 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return this.production.constructionProgress;
 	}
 
+	/** The players who saw this structure through a reveal made while the map was setting up, a bit each. */
+	private transient int seenAtStartPlayers;
+
+	public boolean wasSeenAtStart(final int playerIndex) {
+		return (playerIndex >= 0) && ((this.seenAtStartPlayers & (1 << playerIndex)) != 0);
+	}
+
+	public void markSeenAtStart(final int playerIndex) {
+		this.seenAtStartPlayers |= 1 << playerIndex;
+	}
+
 	public void setHidden(final boolean hidden) {
+		if (this.hidden && !hidden && (getPathingInstance() != null)) {
+			// Measured: a structure keeps blocking sight while hidden, and no longer does once it is shown again.
+			getPathingInstance().setOccluderHeight(0);
+			getPathingInstance().setOpen(false);
+		}
 		this.hidden = hidden;
 		this.stateNotifier.hideStateChanged();
 	}
 
-	public void setPaused(final boolean paused) {
+	/** Measured: a structure a script hides does not stand in the way of units or buildings until it is shown again. */
+	public void setHiddenByScript(final boolean hidden) {
+		setHidden(hidden);
+		if (hidden && (getPathingInstance() != null)) {
+			getPathingInstance().setOpen(true);
+		}
+	}
+
+	public void setPaused(final boolean paused, final CSimulation game) {
 		if (paused) {
 			this.addStateModBuff(pauseBuff);
 		} else {
@@ -2911,7 +3255,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 			this.scriptPaused = false;
 			this.scriptPauseCount = 0;
 		}
-		this.computeUnitState(null, StateModBuffType.PAUSED);
+		this.computeUnitState(game, StateModBuffType.PAUSED);
 	}
 
 	/**
@@ -2939,12 +3283,27 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return (this.orders.interruptedBehavior != null) ? this.orders.interruptedBehavior : this.orders.currentBehavior;
 	}
 
-	/** Ends the channel of a spell the unit is held in (measured on 1.29: the cast ends with its end event). */
-	private void interruptChannel(final CSimulation game) {
-		final CBehavior behavior = getBehaviorBesideStun();
-		if (isDead() || (behavior == null) || !behavior.isChanneling()) {
-			return;
+	/**
+	 * Measured on 1.29: an item used during a channel ends it before the item takes effect: the end event of the
+	 * channel comes before the events of the item.
+	 */
+	public void endChannelForItem(final CSimulation game, final CAbility itemAbility) {
+		final CBehavior behavior = this.orders.currentBehavior;
+		if ((itemAbility.getItem() != null) && (behavior != null) && behavior.isChanneling()) {
+			interruptChannel(game);
 		}
+	}
+
+	/** Ends the channel of a spell the unit is held in (measured on 1.29: the cast ends with its end event). */
+	public void interruptChannel(final CSimulation game) {
+		final CBehavior behavior = getBehaviorBesideStun();
+		if (!isDead() && (behavior != null) && behavior.isChanneling()) {
+			interruptCast(game);
+		}
+	}
+
+	/** Ends the cast the unit is in, whether its effect is still to come or it is held in a channel; no order is left. */
+	public void interruptCast(final CSimulation game) {
 		// the channel's own lock does not hold an end the engine makes; the end of the channel lifts it
 		this.channelOrdersLocked = false;
 		order(game, new COrderNoTarget(this.playerIndex, 0, OrderIds.stop, false), false);
@@ -3006,10 +3365,24 @@ public class CUnit extends CWidget implements GoneFromGame {
 			standIfWalking(game);
 		}
 		this.scriptPaused = paused;
-		setPaused(paused);
+		setPaused(paused, game);
 		if (paused && !wasPaused && this.paused) {
 			CUnitPlacement.separateFromOverlapping(this, game);
 			standFromWork();
+		}
+	}
+
+	/**
+	 * Measured on 1.29: the start of a pause by PauseUnit gives the unit the order of a stun and then undefend; its end was
+	 * not measured to give any.
+	 */
+	public void firePauseOrderEvents(final CSimulation game) {
+		if (isDead() || !this.paused) {
+			return;
+		}
+		fireOrderEvents(game, new COrderNoTarget(this.playerIndex, 0, OrderIds.stunned, false));
+		if (!isDead() && !isRemovedFromGame()) {
+			CUnitStats.orderAbilitiesOff(this, game);
 		}
 	}
 
@@ -3032,7 +3405,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 		}
 		else if ((this.scriptPauseCount > 0) && (--this.scriptPauseCount == 0)) {
 			this.scriptPaused = false;
-			setPaused(false);
+			setPaused(false, game);
 		}
 	}
 
@@ -3221,6 +3594,10 @@ public class CUnit extends CWidget implements GoneFromGame {
 			}
 			CUnitAggro.resetFightAfterRevival(this);
 			simulation.joinCreepCamps(this);
+			if (this.orders.currentBehavior == null) {
+				// Its death left it without one.
+				this.orders.currentBehavior = this.stopBehavior;
+			}
 		}
 		this.stateNotifier.lifeChanged();
 	}
@@ -3281,6 +3658,15 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	void setEventOrderId(final int eventOrderId) {
 		this.eventOrderId = eventOrderId;
+	}
+
+	/** Whether the unit is on the rally order it came out with, which the events of the end of its training do not see. */
+	public boolean isOnUnseenRallyOrder() {
+		return (this.unseenRallyOrder != null) && (this.unseenRallyOrder == getCurrentOrder());
+	}
+
+	void setUnseenRallyOrder(final COrder rallyOrder) {
+		this.unseenRallyOrder = rallyOrder;
 	}
 
 	int getCastOrderId() {
@@ -3377,8 +3763,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	/** A flyer stays in the air and a ship on the water: neither becomes an obstacle for the units on the ground. */
 	private boolean staysOffTheGround() {
-		final MovementType ownType = this.scriptMovementOverride != null ? this.scriptMovementOverride
-				: getUnitType().getMovementType();
+		final MovementType ownType = getOwnMovementType();
 		return (ownType == MovementType.FLY) || (ownType == MovementType.FLOAT);
 	}
 
@@ -3454,6 +3839,24 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return rallyPoint;
 	}
 
+	/**
+	 * Where a unit just made goes: a worker sent to a tree that is felled by now takes the nearest one standing to it.
+	 */
+	public AbilityTarget getRallyTarget(final CSimulation game, final CUnit made) {
+		final AbilityTarget rallyTarget = getRallyTarget(game);
+		if ((rallyTarget instanceof final CDestructable felled) && felled.isDead()
+				&& felled.getDestType().getTargetedAs().contains(CTargetType.TREE)) {
+			final CAbilityHarvest harvest = made.getFirstAbilityOfType(CAbilityHarvest.class);
+			if (harvest != null) {
+				final CDestructable standing = CBehaviorReturnResources.findNearestTree(made, harvest, game, felled);
+				if (standing != null) {
+					return standing;
+				}
+			}
+		}
+		return rallyTarget;
+	}
+
 	@Override
 	public <T> T visit(final AbilityTargetVisitor<T> visitor) {
 		return visitor.accept(this);
@@ -3491,7 +3894,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 	public CAbilityGoldMinable getGoldMineData() {
 		for (int i = 0, n = this.abilities.size(); i < n; i++) {
 			final CAbility ability = this.abilities.get(i);
-			if (ability instanceof CAbilityGoldMinable) {
+			if (CAbilityGoldMinable.isGoldMinable(ability)) {
 				return (CAbilityGoldMinable) ability;
 			}
 		}
@@ -3511,7 +3914,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 	public int getGold() {
 		for (int i = 0, n = this.abilities.size(); i < n; i++) {
 			final CAbility ability = this.abilities.get(i);
-			if (ability instanceof CAbilityGoldMinable) {
+			if (CAbilityGoldMinable.isGoldMinable(ability)) {
 				return ((CAbilityGoldMinable) ability).getGold();
 			}
 			if (ability instanceof CAbilityOverlayedMine) {
@@ -3523,7 +3926,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 
 	public void setGold(final int goldAmount) {
 		for (final CAbility ability : this.abilities) {
-			if (ability instanceof CAbilityGoldMinable) {
+			if (CAbilityGoldMinable.isGoldMinable(ability)) {
 				((CAbilityGoldMinable) ability).setGold(goldAmount);
 			}
 			if (ability instanceof CAbilityOverlayedMine) {
@@ -3546,8 +3949,39 @@ public class CUnit extends CWidget implements GoneFromGame {
 				&& (this.moveBehavior != null) && (this.moveBehavior.getRangedBehavior() == null);
 	}
 
+	/** 1.29: a creep reads attack on its way to a structure outside its acquisition range and while it hits it. */
+	public boolean isGoingForFarStructure() {
+		if (!this.aggro.guarding) {
+			return false;
+		}
+		if (this.aggro.structureWalkTarget != null) {
+			return true;
+		}
+		final CBehavior behavior = this.orders.currentBehavior;
+		final boolean attacks = (behavior == this.attackBehavior) || ((behavior == this.moveBehavior)
+				&& (this.moveBehavior != null) && (this.moveBehavior.getRangedBehavior() == this.attackBehavior));
+		if (!attacks || (this.attackBehavior == null) || !(this.attackBehavior.getTarget() instanceof CUnit)) {
+			return false;
+		}
+		final CUnit structure = (CUnit) this.attackBehavior.getTarget();
+		final float near = this.acquisitionRange + structure.getUnitType().getCollisionSize();
+		return structure.isBuilding() && (structure.distanceSquaredNoCollision(this.aggro.guardX,
+				this.aggro.guardY) > (near * near));
+	}
+
+	/** Whether this unit was given its order later than the other one, in the same step too. */
+	public boolean isOrderedAfter(final CUnit other) {
+		return this.orders.orderNumber > other.orders.orderNumber;
+	}
+
 	public COrder getCurrentOrder() {
 		return this.orders.lastStartedOrder;
+	}
+
+	/** The unit has no order any more, while it goes on with what it does. */
+	public void forgetCurrentOrder() {
+		this.orders.lastStartedOrder = null;
+		this.stateNotifier.ordersChanged();
 	}
 
 	/**
@@ -3649,11 +4083,18 @@ public class CUnit extends CWidget implements GoneFromGame {
 	/** absorbingItem is the held item that took in all the charges of the picked up one, or null. */
 	public void onPickUpItem(final CSimulation game, final CItem item, final boolean playUserUISounds,
 			final CItem absorbingItem) {
+		onPickUpItem(game, item, playUserUISounds, absorbingItem, true);
+	}
+
+	public void onPickUpItem(final CSimulation game, final CItem item, final boolean playUserUISounds,
+			final CItem absorbingItem, final boolean fireEvents) {
 		this.stateNotifier.inventoryChanged();
 		if (playUserUISounds) {
 			game.unitPickUpItemEvent(this, item);
 		}
-		CUnitEvents.firePickUpItemEvents(this, game, item, absorbingItem);
+		if (fireEvents) {
+			CUnitEvents.firePickUpItemEvents(this, game, item, absorbingItem);
+		}
 	}
 
 	public void onEquipItem(final CSimulation game, final CItem item) {
@@ -3664,6 +4105,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 	public void onUnequipItem(final CSimulation game, final CItem item) {
 		this.stateNotifier.inventoryChanged();
 		fireUnequipItemEvents(game, item);
+	}
+
+	/** An item the unit holds is in another place of its inventory. */
+	public void onItemMoved() {
+		this.stateNotifier.inventoryChanged();
 	}
 
 	public void onItemChargesChanged() {
@@ -3749,7 +4195,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 		for (final CAbility ability : new ArrayList<>(this.abilities)) {
 			ability.onUnitRemovedFromGame(simulation, this);
 			if (!wasDead && (ability instanceof final CAbilityOverlayedMine overlayedMine)) {
-				overlayedMine.revealParentMine();
+				overlayedMine.revealParentMine(simulation);
 			}
 		}
 		killPathingInstance();
@@ -3785,7 +4231,7 @@ public class CUnit extends CWidget implements GoneFromGame {
 		final CBehavior behavior = this.orders.currentBehavior;
 		final CBehavior interrupted = this.orders.interruptedBehavior;
 		if ((behavior != null) && behavior.endsOnRemoval()) {
-			this.orders.currentBehavior = null;
+			this.orders.currentBehavior = this.stopBehavior;
 			behavior.end(simulation, true);
 		}
 		// What a stun or sleep only held up.
@@ -4104,6 +4550,17 @@ public class CUnit extends CWidget implements GoneFromGame {
 		CUnitEvents.fireItemEvents(this, game, item, unitEvent, playerEvent);
 	}
 
+	/** Measured: a new unit whose autocast is on from the start tells of the order that turns it on. */
+	void fireOrderEventsOfFirstAutocast(final CSimulation game) {
+		if (this.autocastAbility instanceof GenericSingleIconActiveAbility) {
+			final GenericSingleIconActiveAbility ability = (GenericSingleIconActiveAbility) this.autocastAbility;
+			if (ability.getAutoCastOnOrderId() != 0) {
+				fireOrderEvents(game, new COrderNoTarget(this.playerIndex, ability.getHandleId(),
+						ability.getAutoCastOnOrderId(), false));
+			}
+		}
+	}
+
 	public void fireOrderEvents(final CSimulation game, final COrderNoTarget order) {
 		CUnitEvents.fireOrderEvents(this, game, order);
 	}
@@ -4280,19 +4737,39 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return CUnitVisibility.getCurrentSightRadius(this, game);
 	}
 
-	/** Changes what is added to the unit's sight radius by day and by night. */
+	/** Changes what is added to the unit's sight radius by day and by night; the radius glides to it. */
+	public void addSightBonus(final CSimulation game, final float bonus) {
+		final float before = CUnitVisibility.getSightTarget(this, game);
+		this.visibility.sightBonus += bonus;
+		glideSightFrom(game, before);
+	}
+
+	/** For a change made where there is no game at hand: the radius has it at once. */
 	public void addSightBonus(final float bonus) {
 		this.visibility.sightBonus += bonus;
 	}
 
-	public void addUltravision() {
+	public void addUltravision(final CSimulation game) {
+		final float before = CUnitVisibility.getSightTarget(this, game);
 		this.visibility.ultravisionSources++;
+		glideSightFrom(game, before);
 	}
 
-	public void removeUltravision() {
+	public void removeUltravision(final CSimulation game) {
 		if (this.visibility.ultravisionSources > 0) {
+			final float before = CUnitVisibility.getSightTarget(this, game);
 			this.visibility.ultravisionSources--;
+			glideSightFrom(game, before);
 		}
+	}
+
+	void glideSightFrom(final CSimulation game, final float targetBefore) {
+		CUnitVisibility.glideSight(this, game, CUnitVisibility.getSightTarget(this, game) - targetBefore);
+	}
+
+	/** To be called once the unit is made: from now on its sight radius glides to what changes make of it. */
+	public void startSightGlides() {
+		this.visibility.sightGlidesOn = true;
 	}
 
 	public EnumSet<CTargetType> getTargetedAs() {
@@ -4482,6 +4959,46 @@ public class CUnit extends CWidget implements GoneFromGame {
 		this.attackModifiers.remove(modifier);
 	}
 
+	public void addBonusSource(final CUnitBonusSource source) {
+		if (this.bonusSources == null) {
+			this.bonusSources = new ArrayList<>(2);
+		}
+		this.bonusSources.add(source);
+	}
+
+	public boolean hasEventCasts() {
+		return this.eventCasts != null;
+	}
+
+	public List<CAbilityCastOnEvent> getEventCasts() {
+		return this.eventCasts == null ? Collections.emptyList() : this.eventCasts;
+	}
+
+	public void addEventCast(final CAbilityCastOnEvent ability) {
+		if (this.eventCasts == null) {
+			this.eventCasts = new ArrayList<>(2);
+		}
+		this.eventCasts.add(ability);
+	}
+
+	public void removeEventCast(final CAbilityCastOnEvent ability) {
+		if (this.eventCasts != null) {
+			this.eventCasts.remove(ability);
+			if (this.eventCasts.isEmpty()) {
+				this.eventCasts = null;
+			}
+		}
+	}
+
+	public void removeBonusSource(final CUnitBonusSource source) {
+		if (this.bonusSources != null) {
+			this.bonusSources.remove(source);
+			if (this.bonusSources.isEmpty()) {
+				this.bonusSources = null;
+			}
+		}
+	}
+
 	public void beginCooldown(final CSimulation game, final War3ID abilityId, final float cooldownDuration) {
 		if (abilityId == null) {
 			return;
@@ -4513,6 +5030,16 @@ public class CUnit extends CWidget implements GoneFromGame {
 		fireCooldownsChangedEvent();
 	}
 
+	/** Takes seconds off the cooldown that runs under the key, if one does. */
+	public void shortenCooldown(final CSimulation game, final War3ID key, final float seconds) {
+		final int remaining = getCooldownRemainingTicks(game, key);
+		if ((remaining > 0) && (seconds > 0)) {
+			this.rawcodeToCooldownExpireTime.put(key.getValue(),
+					game.getGameTurnTick() + Math.max(0, remaining - CTimer.wholeSteps(seconds)));
+			fireCooldownsChangedEvent();
+		}
+	}
+
 	private void forgetOwnCooldown(final CAbility ability) {
 		for (int i = this.ownCooldowns.size() - 1; i >= 0; i--) {
 			if (this.ownCooldowns.get(i).ability == ability) {
@@ -4530,12 +5057,28 @@ public class CUnit extends CWidget implements GoneFromGame {
 		return null;
 	}
 
+	/** @return the one before, to be put back after the power up acted */
+	public CAbility setPowerUpAbility(final CAbility ability) {
+		final CAbility before = this.powerUpAbility;
+		this.powerUpAbility = ability;
+		return before;
+	}
+
+	/** Whether the order is how a power up being picked up acts, which no script hears of (measured on 1.29). */
+	boolean isPowerUpOrder(final COrder order) {
+		return (this.powerUpAbility != null) && (order.getAbilityHandleId() == this.powerUpAbility.getHandleId());
+	}
+
 	public boolean hasOwnCooldown(final CAbility ability) {
 		return findOwnCooldown(ability) != null;
 	}
 
 	/** What is left of the cooldown of this ability, which runs under the key unless it has one of its own. */
 	public int getCooldownRemainingTicks(final CSimulation game, final CAbility ability, final War3ID key) {
+		if ((ability != null) && (ability == this.powerUpAbility)) {
+			// Measured on 1.29: a power up acts though its ability is cooling down.
+			return 0;
+		}
 		final CAbilityCooldown own = findOwnCooldown(ability);
 		return (own == null) ? getCooldownRemainingTicks(game, key)
 				: Math.max(0, own.expireTime - game.getGameTurnTick());
@@ -4597,13 +5140,18 @@ public class CUnit extends CWidget implements GoneFromGame {
 	 * and polymorphed units hand them out only if the constants say so.
 	 */
 	public boolean bestowsAuras(final CSimulation game) {
+		return bestowsAurasInItsOwnForm(game) && (game.getGameplayConstants().isPolymorphedUnitsBestowAuras()
+				|| !isUnitType(CUnitTypeJass.POLYMORPHED));
+	}
+
+	/** Whether only a polymorph, if anything, keeps the auras of the unit from others. */
+	public boolean bestowsAurasInItsOwnForm(final CSimulation game) {
 		final CGameplayConstants constants = game.getGameplayConstants();
 		final byte invisLevels = this.visibility.invisLevels;
 		return (!isIllusion() || constants.isIllusionsBestowAuras())
 				&& (!isAnimatedCorpse() || constants.isAnimatedUnitsBestowAuras())
 				&& (((invisLevels & 1) == 0) || constants.isInvisibleUnitsBestowAuras())
-				&& (((invisLevels & 2) == 0) || constants.isBurrowedUnitsBestowAuras())
-				&& (constants.isPolymorphedUnitsBestowAuras() || !isUnitType(CUnitTypeJass.POLYMORPHED));
+				&& (((invisLevels & 2) == 0) || constants.isBurrowedUnitsBestowAuras());
 	}
 
 	public void setRaisable(final boolean raisable) {

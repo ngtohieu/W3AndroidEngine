@@ -1,6 +1,7 @@
 package com.etheller.warsmash.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -66,6 +67,25 @@ class NamedPlacesTest {
 			languages++;
 		}
 		assertEquals(12, languages);
+	}
+
+	@Test
+	void aFailedStartSaysWhatToDoAboveTheTechnicalLine() throws IOException {
+		LauncherText.use(strings(new File(RESOURCES, "values")));
+		final GameResult failed = new GameResult();
+		failed.result = "error";
+		failed.map = "Maps/a.w3x";
+		failed.reason = "NullPointerException";
+		assertEquals(NamedPlaces.gameNotStarted() + "\n\nMaps/a.w3x\nNullPointerException",
+				NamedPlaces.failedStart(failed, "Options"));
+		failed.reason = "NoSuchFileException: Data/data/data.003";
+		assertEquals(NamedPlaces.gameFilesNotFound("Options") + "\n\nMaps/a.w3x\nNoSuchFileException: Data/data/data.003",
+				NamedPlaces.failedStart(failed, "Options"));
+		failed.reason = null;
+		failed.issue = MapIssue.MISSING;
+		assertTrue(NamedPlaces.failedStart(failed, "Options").startsWith(NamedPlaces.gameFilesNotFound("Options")));
+		failed.issue = MapIssue.NO_SINGLE_PLAYER;
+		assertNull(NamedPlaces.failedStart(failed, "Options"));
 	}
 
 	@Test

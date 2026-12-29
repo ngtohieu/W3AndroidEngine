@@ -33,6 +33,16 @@
 					"target": {
 						"type": "getMatchingUnit"
 					}
+				},{
+					"type": "or",
+					"conditions": [{
+						"type": "wasAutoCast"
+					},{
+						"type": "isUnitCorpse",
+						"unit": {
+							"type": "getMatchingUnit"
+						}
+					}]
 				}]
 			},
 			"reason": "THERE_ARE_NO_USABLE_CORPSES_NEARBY"
@@ -40,10 +50,23 @@
 		"extraTargetConditions": [{
 			"type": "setCantUseReasonOnFailure",
 			"condition": {
-				"type": "isUnitValidTarget",
-				"target": {
-					"type": "getAbilityTargetedUnit"
-				}
+				"type": "and",
+				"conditions": [{
+					"type": "isUnitValidTarget",
+					"target": {
+						"type": "getAbilityTargetedUnit"
+					}
+				},{
+					"type": "or",
+					"conditions": [{
+						"type": "wasAutoCast"
+					},{
+						"type": "isUnitCorpse",
+						"unit": {
+							"type": "getAbilityTargetedUnit"
+						}
+					}]
+				}]
 			},
 			"reason": "THERE_ARE_NO_USABLE_CORPSES_NEARBY"
 		}],
@@ -78,6 +101,16 @@
 						"target": {
 							"type": "getMatchingUnit"
 						}
+					},{
+						"type": "or",
+						"conditions": [{
+							"type": "wasAutoCast"
+						},{
+							"type": "isUnitCorpse",
+							"unit": {
+								"type": "getMatchingUnit"
+							}
+						}]
 					}]
 				}
 			}]
@@ -291,9 +324,10 @@
 				}
 			}]
 		},
+		"onAddDisabledAbility": [{
+			"type": "createUnitQueue"
+		}],
 		"onAddAbility": [{
-				"type": "createUnitQueue"
-			},{
 				"type": "createDeathReplacementEffect",
 				"actions": [{
 					"type": "if",
@@ -751,13 +785,14 @@
 				}
 			}]
 		},
-		"onAddAbility": [{
+		"onAddDisabledAbility": [{
 				"type": "createUnitQueue",
 				"name": "summons1"
 			},{
 				"type": "createUnitQueue",
 				"name": "summons2"
-			},{
+		}],
+		"onAddAbility": [{
 				"type": "createDeathReplacementEffect",
 				"actions": [{
 					"type": "if",

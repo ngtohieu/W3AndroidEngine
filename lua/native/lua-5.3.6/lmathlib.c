@@ -244,6 +244,19 @@ static int math_max (lua_State *L) {
 ** all bits from 'l_rand' can be represented, and that 'RANDMAX + 1.0'
 ** will keep full precision (ensuring that 'r' is always less than 1.0.)
 */
+/* WC-DET: a limit of math.random; a fraction is cut to its whole part, map scripts pass such limits */
+static lua_Integer random_limit (lua_State *L, int arg) {
+  int whole;
+  lua_Integer limit = lua_tointegerx(L, arg, &whole);
+  if (!whole) {
+    lua_Number n = luaL_checknumber(L, arg);
+    if (!lua_numbertointeger((n < 0) ? l_mathop(ceil)(n) : l_mathop(floor)(n), &limit))
+      limit = luaL_checkinteger(L, arg);  /* no integer holds it: the usual error */
+  }
+  return limit;
+}
+
+
 static int math_random (lua_State *L) {
   lua_Integer low, up;
   /* WC-DET: the engine's generator (or the deterministic stub) instead of the C library's rand */
@@ -255,12 +268,12 @@ static int math_random (lua_State *L) {
     }
     case 1: {  /* only upper limit */
       low = 1;
-      up = luaL_checkinteger(L, 1);
+      up = random_limit(L, 1);
       break;
     }
     case 2: {  /* lower and upper limits */
-      low = luaL_checkinteger(L, 1);
-      up = luaL_checkinteger(L, 2);
+      low = random_limit(L, 1);
+      up = random_limit(L, 2);
       break;
     }
     default: return luaL_error(L, "wrong number of arguments");

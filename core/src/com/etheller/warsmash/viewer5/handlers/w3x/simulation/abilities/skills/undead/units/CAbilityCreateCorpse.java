@@ -9,6 +9,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityD
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABTargetingBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPassiveSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 import java.util.Arrays;
@@ -76,7 +77,7 @@ public class CAbilityCreateCorpse extends CAbilityPassiveSpellBase {
 			// Measured on 1.29: a Graveyard that is just there has its first corpse at once, one an Acolyte has built
 			// only after the first interval.
 			this.ticksTowardsCorpse = this.built ? 0
-					: (int) StrictMath.ceil(this.interval / WarsmashConstants.SIMULATION_STEP_TIME) - 1;
+					: CTimer.ceilSteps(this.interval) - 1;
 		}
 		if (this.corpses.length != this.maximumCorpses) {
 			// The level changed: the corpses that still have a place keep it.

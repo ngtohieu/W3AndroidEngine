@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.o
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffHitMark;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
@@ -58,6 +59,7 @@ public class CBuffLightningShield extends CBuffTimed {
 					victim.damage(game, this.caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.LIGHTNING,
 							CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerSecond);
 					game.createTemporarySpellEffectOnUnit(victim, getAlias(), CEffectType.SPECIAL);
+					CBuffHitMark.leave(game, victim, getAlias(), 1.0f);
 				}
 				return false;
 			});

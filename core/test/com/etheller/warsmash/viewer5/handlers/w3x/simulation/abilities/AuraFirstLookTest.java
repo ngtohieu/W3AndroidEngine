@@ -34,14 +34,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 
 /**
- * An aura looks for its first units half a second after it is gained, which is on its tenth tick, and every two
- * seconds after that.
+ * An aura takes in the unit that has it at once. It looks for its first other units 0.6 s after it is gained,
+ * which is on its tenth tick, and every two seconds after that.
  */
 class AuraFirstLookTest {
 	private static final War3ID AURA = War3ID.fromString("AHas");
 	private static final War3ID BUFF = War3ID.fromString("BHas");
 	private static final int GAINED = 1000;
-	private static final int HALF_SECOND = 10;
+	private static final int FIRST_LOOK = 12;
 	private static final int TWO_SECONDS = 40;
 
 	static final class TestSimulation extends CSimulation {
@@ -171,9 +171,12 @@ class AuraFirstLookTest {
 		}
 	}
 
+	/** The unit with the aura has its buff from the moment it gained the aura. */
 	private void assertLooks(final Integer... ticks) {
 		assertEquals(Arrays.asList(ticks), this.ally.buffTicks);
-		assertEquals(Arrays.asList(ticks), this.hero.buffTicks);
+		final List<Integer> ofTheHero = new ArrayList<>(Arrays.asList(ticks));
+		ofTheHero.add(0, GAINED);
+		assertEquals(ofTheHero, this.hero.buffTicks);
 	}
 
 	@Test
@@ -185,59 +188,59 @@ class AuraFirstLookTest {
 		this.hero.weighsTargetWords = true;
 		this.ally.weighsTargetWords = true;
 		this.aura.setTargetsAllowed(CTargetType.parseTargetTypeSet("ground,player"));
-		ticks(HALF_SECOND);
-		assertLooks(GAINED + HALF_SECOND);
+		ticks(FIRST_LOOK);
+		assertLooks(GAINED + FIRST_LOOK);
 	}
 
 	@Test
-	void nobodyHasTheBuffBeforeHalfASecond() {
-		ticks(HALF_SECOND - 1);
+	void onlyTheCarrierHasTheBuffBeforeTheFirstLook() {
+		ticks(FIRST_LOOK - 1);
 		assertLooks();
 	}
 
 	@Test
-	void theFirstLookComesAtHalfASecondAndTheNextTwoSecondsLater() {
-		ticks(HALF_SECOND);
-		assertLooks(GAINED + HALF_SECOND);
+	void theFirstLookComesAfterSixTenthsAndTheNextTwoSecondsLater() {
+		ticks(FIRST_LOOK);
+		assertLooks(GAINED + FIRST_LOOK);
 		ticks(TWO_SECONDS - 1);
-		assertLooks(GAINED + HALF_SECOND);
+		assertLooks(GAINED + FIRST_LOOK);
 		ticks(1);
-		assertLooks(GAINED + HALF_SECOND, GAINED + HALF_SECOND + TWO_SECONDS);
+		assertLooks(GAINED + FIRST_LOOK, GAINED + FIRST_LOOK + TWO_SECONDS);
 	}
 
 	@Test
 	void aLevelChangeDoesNotStartTheWaitAgain() {
 		ticks(5);
 		this.aura.setLevel(this.game, this.hero, 2);
-		ticks(HALF_SECOND - 5);
-		assertLooks(GAINED + HALF_SECOND);
+		ticks(FIRST_LOOK - 5);
+		assertLooks(GAINED + FIRST_LOOK);
 	}
 
 	@Test
 	void aRevivedHeroDoesNotWaitAgain() {
-		ticks(HALF_SECOND);
+		ticks(FIRST_LOOK);
 		TestObjects.set(this.hero, "life", 0f);
 		this.aura.onDeath(this.game, this.hero);
 		this.game.tick += 100;
 		TestObjects.set(this.hero, "life", 100f);
 		ticks(1);
-		assertLooks(GAINED + HALF_SECOND, GAINED + HALF_SECOND + 101);
+		assertLooks(GAINED + FIRST_LOOK, GAINED + FIRST_LOOK + 101);
 	}
 
 	@Test
-	void anAuraThatWaitedForItsResearchLooksHalfASecondAfterIt() {
+	void anAuraThatWaitedForItsResearchLooksSixTenthsAfterIt() {
 		this.aura.setDisabled(true, CAbilityDisableType.REQUIREMENTS);
 		ticks(100);
 		assertLooks();
 		this.aura.setDisabled(false, CAbilityDisableType.REQUIREMENTS);
-		ticks(HALF_SECOND);
-		assertLooks(GAINED + 100 + HALF_SECOND);
+		ticks(FIRST_LOOK);
+		assertLooks(GAINED + 100 + FIRST_LOOK);
 	}
 
 	@Test
 	void anAuraOfAnOldSaveKeepsItsNextLook() {
 		TestObjects.set(this.aura, "nextAreaCheck", GAINED + 3);
-		ticks(HALF_SECOND + 3);
+		ticks(FIRST_LOOK + 3);
 		assertLooks(GAINED + 3);
 	}
 }

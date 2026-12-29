@@ -37,6 +37,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	private static final float COLLISION_INTERVAL = 0.05f;
 	/** Keeps the sum of many small parts of a lizard from missing a whole one by a step. */
 	private static final float WHOLE = 1 - 1e-4f;
+	private static final int LANES = 5;
 
 	private float beastsPerSecond;
 	private float collisionRadius;
@@ -51,6 +52,9 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	private float centerX;
 	private float centerY;
 	private float facing;
+	private boolean middleLaneNext;
+	/** One bit for each lane a lizard has taken in this round. */
+	private int usedLanes;
 	/** Filled only by games saved when the ability itself waited for them. */
 	private final List<PendingExplosion> pendingExplosions = new ArrayList<>();
 
@@ -91,6 +95,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 		this.channelEndTick = simulation.getGameTurnTick() + ticks(getDuration());
 		// The first lizard comes with the effect.
 		this.spawnAccumulator = 1;
+		startLanes();
 		this.facing = (float) caster.angleTo(target);
 		this.centerX = caster.getX();
 		this.centerY = caster.getY();
@@ -133,7 +138,9 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 		final Random random = simulation.getSeededRandom();
 		// Measured on 1.29: the lizards start on a line one area behind the Beastmaster, across the facing and as wide
 		// as the area on either side, and run two areas forward, so they also sweep the ground behind him.
-		final float lateral = ((random.nextFloat() * 2) - 1) * this.areaOfEffect;
+		// The line is split into lanes, and every lane gets one lizard before any gets the next.
+		final int lane = takeLane(random);
+		final float lateral = ((((lane + random.nextFloat()) * 2) / LANES) - 1) * this.areaOfEffect;
 		final float cos = (float) StrictMath.cos(this.facing);
 		final float sin = (float) StrictMath.sin(this.facing);
 		final float startX = (this.centerX - (sin * lateral)) - (cos * this.areaOfEffect);
@@ -183,6 +190,26 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 				this.collisionRadius, this.collisionRadius, COLLISION_INTERVAL, listener, false);
 	}
 
+	void startLanes() {
+		this.middleLaneNext = true;
+		this.usedLanes = 0;
+	}
+
+	int takeLane(final Random random) {
+		if (this.usedLanes == ((1 << LANES) - 1)) {
+			this.usedLanes = 0;
+		}
+		int lane = LANES / 2;
+		if (!this.middleLaneNext) {
+			int skip = random.nextInt(LANES - Integer.bitCount(this.usedLanes));
+			for (lane = 0; ((this.usedLanes & (1 << lane)) != 0) || (skip-- > 0); lane++) {
+			}
+		}
+		this.middleLaneNext = false;
+		this.usedLanes |= 1 << lane;
+		return lane;
+	}
+
 	private void explode(final CSimulation simulation, final CUnit caster, final float x, final float y) {
 		simulation.spawnSpellEffectOnPoint(x, y, this.facing, getAlias(), CEffectType.SPECIAL, 0).remove();
 		final List<CUnit> targets = new ArrayList<>();
@@ -200,7 +227,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 	}
 
 	private static int ticks(final float seconds) {
-		return StrictMath.round(seconds / WarsmashConstants.SIMULATION_STEP_TIME);
+		return CTimer.ceilSteps(seconds);
 	}
 
 	@Override

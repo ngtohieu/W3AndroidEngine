@@ -10,7 +10,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 
 public class CUnitDefaultThornsListener implements CUnitAttackDamageTakenListener {
-	private final static CDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
+	private final static CDamageFlags DAMAGE_FLAGS = CSpellDamageFlags.notOfASpell();
 
 	private boolean percentage;
 	private float amount;

@@ -156,6 +156,7 @@ final class MapViewerUnits {
 				final float angle = (float) Math.toDegrees(unitAngle);
 				final CUnit simulationUnit = viewer.simulation.internalCreateUnit(unitId, playerIndex, unitX, unitY,
 						angle, buildingPathingPixelMap, editorConfigHitPointPercent, editorConfigManaAmount);
+				simulationUnit.startSightGlides();
 				if ((customTeamColor != -1) && viewer.renderUnitTypeData.isAllowCustomTeamColor(unitId)
 						&& (customTeamColor != viewer.simulation.getPlayer(playerIndex).getColor())) {
 					// A color chosen for the placed unit is not derivable from its owner, so a loaded game needs it saved.
@@ -279,7 +280,8 @@ final class MapViewerUnits {
 			final float x = unitX - renderShadowType.getX();
 			final float y = unitY - renderShadowType.getY();
 			return viewer.terrain.addUnitShadowSplat(renderShadowType.getTexture(), x, y, x + renderShadowType.getWidth(),
-					y + renderShadowType.getHeight(), 3, blobShadowColor(viewer.isPackageInterface()), false);
+					y + renderShadowType.getHeight(), 3, blobShadowColor(viewer.isPackageInterface()),
+					renderShadowType.isOnWater() && !viewer.isPackageInterface());
 		}
 		return null;
 	}
@@ -308,6 +310,7 @@ final class MapViewerUnits {
 		for (final CUnit unit : game.getUnitsIncludingNew()) {
 			controller.removeUnit(unit);
 		}
+		viewer.worldScene.endAfterlives();
 		for (final RenderFogGhost ghost : viewer.fogGhosts) {
 			ghost.remove(viewer);
 		}
@@ -336,6 +339,10 @@ final class MapViewerUnits {
 	private static void finishLoading(final War3MapViewer viewer, final Collection<CDestructable> preparedDestructables) {
 		final Set<CDestructable> current = new HashSet<>(viewer.simulation.getDestructables());
 		for (final CDestructable destructable : preparedDestructables) {
+			if ((destructable.getScriptSkin() != null) && current.contains(destructable)
+					&& !destructable.isRemovedFromGame()) {
+				viewer.setDestructableSkin(destructable, destructable.getScriptSkin());
+			}
 			final RenderDestructable peer = viewer.destructableToRenderPeer.get(destructable);
 			if (!current.contains(destructable) || destructable.isRemovedFromGame()) {
 				if (peer != null) {
@@ -402,7 +409,7 @@ final class MapViewerUnits {
 		viewer.widgets.add(renderUnit);
 		viewer.units.add(renderUnit);
 		renderUnitType.prioritizeModels();
-		final float[] vertexColor = unit.getVertexColor();
+		final float[] vertexColor = unit.getShownVertexColor();
 		if (vertexColor != null) {
 			renderUnit.setVertexColoring(viewer, vertexColor[0], vertexColor[1], vertexColor[2], vertexColor[3]);
 		}

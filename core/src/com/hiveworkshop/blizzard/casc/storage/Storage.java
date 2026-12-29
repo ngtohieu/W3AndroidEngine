@@ -16,6 +16,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.TreeMap;
+import java.util.Locale;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -474,6 +477,50 @@ public class Storage implements AutoCloseable {
 		return older;
 	}
 
+	private static String dataFileName(final int index) {
+		final StringBuilder builder = new StringBuilder();
+		builder.append(DATA_FILE_NAME);
+		builder.append('.');
+		final String extensionNumber = Integer.toUnsignedString(index);
+		final int extensionZeroCount = DATA_FILE_EXTENSION_LENGTH - extensionNumber.length();
+		for (int i = 0; i < extensionZeroCount; i += 1) {
+			builder.append('0');
+		}
+		builder.append(extensionNumber);
+		return builder.toString();
+	}
+
+	/**
+	 * The data files that the current index of each bucket points at and that are not in the folder, by number.
+	 *
+	 * @param dataFolder Path of the CASC data folder.
+	 * @throws IOException If an index cannot be read.
+	 */
+	public static List<String> missingDataFiles(final Path dataFolder) throws IOException {
+		final Path folder = dataFolder.resolve(DATA_FOLDER_NAME);
+		// the bucket and then the version, both in hexadecimal digits of a fixed number, make the name
+		final Map<String, Path> current = new TreeMap<>();
+		try (final DirectoryStream<Path> indexFiles = Files.newDirectoryStream(folder, "*." + INDEX_FILE_EXTENSION)) {
+			for (final Path indexFile : indexFiles) {
+				final String name = indexFile.getFileName().toString();
+				current.merge(name.substring(0, 2).toLowerCase(Locale.ROOT), indexFile,
+						(left, right) -> left.getFileName().toString().compareToIgnoreCase(
+								right.getFileName().toString()) >= 0 ? left : right);
+			}
+		}
+		final BitSet stores = new BitSet();
+		for (final Path indexFile : current.values()) {
+			new IndexFile(ByteBuffer.wrap(Files.readAllBytes(indexFile))).markStores(stores);
+		}
+		final List<String> missing = new ArrayList<>();
+		for (int index = stores.nextSetBit(0); index >= 0; index = stores.nextSetBit(index + 1)) {
+			if (!Files.exists(folder.resolve(dataFileName(index)))) {
+				missing.add(dataFileName(index));
+			}
+		}
+		return missing;
+	}
+
 	private synchronized FileChannel getDataFileChannel(final int index) throws IOException {
 		if (closed) {
 			throw new ClosedChannelException();
@@ -486,17 +533,7 @@ public class Storage implements AutoCloseable {
 				throw new MalformedCASCStructureException("storage data file index too large");
 			}
 
-			final StringBuilder builder = new StringBuilder();
-			builder.append(DATA_FILE_NAME);
-			builder.append('.');
-			final String extensionNumber = Integer.toUnsignedString(index);
-			final int extensionZeroCount = DATA_FILE_EXTENSION_LENGTH - extensionNumber.length();
-			for (int i = 0; i < extensionZeroCount; i += 1) {
-				builder.append('0');
-			}
-			builder.append(extensionNumber);
-
-			final Path filePath = folder.resolve(builder.toString());
+			final Path filePath = folder.resolve(dataFileName(index));
 			fileChannel = FileChannel.open(filePath, StandardOpenOption.READ);
 			channelMap.put(index, fileChannel);
 		}

@@ -22,7 +22,11 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWalkableState;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 
 /**
  * The simulation and the pathing grid of the loading game are read in place. A save from before a field existed brings
@@ -235,5 +239,46 @@ class InPlaceAddedFieldsTest {
 		current.loadInto(target, "simulation");
 		assertNotNull(TestObjects.get(target, "combatRandom"));
 		assertEquals(false, TestObjects.get(target, "started"));
+	}
+
+	/** A bridge or gate that was down when an older version saved must not carry anybody again. */
+	@Test
+	void aWalkableThatWasDownInAnOldSaveIsDownAfterLoading() throws Exception {
+		for (final float life : new float[] { 0, 500 }) {
+			final CDestructable saved = TestObjects.allocate(CDestructable.class);
+			TestObjects.set(saved, "life", life);
+			final InPlaceOldSave old = InPlaceOldSave.of(saved, "bridge").without(CDestructable.class, "walkableState");
+
+			final CDestructable placed = TestObjects.allocate(CDestructable.class);
+			TestObjects.set(placed, "life", life == 0 ? 500f : 0f);
+			placed.setWalkableState(new CWalkableState("bridge.mdx", 10, 0, 1, 1, 1));
+			placed.getWalkableState().play(life == 0 ? "stand" : "death", 0);
+			old.loadInto(placed, "bridge");
+			assertEquals(life, placed.getLife());
+			assertEquals(life == 0 ? "death" : "stand", placed.getWalkableState().getAnimation());
+			assertTrue(placed.getWalkableState().ticksPlayed(0) >= (life == 0 ? 100000 : 0));
+			assertEquals(10, placed.getWalkableState().getZ());
+		}
+	}
+
+	/** A walk to a target the owner has not seen yet, begun before the walk kept where that stood at the order. */
+	@Test
+	void anOldSavesAttackOnATargetNeverSeenDoesNotGoToTheMiddleOfTheMap() throws Exception {
+		for (final boolean seen : new boolean[] { false, true }) {
+			final CUnit target = TestObjects.allocate(CUnit.class);
+			TestObjects.set(target, "x", 700f);
+			TestObjects.set(target, "y", 800f);
+			final CBehaviorMove saved = TestObjects.allocate(CBehaviorMove.class);
+			TestObjects.set(saved, "followUnit", target);
+			TestObjects.set(saved, "followSeen", seen);
+			TestObjects.set(saved, "followSeenX", seen ? 300f : 0f);
+			TestObjects.set(saved, "followSeenY", seen ? 400f : 0f);
+			final InPlaceOldSave old = InPlaceOldSave.of(saved, "walk").without(CBehaviorMove.class,
+					"unseenTargetNeverSighted");
+			final CBehaviorMove walk = TestObjects.allocate(CBehaviorMove.class);
+			old.loadInto(walk, "walk");
+			assertEquals(seen ? 300f : 700f, TestObjects.get(walk, "followSeenX"));
+			assertEquals(seen ? 400f : 800f, TestObjects.get(walk, "followSeenY"));
+		}
 	}
 }

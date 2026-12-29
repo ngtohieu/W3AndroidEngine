@@ -10,9 +10,15 @@ import java.util.Random;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CCreepCastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CSpellArea;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
@@ -38,12 +44,19 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 	 * twice more (thresholds 10, 20 and 40 on Knights, Footmen and Gryphon Riders: 1 to 3 more bites, 2 in four of six).
 	 */
 	private static final int BITES_AFTER_THRESHOLD = 2;
+	/** How long a unit of the swarm with a spell for the enemy it bit is left to cast it. */
+	private static final float CAST_TIME = 1f;
 
 	private int swarmSize;
 	private float releaseInterval;
 	private int maxPerTarget;
 	private float returnFactor;
 	private float returnThreshold;
+	@SavedDefault("0")
+	private float manaPerReturn;
+	/** More than 0 where all friends this near to the caster are healed and not only the caster. */
+	@SavedDefault("0")
+	private float healingArea;
 	private War3ID locustType;
 	private float areaOfEffect;
 	private int channelEndTick;
@@ -68,6 +81,8 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 		this.maxPerTarget = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0);
 		this.returnFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
 		this.returnThreshold = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_E + level, 0);
+		this.manaPerReturn = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_F + level, 0);
+		this.healingArea = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_G + level, 0);
 		this.locustType = War3ID.fromFieldValue(worldEditorAbility.getFieldAsString(AbilityFields.UNIT_ID + level, 0));
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
 	}
@@ -101,6 +116,12 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 		return tick < this.channelEndTick;
 	}
 
+	/** Measured on 1.29: the finish and endcast events come about two seconds after the cast began, not with the swarm's end. */
+	@Override
+	public boolean isCastToldOverAfterBackswing() {
+		return true;
+	}
+
 	private void updateLocusts(final CSimulation simulation, final CUnit caster) {
 		final int tick = simulation.getGameTurnTick();
 		final Map<CUnit, Integer> attackersPerTarget = new HashMap<>();
@@ -129,7 +150,7 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 						locust.state = LocustState.ATTACK;
 						locust.target = target;
 						locust.reorderTick = tick + ticks(REORDER_INTERVAL);
-						locust.unit.order(simulation, OrderIds.attack, target);
+						locust.unit.orderShownAs(simulation, OrderIds.attack, OrderIds.attackonce, target);
 					}
 					else {
 						wander(simulation, caster, locust);
@@ -139,14 +160,22 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 			case ATTACK:
 				if (locust.bitten) {
 					locust.bitten = false;
+					final boolean casts = castOnBitten(simulation, locust);
 					locust.target = null;
+					if (casts) {
+						locust.state = LocustState.WANDER;
+						locust.wanderX = Float.MAX_VALUE;
+						locust.reorderTick = tick + ticks(CAST_TIME);
+						break;
+					}
 					if (locust.carried >= this.returnThreshold) {
 						locust.bitesAfterThreshold++;
 					}
 					if (locust.bitesAfterThreshold > BITES_AFTER_THRESHOLD) {
 						locust.state = LocustState.RETURN;
 						locust.reorderTick = tick + ticks(REORDER_INTERVAL);
-						locust.unit.order(simulation, OrderIds.move, new AbilityPointTarget(caster.getX(), caster.getY()));
+						locust.unit.orderShownAs(simulation, OrderIds.move, OrderIds._locustwander,
+								new AbilityPointTarget(caster.getX(), caster.getY()));
 					}
 					else {
 						wander(simulation, caster, locust);
@@ -154,23 +183,58 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 				}
 				else if (tick >= locust.reorderTick) {
 					locust.reorderTick = tick + ticks(REORDER_INTERVAL);
-					locust.unit.order(simulation, OrderIds.attack, locust.target);
+					locust.unit.orderShownAs(simulation, OrderIds.attack, OrderIds.attackonce, locust.target);
 				}
 				break;
 			case RETURN:
 				if (locust.unit.distance(caster) <= RETURN_RANGE) {
-					caster.heal(simulation, locust.carried * this.returnFactor);
+					bringHome(simulation, caster, locust.carried * this.returnFactor);
 					locust.carried = 0;
 					locust.bitesAfterThreshold = 0;
 					wander(simulation, caster, locust);
 				}
 				else if (tick >= locust.reorderTick) {
 					locust.reorderTick = tick + ticks(REORDER_INTERVAL);
-					locust.unit.order(simulation, OrderIds.move, new AbilityPointTarget(caster.getX(), caster.getY()));
+					locust.unit.orderShownAs(simulation, OrderIds.move, OrderIds._locustwander,
+								new AbilityPointTarget(caster.getX(), caster.getY()));
 				}
 				break;
 			}
 		}
+	}
+
+	private void bringHome(final CSimulation simulation, final CUnit caster, final float life) {
+		if (this.manaPerReturn > 0) {
+			caster.restoreMana(simulation, this.manaPerReturn);
+		}
+		if (this.healingArea <= 0) {
+			caster.heal(simulation, life);
+			return;
+		}
+		simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.healingArea, (friend) -> {
+			if (!friend.isDead() && !friend.isBuilding() && CSpellArea.isFriend(simulation, caster, friend)
+					&& !this.locusts.containsKey(friend)) {
+				friend.heal(simulation, life);
+			}
+			return false;
+		});
+	}
+
+	private static boolean castOnBitten(final CSimulation simulation, final Locust locust) {
+		if ((locust.target == null) || locust.target.isDead()) {
+			return false;
+		}
+		for (final CAbility ability : locust.unit.getAbilities()) {
+			if ((ability instanceof CAutocastAbility) && (ability instanceof GenericSingleIconActiveAbility)
+					&& !ability.isDisabled()) {
+				final int orderId = ((GenericSingleIconActiveAbility) ability).getBaseOrderId();
+				if ((orderId != 0) && !CCreepCastAbility.hasSpellBuff(ability, locust.target)
+						&& locust.unit.order(simulation, orderId, locust.target)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -185,7 +249,8 @@ public class CAbilityLocustSwarm extends CAbilityNoTargetSpellBase {
 		locust.wanderX = caster.getX() + (float) (StrictMath.cos(angle) * distance);
 		locust.wanderY = caster.getY() + (float) (StrictMath.sin(angle) * distance);
 		locust.reorderTick = simulation.getGameTurnTick() + ticks(REORDER_INTERVAL);
-		locust.unit.order(simulation, OrderIds.move, new AbilityPointTarget(locust.wanderX, locust.wanderY));
+		locust.unit.orderShownAs(simulation, OrderIds.move, OrderIds._locustwander,
+								new AbilityPointTarget(locust.wanderX, locust.wanderY));
 	}
 
 	private boolean isValidTarget(final CSimulation simulation, final CUnit caster, final CUnit target) {

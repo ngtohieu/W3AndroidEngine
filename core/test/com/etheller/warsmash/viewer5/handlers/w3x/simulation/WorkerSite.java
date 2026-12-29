@@ -46,6 +46,7 @@ final class WorkerSite {
 		TestObjects.set(this.game, "cheatBuildSpeed", 1f);
 		TestObjects.set(this.game, "queuedRequirementUpdates", new HashMap<>());
 		TestObjects.set(this.game, "postUpdateCallbacks", new ArrayList<>());
+		TestObjects.set(this.game, "spellEffectListeners", new ArrayList<>());
 		TestObjects.set(this.game, "simulationRenderController", ignoring(SimulationRenderController.class));
 		this.game.player = this.player;
 		setResources(1000, 1000);

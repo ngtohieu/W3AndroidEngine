@@ -167,6 +167,11 @@ public class Doodad {
 		return true;
 	}
 
+	/** The type it looks like, which is its own where the map names none. */
+	public War3ID getSkinId() {
+		return this.skinId;
+	}
+
 	public War3ID getId() {
 		return this.id;
 	}

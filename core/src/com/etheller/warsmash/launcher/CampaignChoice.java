@@ -252,8 +252,34 @@ public final class CampaignChoice {
 
 	/** The scene behind a campaign's pages: the recording of its look, or the live model of a campaign's own background. */
 	public static String campaignScene(final CampaignCatalog.Entry look) {
-		return look.hasOwnBackground() ? OWN_BACKGROUND_SCENE : campaignScene(look.getSection());
+		if (!look.hasOwnBackground()) {
+			return campaignScene(look.getSection());
+		}
+		// The parts of Forsaken Kingdom have recordings of their own; data without them shows the live model.
+		final String section = look.getSection();
+		return "HumanRE".equalsIgnoreCase(section) ? FORSAKEN_SCENES[0]
+				: "UndeadRE".equalsIgnoreCase(section) ? FORSAKEN_SCENES[1] : OWN_BACKGROUND_SCENE;
 	}
+
+	/** Where the shade of a part's mission page changes across the screen, and how black it is there, as the game's. */
+	public static float[] partShadeStops() {
+		return new float[] { 0, 0.25f, 0.5f, 0.7f, 0.85f, 0.93f, 0.975f, 1 };
+	}
+
+	public static int[] partShadeColours() {
+		return new int[] { 0x00000000, 0x1C000000, 0x45000000, 0x5E000000, 0x73000000, 0xBD000000, 0xE8000000,
+				0xFF000000 };
+	}
+
+	/** The frame of the first window of a campaign of parts, its pieces as parts of the screen's height. */
+	public static final float SIDE_CHAIN_WIDTH = 0.045f;
+	public static final float SIDE_CORNER = 0.2f;
+	/** The cog's size and the place of its middle from the screen's corner, as parts of the corner piece. */
+	public static final float SIDE_COG_SIZE = 0.62f;
+	public static final float SIDE_COG_INSET = 0.18f;
+
+	/** The recordings behind the two campaigns of Forsaken Kingdom. */
+	public static final String[] FORSAKEN_SCENES = { "fk_human", "fk_undead" };
 
 	/** A scene no recording exists of: the model of the campaign's own background is shown live. */
 	public static final String OWN_BACKGROUND_SCENE = "campaign_model";
@@ -263,9 +289,56 @@ public final class CampaignChoice {
 		if (!entry.isCustom()) {
 			return entry;
 		}
+		final CampaignCatalog.Part part = entry.partOfButton(mission);
+		if (part != null) {
+			return part.getLook();
+		}
 		final List<CampaignMission> missions = entry.getMissions(false);
 		return (mission >= 0) && (mission < missions.size()) ? entry.lookOfChapter(missions.get(mission).getHeader())
 				: entry;
+	}
+
+	/** What stands behind a campaign as a whole: its own look, or that of the first part of a campaign of parts. */
+	public static CampaignCatalog.Entry lookOfCampaign(final CampaignCatalog.Entry entry) {
+		return (entry == null) || entry.getParts().isEmpty() ? entry : entry.getParts().get(0).getLook();
+	}
+
+	/** The part whose missions are shown; null for a campaign without parts and for the choice between them. */
+	public static CampaignCatalog.Part shownPart(final CampaignCatalog.Entry entry, final int stored) {
+		return (entry != null) && (stored >= 0) && (stored < entry.getParts().size()) ? entry.getParts().get(stored)
+				: null;
+	}
+
+	/**
+	 * The number of the part whose missions are shown after a game: that of the mission played, which a save loaded
+	 * meanwhile may have changed; the stored one after a map of no part.
+	 *
+	 * @param played the button of the mission played, -1 for none
+	 */
+	public static int partPlayed(final CampaignCatalog.Entry entry, final int played, final int stored) {
+		final int part = entry.getParts().indexOf(entry.partOfButton(played));
+		return part < 0 ? stored : part;
+	}
+
+	/**
+	 * The listed mission of a part to mark: that of the mission last played, else the first open one not yet won, else
+	 * the first.
+	 *
+	 * @param played the button last played, -1 for none
+	 */
+	public static int chosenOfPart(final CampaignCatalog.Entry entry, final CampaignCatalog.Part part,
+			final int played, final CCampaignProgress.Snapshot progress) {
+		final int last = part.listedOf(played);
+		if (last >= 0) {
+			return last;
+		}
+		for (int i = 0; i < part.getMissions().size(); i++) {
+			if (CampaignCatalog.isMissionOpen(entry, part.getButton(i), progress)
+					&& (part.wonButton(entry, i, progress) < 0)) {
+				return i;
+			}
+		}
+		return 0;
 	}
 
 	/**

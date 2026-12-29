@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -29,6 +30,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeysEnum;
 
@@ -50,6 +52,9 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 
 	private int internalOffOrderId = -1;
 	private int orderPairedUnitOffOrderId = -1;
+
+	@SavedDefault("false")
+	private boolean takesSmartOrder = false;
 
 	public CAbilityAbilityBuilderActivePairing(final int handleId, final War3ID code, final War3ID alias,
 			final List<CAbilityTypeAbilityBuilderLevelData> levelData, final AbilityBuilderConfiguration config,
@@ -86,6 +91,11 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 
 			if (this.config.getSpecialFields().getPairingOrderId() != null) {
 				this.internalOrderId = this.config.getSpecialFields().getPairingOrderId().callback(game, unit,
+						this.localStore, this.castId);
+			}
+
+			if (this.config.getSpecialFields().getTakesSmartOrder() != null) {
+				this.takesSmartOrder = this.config.getSpecialFields().getTakesSmartOrder().callback(game, unit,
 						this.localStore, this.castId);
 			}
 
@@ -307,6 +317,9 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 	// Targeted
 	@Override
 	public CBehavior begin(CSimulation game, CUnit caster, int playerIndex, int orderId, boolean autoOrder, CWidget target) {
+		if (this.takesSmartOrder && (orderId == OrderIds.smart)) {
+			orderId = getBaseOrderId();
+		}
 		leaveFormerPartner(game, caster, target.visit(AbilityTargetVisitor.UNIT));
 		this.castId++;
 		this.localStore.put(ABLocalStoreKeys.combineKey(ABLocalStoreKeys.ISAUTOCAST, castId), autoOrder);
@@ -348,6 +361,24 @@ public class CAbilityAbilityBuilderActivePairing extends CAbilityAbilityBuilderG
 		} else {
 			return null;
 		}
+	}
+
+	/**
+	 * A target the button would refuse is refused silently, so that the unit's other abilities answer the order: it walks
+	 * there.
+	 */
+	@Override
+	protected void innerCheckCanSmartTarget(final CSimulation game, final CUnit unit, final int orderId,
+			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
+		if (this.takesSmartOrder && innerCheckCastOrderId(game, unit, getBaseOrderId())) {
+			final CWidgetAbilityTargetCheckReceiver asButton = new CWidgetAbilityTargetCheckReceiver();
+			innerCheckCanTarget(game, unit, getBaseOrderId(), target, asButton);
+			if (asButton.getTarget() != null) {
+				receiver.targetOk(asButton.getTarget());
+				return;
+			}
+		}
+		receiver.orderIdNotAccepted();
 	}
 
 	@Override

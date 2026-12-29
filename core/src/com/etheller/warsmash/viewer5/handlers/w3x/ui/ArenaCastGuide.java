@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.util.Collection;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.math.Rectangle;
@@ -11,6 +12,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidgetFilterFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityView;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
@@ -43,6 +46,9 @@ final class ArenaCastGuide {
 	private final MeleeUI ui;
 	private boolean aiming;
 	private int orderId;
+	/** The aimed ability when it is one of the hero's own, so that its loss ends the aim. */
+	private CAbilityView ownAbility;
+	private boolean abilityLost;
 	private float range;
 	private float area;
 	private float lineWidth;
@@ -57,6 +63,8 @@ final class ArenaCastGuide {
 	private RenderWidget lit;
 	private boolean takesPoint;
 	private boolean calledOff;
+	/** Whether {@link #ground} is this aim's, not the one before. */
+	private boolean grounded;
 
 	private SplatMover ring;
 	private SplatMover areaMark;
@@ -68,6 +76,7 @@ final class ArenaCastGuide {
 	private final Vector3 world = new Vector3();
 	private final Vector2 screen = new Vector2();
 	private final Runnable find = this::find;
+	private final CWidgetFilterFunction heroes = this::takesHero;
 
 	ArenaCastGuide(final MeleeUI ui) {
 		this.ui = ui;
@@ -135,6 +144,9 @@ final class ArenaCastGuide {
 			this.ui.placementCursor = null;
 		}
 		this.aiming = true;
+		this.abilityLost = false;
+		this.ownAbility = (this.ui.activeCommandUnit != null)
+				&& this.ui.activeCommandUnit.getSimulationUnit().getAbilities().contains(active) ? active : null;
 		this.gate.reset();
 		this.orderId = this.ui.activeCommandOrderId;
 		this.range = wheelRange(castRange(spell));
@@ -150,6 +162,7 @@ final class ArenaCastGuide {
 		this.target = null;
 		this.takesPoint = false;
 		this.calledOff = false;
+		this.grounded = false;
 		return true;
 	}
 
@@ -177,7 +190,8 @@ final class ArenaCastGuide {
 
 	/** Whether the command the wheel started still waits: a death, a script or a new selection may have ended it. */
 	boolean isWaiting() {
-		return this.aiming && (this.ui.activeCommand != null) && (this.ui.activeCommandOrderId == this.orderId)
+		return this.aiming && !this.abilityLost && (this.ui.activeCommand != null)
+				&& (this.ui.activeCommandOrderId == this.orderId)
 				&& (this.ui.activeCommandUnit != null);
 	}
 
@@ -221,6 +235,12 @@ final class ArenaCastGuide {
 		final Rectangle playable = viewer.terrain.getPlayableMapArea();
 		ArenaCastWheel.ground(this.heroX, this.heroY, right.x, right.y, this.pushX, this.pushY, this.range, playable,
 				this.ground);
+		this.grounded = true;
+	}
+
+	/** Whether letting go could cast at a place known by now, which {@link #groundX} then tells. */
+	boolean leadsSomewhere() {
+		return this.aiming && this.grounded && !this.calledOff;
 	}
 
 	/** What stands where the wheel points and whether the command takes it; with the simulation held. */
@@ -230,7 +250,8 @@ final class ArenaCastGuide {
 		final RenderUnit hero = this.ui.activeCommandUnit;
 		this.target = null;
 		this.takesPoint = false;
-		if (this.calledOff) {
+		this.abilityLost = lost(this.ownAbility, hero.getSimulationUnit().getAbilities());
+		if (this.abilityLost || this.calledOff) {
 			return;
 		}
 		final PointAbilityTargetCheckReceiver receiver = PointAbilityTargetCheckReceiver.INSTANCE.reset();
@@ -243,15 +264,22 @@ final class ArenaCastGuide {
 		final float x = this.screen.x;
 		final float y = viewer.canvas.getHeight() - this.screen.y;
 		this.ui.commands.activeCommandUnitTargetFilter.reset();
-		this.target = viewer.rayPickUnit(x, y, this.ui.commands.activeCommandUnitTargetFilter);
+		final CWidgetFilterFunction filter = this.ui.arenaExtras.heroesOnly(this.ui.arenaSettings()) ? this.heroes
+				: this.ui.commands.activeCommandUnitTargetFilter;
+		this.target = viewer.rayPickUnit(x, y, filter);
 		if ((this.target == null) && !this.takesPoint) {
 			// A skill that needs a unit takes the nearest one it can be cast on.
-			this.target = viewer.pickNearestUnit(x, y, this.tolerancePx, this.ui.commands.activeCommandUnitTargetFilter);
+			this.target = viewer.pickNearestUnit(x, y, this.tolerancePx, filter);
 			if (this.target == null) {
-				this.target = viewer.pickNearestTree(x, y, this.tolerancePx,
-						this.ui.commands.activeCommandUnitTargetFilter);
+				this.target = viewer.pickNearestTree(x, y, this.tolerancePx, filter);
 			}
 		}
+	}
+
+	/** The command's own filter, with units that are no heroes left out; a tree is still taken. */
+	private boolean takesHero(final CWidget widget) {
+		return (!(widget instanceof CUnit) || ((CUnit) widget).isHero())
+				&& this.ui.commands.activeCommandUnitTargetFilter.call(widget);
 	}
 
 	/**
@@ -295,6 +323,19 @@ final class ArenaCastGuide {
 				&& (this.ui.draggingItem == null)) {
 			this.ui.commands.openMenu(this.ui.commands.getSubMenuOrderId());
 		}
+	}
+
+	/** Ends an aim whose command no longer waits, and drops the command when only its ability is gone. */
+	void stop() {
+		if (this.abilityLost) {
+			this.ui.war3MapViewer.whileSimulationHeld(this::dropCommand);
+		}
+		end();
+	}
+
+	/** Whether an aim at one of the hero's own abilities has nothing left to cast; null for any other aim. */
+	static boolean lost(final Object ownAbility, final Collection<?> held) {
+		return (ownAbility != null) && !held.contains(ownAbility);
 	}
 
 	void end() {
@@ -372,11 +413,6 @@ final class ArenaCastGuide {
 
 	boolean isCalledOff() {
 		return this.calledOff;
-	}
-
-	/** Whether letting go now would cast: something the skill takes lies where the wheel points. */
-	boolean hits() {
-		return !this.calledOff && ((this.target != null) || this.takesPoint);
 	}
 
 	RenderWidget target() {

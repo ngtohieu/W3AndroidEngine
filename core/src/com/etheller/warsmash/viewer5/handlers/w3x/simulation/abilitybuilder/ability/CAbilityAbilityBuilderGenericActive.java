@@ -20,6 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
@@ -416,7 +417,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	public void startCooldown(CSimulation game, CUnit unit) {
 		War3ID cdID = getCooldownId();
 		if (cdID != War3ID.NONE) {
-			unit.beginCooldown(game, cdID, this.cooldown);
+			unit.beginCooldown(game, cdID, CUnitBonuses.cooldown(unit, this, this.cooldown));
 		}
 	}
 
@@ -696,6 +697,9 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 				&& this.config.getDisplayFields().getEffectAtCastStart().callback(null, unit, localStore, castId)) {
 			beh.setEffectAtCastStart(true);
 		}
+		if ((this.config.getDisplayFields() != null) && (this.config.getDisplayFields().getCastBackswing() != null)) {
+			beh.setCastBackswing(this.config.getDisplayFields().getCastBackswing().callback(null, unit, localStore, castId));
+		}
 		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
 				&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId)) {
 			beh.setInstant(true);
@@ -708,23 +712,15 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		return beh;
 	}
 
-	protected void innerCheckCooldownDisabled(final CSimulation game, final CUnit unit, final int orderId,
-			final AbilityActivationReceiver receiver) {
+	@Override
+	protected void innerCheckCooldownDisabled(final CSimulation game, final CUnit unit, final int playerIndex,
+			final int orderId, final AbilityActivationReceiver receiver) {
+		// The button of a spell that cannot be used just now still shows its cooldown running.
 		final int cooldownRemaining = unit.getCooldownRemainingTicks(game, this, getCooldownId());
-		if (this.toggleable && this.active && this.allowCastlessDeactivate) {
-			if (cooldownRemaining > 0 && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
-				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
-						* WarsmashConstants.SIMULATION_STEP_TIME;
-				receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
-						cooldownLengthDisplay);
-			}
-		} else {
-			if (cooldownRemaining > 0) {
-				float cooldownLengthDisplay = unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
-						* WarsmashConstants.SIMULATION_STEP_TIME;
-				receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
-						cooldownLengthDisplay);
-			}
+		if ((cooldownRemaining > 0) && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
+			receiver.cooldownNotYetReady(cooldownRemaining * WarsmashConstants.SIMULATION_STEP_TIME,
+					unit.getCooldownLengthDisplayTicks(game, this, getCooldownId())
+							* WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 	}
 
@@ -1171,9 +1167,14 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	@Override
 	public void runEndChannelActions(final CSimulation game, final CUnit caster, int orderId) {
+		runEndChannelActions(game, caster, orderId, this.castId);
+	}
+
+	@Override
+	public void runEndChannelActions(final CSimulation game, final CUnit caster, int orderId, final int theCastId) {
 		if (config.getOnEndChannel() != null) {
 			for (ABAction action : config.getOnEndChannel()) {
-				action.runAction(game, caster, localStore, castId);
+				action.runAction(game, caster, localStore, theCastId);
 			}
 		}
 	}

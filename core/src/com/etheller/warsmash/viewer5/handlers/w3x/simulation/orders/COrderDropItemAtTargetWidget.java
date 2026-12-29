@@ -101,7 +101,7 @@ public class COrderDropItemAtTargetWidget implements COrder {
 			return null;
 		}
 		final CWidget item = game.getWidget(itemHandleId);
-		if (!(item instanceof CItem) || (((CAbilityInventory) ability).getSlot((CItem) item) == -1)) {
+		if (!(item instanceof CItem) || !((CAbilityInventory) ability).isHeld((CItem) item)) {
 			return null;
 		}
 		return (CItem) item;

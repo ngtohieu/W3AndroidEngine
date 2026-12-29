@@ -78,6 +78,13 @@ class AttackSpeedChangeTest {
 	}
 
 	@Test
+	void theCooldownEndIsCountedAsATimerIs() {
+		final double start = (Double) TestObjects.get(this.unit.getAttackBehavior(), "cooldownReadyTime") - 2f;
+		assertEquals(CTimer.timeAfter(Math.rint(start * 1000) / 1000, 2f),
+				(Double) TestObjects.get(this.unit.getAttackBehavior(), "cooldownReadyTime"), 0d);
+	}
+
+	@Test
 	void theCooldownLeftFollowsTheSpeed() {
 		step(16);
 		assertEquals(1.2, cooldownLeft(), DELTA);

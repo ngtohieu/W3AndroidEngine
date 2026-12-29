@@ -425,6 +425,11 @@ class BufferingRenderControllerTest {
 		}
 
 		@Override
+		public void spawnBountyEffect(final float x, final float y, final int playerIndex) {
+			this.log.add("spawnBountyEffect " + x + " " + y + " " + playerIndex);
+		}
+
+		@Override
 		public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 			this.log.add("spawnEffectOnUnit " + h(unit) + " " + effectPath);
 		}
@@ -664,6 +669,7 @@ class BufferingRenderControllerTest {
 		c.spawnTemporarySpellEffectOnUnit(unit, ALIAS, CEffectType.EFFECT);
 		c.spawnTemporarySpellEffectOnPoint(4f, 5f, 6f, ALIAS, CEffectType.SPECIAL, 2);
 		c.spawnEffectOnUnit(unit, "Effect.mdx");
+		c.spawnBountyEffect(1, 2, 3);
 
 		final SimulationRenderComponent sound = c.spawnAbilitySoundEffect(unit, ALIAS);
 		final SimulationRenderComponent loop = c.loopAbilitySoundEffect(unit, ALIAS);

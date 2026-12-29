@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -18,6 +19,7 @@ import com.badlogic.gdx.utils.viewport.Viewport;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -33,6 +35,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.util.KeyMarks;
 import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.handlers.mdx.Geoset;
@@ -68,6 +71,17 @@ final class MeleeUITooltips {
 	private static final float HERO_FRAME_PAD = 3;
 	private static final float HERO_FRAME_HEIGHT_RATIO = 0.156f;
 	private static final float BAR_GAP = 4;
+	/** The box with a gold mine's workers: its height and its text's as shares of the height of the design. */
+	private static final float MINE_BOX_HEIGHT_RATIO = 0.028f;
+	private static final float MINE_TEXT_HEIGHT_RATIO = 0.019f;
+	private static final float MINE_BOX_RIM = 1.5f;
+	/** How far down the selection circle the box of a gold mine's workers begins, as the original places it. */
+	private static final float MINE_BOX_DOWN = 0.5f;
+	/** The width of the box in heights, and what a further digit adds. */
+	private static final float MINE_BOX_WIDTH = 1.7f;
+	private static final float MINE_BOX_DIGIT = 0.4f;
+	/** As many workers as a mine has work for: five keep an ordinary mine busy, the other two kinds hold no more. */
+	private static final String MINE_FULL = "/5";
 	/** Levels from this one on share the font of a three digit number. */
 	private static final int LEVEL_CACHED = 100;
 	/** The size of the font the digits of the face are measured on; a large one, for the glyphs' whole pixels. */
@@ -83,6 +97,11 @@ final class MeleeUITooltips {
 	private final java.util.List<HeroBar> heroBars = new java.util.ArrayList<>();
 	private final BitmapFont[][] levelFonts = new BitmapFont[2][LEVEL_CACHED + 1];
 	private WorldBarLayer worldBarLayer;
+	private final TeamBarColors teamBarColors;
+	/** The boxes with the workers of each gold mine, as many as were ever shown at once. */
+	private final java.util.List<MineCounter> mineCounters = new java.util.ArrayList<>();
+	private int mineCounterIndex;
+	private BitmapFont mineFont;
 	/** Where in the interface the bars of the unit last asked about hang. */
 	private final Vector2 barsPlace = new Vector2();
 	private final Rectangle barsTemp = new Rectangle();
@@ -140,6 +159,7 @@ final class MeleeUITooltips {
 	private float pointerX;
 
 	MeleeUITooltips(final MeleeUI ui) {
+		this.teamBarColors = new TeamBarColors(index -> ui.rootFrame.teamColor(index));
 		this.ui = ui;
 	}
 
@@ -220,13 +240,20 @@ final class MeleeUITooltips {
 		final Camera camera = this.ui.war3MapViewer.worldScene.camera;
 		final int screenHeight = Gdx.graphics.getHeight();
 		final boolean newHeroBars = newHeroBars();
+		final boolean mineCounter = GameOptions.get().isGoldmineCounter();
 		final RenderUnit arenaLocked = this.ui.arenaLockedUnit();
 		// Every unit of the map passes here each frame, most of them off the screen, so the cheap tests come first and
 		// the one that reads the fog (selectable by the local player) last.
 		final List<RenderUnit> units = this.ui.war3MapViewer.units;
 		for (int i = 0, n = units.size(); i < n; i++) {
 			final RenderUnit unit = units.get(i);
-			if (!view.unit(unit) || view.isDead() || view.isInvulnerable()) {
+			if (!view.unit(unit) || view.isDead() || view.isHidden()) {
+				continue;
+			}
+			if (mineCounter && (view.mineWorkers() > 0)) {
+				showMineCounter(unit, view.mineWorkers());
+			}
+			if (view.isInvulnerable()) {
 				continue;
 			}
 			final boolean hero = newHeroBars && view.isHeroForBar();
@@ -242,6 +269,130 @@ final class MeleeUITooltips {
 				continue;
 			}
 			positionUnitBars(unit);
+		}
+	}
+
+	/** The top of the box, for a mine drawn at a height whose selection circle reaches this far down. */
+	static float mineCounterTop(final float mineY, final float circleBelow) {
+		return mineY - (circleBelow * MINE_BOX_DOWN);
+	}
+
+	/** The number of the local player's workers under a gold mine, in the lower part of its selection circle. */
+	private void showMineCounter(final RenderUnit mine, final int workers) {
+		if (!this.ui.unitView.isSelectableByLocal()) {
+			return;
+		}
+		final Camera camera = this.ui.war3MapViewer.worldScene.camera;
+		final int screenHeight = Gdx.graphics.getHeight();
+		final Vector2 screen = MeleeUI.screenCoordsVector;
+		MeleeUI.clickLocationTemp.set(mine.getX(), mine.getY(), mine.getZ());
+		camera.worldToScreen(screen, MeleeUI.clickLocationTemp);
+		if (!WorldViewRect.contains(camera.rect, screenHeight, screen.x, screen.y)) {
+			return;
+		}
+		final Vector2 center = this.ui.uiViewport.unproject(screen);
+		final float x = center.x;
+		final float y = center.y;
+		// The distance is taken from the point towards the bottom of the map, and kept when the camera is turned.
+		MeleeUI.clickLocationTemp.set(mine.getX(), mine.getY() - (mine.getSelectionScale() / 2), mine.getZ());
+		camera.worldToScreen(screen, MeleeUI.clickLocationTemp);
+		final float below = this.ui.uiViewport.unproject(screen).dst(x, y);
+		if (this.mineCounterIndex >= this.mineCounters.size()) {
+			this.mineCounters.add(new MineCounter(this.mineCounters.size()));
+		}
+		this.mineCounters.get(this.mineCounterIndex++).show(x, mineCounterTop(y, below), workers);
+	}
+
+	/** Hides the boxes no gold mine took this frame, and makes all of them free for the next one. */
+	void hideUnusedMineCounters() {
+		for (int i = this.mineCounterIndex; i < this.mineCounters.size(); i++) {
+			this.mineCounters.get(i).frame.setVisible(false);
+		}
+		this.mineCounterIndex = 0;
+	}
+
+	/** Makes the font and the box of the first gold mine, for the first worker sent to one not to hold up a frame. */
+	void prepareMineCounters() {
+		if (this.mineCounters.isEmpty()) {
+			this.mineCounters.add(new MineCounter(0));
+			hideUnusedMineCounters();
+		}
+	}
+
+	/** A dark box with a thin gold rim and "workers/5" in it. */
+	private final class MineCounter {
+		final SimpleFrame frame;
+		final TextureFrame rim;
+		final SingleStringFrame text;
+		final SetPoint place;
+		final float height;
+		float placedX = Float.NaN;
+		float placedY;
+		int workers;
+
+		MineCounter(final int n) {
+			final GameUI root = MeleeUITooltips.this.ui.rootFrame;
+			final float design = MeleeUITooltips.this.ui.uiViewport.getMinWorldHeight();
+			if (MeleeUITooltips.this.mineFont == null) {
+				MeleeUITooltips.this.mineFont = root.generateFontPixels(Math.round(design * MINE_TEXT_HEIGHT_RATIO));
+			}
+			this.height = design * MINE_BOX_HEIGHT_RATIO;
+			this.frame = new SimpleFrame("SmashMineCounter" + n, worldBarLayer());
+			this.rim = new TextureFrame("SmashMineCounterBack" + n, this.frame, false, null);
+			this.rim.setTexture("Textures\\white.blp", root);
+			this.rim.setColor(0.07f, 0.07f, 0.1f, 0.65f);
+			this.rim.setHeight(this.height);
+			this.place = new SetPoint(FramePoint.TOP, root, FramePoint.BOTTOMLEFT, 0, 0);
+			this.rim.addSetPoint(this.place);
+			this.frame.add(this.rim);
+			addRim(n, "Top", FramePoint.TOPLEFT, FramePoint.TOPRIGHT, false);
+			addRim(n, "Bottom", FramePoint.BOTTOMLEFT, FramePoint.BOTTOMRIGHT, false);
+			addRim(n, "Left", FramePoint.TOPLEFT, FramePoint.BOTTOMLEFT, true);
+			addRim(n, "Right", FramePoint.TOPRIGHT, FramePoint.BOTTOMRIGHT, true);
+			this.text = new SingleStringFrame("SmashMineCounterText" + n, this.frame, Color.WHITE, TextJustify.CENTER,
+					TextJustify.MIDDLE, MeleeUITooltips.this.mineFont);
+			this.text.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.rim, FramePoint.TOPLEFT, 0, 0));
+			this.text.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, this.rim, FramePoint.BOTTOMRIGHT, 0, 0));
+			this.frame.add(this.text);
+			worldBarLayer().add(this.frame);
+		}
+
+		/** A strip along one side of the box. */
+		private void addRim(final int n, final String side, final FramePoint from, final FramePoint to,
+				final boolean upright) {
+			final TextureFrame strip = new TextureFrame("SmashMineCounterRim" + side + n, this.frame, false, null);
+			strip.setTexture("Textures\\white.blp", MeleeUITooltips.this.ui.rootFrame);
+			strip.setColor(0.82f, 0.64f, 0.16f, 1f);
+			if (upright) {
+				strip.setWidth(MINE_BOX_RIM);
+			}
+			else {
+				strip.setHeight(MINE_BOX_RIM);
+			}
+			strip.addSetPoint(new SetPoint(from, this.rim, from, 0, 0));
+			strip.addSetPoint(new SetPoint(to, this.rim, to, 0, 0));
+			this.frame.add(strip);
+		}
+
+		void show(final float x, final float y, final int count) {
+			final GameUI root = MeleeUITooltips.this.ui.rootFrame;
+			this.frame.setVisible(true);
+			final boolean otherCount = this.workers != count;
+			if (otherCount) {
+				this.workers = count;
+				this.text.setText(count + MINE_FULL);
+				this.rim.setWidth(this.height * (MINE_BOX_WIDTH + (count > 9 ? MINE_BOX_DIGIT : 0)));
+			}
+			final float left = root.getFramePointX(FramePoint.BOTTOMLEFT) + x;
+			if (otherCount || (this.placedX != left) || (this.placedY != y)) {
+				this.placedX = left;
+				this.placedY = y;
+				this.place.moveTo(x, y);
+				this.frame.positionBounds(root, MeleeUITooltips.this.ui.uiViewport);
+			}
+			if (MeleeUITooltips.this.ui.worldBarUnderTopHud(this.rim.getRenderBounds())) {
+				this.frame.setVisible(false);
+			}
 		}
 	}
 
@@ -315,7 +466,7 @@ final class MeleeUITooltips {
 	/** The Hero Arena scheme's locked target gets its mark on the bar it was just given. */
 	private void markArenaLock(final RenderUnit unit, final UIFrame top, final UIFrame bottom, final UIFrame shown) {
 		if ((unit != this.ui.arenaLockedUnit()) || !shown.isVisible() || this.lockMarked
-				|| !this.ui.arenaSettings().on(com.etheller.warsmash.input.touch.ArenaSetting.TARGET_MARKER)) {
+				|| !this.ui.arenaSettings().on(ArenaSetting.TARGET_MARKER)) {
 			return;
 		}
 		if (this.lockMarker == null) {
@@ -342,6 +493,8 @@ final class MeleeUITooltips {
 		else {
 			this.lockMarker.mark((AbstractRenderableFrame) top, (AbstractRenderableFrame) bottom, shown);
 		}
+		this.lockMarker.setBright(
+				this.ui.arenaSettings().on(ArenaSetting.BRIGHT_MARKER));
 		// The outline is drawn in the place of its own bar in the layer, so the bars drawn after it cover it as they
 		// cover that bar, instead of it showing through them from the top.
 		final List<UIFrame> children = worldBarLayer().getChildFrames();
@@ -528,14 +681,49 @@ final class MeleeUITooltips {
 		}
 	}
 
+	/** The parts of the area that no window stands on. */
+	static List<Rectangle> outside(final Rectangle area, final List<Rectangle> windows) {
+		List<Rectangle> parts = new ArrayList<>();
+		parts.add(area);
+		for (final Rectangle window : windows) {
+			final List<Rectangle> left = new ArrayList<>();
+			for (final Rectangle part : parts) {
+				if (!part.overlaps(window)) {
+					left.add(part);
+					continue;
+				}
+				final float bottom = Math.max(part.y, window.y);
+				final float top = Math.min(part.y + part.height, window.y + window.height);
+				addPart(left, part.x, part.y, part.width, bottom - part.y);
+				addPart(left, part.x, top, part.width, (part.y + part.height) - top);
+				addPart(left, part.x, bottom, window.x - part.x, top - bottom);
+				addPart(left, window.x + window.width, bottom, (part.x + part.width) - window.x - window.width,
+						top - bottom);
+			}
+			parts = left;
+		}
+		return parts;
+	}
+
+	private static void addPart(final List<Rectangle> parts, final float x, final float y, final float width,
+			final float height) {
+		if ((width > 0) && (height > 0)) {
+			parts.add(new Rectangle(x, y, width, height));
+		}
+	}
+
 	/**
 	 * The layer holding every world bar. It lies under the interface and clips its bars to the strip of the screen
-	 * the world is seen in, so that no bar covers the console, the top bar or the clock.
+	 * the world is seen in, so that no bar covers the console, the top bar or the clock. A dialog is drawn over this
+	 * layer, but its art lets the bars show through: they are not drawn where one stands, as in the original.
 	 */
 	private final class WorldBarLayer extends SimpleFrame {
 		private final Rectangle clip = new Rectangle();
 		private final Rectangle scissor = new Rectangle();
+		private final Rectangle besideLeft = new Rectangle();
+		private final Rectangle besideRight = new Rectangle();
 		private final IntBuffer sceneScissor = BufferUtils.newIntBuffer(16);
+		private final List<Rectangle> windows = new ArrayList<>();
 
 		WorldBarLayer(final GameUI root) {
 			super("SmashWorldBars", root);
@@ -544,7 +732,10 @@ final class MeleeUITooltips {
 		@Override
 		protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont,
 				final GlyphLayout glyphLayout) {
-			if (!MeleeUITooltips.this.ui.worldBarClip(this.clip)) {
+			final boolean clipped = MeleeUITooltips.this.ui.worldBarClip(this.clip);
+			this.windows.clear();
+			MeleeUITooltips.this.ui.addOpenWindows(this.windows);
+			if (!clipped && this.windows.isEmpty()) {
 				super.internalRender(batch, baseFont, glyphLayout);
 				return;
 			}
@@ -553,16 +744,42 @@ final class MeleeUITooltips {
 			// interface's models drawn after this layer (the autocast sparkles of the command card) would then be cut by.
 			Gdx.gl.glGetIntegerv(GL20.GL_SCISSOR_BOX, this.sceneScissor);
 			final Viewport viewport = MeleeUITooltips.this.ui.uiViewport;
+			if (!clipped) {
+				MeleeUITooltips.this.ui.screenArea(this.clip);
+			}
+			renderOutsideWindows(this.clip, viewport, batch, baseFont, glyphLayout);
+			if (clipped && MeleeUITooltips.this.ui.besideConsole(this.clip.y, this.besideLeft, this.besideRight)) {
+				renderOutsideWindows(this.besideLeft, viewport, batch, baseFont, glyphLayout);
+				renderOutsideWindows(this.besideRight, viewport, batch, baseFont, glyphLayout);
+			}
+			Gdx.gl.glScissor(this.sceneScissor.get(0), this.sceneScissor.get(1), this.sceneScissor.get(2),
+					this.sceneScissor.get(3));
+		}
+
+		private void renderOutsideWindows(final Rectangle area, final Viewport viewport, final SpriteBatch batch,
+				final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+			if (this.windows.isEmpty()) {
+				renderIn(area, viewport, batch, baseFont, glyphLayout);
+				return;
+			}
+			for (final Rectangle part : outside(area, this.windows)) {
+				renderIn(part, viewport, batch, baseFont, glyphLayout);
+			}
+		}
+
+		private void renderIn(final Rectangle area, final Viewport viewport, final SpriteBatch batch,
+				final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+			if ((area.width <= 0) || (area.height <= 0)) {
+				return;
+			}
 			ScissorStack.calculateScissors(viewport.getCamera(), viewport.getScreenX(), viewport.getScreenY(),
-					viewport.getScreenWidth(), viewport.getScreenHeight(), batch.getTransformMatrix(), this.clip,
+					viewport.getScreenWidth(), viewport.getScreenHeight(), batch.getTransformMatrix(), area,
 					this.scissor);
 			if (ScissorStack.pushScissors(this.scissor)) {
 				super.internalRender(batch, baseFont, glyphLayout);
 				batch.flush();
 				ScissorStack.popScissors();
 			}
-			Gdx.gl.glScissor(this.sceneScissor.get(0), this.sceneScissor.get(1), this.sceneScissor.get(2),
-					this.sceneScissor.get(3));
 		}
 	}
 
@@ -594,6 +811,11 @@ final class MeleeUITooltips {
 		}
 		final float lifeRatioRemaining = this.ui.unitView.lifeRatio();
 		placeBarsOf(unit);
+		if ((unit instanceof RenderUnit) && GameOptions.get().isTeamColoredHealthBars()) {
+			final float[] team = this.teamBarColors.get(((RenderUnit) unit).getShownTeamColor());
+			positionStatusBar(simpleStatusBarFrame, unit, alpha, lifeRatioRemaining, team[0], team[1], team[2], 0);
+			return;
+		}
 		positionStatusBar(simpleStatusBarFrame, unit, alpha, lifeRatioRemaining,
 				Math.min(1.0f, 2.0f - (lifeRatioRemaining * 2)), Math.min(1.0f, lifeRatioRemaining * 2), 0, 0);
 	}
@@ -634,8 +856,9 @@ final class MeleeUITooltips {
 		final boolean building = isUnit && view.isBuilding();
 		final float widthPerSelectionScale = building ? 1.2f : 1.5f;
 		final boolean heroBar = isUnit && view.isHeroForBar() && !older;
-		final float width = heroBar ? heroBarWidth() : older ? olderHeroBarWidth()
-				: (unit.getSelectionScale() * widthPerSelectionScale * Gdx.graphics.getWidth()) / 2560;
+		final float width = heroBar ? heroBarWidth(this.ui.uiViewport.getMinWorldHeight()) : older ? olderHeroBarWidth()
+				: worldBarWidth(unit.getSelectionScale() * widthPerSelectionScale,
+						this.ui.uiViewport.getMinWorldHeight());
 		// The bars stand on the top of the model with a small gap, the mana bar under the health bar; a hero's gold
 		// frame reaches a pad further down.
 		final boolean mana = isUnit && view.hasMana();
@@ -703,12 +926,24 @@ final class MeleeUITooltips {
 
 	/** The plain hero bar is as wide as a Footman's bar, which is its selection circle scaled once, not by the hero's. */
 	private float olderHeroBarWidth() {
-		return (this.ui.war3MapViewer.getSelectionCircleScaleFactor() * 1.5f * Gdx.graphics.getWidth()) / 2560;
+		return worldBarWidth(this.ui.war3MapViewer.getSelectionCircleScaleFactor() * 1.5f,
+				this.ui.uiViewport.getMinWorldHeight());
+	}
+
+	/**
+	 * The width of a bar that stands over something in the world, in units of the interface. A unit of the interface is
+	 * stretched with the window's height, as the world is, so a width that depends on the height the interface was
+	 * designed for, and not on the window of the moment, keeps the bar's size against the unit in a window of any shape.
+	 *
+	 * @param size the width where the design is 1440 high
+	 */
+	static float worldBarWidth(final float size, final float designHeight) {
+		return (size * designHeight) / 1440;
 	}
 
 	/** Every hero's bar is the same size: its whole frame, level box included, is a fixed share of the screen height. */
-	private static float heroBarWidth() {
-		return (Gdx.graphics.getHeight() * HERO_FRAME_HEIGHT_RATIO) - (2 * BAR_HEIGHT) - (2 * HERO_FRAME_PAD);
+	static float heroBarWidth(final float designHeight) {
+		return (designHeight * HERO_FRAME_HEIGHT_RATIO) - (2 * BAR_HEIGHT) - (2 * HERO_FRAME_PAD);
 	}
 
 	SimpleStatusBarFrame getHpBar() {
@@ -761,7 +996,7 @@ final class MeleeUITooltips {
 			this.ui.tooltipFrame.setVisible(false);
 			return;
 		}
-		showTooltip(decorated(keys[0]), null, decorated(keys[1]), 0, 0, 0, 0, frame);
+		showTooltip(KeyMarks.shown(decorated(keys[0])), null, decorated(keys[1]), 0, 0, 0, 0, frame);
 	}
 
 	/**
@@ -826,7 +1061,8 @@ final class MeleeUITooltips {
 
 	private static boolean contains(final UIFrame frame, final float x, final float y) {
 		return (frame instanceof AbstractRenderableFrame) && frame.isVisibleOnScreen()
-				&& ((AbstractRenderableFrame) frame).getRenderBounds().contains(x, y);
+				&& ((AbstractRenderableFrame) frame).getRenderBounds()
+						.contains(AbstractRenderableFrame.fromHudX(frame, x), AbstractRenderableFrame.fromHudY(frame, y));
 	}
 
 	/** Shows the tool tip of a part found by {@link #panelTipAt}; false when it has none now. */

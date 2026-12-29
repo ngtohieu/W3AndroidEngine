@@ -14,6 +14,8 @@ import org.apache.commons.io.IOUtils;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.lua.LuaState;
+import com.etheller.warsmash.parsers.jass.BlizzardSupplement;
+import com.etheller.warsmash.parsers.jass.CommonSupplement;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -96,7 +98,7 @@ public final class LuaMapScript {
 	private static byte[] readBytes(final DataSource source, final String[] paths) throws IOException {
 		for (final String path : paths) {
 			if (source.has(path)) {
-				try (InputStream stream = source.getResourceAsStream(path)) {
+				try (InputStream stream = source.requireStream(path)) {
 					return IOUtils.toByteArray(stream);
 				}
 			}
@@ -143,8 +145,10 @@ public final class LuaMapScript {
 		final byte[] sources = digest.digest();
 		WrittenBlizzard written = writtenBlizzard.get();
 		if ((written == null) || (written.mapInJass != mapInJass) || !Arrays.equals(written.sources, sources)) {
-			final String commonText = new String(common, StandardCharsets.UTF_8);
-			final String blizzardText = new String(blizzard, StandardCharsets.UTF_8);
+			final String commonFile = new String(common, StandardCharsets.UTF_8);
+			final String commonText = commonFile + "\n" + CommonSupplement.missingFrom(commonFile);
+			final String blizzardFile = new String(blizzard, StandardCharsets.UTF_8);
+			final String blizzardText = blizzardFile + "\n" + BlizzardSupplement.missingFrom(commonFile, blizzardFile);
 			final String text = mapInJass ? JassToLuaTranspiler.transpileForJassMap(commonText, blizzardText)
 					: JassToLuaTranspiler.transpile(commonText, blizzardText);
 			written = new WrittenBlizzard(sources, mapInJass, text.getBytes(StandardCharsets.UTF_8));
@@ -173,7 +177,7 @@ public final class LuaMapScript {
 			final LuaEnvironment.Host host, final com.etheller.interpreter.ast.function.JassNativeManager natives,
 			final boolean keep) throws IOException {
 		final byte[] mapScript;
-		try (InputStream stream = map.getResourceAsStream(has(map, new String[] { MAP_SCRIPTS[0] }) ? MAP_SCRIPTS[0]
+		try (InputStream stream = map.requireStream(has(map, new String[] { MAP_SCRIPTS[0] }) ? MAP_SCRIPTS[0]
 				: MAP_SCRIPTS[1])) {
 			mapScript = withoutByteOrderMark(IOUtils.toByteArray(stream));
 		}
@@ -184,6 +188,7 @@ public final class LuaMapScript {
 			if (has(map, COMMON_AI)) {
 				environment.bindCommonAiNatives(read(map, COMMON_AI), natives);
 			}
+			environment.runEngineChunk(CommonSupplement.spellFieldsInLua(new String(mapScript, StandardCharsets.ISO_8859_1)));
 			environment.defineChunk("__blizzard", blizzardLua, "blizzard.lua");
 			environment.defineChunk("__map", mapScript, "war3map.lua");
 			if (mapInJass) {

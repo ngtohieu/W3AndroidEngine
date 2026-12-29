@@ -218,16 +218,7 @@ final class MapViewerSimThread {
 		this.player.setAnimationPlayer(new BufferedAnimationListener.Player(new BufferedAnimationListener.Player.Lookup() {
 			@Override
 			public CUnitAnimationListener listener(final int handle) {
-				final CUnitAnimationListener listener = MapViewerSimThread.this.listeners.get(handle);
-				if (listener != null) {
-					return listener;
-				}
-				// an object whose creation event is still to come: the real listener its peer made, if any yet
-				final Object made = MapViewerSimThread.this.peers.beforeCreation(handle);
-				if (made instanceof CUnit) {
-					return MapViewerSimThread.this.madeAhead.get(made);
-				}
-				return made instanceof CDestructable ? MapViewerSimThread.this.destructablesAhead.get(made) : null;
+				return animationListener(handle);
 			}
 
 			@Override
@@ -235,6 +226,24 @@ final class MapViewerSimThread {
 				return resolver.widget(handle);
 			}
 		}));
+	}
+
+	/** Render thread: what plays the animations of the unit or destructable with the handle, or null for none. */
+	CUnitAnimationListener animationListener(final int handle) {
+		final CUnitAnimationListener listener = this.listeners.get(handle);
+		if (listener != null) {
+			return listener;
+		}
+		final CDestructable destructable = this.destructables.get(handle);
+		if (destructable != null) {
+			return destructable.makePeerAnimationListener();
+		}
+		// an object whose creation event is still to come: the real listener its peer made, if any yet
+		final Object made = this.peers.beforeCreation(handle);
+		if (made instanceof CUnit) {
+			return this.madeAhead.get(made);
+		}
+		return made instanceof CDestructable ? ((CDestructable) made).makePeerAnimationListener() : null;
 	}
 
 	/**

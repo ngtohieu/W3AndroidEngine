@@ -114,6 +114,8 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxLayer.FilterMode;
  * cursor and targeting, and the rally point and waypoint indicators of the selection.
  */
 final class MeleeUICommands {
+	/** The size of the seconds on a button that cools down, in widths of the button. */
+	private static final float COOLDOWN_NUMBER_SIZE = 0.45f;
 	private MenuCursorState cursorState;
 	private Color cursorColor;
 	private ArgbImage cursorModelPathing;
@@ -341,6 +343,8 @@ final class MeleeUICommands {
 		int commandButtonIndex = 0;
 		final BitmapFont inventoryNumberOverlayFont = this.ui.rootFrame
 				.generateFont(MeleeUI.DEFAULT_INVENTORY_ICON_WIDTH * 0.25f);
+		final BitmapFont inventoryCooldownFont = this.ui.rootFrame
+				.generateFont(MeleeUI.DEFAULT_INVENTORY_ICON_WIDTH * COOLDOWN_NUMBER_SIZE);
 		for (int j = 0; j < MeleeUI.INVENTORY_HEIGHT; j++) {
 			for (int i = 0; i < this.ui.inventoryWidth; i++) {
 				final CommandCardIcon commandCardIcon = new CommandCardIcon(
@@ -382,7 +386,9 @@ final class MeleeUICommands {
 						TextJustify.BOTTOM, inventoryNumberOverlayFont);
 				numberOverlayStringFrame.setSetAllPoints(true);
 
+				commandCardIcon.setSweepShade(CommandCardIcon.sweepShade(this.ui.dataSource));
 				commandCardIcon.set(iconFrame, null, cooldownFrame, null, numberOverlayFrame, numberOverlayStringFrame);
+				addCooldownNumber(commandCardIcon, inventoryCooldownFont);
 				this.ui.inventoryIcons[j][i] = commandCardIcon;
 				commandCardIcon.clear();
 				commandButtonIndex++;
@@ -415,12 +421,36 @@ final class MeleeUICommands {
 		this.ui.inventoryCover = this.ui.rootFrame.createSimpleFrame("SmashConsoleInventoryCover", this.ui.consoleUI, 0);
 	}
 
+	private void addCooldownNumber(final CommandCardIcon icon, final BitmapFont font) {
+		final SingleStringFrame number = new SingleStringFrame(icon.getName() + "_CooldownNumber", icon, Color.WHITE,
+				TextJustify.CENTER, TextJustify.MIDDLE, font) {
+			@Override
+			public float getScalePivotX() {
+				return icon.getScalePivotX();
+			}
+
+			@Override
+			public float getScalePivotY() {
+				return icon.getScalePivotY();
+			}
+		};
+		number.setSetAllPoints(true);
+		// Drawn by a layer of its own, not by the button, whose opacity it follows this way.
+		number.setHeldBy(icon, this.ui.rootFrame);
+		number.setFontShadowColor(new Color(0f, 0f, 0f, 0.9f));
+		number.setFontShadowOffsetX(GameUI.convertX(this.ui.uiViewport, 0.001f));
+		number.setFontShadowOffsetY(GameUI.convertY(this.ui.uiViewport, -0.001f));
+		icon.setCooldownNumberFrame(number);
+	}
+
 	void createCommandCard() {
 		int commandButtonIndex = 0;
 		final BitmapFont commandCardNumberOverlayFont = this.ui.rootFrame
 				.generateFont(MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH * 0.25f);
 		final BitmapFont commandCardHotkeyFont = this.ui.rootFrame
 				.generateFont(MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH * 0.26f);
+		final BitmapFont commandCardCooldownFont = this.ui.rootFrame
+				.generateFont(MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH * COOLDOWN_NUMBER_SIZE);
 		this.ui.smashCommandButtons = (SimpleFrame) this.ui.rootFrame.createFrameByType("SIMPLEFRAME",
 				"SmashCommandButtons", this.ui.rootFrame, "", 0);
 		for (int j = 0; j < MeleeUI.COMMAND_CARD_HEIGHT; j++) {
@@ -479,6 +509,7 @@ final class MeleeUICommands {
 						this.ui.rootFrame.getSkinField("CommandButtonAutocast"));
 				autocastFrame.setWidth(GameUI.convertX(this.ui.uiViewport, MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH));
 				autocastFrame.setHeight(GameUI.convertY(this.ui.uiViewport, MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH));
+				commandCardIcon.setSweepShade(CommandCardIcon.sweepShade(this.ui.dataSource));
 				commandCardIcon.set(iconFrame, activeHighlightFrame, cooldownFrame, autocastFrame, numberOverlayFrame,
 						numberOverlayStringFrame);
 				final SingleStringFrame hotkeyStringFrame = new SingleStringFrame(
@@ -489,6 +520,7 @@ final class MeleeUICommands {
 				hotkeyStringFrame.setFontShadowOffsetX(GameUI.convertX(this.ui.uiViewport, 0.0006f));
 				hotkeyStringFrame.setFontShadowOffsetY(GameUI.convertY(this.ui.uiViewport, -0.0006f));
 				commandCardIcon.setHotkeyFrame(hotkeyStringFrame);
+				addCooldownNumber(commandCardIcon, commandCardCooldownFont);
 				if (this.ui.rootFrame.hasSkinField("CommandButtonEffect")) {
 					final SpriteFrame effectFrame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
 							"SmashCommandButton_" + commandButtonIndex + "_Effect", this.ui.rootFrame, "", 0);
@@ -1433,6 +1465,7 @@ final class MeleeUICommands {
 					button.foodCost, button.manaCost, unit.mana < button.manaCost, button.cooldownRemaining,
 					button.cooldownTotal, button.charges);
 			cardIcon.setCommand(button.id, button.kind == CommandButtonModel.KIND_MENU);
+			cardIcon.setMissingRequirement(button.disabledReason == CommandButtonModel.REQUIREMENTS);
 			cardIcon.setButtonEffect(hasButtonEffect(card, button));
 		}
 	}
@@ -1491,12 +1524,12 @@ final class MeleeUICommands {
 	/** The buff bar and the timed life bar of the active unit. */
 	void showBuffs(final UnitDetailsModel active) {
 		if (!active.building) {
+			this.ui.infoPanel.showBuffStatus();
 			for (int i = 0; (i < active.buffCount) && (this.ui.currentBuffBarIconIndex < this.ui.buffBarIcons.length);
 					i++) {
 				this.ui.buffBarIcons[this.ui.currentBuffBarIconIndex++].set(icon(active.buffIconPaths[i]),
 						active.buffTips[i], active.buffUberTips[i], active.buffPositive[i], active.buffLeveled[i],
 						active.buffLevels[i]);
-				this.ui.infoPanel.showBuffStatus();
 			}
 		}
 		if (active.timedLifeLabel != null) {
@@ -1670,6 +1703,12 @@ final class MeleeUICommands {
 		return (this.ui.activeCommand != null) && (this.ui.cursorModelInstance != null);
 	}
 
+	/** Uses the item in the numbered slot of the selected unit, as a click on it does. */
+	void useItem(final int slot) {
+		this.itemCommandCardCommandListener.onClick(0,
+				OrderIds.itemUseFirst(this.ui.war3MapViewer.getGameData().isUseNineItemInventory()) + slot, false);
+	}
+
 	private class ItemCommandCardCommandListener implements CommandCardCommandListener {
 		@Override
 		public void onClick(final int abilityHandleId, final int orderId, final boolean rightClick) {
@@ -1704,7 +1743,8 @@ final class MeleeUICommands {
 					}
 				}
 			}
-			else {
+			else if (orderId != 0) {
+				// An item with nothing to use has no order, and a click on it starts no aiming.
 				final CSimulation game = MeleeUICommands.this.ui.war3MapViewer.simulation;
 				final ExternStringMsgAbilityActivationReceiver receiver = ExternStringMsgAbilityActivationReceiver.INSTANCE;
 				receiver.reset();

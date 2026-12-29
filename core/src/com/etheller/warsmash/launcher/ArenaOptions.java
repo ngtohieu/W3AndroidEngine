@@ -2,6 +2,7 @@ package com.etheller.warsmash.launcher;
 
 import static com.etheller.warsmash.input.touch.ArenaSetting.ATTACK_REACH_PCT;
 import static com.etheller.warsmash.input.touch.ArenaSetting.ATTACK_RESUME;
+import static com.etheller.warsmash.input.touch.ArenaSetting.BRIGHT_MARKER;
 import static com.etheller.warsmash.input.touch.ArenaSetting.BUTTON_HOLD_MS;
 import static com.etheller.warsmash.input.touch.ArenaSetting.BUTTON_TAP_MS;
 import static com.etheller.warsmash.input.touch.ArenaSetting.CAMERA_FOLLOW;
@@ -9,12 +10,15 @@ import static com.etheller.warsmash.input.touch.ArenaSetting.CAMERA_SMOOTH_MS;
 import static com.etheller.warsmash.input.touch.ArenaSetting.CAST_WHEEL;
 import static com.etheller.warsmash.input.touch.ArenaSetting.DENY_BUTTON;
 import static com.etheller.warsmash.input.touch.ArenaSetting.DOUBLE_TAP_MS;
+import static com.etheller.warsmash.input.touch.ArenaSetting.DRAG_AIM;
 import static com.etheller.warsmash.input.touch.ArenaSetting.FOLLOW_CLONES;
 import static com.etheller.warsmash.input.touch.ArenaSetting.FOLLOW_DISTANCE;
 import static com.etheller.warsmash.input.touch.ArenaSetting.FOLLOW_HIRED;
 import static com.etheller.warsmash.input.touch.ArenaSetting.FOLLOW_SUMMONS;
+import static com.etheller.warsmash.input.touch.ArenaSetting.HEROES_ONLY_BUTTON;
 import static com.etheller.warsmash.input.touch.ArenaSetting.HERO_BAR;
 import static com.etheller.warsmash.input.touch.ArenaSetting.ITEM_PICKUP;
+import static com.etheller.warsmash.input.touch.ArenaSetting.LAST_HIT_BUTTON;
 import static com.etheller.warsmash.input.touch.ArenaSetting.MINION_ATTACK;
 import static com.etheller.warsmash.input.touch.ArenaSetting.MINION_FOLLOW;
 import static com.etheller.warsmash.input.touch.ArenaSetting.MINION_TOWER_AVOID;
@@ -35,7 +39,9 @@ public enum ArenaOptions {
 	MINIONS("options_arena_minions", MINION_FOLLOW, FOLLOW_SUMMONS, FOLLOW_CLONES, FOLLOW_HIRED, MINION_ATTACK,
 			MINION_TOWER_AVOID, FOLLOW_DISTANCE),
 	CAMERA("options_arena_camera", CAMERA_FOLLOW, CAMERA_SMOOTH_MS),
-	ATTACK("options_arena_attack", ATTACK_RESUME, TARGET_MARKER, DENY_BUTTON, CAST_WHEEL, ATTACK_REACH_PCT),
+	ATTACK("options_arena_attack", ATTACK_RESUME, TARGET_MARKER, BRIGHT_MARKER, DENY_BUTTON, CAST_WHEEL,
+			DRAG_AIM, ATTACK_REACH_PCT),
+	EXTRA("options_arena_extra", LAST_HIT_BUTTON, HEROES_ONLY_BUTTON),
 	STICK("options_arena_stick", DOUBLE_TAP_MS, BUTTON_TAP_MS, BUTTON_HOLD_MS, STICK_TAP_MS, STICK_DEAD_ZONE),
 	/** Ends with the button that opens the editor of the stick and the ability buttons. */
 	SCREEN("options_arena_screen", HERO_BAR, MULTIBOARD, RESELECT_HERO, ITEM_PICKUP);

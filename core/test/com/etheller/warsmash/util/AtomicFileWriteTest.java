@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -124,6 +126,31 @@ class AtomicFileWriteTest {
 	}
 
 	/** Another engine in the same folder is writing: what stands under the plain temporary name is not this one's. */
+	@Test
+	void aFileAnotherProgramHasOpenForAMomentIsReplacedAfterIt() throws Exception {
+		assumeTrue(File.separatorChar == '\\', "only Windows refuses to replace an open file");
+		final File file = new File(this.folder, "held");
+		final File partial = new File(this.folder, "partial");
+		for (final File busy : Arrays.asList(file, partial)) {
+			Files.write(file.toPath(), new byte[] { 1 });
+			Files.write(partial.toPath(), new byte[] { 2 });
+			final FileInputStream reader = new FileInputStream(busy);
+			final Thread closing = new Thread(() -> {
+				try {
+					Thread.sleep(60);
+					reader.close();
+				}
+				catch (final IOException | InterruptedException e) {
+					throw new IllegalStateException(e);
+				}
+			});
+			closing.start();
+			AtomicFileWrite.replace(partial, file);
+			closing.join();
+			assertArrayEquals(new byte[] { 2 }, Files.readAllBytes(file.toPath()));
+		}
+	}
+
 	@Test
 	void theFolderCachesAreKeptWhileAnotherEngineWritesTheirs() throws Exception {
 		final File check = new File(this.folder, "folder-check.txt");

@@ -18,12 +18,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
 public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.ScrollBarChangeListener {
 	// TODO where are these colors in the UI definition files?
+	/** The lines as they are shown: those of the text, then those of what was added. */
 	private final List<String> listItems = new ArrayList<>();
+	/** What was added after the text, as it was given, each broken into its own lines. */
+	private final List<Added> added = new ArrayList<>();
 	private final List<StringFrame> stringFrames = new ArrayList<>();
 	private BitmapFont frameFont;
 	private float lineHeight;
 	private float lineGap;
 	private float inset;
+	/** How many lines are kept, one for each text added; 0 for all, as for a definition that names no number. */
 	private int maxLines;
 	/** The text the first lines were broken from, or null when they were given as lines. */
 	private String text;
@@ -37,6 +41,8 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	private Viewport viewport;
 	private ScrollBarFrame scrollBarFrame;
 	private boolean autoScroll;
+	/** The first line shown, which stays where it is while lines are added; -1 while the scroll bar tells it. */
+	private int firstLine = -1;
 
 	public TextAreaFrame(final String name, final UIFrame parent, final Viewport viewport) {
 		super(name, parent);
@@ -84,8 +90,8 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		this.gameUI = gameUI;
 		this.viewport = viewport;
 		super.innerPositionBounds(gameUI, viewport);
-		if ((this.text != null) && (this.textWidth != lineWidth())) {
-			breakText(gameUI);
+		if (((this.text != null) || !this.added.isEmpty()) && (this.textWidth != lineWidth())) {
+			breakLines(gameUI);
 		}
 		updateUI(gameUI, viewport);
 	}
@@ -111,18 +117,64 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	}
 
 	public void addItem(final String item, final GameUI gameUI, final Viewport viewport) {
-		this.listItems.add(item);
-		while (this.listItems.size() > this.maxLines) {
-			// TODO this is not performant
-			this.listItems.remove(0);
+		int first = computeScrollOffset(this.stringFrames.size());
+		final Added more = new Added(item);
+		breakAdded(more, gameUI);
+		this.added.add(more);
+		this.listItems.addAll(more.lines);
+		// A text added counts as one line however it is broken, so that what is kept is the same on every screen.
+		while ((this.maxLines > 0) && ((this.textLines + this.added.size()) > this.maxLines)) {
 			forgetText();
+			final int lines = this.added.remove(0).lines.size();
+			this.listItems.subList(0, lines).clear();
+			first -= lines;
 		}
-		if (this.autoScroll && (this.scrollBarFrame != null)) {
+		showAdded(Math.max(0, first), gameUI, viewport);
+		updateUI(gameUI, viewport);
+		notifyValues();
+	}
+
+	/** Goes to the end of what was added, or keeps the first line and moves the bar for the lines there are now. */
+	private void showAdded(final int first, final GameUI gameUI, final Viewport viewport) {
+		if (this.scrollBarFrame == null) {
+			return;
+		}
+		if (this.autoScroll) {
 			// The bar's lowest value shows the last lines.
 			this.scrollBarFrame.setValue(gameUI, viewport, 0);
 		}
-		updateUI(gameUI, viewport);
-		notifyValues();
+		else if (this.scrollBarFrame.getValue() > 0) {
+			this.firstLine = first;
+			final int hidden = this.listItems.size() - this.stringFrames.size();
+			if (hidden > 0) {
+				this.scrollBarFrame.setRange(this.scrollBarFrame.getMaxValue(), barValue(hidden));
+			}
+		}
+	}
+
+	/**
+	 * Moves the text a number of lines; positive shows later ones.
+	 *
+	 * @return false for an area without a scroll bar, which cannot scroll
+	 */
+	public boolean scrollLines(final GameUI gameUI, final Viewport viewport, final int lines) {
+		if (this.scrollBarFrame == null) {
+			return false;
+		}
+		final int hidden = this.listItems.size() - this.stringFrames.size();
+		if ((hidden > 0) && (lines != 0)) {
+			final int first = Math.max(0, Math.min(hidden, computeScrollOffset(this.stringFrames.size()) + lines));
+			this.firstLine = first;
+			this.scrollBarFrame.setValue(gameUI, viewport, barValue(hidden));
+			// The bar counts in percent, which is less exact in a long text.
+			this.firstLine = first;
+			updateUI(gameUI, viewport);
+		}
+		return true;
+	}
+
+	private int barValue(final int hidden) {
+		return 100 - Math.round((Math.min(this.firstLine, hidden) * 100f) / hidden);
 	}
 
 	public void setAutoScroll(final boolean autoScroll) {
@@ -130,9 +182,11 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	}
 
 	public void setItems(final List<String> items, final GameUI gameUI, final Viewport viewport) {
-		forgetText();
-		this.listItems.clear();
-		this.listItems.addAll(items);
+		clearLines();
+		for (final String item : items) {
+			this.added.add(new Added(item));
+		}
+		breakLines(gameUI);
 		updateUI(gameUI, viewport);
 		notifyValues();
 	}
@@ -143,21 +197,20 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	 */
 	public void setText(final String text, final GameUI gameUI, final Viewport viewport) {
 		SimThreadGuard.assertGl();
-		this.listItems.clear();
+		clearLines();
 		this.text = text;
-		this.textLines = 0;
-		breakText(gameUI);
+		breakLines(gameUI);
 		updateUI(gameUI, viewport);
 		notifyValues();
 	}
 
 	/** The text the area was given, and the lines added to it. */
 	public String getText() {
-		final String added = String.join("|n", this.listItems.subList(this.textLines, this.listItems.size()));
+		final String added = String.join("|n", getAddedLines());
 		if (this.text == null) {
 			return added;
 		}
-		return this.textLines == this.listItems.size() ? this.text : this.text + "|n" + added;
+		return this.added.isEmpty() ? this.text : this.text + "|n" + added;
 	}
 
 	/** The text of {@link #setText}, or null when the area was only given lines. */
@@ -165,26 +218,48 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		return this.text;
 	}
 
-	/** The lines after the broken text, or all of them without one. */
+	/** What was added after the broken text, or everything without one, not broken for the width of the area. */
 	public List<String> getAddedLines() {
-		return new ArrayList<>(this.listItems.subList(this.textLines, this.listItems.size()));
+		final List<String> texts = new ArrayList<>(this.added.size());
+		for (final Added one : this.added) {
+			texts.add(one.text);
+		}
+		return texts;
 	}
 
 	/** Fills the area with what {@link #getBrokenText} and {@link #getAddedLines} told. */
 	public void restoreText(final String text, final List<String> addedLines, final GameUI gameUI,
 			final Viewport viewport) {
-		this.listItems.clear();
+		clearLines();
 		this.text = text;
-		this.textLines = 0;
-		if (text != null) {
-			breakText(gameUI);
+		for (final String line : addedLines) {
+			this.added.add(new Added(line));
 		}
-		this.listItems.addAll(addedLines);
+		breakLines(gameUI);
+		if (!addedLines.isEmpty()) {
+			showAdded(0, gameUI, viewport);
+		}
 		updateUI(gameUI, viewport);
 		notifyValues();
 	}
 
+	private void clearLines() {
+		this.listItems.clear();
+		this.added.clear();
+		this.text = null;
+		this.textLines = 0;
+		this.firstLine = -1;
+	}
+
+	/** The lines the text is broken into stand for themselves from here on. */
 	private void forgetText() {
+		final List<Added> lines = new ArrayList<>(this.textLines);
+		for (final String line : this.listItems.subList(0, this.textLines)) {
+			final Added one = new Added(line);
+			one.lines.add(line);
+			lines.add(one);
+		}
+		this.added.addAll(0, lines);
 		this.text = null;
 		this.textLines = 0;
 	}
@@ -194,13 +269,40 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		return this.scrollBarFrame == null ? width : width - this.scrollBarFrame.getAssignedWidth();
 	}
 
-	/** Breaks the text for the width the area has now; the lines added after it stay as they are. */
-	private void breakText(final GameUI gameUI) {
+	/** Breaks the text and what was added to it for the width the area has now. */
+	private void breakLines(final GameUI gameUI) {
 		this.textWidth = lineWidth();
-		final List<String> lines = wrapText(this.text, gameUI);
-		this.listItems.subList(0, this.textLines).clear();
-		this.listItems.addAll(0, lines);
-		this.textLines = lines.size();
+		this.listItems.clear();
+		this.textLines = 0;
+		if (this.text != null) {
+			this.listItems.addAll(wrapText(this.text, gameUI));
+			this.textLines = this.listItems.size();
+		}
+		for (final Added one : this.added) {
+			breakAdded(one, gameUI);
+			this.listItems.addAll(one.lines);
+		}
+	}
+
+	/** Each text added starts in the area's own color. */
+	private void breakAdded(final Added one, final GameUI gameUI) {
+		final float width = lineWidth();
+		one.lines.clear();
+		if (width > 0) {
+			one.lines.addAll(wrap(one.text, width, measure(gameUI)));
+		}
+		else {
+			// broken when the area is laid out
+			one.lines.add(one.text);
+		}
+	}
+
+	private LineBreaks.Measure measure(final GameUI gameUI) {
+		final GlyphLayout glyphLayout = gameUI.getGlyphLayout();
+		return shown -> {
+			glyphLayout.setText(this.frameFont, shown);
+			return glyphLayout.width;
+		};
 	}
 
 	/**
@@ -219,11 +321,7 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		final float width = lineWidth();
 		final Map<String, Paragraph> before = width == this.wrappedWidth ? this.wrapped : new HashMap<>();
 		final Map<String, Paragraph> now = new HashMap<>();
-		final GlyphLayout glyphLayout = gameUI.getGlyphLayout();
-		final LineBreaks.Measure measure = shown -> {
-			glyphLayout.setText(this.frameFont, shown);
-			return glyphLayout.width;
-		};
+		final LineBreaks.Measure measure = measure(gameUI);
 		final List<String> lines = new ArrayList<>();
 		String color = "";
 		for (final String paragraphText : paragraphs(text.replace("\t", "    "))) {
@@ -243,6 +341,15 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		this.wrapped = now;
 		this.wrappedWidth = width;
 		return lines;
+	}
+
+	private static final class Added {
+		private final String text;
+		private final List<String> lines = new ArrayList<>(1);
+
+		private Added(final String text) {
+			this.text = text;
+		}
 	}
 
 	private static final class Paragraph {
@@ -363,21 +470,25 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 
 	public void removeItem(final String item, final GameUI gameUI, final Viewport viewport) {
 		forgetText();
-		this.listItems.remove(item);
+		final int index = getAddedLines().indexOf(item);
+		if (index != -1) {
+			this.added.remove(index);
+			breakLines(gameUI);
+		}
 		updateUI(gameUI, viewport);
 		notifyValues();
 	}
 
 	public void removeItem(final int index, final GameUI gameUI, final Viewport viewport) {
 		forgetText();
-		this.listItems.remove(index);
+		this.added.remove(index);
+		breakLines(gameUI);
 		updateUI(gameUI, viewport);
 		notifyValues();
 	}
 
 	public void removeAllItems() {
-		forgetText();
-		this.listItems.clear();
+		clearLines();
 		updateUI(this.gameUI, this.viewport);
 		notifyValues();
 	}
@@ -432,6 +543,9 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	private int computeScrollOffset(final int numStringFrames) {
 		int scrollOffset;
 		if ((this.scrollBarFrame != null) && (this.listItems.size() > numStringFrames)) {
+			if (this.firstLine >= 0) {
+				return Math.min(this.firstLine, this.listItems.size() - numStringFrames);
+			}
 			scrollOffset = (int) Math
 					.ceil(((100 - this.scrollBarFrame.getValue()) / 100f) * (this.listItems.size() - numStringFrames));
 		} else {
@@ -482,6 +596,7 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 
 	@Override
 	public void onChange(final GameUI gameUI, final Viewport uiViewport, final int newValue) {
+		this.firstLine = -1;
 		updateUI(gameUI, uiViewport);
 	}
 }

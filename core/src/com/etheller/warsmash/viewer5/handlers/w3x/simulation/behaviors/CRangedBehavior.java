@@ -6,6 +6,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 public interface CRangedBehavior extends CBehavior {
 	boolean isWithinRange(final CSimulation simulation);
 
+	/** Asked where the way ends: also true for what looks for its range only now and then on the way. */
+	default boolean isWithinRangeAtEndOfWay(final CSimulation simulation) {
+		return isWithinRange(simulation);
+	}
+
 	/** True when the walk to the target is pointless because the target is gone for good; the walk then ends. */
 	default boolean isTargetTaken(final CSimulation simulation) {
 		return false;

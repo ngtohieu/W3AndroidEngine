@@ -14,7 +14,9 @@ import java.util.List;
 import java.util.Map;
 
 import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.input.touch.MouseDirection;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.input.touch.ControlScheme;
@@ -43,6 +45,8 @@ public class EngineSettings {
 	/** The sections the launcher writes, which a new configuration for other game data keeps. */
 	private static final String[] OWN_SECTIONS = { TOUCH, GraphicsSettings.SECTION, CustomContent.SECTION,
 			GameLanguage.SECTION };
+	/** Those of them that go into a backup: the content folder is a place on this device. */
+	private static final String[] BACKUP_SECTIONS = { TOUCH, GraphicsSettings.SECTION, GameLanguage.SECTION };
 
 	private final File options;
 	private final File ini;
@@ -50,6 +54,7 @@ public class EngineSettings {
 	private final Map<String, Integer> values;
 	/** The configuration as last read; null after a change. */
 	private DataTable table;
+	private GraphicsSet played;
 
 	/**
 	 * @param saves   the engine's Save folder
@@ -182,6 +187,36 @@ public class EngineSettings {
 		setTouch("HudScale", Float.toString(percent / 100f));
 	}
 
+	/** The size of the control group buttons in percent of the usual one, never smaller than that. */
+	public int groupButtonPercent() {
+		return TouchSettings.groupButtonPercent(touch("GroupButtonScale", ""));
+	}
+
+	public void setGroupButtonPercent(final int percent) {
+		setTouch("GroupButtonScale", Float.toString(percent / 100f));
+	}
+
+	/** Whether the captured mouse's pointer goes the other way across the screen. */
+	public boolean mouseInvertedX() {
+		return MouseDirection.inverted(touch(MouseDirection.INVERT_X_KEY, ""), touch(MouseDirection.KEY, ""));
+	}
+
+	/** Whether the captured mouse's pointer goes the other way up and down the screen. */
+	public boolean mouseInvertedY() {
+		return MouseDirection.inverted(touch(MouseDirection.INVERT_Y_KEY, ""), touch(MouseDirection.KEY, ""));
+	}
+
+	public void setMouseInverted(final boolean x, final boolean y) {
+		setTouch(MouseDirection.INVERT_X_KEY, x ? "1" : "0");
+		setTouch(MouseDirection.INVERT_Y_KEY, y ? "1" : "0");
+	}
+
+	public void setMouseDirection(final MouseDirection direction) {
+		// The removed "upside down" direction is now the two switches, which this choice must not forget.
+		setMouseInverted(mouseInvertedX(), mouseInvertedY());
+		setTouch(MouseDirection.KEY, direction.name());
+	}
+
 	/** Where the touch buttons of the game interface sit, as the editor left them. */
 	public TouchHudLayout touchHudLayout() {
 		return TouchHudLayout.parse(touch("HudLayout", ""));
@@ -201,6 +236,16 @@ public class EngineSettings {
 
 	public void setMagnetTapDp(final int dp) {
 		setTouch("MagnetTapDp", Integer.toString(dp));
+	}
+
+	/** The in-game graphics a game would have: those the launcher found, else those the configuration names. */
+	public GraphicsSet graphicsSet() {
+		return this.played != null ? this.played : GraphicsSet.fromIniName(graphics(GraphicsSettings.KEY_SET, ""));
+	}
+
+	/** For a launcher that keeps the choice itself, or knows that the game data lacks the chosen graphics. */
+	public void setGraphicsSet(final GraphicsSet set) {
+		this.played = set;
 	}
 
 	/** A [Graphics] value of warsmash.ini, or the fallback when the file leaves it out. */
@@ -325,8 +370,8 @@ public class EngineSettings {
 		return (equals > 0) && line.substring(0, equals).trim().equalsIgnoreCase(key);
 	}
 
-	private static boolean isOwnSection(final String header) {
-		for (final String name : OWN_SECTIONS) {
+	private static boolean isOneOf(final String[] names, final String header) {
+		for (final String name : names) {
 			if (name.equalsIgnoreCase(header)) {
 				return true;
 			}
@@ -389,20 +434,59 @@ public class EngineSettings {
 		if (bytes == null) {
 			return "";
 		}
+		return new String(sections(new String(bytes, BYTES), OWN_SECTIONS).getBytes(BYTES), StandardCharsets.UTF_8);
+	}
+
+	/** The sections of a configuration that go into a backup, a character for each byte. */
+	static String backupSections(final File ini) throws IOException {
+		final byte[] bytes = KeptFile.readEditedText(ini);
+		return bytes == null ? "" : sections(new String(bytes, BYTES), BACKUP_SECTIONS);
+	}
+
+	/** Puts the sections of a backup in the place of the configuration's; whatever else the text holds is left out. */
+	static void replaceBackupSections(final File ini, final String text) throws IOException {
+		try (ProgramLock lock = KeptFile.lock(ini)) {
+			final byte[] before = KeptFile.readEditedText(ini);
+			if (before == null) {
+				return;
+			}
+			final List<String> lines = new ArrayList<>();
+			boolean inside = false;
+			for (final String line : iniLines(before)) {
+				final String header = header(lines.isEmpty() ? withoutMark(line) : line);
+				if (header != null) {
+					inside = isOneOf(BACKUP_SECTIONS, header);
+				}
+				if (!inside) {
+					lines.add(line);
+				}
+			}
+			for (final String line : sections(text, BACKUP_SECTIONS).split("\n")) {
+				if (!line.isEmpty()) {
+					lines.add(line);
+				}
+			}
+			final String end = lineEnd(before);
+			AtomicFileWrite.sweep(ini, PART);
+			KeptFile.writeEditedText(ini, (String.join(end, lines) + end).getBytes(BYTES));
+		}
+	}
+
+	private static String sections(final String text, final String[] names) {
 		final StringBuilder section = new StringBuilder();
 		boolean inside = false;
 		boolean first = true;
-		for (final String read : new String(bytes, BYTES).split("\r\n|\r|\n")) {
+		for (final String read : text.split("\r\n|\r|\n")) {
 			final String line = first ? withoutMark(read) : read;
 			first = false;
 			final String header = header(line);
 			if (header != null) {
-				inside = isOwnSection(header);
+				inside = isOneOf(names, header);
 			}
 			if (inside && !line.trim().isEmpty()) {
 				section.append(line).append('\n');
 			}
 		}
-		return new String(section.toString().getBytes(BYTES), StandardCharsets.UTF_8);
+		return section.toString();
 	}
 }

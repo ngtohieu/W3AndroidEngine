@@ -146,9 +146,9 @@ class ConstructionCountdownTest {
 		setPercent(10);
 		this.site.seconds(40);
 		assertEquals(35 - 15.5, this.site.building.getConstructionProgress(), 0.01);
-		this.site.building.setPaused(true);
+		this.site.building.setPaused(true, this.site.game);
 		this.site.seconds(1);
-		this.site.building.setPaused(false);
+		this.site.building.setPaused(false, this.site.game);
 		assertEquals(15.5, secondsToTheEnd(), STEP);
 	}
 

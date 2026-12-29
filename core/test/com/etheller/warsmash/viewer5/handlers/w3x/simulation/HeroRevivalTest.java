@@ -176,7 +176,7 @@ class HeroRevivalTest extends HeroTestWorld {
 			}
 			break;
 		case ALTAR_PAUSED:
-			building.setPaused(true);
+			building.setPaused(true, this.game);
 			break;
 		default:
 			break;
@@ -218,7 +218,7 @@ class HeroRevivalTest extends HeroTestWorld {
 		}
 		player(OWNER).setFoodCap(100);
 		if ((act == Act.ALTAR_PAUSED) && (at(this.altar) != null)) {
-			at(this.altar).setPaused(false);
+			at(this.altar).setPaused(false, this.game);
 		}
 		for (int step = 0; step < 8 * REVIVAL * SECOND; step++) {
 			run(1);

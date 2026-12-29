@@ -56,6 +56,7 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 	private static final float MINE_SPEED_MIN = 0.5f;
 	private static final float MINE_SPEED_MAX = 1.2f;
 	private static final float MINE_SPEED_IDLE_RESET = 0.5f;
+	public static final String MINE_SPEED_KEY = "harvestMineSpeed";
 	/** Not used any more, only saved. */
 	private int mineExitTick = -1;
 	private float lastTripSpeed;
@@ -172,7 +173,7 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 			final float ownSpeed = unit.getSpeed();
 			if (ownSpeed > 0) {
 				final float factor = Math.max(MINE_SPEED_MIN, Math.min(MINE_SPEED_MAX, wantedSpeed / ownSpeed));
-				this.mineSpeedBuff = new NonStackingStatBuff(NonStackingStatBuffType.MVSPDPCT, "harvestMineSpeed",
+				this.mineSpeedBuff = new NonStackingStatBuff(NonStackingStatBuffType.MVSPDPCT, MINE_SPEED_KEY,
 						factor - 1);
 				unit.addNonStackingStatBuff(game, this.mineSpeedBuff);
 			}
@@ -305,6 +306,12 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 	protected void innerCheckCanSmartTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityPointTarget target, final AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
 		receiver.orderIdNotAccepted();
+	}
+
+	/** Measured: ordered without a target, it is accepted and does nothing. */
+	@Override
+	public boolean isTargetOrder(final int orderId) {
+		return orderId == OrderIds.harvest;
 	}
 
 	@Override

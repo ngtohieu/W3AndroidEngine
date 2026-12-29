@@ -55,7 +55,7 @@ class MissilesLeftInTheAirTest {
 			}
 			// one attack only
 			if (step == 15) {
-				game.unit(this.attacker, 0, 0).setPaused(true);
+				game.unit(this.attacker, 0, 0).setPaused(true, game.game);
 			}
 			if (step == this.changeStep) {
 				game.unit("x0g0", 1, 0).setTypeId(game.game, War3ID.fromString(this.form), true);

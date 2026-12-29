@@ -11,6 +11,7 @@ public final class FittedLine {
 	private static final float LEAST_BEFORE_WRAP = 0.8f;
 	private static final float WRAPPED = 0.72f;
 	private static final float STEP = 0.98f;
+	public static final String ELLIPSIS = "...";
 
 	public final float size;
 	public final boolean wrapped;
@@ -41,6 +42,51 @@ public final class FittedLine {
 			}
 		}
 		return fitted;
+	}
+
+	/**
+	 * One line that gets smaller down to the given part of its size and goes on two lines only where it would be cut
+	 * then, when its words fit the width and the lines the height.
+	 */
+	public static FittedLine lineOrTwo(final QuestionLayout.Measure measure, final String text, final float w,
+			final float h, final float size, final float least) {
+		final float one = size(measure, text, w, size, least);
+		if (measure.width(text, one) <= w) {
+			return new FittedLine(one, false);
+		}
+		for (float small = size * Math.max(WRAPPED, least); small >= (size * least); small *= 0.95f) {
+			boolean words = true;
+			for (final String word : text.split(" ")) {
+				words &= measure.width(word, small) <= w;
+			}
+			if (words && (measure.height(text, w, small) <= h)) {
+				return new FittedLine(small, true);
+			}
+		}
+		return new FittedLine(one, false);
+	}
+
+	/**
+	 * How many letters of a name fit a width at its full size with an ellipsis behind them and, last, the words that
+	 * must stay readable; all of them when the name fits as it is.
+	 */
+	public static int kept(final QuestionLayout.Measure measure, final String name, final String ending, final float w,
+			final float size) {
+		if (measure.width(name + ending, size) <= w) {
+			return name.length();
+		}
+		int kept = 0;
+		for (int next = 0; next < name.length();) {
+			next += Character.charCount(name.codePointAt(next));
+			if (measure.width(name.substring(0, next).trim() + ELLIPSIS + ending, size) > w) {
+				break;
+			}
+			kept = next;
+		}
+		while ((kept > 0) && (name.charAt(kept - 1) == ' ')) {
+			kept--;
+		}
+		return kept;
 	}
 
 	/**

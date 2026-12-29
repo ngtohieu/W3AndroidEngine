@@ -4,6 +4,7 @@ import static com.etheller.warsmash.launcher.SkinArt.FONT;
 import static com.etheller.warsmash.launcher.SkinArt.FONT_BOLD;
 import static com.etheller.warsmash.launcher.SkinArt.FONT_GLOBAL;
 import static com.etheller.warsmash.launcher.SkinArt.FONT_MASTER;
+import static com.etheller.warsmash.launcher.SkinArt.FORSAKEN_SKIN;
 import static com.etheller.warsmash.launcher.SkinArt.MISSIONS;
 import static com.etheller.warsmash.launcher.SkinArt.MISSION_FOLDER;
 import static com.etheller.warsmash.launcher.SkinArt.REFORGED_SKIN;
@@ -27,8 +28,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -48,10 +51,14 @@ import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CustomContent;
+import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.FrameGeometry;
 import com.etheller.warsmash.launcher.GlueText;
+import com.etheller.warsmash.launcher.KeptFolder;
 import com.etheller.warsmash.launcher.LauncherImages;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.launcher.SkinChoice;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ArgbImage;
@@ -59,19 +66,22 @@ import com.etheller.warsmash.util.AtomicFileWrite;
 
 /**
  * The launcher's own copy of the game art it draws with ({@link SkinArt}). The APK carries no game pixels, so the
- * preparation step decodes the art from the player's game data into PNG files under the cache folder, which Android
- * may clear; a cleared or outdated cache is simply prepared again.
+ * preparation step decodes the art from the player's game data into PNG files, and an outdated or missing set is
+ * simply prepared again. The pages read them for as long as the launcher lives, so they are not kept in the cache
+ * folder, which Android may empty meanwhile; nor in a folder that is backed up.
  */
 final class SkinCache {
 	private static final String TAG = "Warsmash";
 	/** Raised whenever the list of cached files or the way they are made changes. */
-	private static final int FORMAT = 14;
+	private static final int FORMAT = 16;
 	private static final String STAMP = "stamp";
 	/** The game language the glue strings were read in; they alone are made again when it changes. */
 	private static final String STRINGS_LANGUAGE = "strings.lang";
 	/** Changes when the way the glue strings are made does, so that the ones kept are made again. */
 	private static final String STRINGS_RULES = "|own1";
 	private static final String PENDING = "pending";
+	/** Beside the skins' folder: the import windows' pictures, dropped once a skin of the launcher is prepared. */
+	private static final String SETUP_FOLDER = "setup-skin";
 
 	interface Progress {
 		void step(int done, int total, String name);
@@ -96,14 +106,20 @@ final class SkinCache {
 
 	private final File folder;
 	private final String key;
+	/** The part of the key that names the game data. */
+	private String sources = "";
+	/** Whether the Forsaken Kingdom menu picture is the one chosen to be up; asked each time the art is read. */
+	private BooleanSupplier forsakenScene = () -> true;
 	private final DataTable ini;
 	private final String language;
 	private final boolean reforged;
+	private final boolean forsaken;
 
-	private SkinCache(final File folder, final String key, final boolean reforged, final DataTable ini) {
+	private SkinCache(final File folder, final String key, final String skin, final DataTable ini) {
 		this.folder = folder;
 		this.key = key;
-		this.reforged = reforged;
+		this.reforged = SkinArt.isReforged(skin);
+		this.forsaken = FORSAKEN_SKIN.equals(skin);
 		this.ini = ini;
 		this.language = GameLanguage.effective(ini);
 	}
@@ -118,14 +134,32 @@ final class SkinCache {
 		if (sources == null) {
 			return null;
 		}
-		final boolean reforged = REFORGED_SKIN.equals(skin);
-		final String name = reforged ? REFORGED_SKIN : SkinArt.CLASSIC_SKIN;
+		final String name = folderName(skin);
 		final StringBuilder key = new StringBuilder().append(FORMAT).append('|')
-				.append(Integer.toHexString(SkinArt.revision(reforged))).append('|').append(name);
+				.append(Integer.toHexString(revision(name))).append('|').append(name);
 		// The player's maps are not part of the art, so the art is not made again when they change.
-		key.append(CustomContent.gameSourcesKey(sources));
-		return new SkinCache(new File(new File(context.getCacheDir(), "skin"), name), key.toString(), reforged,
-				ini);
+		final String dataKey = CustomContent.gameSourcesKey(sources);
+		key.append(dataKey);
+		return new SkinCache(new File(skins(context), name), key.toString(), name, ini)
+				.following(context, dataKey);
+	}
+
+	private static File skins(final Context context) {
+		// The import windows' pictures of an earlier version leave the cache folder too, for prepare() to drop.
+		setupSkins(context);
+		return KeptFolder.of(context.getNoBackupFilesDir(), context.getCacheDir(), "skin");
+	}
+
+	private static File setupSkins(final Context context) {
+		return KeptFolder.of(context.getNoBackupFilesDir(), context.getCacheDir(), SETUP_FOLDER);
+	}
+
+	private static String folderName(final String skin) {
+		return SkinArt.isReforged(skin) ? skin : SkinArt.CLASSIC_SKIN;
+	}
+
+	private static int revision(final String skin) {
+		return SkinArt.revision(SkinArt.isReforged(skin), FORSAKEN_SKIN.equals(skin));
 	}
 
 	/** The pictures and fonts the windows of the game import draw with. */
@@ -144,13 +178,19 @@ final class SkinCache {
 		if (sources == null) {
 			return null;
 		}
-		final boolean reforged = REFORGED_SKIN.equals(skin);
-		final String name = reforged ? REFORGED_SKIN : SkinArt.CLASSIC_SKIN;
+		final String name = folderName(skin);
 		final StringBuilder key = new StringBuilder().append(FORMAT).append("|setup|")
-				.append(Integer.toHexString(SkinArt.revision(reforged))).append('|').append(name);
+				.append(Integer.toHexString(revision(name))).append('|').append(name);
 		key.append(CustomContent.gameSourcesKey(sources));
-		return new SkinCache(new File(new File(context.getCacheDir(), "setup-skin"), name), key.toString(),
-				reforged, ini);
+		return new SkinCache(new File(setupSkins(context), name), key.toString(), name, ini).following(context, "");
+	}
+
+	private SkinCache following(final Context context, final String dataKey) {
+		this.sources = dataKey;
+		final SharedPreferences preferences = context.getSharedPreferences(LauncherKeys.PREFERENCES,
+				Context.MODE_PRIVATE);
+		this.forsakenScene = () -> preferences.getBoolean(LauncherKeys.KEY_FORSAKEN_SCENE, true);
+		return this;
 	}
 
 	/** Makes the import windows' pictures of the game in the ini, unless a run for the same game already did. */
@@ -162,11 +202,12 @@ final class SkinCache {
 		this.folder.mkdirs();
 		final DataSource data = WarsmashGdxMapScreen.parseDataSources(ini, language);
 		try {
-			for (final SkinArt.Item art : SkinArt.items(this.reforged)) {
+			for (final SkinArt.Item art : SkinArt.items(this.reforged, this.forsaken)) {
 				if (cancelled[0]) {
 					return;
 				}
-				if (!Arrays.asList(SETUP_ART).contains(art.name)) {
+				if (!Arrays.asList(SETUP_ART).contains(art.name) && !(art.name.startsWith(SkinArt.forsakenVariant(""))
+						&& Arrays.asList(SETUP_ART).contains(art.name.substring(SkinArt.forsakenVariant("").length())))) {
 					continue;
 				}
 				final Item item = item(art);
@@ -191,9 +232,19 @@ final class SkinCache {
 
 	/** Whether the game data has the Reforged interface, as the last preparation of either skin found it. */
 	static boolean hasReforged(final Context context) {
-		final File skins = new File(context.getCacheDir(), "skin");
-		return new File(new File(skins, SkinArt.CLASSIC_SKIN), SkinArt.REFORGED).isFile()
-				|| new File(new File(skins, REFORGED_SKIN), SkinArt.REFORGED).isFile();
+		return marked(context, SkinArt.REFORGED);
+	}
+
+	/** Whether the game data has the Forsaken Kingdom interface, as the last preparation found it. */
+	static boolean hasForsaken(final Context context) {
+		return marked(context, SkinArt.FORSAKEN);
+	}
+
+	private static boolean marked(final Context context, final String mark) {
+		final File skins = skins(context);
+		return new File(new File(skins, SkinArt.CLASSIC_SKIN), mark).isFile()
+				|| new File(new File(skins, REFORGED_SKIN), mark).isFile()
+				|| new File(new File(skins, FORSAKEN_SKIN), mark).isFile();
 	}
 
 	/** Whether the game data has the package of these in-game graphics, as the last preparation found it. */
@@ -202,13 +253,20 @@ final class SkinCache {
 			return true;
 		}
 		final String mark = graphics == GraphicsSet.DE ? SkinArt.GRAPHICS_DE : SkinArt.GRAPHICS_HD;
-		final File skins = new File(context.getCacheDir(), "skin");
-		return new File(new File(skins, SkinArt.CLASSIC_SKIN), mark).isFile()
-				|| new File(new File(skins, REFORGED_SKIN), mark).isFile();
+		return marked(context, mark);
 	}
 
 	boolean reforged() {
 		return this.reforged;
+	}
+
+	boolean forsaken() {
+		return this.forsaken;
+	}
+
+	/** The name of the skin this cache holds. */
+	String skin() {
+		return this.forsaken ? FORSAKEN_SKIN : this.reforged ? REFORGED_SKIN : SkinArt.CLASSIC_SKIN;
 	}
 
 	/** How many portraits this skin offers; the files the game data lacks are left out where they are listed. */
@@ -231,7 +289,7 @@ final class SkinCache {
 	 * key (the folder's path) does not show.
 	 */
 	static void invalidateAll(final Context context) {
-		deleteTree(new File(context.getCacheDir(), "skin"));
+		deleteTree(skins(context));
 	}
 
 	/** Makes the next start prepare everything again from the game data, as Re-check asks. */
@@ -327,12 +385,34 @@ final class SkinCache {
 		write(file(STAMP + ".files"), made.toString());
 		write(file(STAMP), this.key);
 		file(PENDING).delete();
+		dropStale();
+		deleteTree(new File(this.folder.getParentFile().getParentFile(), SETUP_FOLDER));
+	}
+
+	/**
+	 * Removes what was made for other skins from other game data: its marks of what that data had would be read as
+	 * marks of this one, offering a skin the data cannot draw.
+	 */
+	private void dropStale() {
+		final File[] others = this.folder.getParentFile().listFiles();
+		if (others == null) {
+			return;
+		}
+		for (final File other : others) {
+			final String made = read(new File(other, STAMP));
+			if (!other.equals(this.folder) && ((made == null) || !made.endsWith("|" + other.getName() + this.sources))) {
+				deleteTree(other);
+			}
+		}
 	}
 
 	private List<Item> items() {
 		final List<Item> items = new ArrayList<>();
-		for (final SkinArt.Item art : SkinArt.items(this.reforged)) {
+		for (final SkinArt.Item art : SkinArt.items(this.reforged, this.forsaken)) {
 			items.add(item(art));
+		}
+		for (final SkinArt.Item pointer : SkinArt.pointers()) {
+			items.add(item(pointer));
 		}
 		return items;
 	}
@@ -353,7 +433,9 @@ final class SkinCache {
 			return new Item(art.name, art.shown, (data, target) -> strings(this.ini, data, target));
 		case MARK:
 			return new Item(art.name, art.shown, (data, target) -> {
-				if (!data.has(art.path)) {
+				if (!(SkinArt.FORSAKEN.equals(art.name) ? SkinArt.hasForsakenArt(data::has,
+						DataFolderCheck.dataVersion(this.ini.get("DataSources"))) : data.has(art.path))) {
+					target.delete();
 					return false;
 				}
 				write(target, "");
@@ -474,7 +556,9 @@ final class SkinCache {
 			BitmapFactory.decodeByteArray(encoded, 0, encoded.length, options);
 			options.inJustDecodeBounds = false;
 			options.inSampleSize = 1;
-			while ((slice == 0) && ((Math.max(options.outWidth, options.outHeight) / options.inSampleSize) > 2048)) {
+			// The shield is a large file drawn small.
+			final int largest = SkinArt.VERSION_DEFINITIVE.equals(name) ? 512 : 2048;
+			while ((slice == 0) && ((Math.max(options.outWidth, options.outHeight) / options.inSampleSize) > largest)) {
 				options.inSampleSize *= 2;
 			}
 			final Bitmap bitmap = BitmapFactory.decodeByteArray(encoded, 0, encoded.length, options);
@@ -571,12 +655,29 @@ final class SkinCache {
 		if (!copy(data, "webui\\webms\\" + scene + ".webm", target)) {
 			return false;
 		}
+		final File first = new File(target.getParentFile(), scene + ".jpg");
+		boolean unplayable = true;
+		try {
+			final Bitmap picture = Vp9Decoder.firstPicture(target);
+			if (picture != null) {
+				save(picture, first, Bitmap.CompressFormat.JPEG);
+				unplayable = false;
+				return true;
+			}
+			unplayable = false;
+		}
+		finally {
+			// Without this a recording neither decoder can show would stand where the live scene can.
+			if (unplayable) {
+				target.delete();
+			}
+		}
 		final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
 		try {
 			retriever.setDataSource(target.getAbsolutePath());
 			final Bitmap frame = retriever.getFrameAtTime(0);
 			if (frame != null) {
-				save(frame, new File(target.getParentFile(), scene + ".jpg"), Bitmap.CompressFormat.JPEG);
+				save(frame, first, Bitmap.CompressFormat.JPEG);
 			}
 		}
 		catch (final RuntimeException e) {
@@ -705,8 +806,16 @@ final class SkinCache {
 		private Typeface font;
 		private Typeface fontBold;
 
+		/** Whether the pictures are the Forsaken Kingdom ones; see {@link SkinChoice#look}. */
+		private final boolean forsakenLook;
+
 		Art(final SkinCache cache) {
+			this(cache, cache.forsakenScene.getAsBoolean());
+		}
+
+		Art(final SkinCache cache, final boolean forsakenScene) {
 			this.cache = cache;
+			this.forsakenLook = FORSAKEN_SKIN.equals(SkinChoice.look(cache.skin(), forsakenScene));
 			final String text = read(cache.file(STRINGS));
 			if (text != null) {
 				for (final String line : text.split("\n")) {
@@ -720,8 +829,14 @@ final class SkinCache {
 
 		Bitmap bitmap(final String name) {
 			if (!this.bitmaps.containsKey(name)) {
-				final File file = this.cache.file(name);
-				this.bitmaps.put(name, file.isFile() ? BitmapFactory.decodeFile(file.getAbsolutePath())
+				final File file = file(name);
+				Bitmap picture = file.isFile() ? BitmapFactory.decodeFile(file.getAbsolutePath()) : null;
+				final File plain = this.cache.file(name);
+				if ((picture == null) && !file.equals(plain) && plain.isFile()) {
+					// A damaged Forsaken Kingdom picture: the Reforged one stands in.
+					picture = BitmapFactory.decodeFile(plain.getAbsolutePath());
+				}
+				this.bitmaps.put(name, picture != null || file.isFile() ? picture
 						: FallbackArt.of(name, this.cache.reforged));
 			}
 			return this.bitmaps.get(name);
@@ -785,25 +900,74 @@ final class SkinCache {
 			return this.cache.reforged;
 		}
 
+		/** Whether the art drawn is the Forsaken Kingdom one. */
+		boolean forsaken() {
+			return this.forsakenLook;
+		}
+
+		/** Whether the chosen skin has the Forsaken Kingdom menu picture among its own. */
+		boolean offersForsaken() {
+			return this.cache.forsaken;
+		}
+
+		/** A piece's file in this look. */
+		private File file(final String name) {
+			if (this.forsakenLook) {
+				final File variant = this.cache.file(SkinArt.forsakenVariant(name));
+				if (variant.isFile()) {
+					return variant;
+				}
+			}
+			return this.cache.file(name);
+		}
+
+		/** Reads the pictures another look of the same skin has already drawn with, and those named. */
+		void preload(final Collection<String> drawn, final String... more) {
+			for (final String name : drawn) {
+				if (name.startsWith("webms/")) {
+					final File file = this.cache.file(name);
+					this.bitmaps.put(name, file.isFile() ? BitmapFactory.decodeFile(file.getAbsolutePath()) : null);
+				}
+				else {
+					bitmap(name);
+				}
+			}
+			for (final String name : more) {
+				bitmap(name);
+			}
+		}
+
+		boolean of(final SkinCache cache, final boolean forsaken) {
+			return (this.cache == cache) && (this.forsakenLook == forsaken);
+		}
+
+		Collection<String> drawn() {
+			return new ArrayList<>(this.bitmaps.keySet());
+		}
+
+		SkinArt.Palette palette() {
+			return SkinArt.Palette.of(this.cache.reforged, this.forsakenLook);
+		}
+
 		int gold() {
-			return SkinArt.Palette.of(this.cache.reforged).gold;
+			return palette().gold;
 		}
 
 		int text() {
-			return SkinArt.Palette.of(this.cache.reforged).text;
+			return palette().text;
 		}
 
 		int text2() {
-			return SkinArt.Palette.of(this.cache.reforged).text2;
+			return palette().text2;
 		}
 
 		/** Row lines and the plain frames drawn when an edge file is missing. */
 		int line() {
-			return SkinArt.Palette.of(this.cache.reforged).line;
+			return palette().line;
 		}
 
 		boolean has(final String name) {
-			return this.cache.file(name).isFile();
+			return file(name).isFile();
 		}
 
 		/** The small mission pictures: their cached name by the lower case path below the campaign pictures. */

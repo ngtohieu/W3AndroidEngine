@@ -46,6 +46,7 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	/** The key held down that moves or deletes, 0 for none, and the seconds until it does so again. */
 	private int heldKey;
 	private float repeatIn;
+	private boolean drawnElsewhere;
 
 	public EditBoxFrame(final String name, final UIFrame parent, final float editBorderSize,
 			final Color editCursorColor) {
@@ -84,6 +85,9 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
 		this.glyphLayout = glyphLayout;
+		if (this.drawnElsewhere) {
+			return;
+		}
 		if (this.controlBackdrop != null) {
 			this.controlBackdrop.render(batch, baseFont, glyphLayout);
 		}
@@ -107,6 +111,15 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 						this.editTextFrame.getFramePointY(FramePoint.LEFT) + ((frameFont.getCapHeight()) / 2));
 			}
 		}
+	}
+
+	/** While the box is shown at another place of the screen than its own, which stays empty. */
+	public void setDrawnElsewhere(final boolean drawnElsewhere) {
+		this.drawnElsewhere = drawnElsewhere;
+	}
+
+	public boolean hasControlBackdrop() {
+		return this.controlBackdrop != null;
 	}
 
 	public boolean hasEditTextFrame() {

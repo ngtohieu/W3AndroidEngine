@@ -28,6 +28,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CGenericDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CWidgetEvent;
@@ -273,5 +274,28 @@ class BuffEndTest extends LifeWorld {
 		steps(20);
 		assertEquals(new ArrayList<>(), buffs(this.target));
 		assertFalse(isStunned(this.target));
+	}
+
+	@Test
+	void aBuffSwitchedOffForItsPlayerIsTakenOffOnce() throws IOException {
+		final CAbility avatar = start("AHav");
+		final int life = this.caster.getMaximumLife();
+		final float armor = this.caster.getTemporaryDefenseBonus();
+		cast(this.caster, avatar, this.caster);
+		untilBuffed(this.caster);
+		assertTrue(this.caster.getMaximumLife() > life);
+		final CBuff buff = buffs(this.caster).get(0);
+		final CPlayer player = this.world.game.getPlayer(this.caster.getPlayerIndex());
+		player.setAbilityEnabled(this.world.game, buff.getAlias(), false);
+		this.world.game.flushRequirementUpdates();
+		assertEquals(life, this.caster.getMaximumLife());
+		this.caster.removeByScript(this.world.game, buff);
+		assertEquals(life, this.caster.getMaximumLife());
+		assertEquals(armor, this.caster.getTemporaryDefenseBonus());
+		player.setAbilityEnabled(this.world.game, buff.getAlias(), true);
+		this.world.game.flushRequirementUpdates();
+		assertEquals(life, this.caster.getMaximumLife());
+		assertEquals(armor, this.caster.getTemporaryDefenseBonus());
+		assertTrue(buffs(this.caster).isEmpty());
 	}
 }

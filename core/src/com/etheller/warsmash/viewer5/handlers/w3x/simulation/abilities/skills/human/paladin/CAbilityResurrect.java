@@ -64,11 +64,22 @@ public class CAbilityResurrect extends CAbilityNoTargetSpellBase {
 		super.innerCheckCanUseSpell(game, unit, orderId, receiver);
 	}
 
+	/** Measured on 1.29: the dead stand up at the touch of the rune. */
+	@Override
+	public boolean isActingAtTouch() {
+		return true;
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		for (final CUnit unit : findCorpses(simulation, caster)) {
+			if (!unit.isDead() || unit.isRemovedFromGame()) {
+				// a script did it in the events of another one
+				continue;
+			}
 			unit.resurrect(simulation);
 			simulation.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET);
+			simulation.unitRaised(caster, unit);
 		}
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		return false;

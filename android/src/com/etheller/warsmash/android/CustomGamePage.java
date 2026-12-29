@@ -12,8 +12,10 @@ import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAP;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAP_FOLDER;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_OPTIONS;
 
+import java.io.File;
 import java.util.List;
 
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,8 +25,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.CampaignChoice;
+import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapListCache;
 import com.etheller.warsmash.launcher.MapSections;
@@ -36,6 +40,9 @@ final class CustomGamePage extends LauncherViews {
 	private GameCatalog.MapDetails mapDetails;
 	/** The custom game's choices for the shown map. */
 	private final CustomGame lobby = new CustomGame();
+
+	/** The player's content folder, whose imported maps can be deleted. */
+	private File customFolder;
 
 	/** The rows of the map list below the import row, made again when another folder is opened. */
 	private RowList folderList;
@@ -86,8 +93,14 @@ final class CustomGamePage extends LauncherViews {
 		final float frame = b.pageInset;
 		final FrameLayout listPanel = framed(content, 0, 0, listW, fullH);
 		final float rowW = listW - (2 * frame);
-		final LinearLayout rows = scrollList(listPanel, frame, frame, rowW, fullH - (2 * frame));
+		final float listTop = frame + mapFilterHeight();
+		mapFilterBar(listPanel, this.maps, frame, frame, rowW, () -> {
+			fillMapList();
+			toTop(this.folderList);
+		});
+		final LinearLayout rows = scrollList(listPanel, frame, listTop, rowW, fullH - frame - listTop);
 		final String chosen = chosenMap();
+		this.customFolder = this.activity.customContent.folder();
 		rows.addView(importRow(rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
 		rows.addView(getMapsRow(rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
 		final List<MapListCache.Skipped> skipped = this.activity.catalog.skippedMaps();
@@ -255,8 +268,51 @@ final class CustomGamePage extends LauncherViews {
 			// A map the engine cannot play stays in the list, greyed, with the reason under its name.
 			addWithReason(row, name, issueText(entry.issue, true), issueText(entry.issue, false), line);
 		}
+		if (CustomContent.importedMap(this.customFolder, entry.path) != null) {
+			final float deleteSize = rowH * (t ? 0.5f : 0.56f);
+			final LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(px(deleteSize), px(deleteSize));
+			deleteParams.leftMargin = px(t ? 20 : 10);
+			row.addView(rowDelete(deleteSize, glue("DELETE") + " " + name, v -> askDeleteMap(entry)), deleteParams);
+		}
 		row.setContentDescription(playable ? name : name + ", " + issueText(entry.issue, false));
 		return row;
+	}
+
+	private void askDeleteMap(final GameCatalog.MapEntry entry) {
+		final File file = CustomContent.importedMap(this.customFolder, entry.path);
+		if (file == null) {
+			refresh();
+			return;
+		}
+		// Destructive: No comes first and is the plain way out.
+		this.activity.dialogs.showQuestion(getString(R.string.game_delete_map, LauncherKit.glueText(entry.label)), null,
+				new CharSequence[] { glueLabel("NO", getString(R.string.game_no)),
+					glueLabel("YES", getString(R.string.game_yes)) },
+				new Runnable[] { null, () -> {
+					LauncherDisk.WORK.run(() -> {
+						final boolean deleted = CustomContent.deleteMap(file);
+						if (!deleted) {
+							Log.w(LauncherActivity.TAG, "Unable to delete " + file);
+						}
+						return deleted;
+					}, deleted -> {
+						if (Boolean.TRUE.equals(deleted)) {
+							mapDeleted(entry.path);
+						}
+						else {
+							this.activity.dialogs.showMessage(getString(R.string.game_delete_failed, file.getName()), null);
+						}
+					});
+				} });
+	}
+
+	private void mapDeleted(final String path) {
+		this.activity.preferences.edit()
+				.putString(KEY_MAP, this.maps == null ? null : MapFolders.chosenAfter(this.maps, path, chosenMap()))
+				.putString(KEY_MAP_FOLDER, MapFolders.idOf(path)).remove(CustomGame.slotsKey(path)).apply();
+		if (this.activity.shown == LauncherActivity.PAGE_CUSTOM) {
+			refresh();
+		}
 	}
 
 	/** The map chosen is not the file its page was read with: it is started as it is now, or told to be gone. */

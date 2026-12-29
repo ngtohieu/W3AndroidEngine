@@ -3,12 +3,16 @@ package com.etheller.warsmash.android;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_ANIMATED;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MUSIC;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_SKIN;
+
+import com.etheller.warsmash.launcher.LauncherKeys;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_UNLOCK_ASKED;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_UPDATE_CHECK;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_UPDATE_SKIPPED;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
@@ -36,6 +40,7 @@ import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.input.touch.CapturedMouse;
+import com.etheller.warsmash.input.touch.MouseDirection;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchHudEditor;
@@ -112,6 +117,9 @@ final class OptionsPage extends LauncherViews {
 		place(panel, scroll, b.pageFrame, b.pageFrame, b.contentW - (2 * b.pageFrame),
 				fullH - top - (2 * b.pageFrame));
 		final EngineSettings engine = new EngineSettings(this.activity);
+		if (!SkinCache.hasGraphics(this.activity, engine.graphicsSet())) {
+			engine.setGraphicsSet(GraphicsSet.CLASSIC);
+		}
 		switch (tab) {
 		case TAB_GAMEPLAY:
 			gameplayRows(rows, engine);
@@ -236,11 +244,23 @@ final class OptionsPage extends LauncherViews {
 
 	private void generalRows(final LinearLayout rows, final EngineSettings engine) {
 		final boolean reforgedHere = SkinCache.hasReforged(this.activity);
+		// Forsaken Kingdom is only listed where the game data can draw it.
+		final boolean forsakenHere = reforgedHere && SkinCache.hasForsaken(this.activity);
+		final String[] skins = forsakenHere ? new String[] { SkinArt.CLASSIC_SKIN, SkinArt.REFORGED_SKIN,
+			SkinArt.FORSAKEN_SKIN } : new String[] { SkinArt.CLASSIC_SKIN, SkinArt.REFORGED_SKIN };
+		final List<String> names = new ArrayList<>();
+		names.add(getString(R.string.launcher_classic));
+		names.add(getString(reforgedHere ? R.string.launcher_reforged : R.string.options_reforged_locked));
+		if (forsakenHere) {
+			names.add(getString(R.string.launcher_forsaken));
+		}
+		final boolean[] offered = new boolean[skins.length];
+		Arrays.fill(offered, true);
+		offered[1] = reforgedHere;
 		group(rows, R.string.options_interface)
-				.radio(new String[] { getString(R.string.launcher_classic),
-					getString(reforgedHere ? R.string.launcher_reforged : R.string.options_reforged_locked) },
-						new boolean[] { true, reforgedHere }, this.activity.cache.reforged() ? 1 : 0,
-						choice -> chooseSkin(choice == 1), NamedPlaces.needsReforged(), null)
+				.radio(names.toArray(new String[0]), offered,
+						Math.max(0, Arrays.asList(skins).indexOf(this.activity.cache.skin())),
+						choice -> chooseSkin(skins[choice]), NamedPlaces.needsReforged(), null)
 				.check(getString(R.string.options_animated), this.activity.preferences.getBoolean(KEY_ANIMATED, true),
 						on -> {
 							this.activity.preferences.edit().putBoolean(KEY_ANIMATED, on).apply();
@@ -249,6 +269,11 @@ final class OptionsPage extends LauncherViews {
 				.done();
 		languageRow(rows, engine);
 		profileStorageRow(rows);
+		final float backupW = this.activity.board.tablet ? 340 : 240;
+		group(rows, R.string.options_group_backup, getString(R.string.options_group_backup_tip))
+				.button(getString(R.string.backup_save), backupW, true, v -> this.activity.backups.chooseTarget())
+				.button(getString(R.string.backup_restore), backupW, true, v -> this.activity.backups.chooseBackup())
+				.done();
 		final OptionRow updates = group(rows, R.string.options_group_updates).check(
 				getString(R.string.options_check_updates), this.activity.preferences.getBoolean(KEY_UPDATE_CHECK, true),
 				on -> {
@@ -355,11 +380,16 @@ final class OptionsPage extends LauncherViews {
 					}
 				}, true);
 		for (final LauncherOptions.Row row : new LauncherOptions.Row[] { LauncherOptions.FORMATION,
-			LauncherOptions.TOOLTIPS, LauncherOptions.HERO_BARS, LauncherOptions.HEALTH_BARS }) {
+			LauncherOptions.TOOLTIPS, LauncherOptions.HERO_BARS, LauncherOptions.HEALTH_BARS,
+			LauncherOptions.TEAM_HEALTH_BARS, LauncherOptions.GOLDMINE_COUNTER,
+			LauncherOptions.COOLDOWN_NUMBERS }) {
 			engineCell(list, row, engine, TAB_GAMEPLAY);
 			list.alone();
 		}
 		list.done();
+		final OptionRow heroColors = group(rows, R.string.options_hero_dots, getString(R.string.options_hero_dots_tip));
+		engineChoice(heroColors, LauncherOptions.HERO_MINIMAP_COLORS, engine, TAB_GAMEPLAY, false);
+		heroColors.done();
 	}
 
 	// ---------------------------------------------------------------- Graphics
@@ -404,12 +434,17 @@ final class OptionsPage extends LauncherViews {
 		final boolean sharpenOpen = scalePercent < 100;
 		final boolean hdrOpen = shownSet != GraphicsSet.CLASSIC;
 		final String live = appliesTip(LauncherOptions.Applies.LIVE);
+		final boolean heatHere = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
 		final OptionRow display = group(rows, R.string.options_group_display,
 				getString(R.string.options_render_scale) + ", " + getString(R.string.options_brightness) + ", "
 						+ getString(R.string.options_frame_cap) + ", " + getString(R.string.options_perf_indicator) + ": "
 						+ live + "\n" + getString(R.string.options_hdr) + ": "
 						+ (hdrOpen ? appliesTip(LauncherOptions.Applies.NEXT_GAME) : getString(R.string.options_hdr_locked))
-						+ (sharpenOpen ? "\n" + getString(R.string.options_sharpening_tip) : ""));
+						+ (sharpenOpen ? "\n" + getString(R.string.options_sharpening_tip) : "")
+						+ "\n" + getString(R.string.options_show_clock) + ": " + getString(R.string.options_show_clock_tip)
+						+ "\n" + getString(R.string.options_show_apm) + ": " + getString(R.string.options_show_apm_tip)
+						+ (heatHere ? "\n" + getString(R.string.options_heat) + ": " + getString(R.string.options_heat_tip)
+								: ""));
 		display.stops(getString(R.string.options_render_scale), scaleNames,
 				GraphicsSettings.renderScaleChoice(scalePercent), choice -> {
 					engine.setGraphics(GraphicsSettings.KEY_RENDER_SCALE,
@@ -452,6 +487,9 @@ final class OptionsPage extends LauncherViews {
 		display.stops(getString(R.string.options_frame_cap), capNames,
 				LauncherOptions.frameCapChoice(engine.number(LauncherOptions.KEY_FRAME_CAP, 0)),
 				choice -> engine.setNumber(LauncherOptions.KEY_FRAME_CAP, LauncherOptions.FRAME_CAPS[choice]), true);
+		if (heatHere) {
+			engineCell(display, LauncherOptions.HEAT_RELIEF, engine, TAB_GRAPHICS);
+		}
 		final LauncherOptions.Row perf = LauncherOptions.PERF_INDICATOR;
 		final String[] perfNames = new String[perf.choices.size()];
 		for (int i = 0; i < perfNames.length; i++) {
@@ -459,6 +497,8 @@ final class OptionsPage extends LauncherViews {
 		}
 		display.caption(getString(R.string.options_perf_indicator)).radio(perfNames, perf.value(engine),
 				choice -> perf.set(engine, choice));
+		engineCell(display, LauncherOptions.SHOW_CLOCK, engine, TAB_GRAPHICS);
+		engineCell(display, LauncherOptions.SHOW_ACTIONS, engine, TAB_GRAPHICS);
 		display.done();
 
 		// Sizes the device's memory cannot hold are left out; one already stored is lowered while playing.
@@ -573,14 +613,40 @@ final class OptionsPage extends LauncherViews {
 			}
 			final OptionRow mouse = group(rows, R.string.options_group_mouse,
 					getString(R.string.options_mouse_sensitivity_tip));
-			mouse.choice(getString(R.string.options_cell_sensitivity), steps,
+			mouse.stops(getString(R.string.options_cell_sensitivity), steps,
 					CapturedMouse.parseSensitivityStep(engine.touch("MouseSensitivity", "")) - 1, choice -> {
 						engine.setTouch("MouseSensitivity", Integer.toString(choice + 1));
 						CapturedMouse.setSensitivityStep(choice + 1);
-					});
+					}, true);
 			engineCell(mouse, LauncherOptions.KEY_SCROLL, engine, TAB_CONTROLS);
 			engineCell(mouse, LauncherOptions.EDGE_SCROLL, engine, TAB_CONTROLS);
 			mouse.done();
+			final MouseDirection[] directions = MouseDirection.values();
+			final String[] directionNames = new String[directions.length];
+			for (int i = 0; i < directions.length; i++) {
+				directionNames[i] = getString(stringId(directions[i].label));
+			}
+			final OptionRow way = group(rows, R.string.options_mouse_direction,
+					getString(R.string.options_mouse_direction_tip));
+			way.choice(null, directionNames, MouseDirection.parse(engine.touch(MouseDirection.KEY, "")).ordinal(),
+							choice -> {
+								engine.setMouseDirection(directions[choice]);
+								final TouchInputRouter router = TouchInputRouter.installedRouter();
+								if (router != null) {
+									router.setMouseDirection(directions[choice]);
+								}
+							});
+			way.check(getString(R.string.options_mouse_invert_x), engine.mouseInvertedX(), on -> {
+				engine.setMouseInverted(on, engine.mouseInvertedY());
+				CapturedMouse.setInverted(on, engine.mouseInvertedY());
+				return true;
+			});
+			way.check(getString(R.string.options_mouse_invert_y), engine.mouseInvertedY(), on -> {
+				engine.setMouseInverted(engine.mouseInvertedX(), on);
+				CapturedMouse.setInverted(engine.mouseInvertedX(), on);
+				return true;
+			});
+			way.done();
 		}
 		else {
 			// Fingers are a mouse under the mouse and keyboard scheme and the pen too, so no layout applies there.
@@ -603,7 +669,8 @@ final class OptionsPage extends LauncherViews {
 				arenaBlock(rows, engine);
 			}
 		}
-		final OptionRow area = group(rows, R.string.options_group_tap_area, getString(R.string.options_group_tap_area_tip));
+		final OptionRow area = group(rows, R.string.options_group_tap_area, getString(R.string.options_group_tap_area_tip)
+				+ "\n" + getString(R.string.options_touch_point) + ": " + getString(R.string.options_touch_point_tip));
 		touchCell(area, R.string.options_cell_tolerance, engine, "TapSlopDp", 10, 4, 24, R.string.options_dp);
 		touchCell(area, R.string.options_cell_building_reach, engine, "GhostTapRadiusDp", 48, 16, 96,
 				R.string.options_dp);
@@ -611,6 +678,7 @@ final class OptionsPage extends LauncherViews {
 			area.steps(getString(R.string.options_cell_magnet), engine.magnetTapDp(), 0, TouchSettings.MAX_MAGNET_TAP_DP,
 					1, R.string.options_dp, engine::setMagnetTapDp, true);
 		}
+		engineCell(area, LauncherOptions.TOUCH_POINT, engine, TAB_CONTROLS);
 		area.done();
 		final boolean palm = !"Off".equalsIgnoreCase(engine.touch("PalmRejection", ""));
 		final OptionRow pen = group(rows, R.string.options_group_pen, getString(R.string.options_group_pen_tip));
@@ -655,7 +723,8 @@ final class OptionsPage extends LauncherViews {
 		final FrameLayout block = new FrameLayout(this.activity);
 		block.setBackgroundColor(Color.argb(0x59, 0, 0, 0));
 		final View gold = new View(this.activity);
-		gold.setBackgroundColor(this.activity.art.reforged() ? Color.rgb(0x6D, 0x55, 0x22) : Color.rgb(0x8F, 0x74, 0x20));
+		gold.setBackgroundColor(this.activity.art.forsaken() ? Color.rgb(0x2F, 0x6B, 0x3A)
+				: this.activity.art.reforged() ? Color.rgb(0x6D, 0x55, 0x22) : Color.rgb(0x8F, 0x74, 0x20));
 		block.addView(gold, new FrameLayout.LayoutParams(px(rule), ViewGroup.LayoutParams.MATCH_PARENT));
 		final LinearLayout inner = new LinearLayout(this.activity);
 		inner.setOrientation(LinearLayout.VERTICAL);
@@ -741,7 +810,8 @@ final class OptionsPage extends LauncherViews {
 		final float aspect = window.x / (float) window.y;
 		final int largest = TouchHudGeometry.largestPercent(aspect);
 		group(rows, R.string.options_group_interface_size,
-				getString(R.string.options_hud_scale_tip) + "\n" + appliesTip(LauncherOptions.Applies.NEXT_GAME))
+				(TouchHudGeometry.endsEarly(aspect) ? getString(R.string.options_hud_scale_end_tip) + "\n" : "")
+						+ appliesTip(LauncherOptions.Applies.NEXT_GAME))
 				.steps(getString(R.string.options_cell_game_hud), engine.hudScalePercent(), TouchSettings.MIN_HUD_PERCENT,
 						largest, TouchSettings.HUD_STEP_PERCENT,
 						R.string.options_percent, percent -> TouchHudGeometry.shownPercent(aspect, percent), picked -> {
@@ -752,6 +822,15 @@ final class OptionsPage extends LauncherViews {
 								router.setHudScale(percent / 100f);
 							}
 						}, largest > TouchSettings.MIN_HUD_PERCENT)
+				.steps(getString(R.string.options_cell_group_buttons), engine.groupButtonPercent(), 100,
+						Math.round(TouchSettings.MAX_GROUP_BUTTON_SCALE * 100), TouchSettings.GROUP_BUTTON_STEP_PERCENT,
+						R.string.options_percent, percent -> {
+							engine.setGroupButtonPercent(percent);
+							final TouchInputRouter router = TouchInputRouter.installedRouter();
+							if (router != null) {
+								router.setGroupButtonScale(percent / 100f);
+							}
+						}, true)
 				.done();
 		final OptionRow timing = group(rows, R.string.options_group_timing, getString(R.string.options_group_timing_tip));
 		touchCell(timing, R.string.options_cell_long_press, engine, "LongPressMs", 300, 200, 800, R.string.options_ms);
@@ -998,8 +1077,7 @@ final class OptionsPage extends LauncherViews {
 		}
 		engine.setLanguage(language);
 		this.activity.reloadContent();
-		this.activity.cache = SkinCache.forConfiguration(this.activity, this.activity.ini,
-				this.activity.cache.reforged() ? SkinArt.REFORGED_SKIN : SkinArt.CLASSIC_SKIN);
+		this.activity.cache = SkinCache.forConfiguration(this.activity, this.activity.ini, this.activity.cache.skin());
 		this.optionsTab = TAB_GENERAL;
 		if (this.activity.cache.isCurrent()) {
 			showOptions(TAB_GENERAL);
@@ -1197,20 +1275,24 @@ final class OptionsPage extends LauncherViews {
 				this.activity.art.text(), layout -> engine.setTouchHudLayout(layout));
 		place(box, view, edge, edge, w - (2 * edge), h - (2 * edge) - buttonH - gap);
 		final float buttonW = Math.min(b.tablet ? 460 : 320, (w - (2 * edge) - (2 * gap)) / 3);
-		final float rowW = (3 * buttonW) + (2 * gap);
+		final int buttons = editor.canMirror() ? 3 : 2;
+		final float rowW = (buttons * buttonW) + ((buttons - 1) * gap);
 		final float y = h - edge - buttonH;
 		final float x = (w - rowW) / 2;
-		place(box, button(getString(R.string.options_touch_mirror), buttonH, b.tablet ? 36 : 26, v -> view.mirror()), x, y,
-				buttonW, buttonH);
+		if (editor.canMirror()) {
+			place(box, button(getString(R.string.options_touch_mirror), buttonH, b.tablet ? 36 : 26,
+					v -> view.mirror()), x, y, buttonW, buttonH);
+		}
+		final float resetX = x + ((buttons - 2) * (buttonW + gap));
 		place(box, button(getString(R.string.options_touch_reset), buttonH, b.tablet ? 36 : 26, v -> view.reset()),
-				x + buttonW + gap, y, buttonW, buttonH);
+				resetX, y, buttonW, buttonH);
 		place(box, button(getString(R.string.options_touch_done), buttonH, b.tablet ? 36 : 26,
-				v -> this.activity.dialogs.closeDialog()), x + (2 * (buttonW + gap)), y, buttonW, buttonH);
+				v -> this.activity.dialogs.closeDialog()), resetX + buttonW + gap, y, buttonW, buttonH);
 	}
 
-	private void chooseSkin(final boolean reforged) {
-		final String skin = reforged ? SkinArt.REFORGED_SKIN : SkinArt.CLASSIC_SKIN;
-		this.activity.preferences.edit().putString(KEY_SKIN, skin).apply();
+	private void chooseSkin(final String skin) {
+		// A newly chosen look starts on its own menu picture.
+		this.activity.preferences.edit().putString(KEY_SKIN, skin).remove(LauncherKeys.KEY_FORSAKEN_SCENE).apply();
 		this.activity.cache = SkinCache.forConfiguration(this.activity, this.activity.ini, skin);
 		if (this.activity.cache.isCurrent()) {
 			showOptions(TAB_GENERAL);

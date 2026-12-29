@@ -251,6 +251,30 @@ class MineRhythmTest {
 	}
 
 	@Test
+	void theLeastSpeedOfASlowedUnitDoesNotHoldTheRoundUp() {
+		for (int i = 0; i < 3; i++) {
+			TestObjects.set(TestObjects.get(worker(2.4f, 0.2f * (i + 1)), "stats"), "minSpeed", 150);
+		}
+		run(60 * STEPS_A_SECOND);
+		assertEquals(120, this.workers.get(0).getSpeed(), 3f);
+		final int before = delivered();
+		run(60 * STEPS_A_SECOND);
+		assertEquals(60, (delivered() - before) / 6f, 2f);
+	}
+
+	@Test
+	void aSlowAloneStillLeavesTheLeastSpeed() {
+		final Worker worker = worker(1, 1);
+		TestObjects.set(TestObjects.get(worker, "stats"), "minSpeed", 150);
+		worker.addNonStackingStatBuff(this.game, new NonStackingStatBuff(NonStackingStatBuffType.MVSPDPCT, "slow", -0.5f));
+		assertEquals(150, worker.getSpeed());
+		arriveAt(worker.harvest, worker, 0);
+		comeOut(worker.harvest);
+		arriveAt(worker.harvest, worker, 4);
+		assertEquals(0.75f * 150, worker.getSpeed(), 1f);
+	}
+
+	@Test
 	void theMeanOfTheLastTwoTripsCountsAsWalkedAtTheOwnSpeed() {
 		final Worker worker = worker(1, 1);
 		arriveAt(worker.harvest, worker, 0);

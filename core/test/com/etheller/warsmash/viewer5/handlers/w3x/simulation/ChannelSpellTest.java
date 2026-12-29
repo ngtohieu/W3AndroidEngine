@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -22,6 +23,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.ChannelSpell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 
 class ChannelSpellTest {
 	private static final class Rules implements SavedObjectGraph.Rules {
@@ -86,6 +89,9 @@ class ChannelSpellTest {
 	private static CSimulation simulation() {
 		final CSimulation simulation = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(simulation, "handleIdToAbility", new HashMap<Integer, CAbility>());
+		TestObjects.set(simulation, "simulationRenderController",
+				Proxy.newProxyInstance(SimulationRenderController.class.getClassLoader(),
+						new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> null));
 		return simulation;
 	}
 
@@ -195,5 +201,33 @@ class ChannelSpellTest {
 		loadedCast.doChannelEnd(simulation(), loaded, null, false);
 		assertFalse(loaded.isChannelOrdersLocked());
 		assertFalse(loadedOther.isDisabled());
+	}
+
+	/** The effect types shown at the cast of a spell with this follow through and art duration. */
+	private static List<Object> artAtCast(final float followThroughTime, final float artDuration) {
+		final CAbilityChannel cast = channel(1);
+		TestObjects.set(cast.getChannelSpell(), "followThroughTime", followThroughTime);
+		TestObjects.set(cast.getChannelSpell(), "artDuration", artDuration);
+		final List<Object> shown = new ArrayList<>();
+		final CSimulation simulation = simulation();
+		TestObjects.set(simulation, "simulationRenderController",
+				Proxy.newProxyInstance(SimulationRenderController.class.getClassLoader(),
+						new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> {
+							if (method.getName().equals("spawnTemporarySpellEffectOnUnit")) {
+								shown.add(args[2]);
+							}
+							return null;
+						}));
+		cast.getChannelSpell().showCastArt(simulation, unitWith(cast), cast, null);
+		return shown;
+	}
+
+	@Test
+	void theCasterArtIsShownAtTheCastOfAChannelWithNoArtDuration() {
+		assertEquals(List.of(CEffectType.CASTER), artAtCast(2f, 0f));
+		assertEquals(List.of(CEffectType.CASTER), artAtCast(0f, 0f));
+		assertEquals(List.of(CEffectType.CASTER), artAtCast(0f, 1f));
+		// with both, the channel's first tick shows it
+		assertEquals(List.of(), artAtCast(2f, 1f));
 	}
 }

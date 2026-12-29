@@ -222,6 +222,26 @@ public class GeometryEmitterFuncs {
 
 		viewer.webGL.bindTexture(texture, 0);
 
+		final W3xSceneLightManager lightManager = (W3xSceneLightManager) scene.getLightManager();
+		final DataTexture unitLightsTexture = lightManager.getUnitLightsTexture();
+
+		unitLightsTexture.bind(14);
+
+		final int pass = DrawState.getPass();
+		if ((pass == 0) || (loc.pass != pass)) {
+			loc.pass = pass;
+			loc.particles = null;
+			scene.fogSettings.uploadUniforms(shader, loc.fogColor, loc.fogParams, loc.fogHeight, loc.fogOrigin);
+			shader.setUniformi(loc.lightTexture, 14);
+			shader.setUniformf(loc.lightCount, lightManager.getUnitLightCount());
+			shader.setUniformf(loc.lightTextureHeight, unitLightsTexture.getHeight());
+			shader.setUniform3fv(loc.cameraZ, asFloatArray(camera.billboardedVectors[6]), 0, 3);
+		}
+		if (loc.particles == emitterObject) {
+			return;
+		}
+		loc.particles = emitterObject;
+
 		// Choose between a default rectangle and a billboarded one
 		if (emitterObject.xYQuad != 0) {
 			vectors = camera.vectors;
@@ -240,15 +260,7 @@ public class GeometryEmitterFuncs {
 		shader.setUniformf(loc.teamColored, emitterObject.teamColored);
 		shader.setUniformi(loc.unshaded, emitterObject.emitterUsesMdlOrUnshaded != 0 ? 1 : 0);
 		shader.setUniformi(loc.unfogged, emitterObject.unfogged != 0 ? 1 : 0);
-		scene.fogSettings.uploadUniforms(shader, loc.fogColor, loc.fogParams, loc.fogHeight, loc.fogOrigin);
-
-		final W3xSceneLightManager lightManager = (W3xSceneLightManager) scene.getLightManager();
-		final DataTexture unitLightsTexture = lightManager.getUnitLightsTexture();
-
-		unitLightsTexture.bind(14);
-		shader.setUniformi(loc.lightTexture, 14);
-		shader.setUniformf(loc.lightCount, lightManager.getUnitLightCount());
-		shader.setUniformf(loc.lightTextureHeight, unitLightsTexture.getHeight());
+		shader.setUniformi(loc.tailKeepsWidth, emitterObject.tailKeepsWidth ? 1 : 0);
 
 		shader.setUniform3fv(loc.intervals[0], intervals[0], 0, 3);
 		shader.setUniform3fv(loc.intervals[1], intervals[1], 0, 3);
@@ -267,8 +279,6 @@ public class GeometryEmitterFuncs {
 			shader.setUniform3fv(loc.vertices[2], asFloatArray(vectors[2]), 0, 3);
 			shader.setUniform3fv(loc.vertices[3], asFloatArray(vectors[3]), 0, 3);
 		}
-
-		shader.setUniform3fv(loc.cameraZ, asFloatArray(camera.billboardedVectors[6]), 0, 3);
 	}
 
 	public static void bindRibbonEmitterBuffer(final RibbonEmitter emitter, final ClientBuffer buffer, final int base) {
@@ -562,6 +572,9 @@ public class GeometryEmitterFuncs {
 				final int emitterType = emitter.emitterObject.getGeometryEmitterType();
 				final int byteBase = emitter.firstDrawn * BYTES_PER_OBJECT;
 
+				if (emitterType != EMITTER_PARTICLE2) {
+					loc.particles = null;
+				}
 				switch (emitterType) {
 				case EMITTER_PARTICLE2:
 					bindParticleEmitter2Shader((ParticleEmitter2) emitter, shader, loc);

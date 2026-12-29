@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.sappers;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
@@ -16,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
@@ -36,6 +38,8 @@ public class CAbilityKaboom extends CAbilityUnitOrPointTargetSpellBase implement
 
 	private boolean reachesDestructable = false;
 	private float buildingReach = 0;
+	/** When the sapper that has reached its target explodes. */
+	private int explosionTick;
 
 	public CAbilityKaboom(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -127,8 +131,18 @@ public class CAbilityKaboom extends CAbilityUnitOrPointTargetSpellBase implement
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		this.explosionTick = simulation.getGameTurnTick() + CTimer.ceilSteps(getDuration());
+		return true;
+	}
+
+	@Override
+	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		if (simulation.getGameTurnTick() < this.explosionTick) {
+			return true;
+		}
 		this.exploding = true;
 		caster.kill(simulation);
+		simulation.unitSoundEffectEvent(caster, getAlias());
 		return false;
 	}
 
@@ -144,37 +158,45 @@ public class CAbilityKaboom extends CAbilityUnitOrPointTargetSpellBase implement
 
 	private void explode(final CSimulation simulation, final CUnit caster) {
 		final float radius = StrictMath.max(this.partialDamageRadius, this.fullDamageRadius);
-		simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), radius, (enumUnit) -> {
-			if (enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
-					getTargetsAllowed(),
-					new BooleanAbilityTargetCheckReceiver<CWidget>())) {
-				float damageAmount;
-				if (caster.canReach(enumUnit, this.fullDamageRadius)) {
-					damageAmount = this.fullDamageAmount;
-				}
-				else {
-					damageAmount = this.partialDamageAmount;
-				}
-				if (enumUnit.isBuilding()) {
-					damageAmount *= this.buildingDamageFactor;
-				}
-				enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.DEMOLITION,
-						CWeaponSoundTypeJass.WHOKNOWS.name(), damageAmount);
-			}
-			return false;
-		});
+		final float x = caster.getX();
+		final float y = caster.getY();
+		// The largest target is found by its footprint, which may be smaller than its collision size.
+		final float reach = radius + simulation.getGameplayConstants().getMaxCollisionRadius();
+		simulation.getWorldCollision().enumUnitsInRect(new Rectangle(x - reach, y - reach, reach * 2, reach * 2),
+				(enumUnit) -> {
+					float damageAmount = damageAt(
+							StrictMath.sqrt(enumUnit.distanceSquaredNoCollision(x, y))
+									- enumUnit.getUnitType().getCollisionSize(),
+							caster.isFootprintBeside(enumUnit, simulation.getPathingGrid()));
+					if ((damageAmount > 0) && enumUnit.canBeAreaTargetedBy(simulation, caster, CAreaTargetVisibility.ANY,
+							getTargetsAllowed(), new BooleanAbilityTargetCheckReceiver<CWidget>())) {
+						if (enumUnit.isBuilding()) {
+							damageAmount *= this.buildingDamageFactor;
+						}
+						enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.DEMOLITION,
+								CWeaponSoundTypeJass.WHOKNOWS.name(), damageAmount);
+					}
+					return false;
+				});
 		// Measured on 1.29: the blast also destroys trees and wall-type destructables (support columns) in range.
-		simulation.getWorldCollision().enumDestructablesInRange(caster.getX(), caster.getY(), radius,
-				(enumDestructable) -> {
-					if (enumDestructable.canBeTargetedBy(simulation, caster, getTargetsAllowed())) {
-						final float damageAmount = enumDestructable.distance(caster.getX(),
-								caster.getY()) <= this.fullDamageRadius ? this.fullDamageAmount
-										: this.partialDamageAmount;
+		simulation.getWorldCollision().enumDestructablesInRect(
+				new Rectangle(x - radius, y - radius, radius * 2, radius * 2), (enumDestructable) -> {
+					final float damageAmount = damageAt(enumDestructable.distance(x, y),
+							caster.isFootprintBeside(enumDestructable));
+					if ((damageAmount > 0) && enumDestructable.canBeTargetedBy(simulation, caster, getTargetsAllowed())) {
 						enumDestructable.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS,
 								CDamageType.DEMOLITION, CWeaponSoundTypeJass.WHOKNOWS.name(), damageAmount);
 					}
 					return false;
 				});
+	}
+
+	/** What is so big that its middle is far off all the same takes the full damage when it stands beside the sapper. */
+	private float damageAt(final double distance, final boolean beside) {
+		if (beside || (distance <= this.fullDamageRadius)) {
+			return this.fullDamageAmount;
+		}
+		return distance <= this.partialDamageRadius ? this.partialDamageAmount : 0;
 	}
 
 	@Override

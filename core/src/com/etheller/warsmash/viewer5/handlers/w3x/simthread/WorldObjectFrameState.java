@@ -3,12 +3,13 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
 import java.util.Arrays;
 
 /**
- * Per-step state of projectiles, items and trees (destructables), which are far fewer and simpler than units. One
+ * Per-step state of projectiles and items, which are far fewer and simpler than units. One
  * instance holds one kind; the owning {@link SimFrame} has one for each. Writer: the simulation thread while the frame
  * is built. Reader: the render thread after publication. Rows are sorted by ascending handle.
  * <p>
  * Columns by kind: projectiles use speed and target (handle of the unit chased, 0 for a point); items use the
- * {@link #VISIBLE} and {@link #CARRIED} flags and target for the script's colour (-1 for none); trees use {@link #life} (fraction) and {@link #DEAD}.
+ * {@link #VISIBLE} and {@link #CARRIED} flags and target for the script's colour (-1 for none). The destructables, whose flags are named here
+ * too, are in {@link DestructableFrameState}.
  */
 public final class WorldObjectFrameState {
 	public static final int VISIBLE = 1;
@@ -20,7 +21,7 @@ public final class WorldObjectFrameState {
 
 	public int count;
 	public int[] handle = new int[0];
-	/** Items and trees: the creation serial of the object (see {@link UnitFrameState#serial}); projectiles: 0. */
+	/** Items: the creation serial of the object (see {@link UnitFrameState#serial}); projectiles: 0. */
 	public int[] serial = new int[0];
 	public float[] x = new float[0];
 	public float[] y = new float[0];
@@ -35,13 +36,6 @@ public final class WorldObjectFrameState {
 	public float[] targetY = new float[0];
 	public int[] flags = new int[0];
 
-	// Trees, writer only: the arrays keep the rows of the frame that used the slot before, and these say how far that one
-	// had come, so that only what changed since is written again.
-	SimFrameWriter keptBy;
-	int keptRows;
-	int keptRestarts;
-	long keptChanges;
-
 	public void clear() {
 		count = 0;
 	}
@@ -49,7 +43,6 @@ public final class WorldObjectFrameState {
 	/** Empties the state and lets its arrays go. */
 	void trim() {
 		count = 0;
-		keptBy = null;
 		if (handle.length > 0) {
 			handle = new int[0];
 			serial = new int[0];
@@ -76,11 +69,6 @@ public final class WorldObjectFrameState {
 	public int indexOf(final int objectHandle, final int objectSerial) {
 		final int index = indexOf(objectHandle);
 		return (index >= 0) && (serial[index] == objectSerial) ? index : -1;
-	}
-
-	/** Takes up the rows the arrays still hold from the frame that used them before. */
-	void restoreRows(final int rows) {
-		count = rows;
 	}
 
 	public int addRow() {

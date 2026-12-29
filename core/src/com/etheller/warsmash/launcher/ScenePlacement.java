@@ -30,7 +30,9 @@ public final class ScenePlacement {
 	public static ScenePlacement onBoard(final String recorded, final LauncherBoard board, final float pictureAspect) {
 		final boolean campaign = subject(recorded)[2] == CAMPAIGN_TARGET;
 		return place(recorded, board.railW, board.width, board.height, pictureAspect,
-				campaign ? board.contentX + board.campaignListX() : board.width);
+				campaign ? board.contentX + board.campaignListX() : board.width,
+				// A computer's screen shows the scene as the game draws it: enlarged only as far as it must to cover.
+				board.window ? 1 : subject(recorded)[3]);
 	}
 
 	/**
@@ -44,6 +46,9 @@ public final class ScenePlacement {
 			return new float[] { 0.195f, 0.22f, 1 / 6f, 1, 0.05f };
 		case "mainmenu_sd":
 			return new float[] { 0.155f, 0.25f, 1 / 6f, 1, 0.04f };
+		case "mainmenu_fk":
+			// The torn banner before the castle, whole beside the rail.
+			return new float[] { 0.13f, 0.17f, 1 / 6f, 1, 0.02f };
 		case "mainmenu_tft":
 			// The ice spire of Icecrown.
 			return new float[] { 0.37f, 0.1f, 0.5f, 1, 0 };
@@ -59,6 +64,10 @@ public final class ScenePlacement {
 			return campaign(0.33f, 0.04f);
 		case "roc_nightelf":
 			return campaign(0.31f, 0.06f);
+		case "fk_human":
+			return campaign(0.30f, 0.26f);
+		case "fk_undead":
+			return campaign(0.26f, 0.22f);
 		case "tft_nightelf":
 			return campaign(0.25f, 0.05f);
 		case "tft_human":
@@ -111,6 +120,11 @@ public final class ScenePlacement {
 	/** @param clearRight where something stands over the free area that the subject keeps left of */
 	public static ScenePlacement place(final String recorded, final float freeX, final float width,
 			final float height, final float pictureAspect, final float clearRight) {
+		return place(recorded, freeX, width, height, pictureAspect, clearRight, subject(recorded)[3]);
+	}
+
+	private static ScenePlacement place(final String recorded, final float freeX, final float width,
+			final float height, final float pictureAspect, final float clearRight, final float enlargement) {
 		final float[] subject = subject(recorded);
 		final float freeW = Math.max(1, width - freeX);
 		final float anchor = subject[0];
@@ -127,7 +141,7 @@ public final class ScenePlacement {
 		if (anchor < 1) {
 			needed = Math.max(needed, ((freeX + freeW) - target) / (1 - anchor));
 		}
-		final float w = Math.min(needed, cover * subject[3]);
+		final float w = Math.min(needed, cover * enlargement);
 		if (subject[4] > 0) {
 			target = Math.max(target, freeX + (RAIL_CLEARANCE * height) + ((anchor - subject[4]) * w));
 		}

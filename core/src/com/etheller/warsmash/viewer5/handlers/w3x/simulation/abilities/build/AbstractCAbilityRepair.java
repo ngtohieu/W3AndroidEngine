@@ -62,7 +62,8 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 	@Override
 	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		if (target.isDead()) {
+		// A destroyed destructable (a broken bridge) is rebuilt when the ability's targets name the dead.
+		if (target.isDead() && (target.visit(AbilityTargetVisitor.DESTRUCTABLE) == null)) {
 			refuse(orderId, receiver, CommandStringErrorKeys.TARGET_MUST_BE_LIVING);
 			return;
 		}
@@ -147,6 +148,12 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 	protected void innerCheckCanSmartTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityPointTarget target, final AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
 		innerCheckCanTarget(game, unit, orderId, target, receiver);
+	}
+
+	/** Measured: ordered without a target, it is accepted and does nothing. */
+	@Override
+	public boolean isTargetOrder(final int orderId) {
+		return orderId == getBaseOrderId();
 	}
 
 	@Override

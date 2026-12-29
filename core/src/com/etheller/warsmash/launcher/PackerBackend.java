@@ -104,7 +104,7 @@ public final class PackerBackend implements GameImport.Backend {
 				detail.append(detail.length() == 0 ? "" : ", ").append(problem);
 			}
 		}
-		return new GameImport.Failed(failure, "", "blocked: " + detail, null);
+		return new GameImport.Failed(failure, PackerSetup.problems(info.getProblems()), "blocked: " + detail);
 	}
 
 	private static GameImport.Failed failed(final PackException e) {

@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -28,6 +31,33 @@ class ConsoleSideFillTest {
 				assertSame(reference(columns, 0, 9, leftEdge), ConsoleSideFill.courses(columns, 0, 9, leftEdge));
 			}
 		}
+	}
+
+	@Test
+	void aBarThatEndsBeforeTheEdgeOfItsPictureGoesOnFromItsOwnEnd() {
+		final int width = 160;
+		final int rows = 9;
+		for (final int[] art : new int[][] { { 40, width }, { 0, 120 }, { 0, width } }) {
+			final byte[][] columns = brickWall(new Random(5), width, rows, rows);
+			final ByteBuffer pixels = ByteBuffer.allocate(width * rows * 4);
+			for (int x = 0; x < width; x++) {
+				for (int y = 0; y < rows; y++) {
+					if ((x < art[0]) || (x >= art[1])) {
+						columns[x][(y * 4) + 3] = 0;
+					}
+					pixels.put((((y * width) + x) * 4) + 3, columns[x][(y * 4) + 3]);
+				}
+			}
+			assertArrayEquals(art, ConsoleSideFill.artColumns(pixels, width, rows));
+			for (final boolean leftEdge : new boolean[] { true, false }) {
+				for (final ConsoleSideFill.Course course : ConsoleSideFill.coursesWithin(columns, 0, rows, leftEdge,
+						art[0], art[1])) {
+					assertTrue((course.start >= art[0]) && (course.end <= art[1]) && (course.start < course.end));
+					assertTrue((course.first >= course.start) && (course.first <= course.end));
+				}
+			}
+		}
+		assertArrayEquals(new int[] { 0, 8 }, ConsoleSideFill.artColumns(ByteBuffer.allocate(8 * 4 * 4), 8, 4));
 	}
 
 	private static void assertSame(final List<int[]> expected, final List<ConsoleSideFill.Course> actual) {

@@ -405,6 +405,14 @@
 							}
 					}],
 					"elseActions": []
+				},{
+					"type": "addHitBuff",
+					"unit": {
+						"type": "getProjectileHitUnit"
+					},
+					"buffId": {
+						"type": "getFirstBuffId"
+					}
 				}],
 			"onEnd": [{
 					"type": "deleteStoredValue",
@@ -424,6 +432,10 @@
 		"ids": [{"id":"AUim", "castId": "impale"}],
 		"type": "NORMAL_POINTTARGET",
 		"displayFields": {
+			"castBackswing": {
+				"type": "rawFloat",
+				"value": 0.4
+			},
 			"hideAreaCursor": {
 				"type": "rawBoolean",
 				"value": "true"
@@ -616,6 +628,14 @@
 					}
 				}],
 				"onHit": [{
+					"type": "raiseSpellHitEvents",
+					"source": {
+						"type": "getCastingUnit"
+					},
+					"target": {
+						"type": "getProjectileHitUnit"
+					}
+				}, {
 						"type": "createTimedTickingBuff",
 						"buffId": {
 							"type": "getFirstBuffId"

@@ -30,12 +30,14 @@ public class ArchivedFile implements Serializable {
 	public int[] blockChecksums = null;
 	public final int key;
 	public final byte compression;
+	private final MPQArchive archive;
 	private final int archiveShift;
 	private boolean singleUnit;
 	private boolean layoutChecked;
 	
 	public ArchivedFile( MPQArchive archive, HashLookup search, BlockTable.Entry file ) throws MPQException{
 		// *** load simple values
+		this.archive = archive;
 		compressedSize = file.compressedSize;
 		fileSize = file.fileSize;
 		flags = file.flags;
@@ -180,7 +182,7 @@ public class ArchivedFile implements Serializable {
 		
 		// load CRC sector if present
 		if( hasFlag(BlockTable.FLAG_SECTOR_CRC) && blockOffsets[blockOffsets.length - 1] != blockOffsets[blockOffsets.length - 2] ){
-			Log.warn("block sector CRC reading currently not supported");
+			archive.sectorChecksumsNotRead();
 		}
 		
 		this.blockOffsets = blockOffsets;

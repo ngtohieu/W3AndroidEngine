@@ -1,7 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -9,6 +9,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.ut
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.CPausedTickingBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
@@ -20,7 +21,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingSta
  */
 public class CBuffAcidBomb extends CBuffTimed implements CPausedTickingBuff {
 	private static final CSpellDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
+	/** A unit answers the bomb and not the damage of the acid that follows. */
+	private static final CSpellDamageFlags LATER_FLAGS = new CSpellDamageFlags();
 	private static final String STACKING_KEY = "acidBomb";
+
+	static {
+		LATER_FLAGS.setUnanswered(true);
+	}
 
 	private final CUnit source;
 	private final float damagePerInterval;
@@ -30,6 +37,8 @@ public class CBuffAcidBomb extends CBuffTimed implements CPausedTickingBuff {
 	private final NonStackingStatBuff attackSpeedDebuff;
 	private int nextDamageTick;
 	private int damagesLeft;
+	@SavedDefault("true")
+	private boolean hurt;
 
 	public CBuffAcidBomb(final int handleId, final War3ID alias, final float duration, final CUnit source,
 			final float damagePerInterval, final float interval, final float armorPenalty,
@@ -69,7 +78,9 @@ public class CBuffAcidBomb extends CBuffTimed implements CPausedTickingBuff {
 		if ((this.damagePerInterval > 0) && (this.damagesLeft > 0) && (game.getGameTurnTick() >= this.nextDamageTick)) {
 			this.nextDamageTick += ticks(this.interval);
 			this.damagesLeft--;
-			unit.damage(game, this.source, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.ACID,
+			final CSpellDamageFlags flags = this.hurt ? LATER_FLAGS : DAMAGE_FLAGS;
+			this.hurt = true;
+			unit.damage(game, this.source, flags, CAttackType.SPELLS, CDamageType.ACID,
 					CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerInterval);
 			if (unit.isDead()) {
 				return;
@@ -79,7 +90,7 @@ public class CBuffAcidBomb extends CBuffTimed implements CPausedTickingBuff {
 	}
 
 	private static int ticks(final float seconds) {
-		return Math.max(1, StrictMath.round(seconds / WarsmashConstants.SIMULATION_STEP_TIME));
+		return Math.max(1, CTimer.wholeSteps(seconds));
 	}
 
 	/** The acid bomb on a unit, if any. */

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,22 +18,30 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
 
 class ClearedPanelTest {
 	private static class SilentText extends StringFrame {
+		private String shown;
+
 		private SilentText() {
 			super(null, null, null, null, null, null, null, null, null);
 		}
 
 		@Override
 		public void setText(final String text, final GameUI gameUI, final Viewport viewport) {
+			this.shown = text;
 		}
 	}
 
 	private final Map<String, UIFrame> frames = new LinkedHashMap<>();
 
-	private void fill(final Object owner) throws IllegalAccessException {
-		for (final Field field : owner.getClass().getDeclaredFields()) {
+	void fill(final Object owner) throws IllegalAccessException {
+		fill(owner, owner.getClass());
+	}
+
+	void fill(final Object owner, final Class<?> declaring) throws IllegalAccessException {
+		for (final Field field : declaring.getDeclaredFields()) {
 			final Class<?> type = field.getType();
 			final Class<?> element = type.isArray() ? type.getComponentType() : type;
 			if (!UIFrame.class.isAssignableFrom(element) || CommandCardIcon.class.isAssignableFrom(element)
@@ -64,7 +73,7 @@ class ClearedPanelTest {
 		return frame;
 	}
 
-	private static void fillIcons(final CommandCardIcon[] icons) {
+	static void fillIcons(final CommandCardIcon[] icons) {
 		for (int i = 0; i < icons.length; i++) {
 			icons[i] = new CommandCardIcon("Icon", null, null) {
 				@Override
@@ -96,7 +105,7 @@ class ClearedPanelTest {
 		fill(panel);
 		TestObjects.call(ui, "clearPanelSet", new Class<?>[0]);
 		final String[] cleared = { "cargoUnitFrames0", "cargoBackdrop0", "cargoUnitFrames11", "cargoBackdrop11",
-				"rankIcon", "foodIcon", "simpleInfoPanelItemDetail", "simpleInfoPanelDestructableDetail",
+				"rankIcon", "foodIcon", "goldIcon", "simpleInfoPanelItemDetail", "simpleInfoPanelDestructableDetail",
 				"simpleBuildQueueBackdrop", "simpleProgressIndicator", "queueIconFrames0", "selectedUnitFrames0",
 				"attack1Icon", "heroInfoPanel", "simpleInfoPanelUnitDetail", "simpleInfoPanelBuildingDetail" };
 		for (final String name : cleared) {
@@ -104,5 +113,23 @@ class ClearedPanelTest {
 		}
 		assertTrue(this.frames.get("consoleUI").isVisible());
 		assertTrue(this.frames.get("resourceBar").isVisible());
+	}
+
+	@Test
+	void aGoldMineShowsItsGold() throws IllegalAccessException {
+		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		TestObjects.set(ui, "rootFrame", TestObjects.allocate(GameUI.class));
+		final MeleeUIInfoPanel panel = new MeleeUIInfoPanel(ui);
+		fill(ui);
+		fill(panel);
+		final UnitDetailsModel unit = new UnitDetailsModel();
+		for (final int gold : new int[] { -1, 12500, 0 }) {
+			this.frames.get("goldIcon").setVisible(false);
+			unit.mineGold = gold;
+			TestObjects.call(panel, "updateRankFoodAndGoldIcons", new Class<?>[] { UnitDetailsModel.class }, unit);
+			assertEquals(gold >= 0, this.frames.get("goldIcon").isVisible());
+			assertEquals(gold < 0 ? null : Integer.toString(gold),
+					((SilentText) this.frames.get("goldInfoPanelIconValue")).shown);
+		}
 	}
 }

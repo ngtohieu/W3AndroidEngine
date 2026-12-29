@@ -82,13 +82,14 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 						final CUnit hitUnit = target.visit(AbilityTargetUnitVisitor.INSTANCE);
 						final float x = hitUnit != null ? hitUnit.getX() : projectile.getX();
 						final float y = hitUnit != null ? hitUnit.getY() : projectile.getY();
-						drench(game, caster, x, y);
+						drench(game, caster, x, y, hitUnit);
 					}
 				}, 0, SPELL_HIT_EVENTS);
 		return false;
 	}
 
-	private void drench(final CSimulation game, final CUnit caster, final float x, final float y) {
+	private void drench(final CSimulation game, final CUnit caster, final float x, final float y,
+			final CUnit struck) {
 		final List<CUnit> drenched = new ArrayList<>();
 		game.getWorldCollision().enumUnitsInRange(x, y, this.areaOfEffect, (enumUnit) -> {
 			if (enumUnit.canReach(x, y, this.areaOfEffect)
@@ -99,6 +100,10 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 			return false;
 		});
 		for (final CUnit unit : drenched) {
+			if (unit != struck) {
+				// The missile told of the one it struck.
+				unit.raiseSpellEffectHitEvents(game, caster, 1);
+			}
 			removeHaze(game, unit);
 			unit.add(game, new CBuffDrunkenHaze(game.getHandleIdAllocator().createId(), this.buffId,
 					getDurationForTarget(unit), this.missChance, this.moveSpeedReduction, this.attackSpeedReduction));

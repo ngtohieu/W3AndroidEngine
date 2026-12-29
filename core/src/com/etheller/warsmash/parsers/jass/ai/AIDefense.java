@@ -5,6 +5,7 @@ import static com.etheller.warsmash.parsers.jass.ai.AIUnits.distance;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -12,10 +13,14 @@ import com.etheller.warsmash.parsers.jass.ai.AIController.AIGuardPost;
 import com.etheller.warsmash.parsers.jass.ai.AIController.AIReplacement;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityBattleStations;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHoldBurrow;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -26,18 +31,33 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
 /**
  * Units that stay home: guard posts and guard positions, the defense captain and the threats to our towns.
  */
 final class AIDefense {
 	private static final float THREAT_RADIUS = 825f;
+	/**
+	 * Measured on 1.29: the defenders set out 3 to 5 s after an enemy comes into view more than 800 from the town, but 0.12
+	 * to 0.45 s after it is there when it is nearer.
+	 */
+	private static final int THREAT_ANSWER_TICKS = CTimer.wholeSteps(3);
+	private static final float NEAR_THREAT_DISTANCE = 800f;
+	private static final float BURROW_ALARM_TIME = 10;
+	private static final int NONE = 0;
+	private static final int ARMED = 1;
+	private static final int FIGHTING = 2;
 	private static final float GUARD_RETURN_DISTANCE = 50f;
 	private static final float DEFENDER_RETURN_DISTANCE = 100f;
 	private static final float DEFENDER_CROWD_DISTANCE = 400f;
 	private static final float DEFENDER_WALK_GAIN = 32f;
 	/** How long the defense, having answered one hit, leaves further ones alone at most. */
 	static final int PULSE_TICKS = CTimer.wholeSteps(2);
+	private static final int NO_WAY_PAUSE_TICKS = CTimer.wholeSteps(5);
+	/** In pauses of the first length. */
+	private static final int NO_WAY_LONGEST_PAUSE = 6;
+	private static final float SAME_STAND_DISTANCE = 128f;
 	private static final float SERIOUS_BUILDING_LIFE = 0.6f;
 	private static final int REPLACEMENT_PAUSE_TICKS = CTimer.wholeSteps(10);
 	private static final float SERIOUS_RADIUS = 1200f;
@@ -67,7 +87,7 @@ final class AIDefense {
 		return best;
 	}
 
-	private static boolean isTimedLife(final CUnit unit) {
+	static boolean isTimedLife(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
 			if (ability instanceof CBuffTimedLife) {
 				return true;
@@ -107,7 +127,9 @@ final class AIDefense {
 		// A script can remove a unit alive, which leaves it with its life.
 		ai.guardPositions.keySet().removeIf(ai::isGone);
 		ai.itemHomes.keySet().removeIf((unit) -> !ai.isOurs(unit));
+		ai.sentFromStand.keySet().removeIf(ai::isGone);
 		forgetGone(ai, ai.ownPlaces);
+		forgetGone(ai, ai.withoutPlace);
 		forgetGone(ai, ai.ignoredUnits);
 		forgetGone(ai, ai.unreachable);
 		updateReplacements(ai);
@@ -266,10 +288,43 @@ final class AIDefense {
 			if (unit.isDead() || unit.isHidden() || unit.isGuardPositionRemoved() || ai.attackCaptain.isMember(unit)
 					|| ai.defenseCaptain.isMember(unit)
 					|| (unit.getCurrentBehavior() instanceof CBehaviorAttack) || unit.isDisableAttacks()
-					|| (distance(unit.getX(), unit.getY(), position[0], position[1]) <= GUARD_RETURN_DISTANCE)) {
+					|| (distance(unit.getX(), unit.getY(), position[0], position[1]) <= GUARD_RETURN_DISTANCE)
+					|| AIMoonWells.isUnderCare(ai, unit)) {
 				continue;
 			}
-			unit.order(ai.simulation, OrderIds.attack, new AbilityPointTarget(position[0], position[1]));
+			holdPause(ai, unit);
+			final AbilityPointTarget post = new AbilityPointTarget(position[0], position[1]);
+			if (!AIUnits.isAttackMovingTo(ai, unit, post) && !foundNoWay(ai, unit, post.x, post.y)) {
+				unit.order(ai.simulation, OrderIds.attack, post);
+			}
+		}
+	}
+
+	/**
+	 * To be asked before an order to go there. One that was sent there twice and is still about where it stood, no
+	 * nearer, has no way: every try costs a search of all the ground it can reach, so the next comes only after a pause,
+	 * longer after each further try.
+	 */
+	private static boolean foundNoWay(final AIController ai, final CUnit unit, final float x, final float y) {
+		final float[] sent = ai.sentFromStand.get(unit);
+		float tries = 0;
+		if ((sent != null) && AIUnits.isIdle(unit) && (distance(sent[2], sent[3], x, y) < DEFENDER_WALK_GAIN)
+				&& (distance(sent[0], sent[1], unit.getX(), unit.getY()) < SAME_STAND_DISTANCE)
+				&& (distance(unit.getX(), unit.getY(), x, y) > (distance(sent[0], sent[1], x, y) - DEFENDER_WALK_GAIN))) {
+			tries = Math.min(sent[5] + 1, NO_WAY_LONGEST_PAUSE);
+			if ((sent[5] > 0) && ((ai.ticks - sent[4]) < (NO_WAY_PAUSE_TICKS * sent[5]))) {
+				return true;
+			}
+		}
+		ai.sentFromStand.put(unit, new float[] { unit.getX(), unit.getY(), x, y, ai.ticks, tries });
+		return false;
+	}
+
+	/** The pause counts from where the try ends, which in a crowd can take longer than the pause itself. */
+	private static void holdPause(final AIController ai, final CUnit unit) {
+		final float[] sent = ai.sentFromStand.get(unit);
+		if ((sent != null) && !AIUnits.isIdle(unit)) {
+			sent[4] = ai.ticks;
 		}
 	}
 
@@ -351,6 +406,16 @@ final class AIDefense {
 		return best;
 	}
 
+	private static boolean isNearTown(final AIController ai, final CUnit threat) {
+		for (final AITown town : ai.towns) {
+			if ((town.getHall() != null) && (distance(town.getCenterX(), town.getCenterY(), threat.getX(),
+					threat.getY()) <= NEAR_THREAT_DISTANCE)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static boolean isAirborneOrAfloat(final CUnit unit) {
 		return unit.getUnitType().getMovementType() != MovementType.FOOT;
 	}
@@ -400,6 +465,7 @@ final class AIDefense {
 	/** A hit may be answered again; the last one is over once no defender fights or is on its way to it any more. */
 	static void pulse(final AIController ai) {
 		ai.defenseSpent = false;
+		manBurrows(ai);
 		if (ai.hitThreat != null) {
 			for (final CUnit unit : ai.defenseCaptain.getMembers()) {
 				if (ai.isOurs(unit) && ((unit.getCurrentBehavior() instanceof CBehaviorAttack)
@@ -410,6 +476,83 @@ final class AIDefense {
 			}
 			ai.hitThreat = null;
 		}
+	}
+
+	/**
+	 * Measured on 1.29: workers run into a burrow an armed enemy comes near, attacking or not, and leave 10 to 12 s after
+	 * the last alarm, also with an enemy still there that does nothing. A burrow the computer player did not man itself
+	 * keeps who is inside.
+	 */
+	static void manBurrows(final AIController ai) {
+		final List<CUnit> units = ai.simulation.getUnits();
+		final int now = ai.simulation.getGameTurnTick();
+		for (int i = 0, n = units.size(); i < n; i++) {
+			final CUnit burrow = units.get(i);
+			if (!ai.isOurs(burrow) || (burrow.getFirstAbilityOfType(CAbilityBattleStations.class) == null)
+					|| burrow.isConstructingOrUpgrading()) {
+				continue;
+			}
+			final int danger = dangerNear(ai, units, burrow);
+			int[] quietSince = (ai.alarmedBurrows == null) ? null : ai.alarmedBurrows.get(burrow);
+			if ((danger == FIGHTING) || ((danger == ARMED) && (quietSince == null))) {
+				// Its workers are never idle, so the order a player gives would call nobody.
+				final CAbilityCargoHoldBurrow hold = burrow.getFirstAbilityOfType(CAbilityCargoHoldBurrow.class);
+				if (hold != null) {
+					burrow.getFirstAbilityOfType(CAbilityBattleStations.class).summon(ai.simulation, burrow, hold,
+							true);
+					if (quietSince == null) {
+						if (ai.alarmedBurrows == null) {
+							ai.alarmedBurrows = new LinkedHashMap<>();
+						}
+						quietSince = new int[1];
+						ai.alarmedBurrows.put(burrow, quietSince);
+					}
+					quietSince[0] = now;
+				}
+			}
+			else if (quietSince != null) {
+				final boolean released = quietSince[0] < 0;
+				if (!released && (((now - quietSince[0]) * WarsmashConstants.SIMULATION_STEP_TIME) >= BURROW_ALARM_TIME)) {
+					burrow.order(ai.simulation, OrderIds.standdown, null);
+					turnBackLateWorkers(ai, units, burrow);
+					quietSince[0] = -1;
+				}
+				if ((quietSince[0] < 0) && (danger == NONE)) {
+					ai.alarmedBurrows.remove(burrow);
+				}
+			}
+		}
+	}
+
+	/** One that came in after the others were let out would stay inside until the next alarm. */
+	private static void turnBackLateWorkers(final AIController ai, final List<CUnit> units, final CUnit burrow) {
+		for (int i = 0, n = units.size(); i < n; i++) {
+			final CUnit worker = units.get(i);
+			if (ai.isOurs(worker) && CAbilityBattleStations.isRunningTo(worker, burrow)) {
+				worker.order(ai.simulation, OrderIds.stop, null);
+				worker.backToWork(ai.simulation, ResourceType.GOLD);
+			}
+		}
+	}
+
+	private static int dangerNear(final AIController ai, final List<CUnit> units, final CUnit burrow) {
+		int danger = NONE;
+		for (int i = 0, n = units.size(); i < n; i++) {
+			final CUnit unit = units.get(i);
+			if ((distance(burrow.getX(), burrow.getY(), unit.getX(), unit.getY()) <= THREAT_RADIUS) && ai.isEnemy(unit)
+					&& !unit.isBuilding() && !unit.isInvulnerable() && (unit.getFirstAbilityOfType(CAbilityAttack.class) != null)
+					&& !unit.getCurrentAttacks().isEmpty()) {
+				// One that would hit but stands too far off, as when it holds its position, does nothing; nor does one
+				// that only turns to a worker that passes by, or that is stopped in the middle of its attack.
+				if ((unit.getCurrentBehavior() instanceof final CBehaviorAttack attack)
+						&& (unit.getCooldownEndTime() >= ai.simulation.getGameTurnTick())
+						&& attack.isWithinRange(ai.simulation)) {
+					return FIGHTING;
+				}
+				danger = ARMED;
+			}
+		}
+		return danger;
 	}
 
 	/**
@@ -544,6 +687,13 @@ final class AIDefense {
 		return levels[0] > SERIOUS_LEVELS;
 	}
 
+	/** An enemy that shows itself between two looks of the captains is not left waiting for the next one. */
+	static void lookForNewThreat(final AIController ai) {
+		if ((ai.threat == null) && (findThreat(ai) != null)) {
+			updateDefense(ai);
+		}
+	}
+
 	static void updateDefense(final AIController ai) {
 		ai.defenseCaptain.removeMembersIf((unit) -> !ai.isArmyUnit(unit));
 		if ((ai.hitThreat != null) && !ai.isEnemy(ai.hitThreat)) {
@@ -552,9 +702,22 @@ final class AIDefense {
 		if (ai.hitThreat != null) {
 			// The captains have their orders since the hit.
 			ai.threat = ai.hitThreat;
+			ai.threatAnswerTick = 0;
 			return;
 		}
 		ai.threat = findThreat(ai);
+		if (ai.threat == null) {
+			ai.threatAnswerTick = -1;
+		}
+		else {
+			if (ai.threatAnswerTick < 0) {
+				ai.threatAnswerTick = ai.ticks + THREAT_ANSWER_TICKS;
+			}
+			if ((ai.ticks < ai.threatAnswerTick) && !isNearTown(ai, ai.threat)) {
+				return;
+			}
+			ai.threatAnswerTick = 0;
+		}
 		final List<CUnit> defenders = ai.defenseCaptain.getMembers();
 		if (ai.threat != null) {
 			// Measured: the defenders attack-move halfway from their home to the threat, so they take on what comes
@@ -564,11 +727,12 @@ final class AIDefense {
 					(ai.defenseCaptain.getHomeX() + ai.threat.getX()) / 2,
 					(ai.defenseCaptain.getHomeY() + ai.threat.getY()) / 2);
 			for (final CUnit unit : defenders) {
+				holdPause(ai, unit);
 				if (AIUnits.isAIMoving(unit)) {
 					redirectAIMove(ai, unit, target);
 				}
 				else if (!(unit.getCurrentBehavior() instanceof CBehaviorAttack)
-						&& !AIUnits.isAttackMovingTo(ai, unit, target)) {
+						&& !AIUnits.isAttackMovingTo(ai, unit, target) && !foundNoWay(ai, unit, target.x, target.y)) {
 					unit.order(ai.simulation, OrderIds.attack, target);
 				}
 			}
@@ -576,7 +740,8 @@ final class AIDefense {
 				teleportHeroHome(ai);
 				for (final CUnit unit : ai.attackCaptain.getMembers()) {
 					if (!isTeleporting(unit) && !(unit.getCurrentBehavior() instanceof CBehaviorAttack)
-							&& !AIUnits.isAttackMovingTo(ai, unit, target)) {
+							&& !AIUnits.isAttackMovingTo(ai, unit, target)
+							&& !foundNoWay(ai, unit, target.x, target.y)) {
 						unit.order(ai.simulation, OrderIds.attack, target);
 					}
 				}
@@ -585,12 +750,14 @@ final class AIDefense {
 		}
 		ai.defenderReturns.keySet().removeIf((unit) -> !ai.defenseCaptain.isMember(unit));
 		for (final CUnit unit : defenders) {
+			holdPause(ai, unit);
 			final float[] place = ai.guardPositions.get(unit);
 			if ((place == null) || !AIUnits.isIdle(unit)) {
 				continue;
 			}
 			final float away = distance(unit.getX(), unit.getY(), place[0], place[1]);
-			if ((away > DEFENDER_RETURN_DISTANCE) && !isBesideCrowdAtHome(ai, unit, away)) {
+			if ((away > DEFENDER_RETURN_DISTANCE) && !isBesideCrowdAtHome(ai, unit, away)
+					&& !AIMoonWells.isUnderCare(ai, unit) && !foundNoWay(ai, unit, place[0], place[1])) {
 				ai.defenderReturns.put(unit, away);
 				// Measured: back home with the AI move, walking past enemies.
 				unit.order(ai.simulation, OrderIds.AImove, new AbilityPointTarget(place[0], place[1]));
@@ -624,7 +791,10 @@ final class AIDefense {
 					|| isOnItsWayToFight(hero) || isFetchingItem(hero) || !hasFreeSlot(hero)) {
 				continue;
 			}
-			final boolean marching = ai.attackCaptain.isMember(hero) && ai.attackCaptain.hasGoal();
+			final boolean marching = isOnTheMarch(ai, hero);
+			if (marching && ai.attackCaptain.isRetreating() && AIAttack.isInCombat(ai)) {
+				continue;
+			}
 			// The items around home are those around the place the hero had before it fetched any.
 			final float[] place = ai.itemHomes.containsKey(hero) ? ai.itemHomes.get(hero)
 					: ai.guardPositions.get(hero);
@@ -670,12 +840,24 @@ final class AIDefense {
 				if ((item != null) && isLying(item) && AIUnits.isIdle(hero)) {
 					ai.missedItems.put(item, ai.ticks);
 				}
-				final boolean marching = ai.attackCaptain.isMember(hero) && ai.attackCaptain.hasGoal();
-				if (!marching && ai.guardPositions.containsKey(hero)) {
+				if (!isOnTheMarch(ai, hero) && ai.guardPositions.containsKey(hero)) {
 					ai.guardPositions.put(hero, new float[] { hero.getX(), hero.getY() });
 				}
 			}
 		}
+	}
+
+	/**
+	 * The way home is part of the march: the creep the group was sent against is often dead, and the goal with it, before
+	 * the rest of its camp, and what the camp drops lies far from home.
+	 */
+	private static boolean isOnTheMarch(final AIController ai, final CUnit hero) {
+		if (!ai.attackCaptain.isMember(hero)) {
+			return false;
+		}
+		final float[] place = ai.itemHomes.containsKey(hero) ? ai.itemHomes.get(hero) : ai.guardPositions.get(hero);
+		return ai.attackCaptain.hasGoal() || ((place != null)
+				&& (distance(hero.getX(), hero.getY(), place[0], place[1]) > HOME_ITEM_RANGE));
 	}
 
 	/** Told by the order too: a hero that chases an enemy walks like any other, by itself even without an order. */
@@ -704,6 +886,6 @@ final class AIDefense {
 				return true;
 			}
 		}
-		return false;
+		return inventory.getFreeBackpackPlace(hero) >= 0;
 	}
 }

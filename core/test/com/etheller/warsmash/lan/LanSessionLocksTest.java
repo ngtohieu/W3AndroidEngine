@@ -32,6 +32,11 @@ class LanSessionLocksTest {
 		}
 
 		@Override
+		public int discoveryPort() {
+			return new LoopbackLanNetwork().discoveryPort();
+		}
+
+		@Override
 		public void acquireDiscoveryLock() {
 		}
 

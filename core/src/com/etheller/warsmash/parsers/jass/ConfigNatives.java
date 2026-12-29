@@ -34,6 +34,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerColo
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.RaceSkins;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CStartLocPrio;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CGameSpeed;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CGameType;
@@ -56,6 +57,25 @@ final class ConfigNatives {
 	}
 
 	private ConfigNatives() {
+	}
+
+	/**
+	 * The point of the start location a player was given: an unassigned player reads the first one, and a location
+	 * the map does not have is 0.
+	 */
+	static float startLocationCoordinate(final War3MapConfig mapConfig, final CPlayerJass player, final boolean x) {
+		if ((mapConfig == null) || (player == null)) {
+			return 0;
+		}
+		int index = player.isStartLocationAssigned() ? player.getStartLocationIndex() : 0;
+		if ((index < 0) || (index > 23)) {
+			index = 0;
+		}
+		final War3MapConfigStartLoc startLoc = mapConfig.findStartLoc(index);
+		if (startLoc == null) {
+			return 0;
+		}
+		return x ? startLoc.getX() : startLoc.getY();
 	}
 
 	/** The start location a script defines: an index that is no player's writes the first one. */
@@ -452,7 +472,8 @@ final class ConfigNatives {
 					final CPlayerJass player = nullable(arguments, 0, ObjectJassValueVisitor.<CPlayerJass>getInstance());
 					final Object skin = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					if (player != null) {
-						player.setRaceSkin(skin instanceof CRacePreference ? (CRacePreference) skin : null);
+						// The Forsaken is a skin without a race, so the race table has no preference for it.
+						player.setRaceSkin(skin instanceof CHandle ? RaceSkins.skin(((CHandle) skin).getHandleId()) : null);
 					}
 					return null;
 				});
@@ -522,6 +543,12 @@ final class ConfigNatives {
 							.visit(ObjectJassValueVisitor.<CPlayerJass>getInstance());
 					return IntegerJassValue.of(player == null ? 0 : (player.isStartLocationAssigned() ? player.getStartLocationIndex() : -1));
 				});
+		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerStartLocationX",
+				(arguments, globalScope, triggerScope) -> RealJassValue.of(startLocationCoordinate(mapConfig,
+						arguments.get(0).visit(ObjectJassValueVisitor.<CPlayerJass>getInstance()), true)));
+		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerStartLocationY",
+				(arguments, globalScope, triggerScope) -> RealJassValue.of(startLocationCoordinate(mapConfig,
+						arguments.get(0).visit(ObjectJassValueVisitor.<CPlayerJass>getInstance()), false)));
 		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerColor",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayerJass player = arguments.get(0)
@@ -590,7 +617,7 @@ final class ConfigNatives {
 					if (player == null) {
 						return JassType.STRING.getNullValue();
 					}
-					return new StringJassValue(player.getName());
+					return new StringJassValue(player.getScriptName());
 				});
 
 		jassProgramVisitor.getJassNativeManager().createNative("Player", (arguments, globalScope, triggerScope) -> {

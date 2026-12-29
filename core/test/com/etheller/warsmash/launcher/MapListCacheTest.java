@@ -30,6 +30,7 @@ import com.etheller.warsmash.datasources.DataSourceDescriptor;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.testing.TestArchive;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.StringBundle;
@@ -492,6 +493,16 @@ class MapListCacheTest {
 	/** The catalog's open data was asked for the maps before they were there; the engine may have kept the new list. */
 	@Test
 	void mapsAddedAfterTheDataWasOpenedAreListedAndCanBeRead() throws Exception {
+		mapsAdded(opened -> opened);
+	}
+
+	/** As the desktop's launcher opens it. */
+	@Test
+	void mapsAddedAfterSharedDataWasOpenedAreListedAndCanBeRead() throws Exception {
+		mapsAdded(SharedDataSource::new);
+	}
+
+	private void mapsAdded(final java.util.function.UnaryOperator<DataSource> open) throws Exception {
 		final File data = new File(this.temp, "war3.w3mod");
 		final File content = new File(this.temp, "content");
 		assertTrue(data.mkdirs());
@@ -501,7 +512,7 @@ class MapListCacheTest {
 		CustomContent.apply(ini);
 		final File list = new File(this.temp, "cache/maps.txt");
 		final GameCatalog catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), new File(this.temp, "Save"),
-				() -> "Player", list, Runnable::run, WarsmashGdxMapScreen.parseDataSources(ini));
+				() -> "Player", list, Runnable::run, open.apply(WarsmashGdxMapScreen.parseDataSources(ini)));
 		final String[] paths = { "Maps\\Custom\\a.w3x", "Maps\\b.w3x", "Maps\\Custom\\c.w3x" };
 		try {
 			assertTrue(listed(catalog).isEmpty());
@@ -547,10 +558,7 @@ class MapListCacheTest {
 		finally {
 			catalog.close();
 		}
-		for (int i = 0; (i < 200) && MapScriptCalls.keeps(source); i++) {
-			Thread.sleep(50);
-		}
-		assertFalse(MapScriptCalls.keeps(source));
+		assertTrue(Waiting.until(() -> !MapScriptCalls.keeps(source)));
 	}
 
 	/** Other bytes of the same length and time in the map files show whether a map is opened. */

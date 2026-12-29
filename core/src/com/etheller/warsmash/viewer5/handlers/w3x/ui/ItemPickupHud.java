@@ -17,9 +17,11 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.util.LineBreaks;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -34,15 +36,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 
 /**
- * Under the touch schemes, a round button over each item lying on the ground that one of the player's living units with
- * an inventory can take: the item's picture in a gold ring. A press sends the unit that suits the item to pick it up,
- * by the ordinary order a tap on the item gives; any hero goes before a unit that is not one. The simulation names the
- * items in its frames a few times a second; they are looked through as often, and each frame only places what that left
- * and draws it.
+ * Under the touch schemes, a round button over each item lying on the ground that one of the player's living units
+ * with an inventory can take: the item's picture in a gold ring. A press sends the unit that suits the item to pick
+ * it up, by the ordinary order a tap on the item gives; any hero goes before a unit that is not one. A longer hold
+ * shows the item's name instead, and letting go after that sends nobody. The simulation names the items in its
+ * frames a few times a second; they are looked through as often, and each frame only places what that left and
+ * draws it.
  */
 final class ItemPickupHud implements Disposable {
 	/** The ring of the area spells, drawn in the gold of an item. */
-	private static final String RING = "ReplaceableTextures\\Selection\\SpellAreaOfEffect_Basic.blp";
+	static final String RING = "ReplaceableTextures\\Selection\\SpellAreaOfEffect_Basic.blp";
 	private static final Color GOLD = new Color(1f, 0.84f, 0.35f, 1f);
 	/** The dark disc under the picture stops here, and the picture is cut to a circle of the next, in diameters. */
 	private static final float DISC = 0.44f;
@@ -66,6 +69,7 @@ final class ItemPickupHud implements Disposable {
 	private Texture ring;
 	private Texture disc;
 	private BitmapFont font;
+	private BitmapFont nameFont;
 	private final GlyphLayout glyphs = new GlyphLayout();
 	private final float[] fan = new float[FAN_SEGMENTS * 20];
 	private final float[] fanCos = new float[FAN_SEGMENTS + 1];
@@ -82,6 +86,8 @@ final class ItemPickupHud implements Disposable {
 	private final float[] itemY = new float[MAX_ITEMS];
 	private final float[] itemZ = new float[MAX_ITEMS];
 	private final Texture[] itemIcon = new Texture[MAX_ITEMS];
+	private final War3ID[] itemType = new War3ID[MAX_ITEMS];
+	private final String[] itemName = new String[MAX_ITEMS];
 	private int itemCount;
 	private final float[] unitX = new float[MAX_UNITS];
 	private final float[] unitY = new float[MAX_UNITS];
@@ -121,6 +127,11 @@ final class ItemPickupHud implements Disposable {
 	private int pointerId = -1;
 	private int pressedHandle;
 	private boolean pressCancelled;
+	/** When the frame first saw the finger down, or 0 before that. */
+	private long pressedSince;
+	/** The name on the screen while the finger stays, or null: a finger that has seen it takes nothing. */
+	private String heldName;
+	private final float[] nameBox = new float[2];
 
 	ItemPickupHud(final MeleeUI ui) {
 		this.ui = ui;
@@ -144,6 +155,7 @@ final class ItemPickupHud implements Disposable {
 		discMap.dispose();
 		this.ring = this.ui.rootFrame.loadTexture(RING, false);
 		this.font = this.ui.rootFrame.generateFont(0.011f);
+		this.nameFont = this.ui.rootFrame.generateFont(0.013f);
 	}
 
 	@Override
@@ -167,6 +179,7 @@ final class ItemPickupHud implements Disposable {
 			cancelPress();
 			return;
 		}
+		hold(now, this.ui.arenaSettings().buttonHoldMs());
 		final ItemPickupModel model = this.ui.commands.frames().current().itemPickup;
 		if ((model.version == this.scannedVersion) && ((now - this.lastScan) < SCAN_MILLIS)) {
 			return;
@@ -174,6 +187,40 @@ final class ItemPickupHud implements Disposable {
 		this.lastScan = now;
 		this.scannedVersion = model.version;
 		scan(model);
+	}
+
+	/** Once the finger has stayed on the button this long, the item's name comes up. */
+	void hold(final long now, final long holdMillis) {
+		if ((this.pointerId == -1) || this.pressCancelled || (this.heldName != null)) {
+			return;
+		}
+		if (this.pressedSince == 0) {
+			this.pressedSince = now;
+		}
+		else if ((now - this.pressedSince) >= holdMillis) {
+			final int button = pressedButton();
+			if (button != -1) {
+				this.heldName = nameOf(this.layout.lead[button]);
+			}
+		}
+	}
+
+	private String nameOf(final int item) {
+		if (this.itemName[item] != null) {
+			return ArenaRecipes.plain(this.itemName[item]);
+		}
+		final ItemUI itemUI = this.ui.war3MapViewer.getAbilityDataUI().getItemUI(this.itemType[item]);
+		return itemUI == null ? null : ArenaRecipes.plain(itemUI.getName());
+	}
+
+	/** The button of the item the finger came down on, or -1 when it has none any more. */
+	private int pressedButton() {
+		for (int b = 0; b < this.layout.size; b++) {
+			if (this.itemHandle[this.layout.lead[b]] == this.pressedHandle) {
+				return b;
+			}
+		}
+		return -1;
 	}
 
 	private void scan(final ItemPickupModel model) {
@@ -221,6 +268,8 @@ final class ItemPickupHud implements Disposable {
 			this.itemY[at] = model.itemPlace[(item * 3) + 1];
 			this.itemZ[at] = heightOf(model.itemPlace, item);
 			this.itemIcon[at] = iconOf(model.itemType[item]);
+			this.itemType[at] = model.itemType[item];
+			this.itemName[at] = model.itemName[item];
 		}
 		if (this.itemCount == 0) {
 			return;
@@ -411,7 +460,49 @@ final class ItemPickupHud implements Disposable {
 				drawCount(batch, this.buttonX[b], this.buttonY[b], rx, ry, stretch / pixel, this.layout.count[b]);
 			}
 		}
+		if ((this.heldName != null) && !this.pressCancelled) {
+			final int button = pressedButton();
+			if (button != -1) {
+				drawName(batch, button, stretch, pixel);
+			}
+		}
 		batch.setColor(Color.WHITE);
+	}
+
+	/** The held item's name on a dark ground by its button, whole on the screen. */
+	private void drawName(final SpriteBatch batch, final int button, final float stretch, final float pixel) {
+		final float side = HudScreen.sideShare(this.ui.uiViewport) * this.ui.uiViewport.getScreenWidth();
+		final float left = this.bounds[0] + side;
+		final float right = this.bounds[2] - side;
+		final float pad = this.nameFont.getLineHeight() * 0.4f;
+		this.glyphs.setText(this.nameFont, this.heldName);
+		final float widest = ((right - left) * stretch) - (2 * pad);
+		if (this.glyphs.width > widest) {
+			LineBreaks.setWrapped(this.glyphs, this.nameFont, this.heldName, Color.WHITE, widest, Align.left);
+		}
+		final float width = Math.min(widest, this.glyphs.width) + (2 * pad);
+		final float height = this.glyphs.height + (2 * pad);
+		placeName(this.nameBox, this.layout.x[button], this.layout.y[button], this.diameter / 2, width / stretch,
+				height / pixel, left, this.bounds[1], right);
+		this.point.set(this.nameBox[0], this.nameBox[1]);
+		this.ui.uiViewport.unproject(this.point);
+		batch.setColor(0f, 0f, 0f, 0.85f);
+		// The middle of the disc is plain white.
+		batch.draw(this.disc, this.point.x, this.point.y - height, width, height, 0.4f, 0.4f, 0.6f, 0.6f);
+		this.nameFont.setColor(Color.WHITE);
+		this.nameFont.draw(batch, this.glyphs, this.point.x + pad, this.point.y - pad);
+	}
+
+	/**
+	 * The upper left corner of a name of this size, in screen pixels with y down: over the button where the finger does
+	 * not cover it, under it where the screen ends above, and never past a side.
+	 */
+	static void placeName(final float[] out, final float buttonX, final float buttonY, final float radius,
+			final float width, final float height, final float left, final float top, final float right) {
+		final float gap = radius * 0.3f;
+		out[0] = Math.max(left, Math.min(right - width, buttonX - (width / 2)));
+		final float above = buttonY - radius - gap - height;
+		out[1] = above >= top ? above : buttonY + radius + gap;
 	}
 
 	/** The icon's picture cut to a circle of the radii: a fan of quads whose last two corners meet. */
@@ -474,6 +565,8 @@ final class ItemPickupHud implements Disposable {
 			this.pointerId = pointer;
 			this.pressedHandle = this.itemHandle[this.layout.lead[button]];
 			this.pressCancelled = false;
+			this.pressedSince = 0;
+			this.heldName = null;
 			return true;
 		}
 		case MOVE: {
@@ -490,7 +583,7 @@ final class ItemPickupHud implements Disposable {
 			if (pointer != this.pointerId) {
 				return false;
 			}
-			final boolean pick = !this.pressCancelled;
+			final boolean pick = !this.pressCancelled && (this.heldName == null);
 			final int handle = this.pressedHandle;
 			cancelPress();
 			if (pick) {
@@ -514,6 +607,7 @@ final class ItemPickupHud implements Disposable {
 	private void cancelPress() {
 		this.pointerId = -1;
 		this.pressCancelled = false;
+		this.heldName = null;
 	}
 
 	/** Sends the unit that suits the item to pick it up; the simulation is held. */

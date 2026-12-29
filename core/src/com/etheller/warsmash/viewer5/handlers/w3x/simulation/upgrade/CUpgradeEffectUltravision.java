@@ -9,11 +9,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 public class CUpgradeEffectUltravision implements CUpgradeEffect {
 	@Override
 	public void apply(final CSimulation simulation, final CUnit unit, final int level) {
-		unit.addUltravision();
+		unit.addUltravision(simulation);
 	}
 
 	@Override
 	public void unapply(final CSimulation simulation, final CUnit unit, final int level) {
-		unit.removeUltravision();
+		unit.removeUltravision(simulation);
 	}
 }

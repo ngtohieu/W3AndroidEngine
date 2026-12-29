@@ -20,6 +20,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPreset;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CCameraField;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 
@@ -46,6 +48,9 @@ class CameraSetupValuesTest {
 		TestObjects.set(environment, "war3MapViewer", TestObjects.allocate(War3MapViewer.class));
 		TestObjects.set(environment, "meleeUI", Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { WarsmashUI.class }, (proxy, method, args) -> this.camera));
+		final CSimulation game = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(game, "handleIdAllocator", new HandleIdAllocator());
+		TestObjects.set(environment, "simulation", game);
 		new CameraNatives(environment).register();
 	}
 

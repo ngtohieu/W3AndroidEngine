@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.COrderlessEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -26,9 +28,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
  * carries acts the moment the item is used too, with the spell events of an instant spell around its effect, its
  * cooldown and mana cost; the same ability of a power-up, used when it is picked up, has no events (measured on 1.29).
  */
-public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
+public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase implements COrderlessEffect {
 	private CBehaviorNoTargetSpellBase spellBehavior;
 	private boolean carried;
+	@SavedTransient
+	private boolean onlyEffect;
 
 	public AbstractCAbilityItemInstantUse(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -92,6 +96,7 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
 	 */
 	public static void castCarried(final CSimulation game, final CUnit caster, final CAbility ability,
 			final int manaCost, final War3ID cooldownKey, final float cooldown, final Runnable effect) {
+		caster.endChannelForItem(game, ability);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, ability, null);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, ability, null);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, ability, null);
@@ -124,7 +129,10 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
 	 * ability with its events only, a power-up picked up with its cooldown.
 	 */
 	protected final void useNow(final CSimulation game, final CUnit caster, final Runnable effect) {
-		if (isCarriedUse()) {
+		if (this.onlyEffect) {
+			effect.run();
+		}
+		else if (isCarriedUse()) {
 			castCarried(game, caster, this, getManaCost(), getCooldownKey(), getCooldown(), effect);
 		}
 		else if (isInstantSpellCast()) {
@@ -147,6 +155,21 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase {
 			return false;
 		}
 		return super.checkBeforeQueue(game, caster, playerIndex, orderId, autoOrder, target);
+	}
+
+	@Override
+	public void doOrderlessEffect(final CSimulation game, final CUnit caster, final AbilityTarget target) {
+		if (isSpellCast()) {
+			applySpellEffect(game, caster);
+			return;
+		}
+		this.onlyEffect = true;
+		try {
+			checkBeforeQueue(game, caster, caster.getPlayerIndex(), getBaseOrderId(), false, null);
+		}
+		finally {
+			this.onlyEffect = false;
+		}
 	}
 
 	/** The effect of the spell form, at the cast point of the unit's cast. */

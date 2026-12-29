@@ -296,7 +296,7 @@ class PolymorphedTransportTest {
 		burrow.add(this.game, workers);
 		workers.addUnit(burrow, unit(22, 700));
 		workers.addUnit(burrow, unit(23, 700));
-		assertEquals(2f, spear.getCooldownTimeBase());
+		assertEquals(4f / 3, spear.getCooldownTime());
 
 		allow(burrowId, false);
 		burrow.checkDisabledAbilities(this.game, true);
@@ -305,12 +305,12 @@ class PolymorphedTransportTest {
 		allow(burrowId, true);
 		burrow.checkDisabledAbilities(this.game, false);
 		assertFalse(workers.isDisabled());
-		assertEquals(4f, spear.getCooldownTimeBase());
+		assertEquals(4f, spear.getCooldownTime());
 		final CUnit first = unit(24, 700);
 		final CUnit second = unit(25, 700);
 		workers.addUnit(burrow, first);
 		workers.addUnit(burrow, second);
-		assertEquals(2f, spear.getCooldownTimeBase());
+		assertEquals(4f / 3, spear.getCooldownTime());
 
 		// RemoveUnit on both, and the hold switched off and on again: its own attack speed is still the one it had.
 		workers.removeUnit(first);
@@ -320,7 +320,7 @@ class PolymorphedTransportTest {
 		allow(burrowId, true);
 		burrow.checkDisabledAbilities(this.game, false);
 		workers.addUnit(burrow, unit(26, 700));
-		assertEquals(4f, spear.getCooldownTimeBase());
+		assertEquals(2f, spear.getCooldownTime());
 		burrow.remove(this.game, (CAbility) workers);
 		assertTrue(workers.isEmpty());
 		assertEquals(1, burrow.getCurrentAttacks().size());

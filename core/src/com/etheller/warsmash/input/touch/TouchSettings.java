@@ -18,6 +18,9 @@ public final class TouchSettings {
 	public static final float MAX_HUD_SCALE = 1.5f;
 	public static final int MIN_HUD_PERCENT = 100;
 	public static final int HUD_STEP_PERCENT = 5;
+	/** The size of the control group buttons as a fraction of their usual size; they only grow. */
+	public static final float MAX_GROUP_BUTTON_SCALE = 2;
+	public static final int GROUP_BUTTON_STEP_PERCENT = 5;
 	/** The widest reach of the tap magnet Options offers, in dp. */
 	public static final int MAX_MAGNET_TAP_DP = 48;
 
@@ -44,6 +47,7 @@ public final class TouchSettings {
 	public final float edgeScrollSpeed;
 	public float magnetTapPx;
 	public final float hudScale;
+	public final float groupButtonScale;
 	public final TouchHudLayout hudLayout;
 	public final ArenaSettings arena;
 
@@ -107,6 +111,21 @@ public final class TouchSettings {
 			final long doubleTapMs, final float doubleTapSlopPx, final TouchLayout touchLayout, final long boxHoldMs,
 			final float edgeScrollZonePx, final float edgeScrollSpeed, final float magnetTapPx,
 			final float hudScale, final TouchHudLayout hudLayout, final ArenaSettings arena) {
+		this(tapSlopPx, penSlopPx, tapMaxMs, longPressMs, twoFingerWindowMs, twoFingerTapMs, pinchStartRatio,
+				pinchStepRatio, buildAimOffsetPx, ghostTapRadiusPx, palmTouchMajorPx, penFingerPolicy, palmRejection,
+				controlScheme, doubleTapMs, doubleTapSlopPx, touchLayout, boxHoldMs, edgeScrollZonePx, edgeScrollSpeed,
+				magnetTapPx, hudScale, hudLayout, arena, 1);
+	}
+
+	public TouchSettings(final float tapSlopPx, final float penSlopPx, final long tapMaxMs, final long longPressMs,
+			final long twoFingerWindowMs, final long twoFingerTapMs, final float pinchStartRatio,
+			final float pinchStepRatio, final float buildAimOffsetPx, final float ghostTapRadiusPx,
+			final float palmTouchMajorPx, final PalmFilter.PenFingerPolicy penFingerPolicy,
+			final PalmFilter.SizeRejection palmRejection, final ControlScheme controlScheme,
+			final long doubleTapMs, final float doubleTapSlopPx, final TouchLayout touchLayout, final long boxHoldMs,
+			final float edgeScrollZonePx, final float edgeScrollSpeed, final float magnetTapPx,
+			final float hudScale, final TouchHudLayout hudLayout, final ArenaSettings arena,
+			final float groupButtonScale) {
 		this.tapSlopPx = tapSlopPx;
 		this.penSlopPx = penSlopPx;
 		this.tapMaxMs = tapMaxMs;
@@ -131,6 +150,7 @@ public final class TouchSettings {
 		this.hudScale = Math.max(1, Math.min(MAX_HUD_SCALE, hudScale));
 		this.hudLayout = hudLayout;
 		this.arena = arena;
+		this.groupButtonScale = Math.max(1, Math.min(MAX_GROUP_BUTTON_SCALE, groupButtonScale));
 	}
 
 	/**
@@ -185,7 +205,7 @@ public final class TouchSettings {
 				ratio(touch, "EdgeScrollSpeed", defaults.edgeScrollSpeed),
 				Math.min(MAX_MAGNET_TAP_DP * density, dp(touch, "MagnetTapDp", defaults.magnetTapPx, density)),
 				ratio(touch, "HudScale", defaults.hudScale), TouchHudLayout.parse(touch.getField("HudLayout")),
-				ArenaSettings.fromIni(touch));
+				ArenaSettings.fromIni(touch), groupButtonPercent(touch.getField("GroupButtonScale")) / 100f);
 	}
 
 	/** The older switch TouchControls=Off stays a way to ask for the mouse scheme. */
@@ -217,6 +237,13 @@ public final class TouchSettings {
 
 	private static long ms(final Element touch, final String key, final long fallback) {
 		return milliseconds(touch.getField(key), fallback);
+	}
+
+	/** The saved size of the control group buttons in percent, on the nearest of the steps the slider has. */
+	public static int groupButtonPercent(final String saved) {
+		final int step = GROUP_BUTTON_STEP_PERCENT;
+		final int percent = Math.round((number(saved, 1) * 100) / step) * step;
+		return Math.max(100, Math.min(Math.round(MAX_GROUP_BUTTON_SCALE * 100), percent));
 	}
 
 	private static float ratio(final Element touch, final String key, final float fallback) {

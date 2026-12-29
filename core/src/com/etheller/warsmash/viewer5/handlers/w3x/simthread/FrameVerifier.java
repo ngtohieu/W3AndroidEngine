@@ -94,12 +94,21 @@ public final class FrameVerifier {
 				continue;
 			}
 			final String name = "unit " + unit.getHandleId() + " ";
+			// Of a unit the player does not see the row holds what the frame before had, but for these columns.
+			final boolean unseen = (local != null)
+					&& ((state.flags[row] & (UnitFrameState.VISIBLE_TO_LOCAL | UnitFrameState.BUILDING)) == 0);
 			same(name + "typeId", state.typeId[row], unit.getTypeId().getValue());
 			same(name + "owner", state.owner[row], unit.getPlayerIndex());
 			same(name + "x", state.x[row], unit.getX());
 			same(name + "y", state.y[row], unit.getY());
 			same(name + "z", state.z[row], unit.getFlyHeight());
 			same(name + "facing", state.facing[row], unit.getFacing());
+			same(name + "life", state.life[row], unit.getLife());
+			if (unseen) {
+				final int kept = SimFrameWriter.UNSEEN_KEPT_FLAGS;
+				same(name + "flags", state.flags[row] & kept, expectedFlags(game, unit, local, fog) & kept);
+				continue;
+			}
 			same(name + "speed", state.speed[row],
 					(unit.getCurrentBehavior() instanceof com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove)
 							? unit.getSpeed()
@@ -110,18 +119,19 @@ public final class FrameVerifier {
 			final int maxLife = unit.getMaximumLife();
 			final int maxMana = unit.getMaximumMana();
 			same(name + "hpFraction", state.hpFraction[row], maxLife > 0 ? unit.getLife() / maxLife : 0f);
-			same(name + "life", state.life[row], unit.getLife());
 			same(name + "manaFraction", state.manaFraction[row], maxMana > 0 ? unit.getMana() / maxMana : 0f);
 			final CPlayer owner = game.getPlayer(unit.getPlayerIndex());
 			same(name + "playerColor", state.playerColor[row],
 					owner == null ? unit.getPlayerIndex() : owner.getColor());
-			same(name + "vertexColor", state.vertexColor[row], expectedVertexColor(unit.getVertexColor()));
+			same(name + "vertexColor", state.vertexColor[row], expectedVertexColor(unit.getShownVertexColor()));
 			same(name + "orderId", state.orderId[row],
 					unit.getCurrentOrder() == null ? 0 : unit.getCurrentOrder().getOrderId());
 			final boolean queued = unit.getBuildQueueTypes()[0] != null;
 			same(name + "queueFirstType", state.queueFirstType[row],
 					(queued && (unit.getBuildQueue()[0] != null)) ? unit.getBuildQueue()[0].getValue() : 0);
 			same(name + "flags", state.flags[row], expectedFlags(game, unit, local, fog));
+			same(name + "mineWorkers", state.mineWorkers[row],
+					local == null ? 0 : MineWorkers.count(game, unit, local.getId()));
 			same(name + "targetClass", (int) state.targetClass[row], expectedTargetClass(game, unit, local));
 			final float[] path = new float[PATH_POINTS * 2];
 			final int count = unit.copyPathPoints(path, 0, PATH_POINTS);
@@ -136,12 +146,13 @@ public final class FrameVerifier {
 			final CPlayerFogOfWar fog) {
 		int flags = 0;
 		flags |= unit.isHidden() ? UnitFrameState.HIDDEN : 0;
-		flags |= unit.getLife() <= 0 ? UnitFrameState.DEAD : 0;
+		final boolean dead = (unit.getLife() <= 0) && !unit.isMadeWithoutLife();
+		flags |= dead ? UnitFrameState.DEAD : 0;
 		final boolean visible;
 		if (local == null) {
 			visible = true;
 		}
-		else if (unit.getLife() <= 0) {
+		else if (dead) {
 			visible = fog.isVisible(game, game.getPathingGrid(), unit.getX(), unit.getY());
 		}
 		else {
@@ -152,7 +163,11 @@ public final class FrameVerifier {
 		flags |= unit.getBuildQueueTypes()[0] != null ? UnitFrameState.BUSY : 0;
 		flags |= unit.getHeroData() != null && !unit.getHeroData().isDisabled() ? UnitFrameState.HERO : 0;
 		flags |= unit.getMovementType() == MovementType.FLY ? UnitFrameState.FLYING : 0;
-		flags |= unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null) ? UnitFrameState.HERO_BAR : 0;
+		flags |= UnitFrameState.showsHeroBar(unit.isHero() && (unit.getHeroData() != null), unit.isIllusion(),
+				(local == null) || local.hasAlliance(unit.getPlayerIndex(),
+						com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType.PASSIVE))
+								? UnitFrameState.HERO_BAR
+								: 0;
 		flags |= unit.isPaused() ? UnitFrameState.PAUSED : 0;
 		flags |= unit.isHideHeroMinimap() ? UnitFrameState.HIDE_HERO_MINIMAP : 0;
 		flags |= unit.getClassifications().contains(CUnitClassification.SUMMONED) ? UnitFrameState.SUMMONED : 0;
@@ -224,23 +239,30 @@ public final class FrameVerifier {
 		}
 	}
 
-	private void verifyDestructables(final CSimulation game, final WorldObjectFrameState state) {
+	private void verifyDestructables(final CSimulation game, final DestructableFrameState state) {
 		final List<CDestructable> destructables = game.getDestructables();
 		same("trees.count", state.count, destructables.size());
-		checkSorted("trees", state);
+		int rows = 0;
+		int previous = Integer.MIN_VALUE;
+		for (int row = state.nextRow(-1); row >= 0; row = state.nextRow(row)) {
+			if ((rows++ > 0) && (state.handle(row) <= previous)) {
+				fail("trees.order row " + rows + " handle " + state.handle(row) + " after " + previous);
+			}
+			previous = state.handle(row);
+		}
+		same("trees.rows", rows, state.count);
 		for (final CDestructable destructable : destructables) {
-			final int row = indexOf(state, destructable.getHandleId());
+			final int row = state.indexOf(destructable.getHandleId());
 			if (row < 0) {
 				fail("destructable " + destructable.getHandleId() + " has no row");
 				continue;
 			}
 			final String name = "tree " + destructable.getHandleId() + " ";
-			same(name + "x", state.x[row], destructable.getX());
-			same(name + "y", state.y[row], destructable.getY());
-			same(name + "z", state.z[row], destructable.getFlyHeight());
+			same(name + "x", state.x(row), destructable.getX());
+			same(name + "y", state.y(row), destructable.getY());
 			final float maxLife = destructable.getMaxLife();
-			same(name + "life", state.life[row], maxLife > 0 ? destructable.getLife() / maxLife : 0f);
-			same(name + "flags", state.flags[row] & ~WorldObjectFrameState.BLIGHTED, WorldObjectFrameState.VISIBLE
+			same(name + "life", state.life(row), maxLife > 0 ? destructable.getLife() / maxLife : 0f);
+			same(name + "flags", state.flags(row) & ~WorldObjectFrameState.BLIGHTED, WorldObjectFrameState.VISIBLE
 					| (destructable.getLife() <= 0 ? WorldObjectFrameState.DEAD : 0));
 		}
 	}

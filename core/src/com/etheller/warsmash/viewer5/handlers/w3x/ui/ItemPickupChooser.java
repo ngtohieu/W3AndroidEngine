@@ -77,7 +77,7 @@ public final class ItemPickupChooser {
 		final double dx = unit.getX() - item.getX();
 		final double dy = unit.getY() - item.getY();
 		return new Candidate(unit.isHero(), unit.isHero() ? unit.getUnitType().getPrimaryAttribute() : null,
-				inventory.hasRoomFor(simulation, item), inventory.canStackWith(simulation, item), (dx * dx) + (dy * dy));
+				inventory.hasRoomFor(simulation, unit, item), inventory.canStackWith(simulation, item), (dx * dx) + (dy * dy));
 	}
 
 	/** Strength, agility and intelligence the abilities of the item give, from their data fields. */

@@ -5,16 +5,30 @@ public class Shaders {
 	 * The share of its brightness the ground loses to a texel of the shadow map (r the shadow, g the mark of a boundary
 	 * tile) and the fog of war over it. Measured: a boundary tile loses 230 of 255 in sight and 170 in fog, so fog
 	 * makes it lighter; from there to the mask it is like any other ground, and shadows do not show on it.
+	 * <p>
+	 * The fog is a dark blue cover over the ground, black under the mask. With u_fogOverlay at 1 (the Reforged
+	 * graphics) it is laid over the finished ground, so a shadow still shows through it; at 0 shadow and fog add up.
 	 */
-	public static final String GROUND_SHADE = "float groundShade(vec2 shadow, float fog) {\r\n" + //
+	public static final String GROUND_SHADE = "uniform float u_fogOverlay;\r\n" + //
+			"uniform float u_noMaskTint;\r\n" + //
+			"float groundShade(vec2 shadow, float fog) {\r\n" + //
 			"  float boundary = max(230.0 / 255.0 - fog * (60.0 / 170.0), fog);\r\n" + //
-			"  return mix(clamp(shadow.r + fog, 0.0, 1.0), boundary, shadow.g);\r\n" + //
+			"  float cover = mix(clamp(shadow.r + fog, 0.0, 1.0), 1.0 - (1.0 - shadow.r) * (1.0 - fog), u_fogOverlay);\r\n" + //
+			"  return mix(cover, boundary, shadow.g);\r\n" + //
 			"}\r\n" + //
 			"uniform float u_maskShade;\r\n" + //
 			"vec3 groundTint(vec2 shadow, float fog) {\r\n" + //
-			"  float fogged = min(fog * 1.5, clamp((u_maskShade - fog) / (u_maskShade - 170.0 / 255.0), 0.0, 1.0));\r\n" + //
+			"  float towardsMask = clamp((u_maskShade - fog) / (u_maskShade - 170.0 / 255.0), 0.0, 1.0);\r\n" + //
+			"  float fogged = min(fog * 1.5, towardsMask);\r\n" + //
 			"  float boundary = max(230.0 / 255.0 - fog * (60.0 / 170.0), fog);\r\n" + //
-			"  return vec3(16.0, 16.0, 32.0) / 255.0 * (fogged * boundary * shadow.g);\r\n" + //
+			"  return vec3(16.0, 16.0, 32.0) / 255.0 * (fogged * boundary * shadow.g + towardsMask * fog * (1.0 - shadow.g) * (1.0 - u_noMaskTint));\r\n" + //
+			"}\r\n";
+	/** The step from the screen values of the package textures to linear light, and back for the screen. */
+	public static final String LINEAR_LIGHT = "vec3 toLight(vec3 c) {\r\n" + //
+			"  return ((0.305306 * c + 0.682171) * c + 0.012523) * c;\r\n" + //
+			"}\r\n" + //
+			"vec3 toDisplay(vec3 c) {\r\n" + //
+			"  return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));\r\n" + //
 			"}\r\n";
 	public static final String boneTexture = ""//
 			+ "    uniform sampler2D u_boneMap;\r\n" + //

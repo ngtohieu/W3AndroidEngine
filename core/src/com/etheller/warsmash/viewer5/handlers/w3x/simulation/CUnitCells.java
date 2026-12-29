@@ -51,6 +51,15 @@ final class CUnitCells {
 		return offset >= extent ? (int) Math.ceil(extent / side) : (int) (offset * (1f / side));
 	}
 
+	/** The number of the cell a point is in, counted in the order a search goes; of the nearest one from outside. */
+	static int cellOf(final Rectangle map, final float x, final float y) {
+		final int columns = (int) Math.ceil(map.width / CELL_WIDTH);
+		final int rows = (int) Math.ceil(map.height / CELL_HEIGHT);
+		final int column = Math.max(0, Math.min(columns - 1, cell(x - map.x, map.width, CELL_WIDTH)));
+		final int row = Math.max(0, Math.min(rows - 1, cell(y - map.y, map.height, CELL_HEIGHT)));
+		return (row * columns) + column;
+	}
+
 	private int firstColumn(final float x) {
 		return Math.max(0, cell(x - this.map.x, this.map.width, CELL_WIDTH));
 	}

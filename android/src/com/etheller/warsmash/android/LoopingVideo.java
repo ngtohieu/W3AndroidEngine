@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import android.media.MediaCodec;
@@ -19,7 +20,8 @@ import android.view.Surface;
  * Plays a silent recording over and over on a surface without a gap: the decoder keeps running and the extractor
  * goes back to the first frame, so no player restart (and no held or blank frame) shows between the last frame and the
  * first. A few recordings end in black frames or in frames past the point where the animation meets its beginning;
- * those are left out of the loop.
+ * those are left out of the loop. A recording of a profile the device has no decoder for is decoded by the
+ * launcher's own ({@link Vp9Decoder}), slower than recorded where the device cannot keep up.
  */
 final class LoopingVideo extends Thread {
 	private static final String TAG = "Warsmash";
@@ -49,15 +51,21 @@ final class LoopingVideo extends Thread {
 	private final File file;
 	private final Surface surface;
 	private final Listener listener;
+	/** The size the picture is shown at, in pixels: the own decoder draws no more than that. */
+	private final int shownWidth;
+	private final int shownHeight;
 	private volatile boolean cancelled;
 	private int width;
 	private int height;
 
-	LoopingVideo(final File file, final Surface surface, final Listener listener) {
+	LoopingVideo(final File file, final Surface surface, final int shownWidth, final int shownHeight,
+			final Listener listener) {
 		super("BackdropVideo");
 		this.file = file;
 		this.surface = surface;
 		this.listener = listener;
+		this.shownWidth = shownWidth;
+		this.shownHeight = shownHeight;
 		setDaemon(true);
 	}
 
@@ -119,6 +127,10 @@ final class LoopingVideo extends Thread {
 			}
 			extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
 
+			if (Vp9Decoder.needed(extractor, format)) {
+				decodeHere(extractor, format, endMicros);
+				return;
+			}
 			format.removeKey(MediaFormat.KEY_FRAME_RATE);
 			final String decoder = new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format);
 			if (decoder == null) {
@@ -148,6 +160,70 @@ final class LoopingVideo extends Thread {
 				codec.release();
 			}
 			extractor.release();
+		}
+	}
+
+	/** The same loop with the launcher's own decoder: every frame is decoded, a slow device only shows them later. */
+	private void decodeHere(final MediaExtractor extractor, final MediaFormat format, final long loopMicros)
+			throws IOException, InterruptedException {
+		final ByteBuffer packet = Vp9Decoder.packetBuffer(format);
+		final int drawWidth = Math.max(1, Math.min(this.width, this.shownWidth));
+		final int drawHeight = Math.max(1, Math.min(this.height, this.shownHeight));
+		long offset = 0;
+		long startedAt = -1;
+		long frames = 0;
+		long decoding = 0;
+		long drawing = 0;
+		final long began = SystemClock.elapsedRealtime();
+		try (Vp9Decoder decoder = new Vp9Decoder()) {
+			while (!this.cancelled) {
+				long time = extractor.getSampleTime();
+				if ((time < 0) || (time >= loopMicros)) {
+					extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+					offset += loopMicros;
+					time = extractor.getSampleTime();
+				}
+				final int size = extractor.readSampleData(packet, 0);
+				if (size < 0) {
+					throw new IOException("No frame to read in " + this.file.getName());
+				}
+				final long start = System.nanoTime();
+				final boolean picture = decoder.decode(packet, size);
+				final long decoded = System.nanoTime();
+				decoding += decoded - start;
+				extractor.advance();
+				if (!picture) {
+					continue;
+				}
+				final long millis = (time + offset) / 1000;
+				long now = SystemClock.elapsedRealtime();
+				if ((startedAt < 0) || ((startedAt + millis) < now)) {
+					startedAt = now - millis;
+				}
+				if ((startedAt + millis) > now) {
+					Thread.sleep((startedAt + millis) - now);
+				}
+				if (this.cancelled) {
+					break;
+				}
+				final long draw = System.nanoTime();
+				if (!decoder.draw(this.surface, drawWidth, drawHeight)) {
+					throw new IOException("The surface takes no picture");
+				}
+				drawing += System.nanoTime() - draw;
+				if (frames++ == 0) {
+					this.listener.started();
+				}
+			}
+		}
+		finally {
+			if (frames > 0) {
+				Log.i(TAG, String.format(Locale.ROOT,
+						"Backdrop %s, own VP9 decoder, %dx%d: %d frames in %.1f s, decode %.1f ms, draw %.1f ms",
+						this.file.getName(), drawWidth, drawHeight, frames,
+						(SystemClock.elapsedRealtime() - began) / 1000.0, decoding / 1e6 / frames,
+						drawing / 1e6 / frames));
+			}
 		}
 	}
 

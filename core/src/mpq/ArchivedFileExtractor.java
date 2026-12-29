@@ -38,7 +38,9 @@ public class ArchivedFileExtractor {
 			// a decoy block of one unit names more bytes than the archive holds; a sector table was checked when loaded
 			long storedBytes = (long) file.blockOffsets[block+1] - file.blockOffsets[block];
 			if( file.isSingleUnit() ) storedBytes = Math.max(0, Math.min(storedBytes, in.size() - position));
-			final int stored = (int) storedBytes;
+			// Of a sector stored in no fewer bytes than it holds only its own are used, below. In a file of over 2 GB a table
+			// can name sectors that far apart. Whole words, by which a sector is decrypted.
+			final int stored = (int) Math.min(storedBytes, (long) currentSize + 3 & ~3L);
 			if( stored > bufferold.capacity() ){
 				// a buffer sized to a small file, and a sector stored in more bytes than it holds
 				bufferold = ByteBuffer.allocate(stored);

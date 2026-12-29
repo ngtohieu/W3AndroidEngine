@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityTalents;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.Aliased;
 
@@ -32,6 +33,9 @@ public final class CStoredUnit {
 	private int intelligence;
 	private final List<StoredSkill> skills = new ArrayList<>();
 	private final List<StoredItem> items = new ArrayList<>();
+	private War3ID talents;
+	private int talentPoints;
+	private final List<Integer> talentChoices = new ArrayList<>();
 
 	public CStoredUnit(final CUnit unit) {
 		this.typeId = unit.getTypeId();
@@ -49,6 +53,14 @@ public final class CStoredUnit {
 							((CLevelingAbility) learned).getLevel()));
 				}
 			}
+			final CAbilityTalents talents = CAbilityTalents.of(unit);
+			if (talents != null) {
+				this.talents = talents.getAlias();
+				this.talentPoints = talents.getPoints();
+				for (int tier = 0; talents.getChoice(tier) >= 0; tier++) {
+					this.talentChoices.add(talents.getChoice(tier));
+				}
+			}
 		}
 		final CAbilityInventory inventory = unit.getInventoryData();
 		if (inventory != null) {
@@ -63,6 +75,13 @@ public final class CStoredUnit {
 				final CItem worn = inventory.getItemInLoadoutSlot(slot);
 				if (worn != null) {
 					this.items.add(new StoredItem(worn.getTypeId(), storedCharges(worn), -1 - slot));
+				}
+			}
+			// One in the backpack has its place as further below, after the items that may be the backpack.
+			for (int place = 0; place < inventory.getBackpackSize(); place++) {
+				final CItem stowed = inventory.getItemInBackpack(place);
+				if (stowed != null) {
+					this.items.add(new StoredItem(stowed.getTypeId(), storedCharges(stowed), FIRST_STOWED - place));
 				}
 			}
 		}
@@ -84,10 +103,19 @@ public final class CStoredUnit {
 		out.writeInt(this.strength);
 		out.writeInt(this.agility);
 		out.writeInt(this.intelligence);
-		out.writeInt(this.skills.size());
+		out.writeInt(this.skills.size() + (this.talents == null ? 0 : 1 + this.talentChoices.size()));
 		for (final StoredSkill skill : this.skills) {
 			out.writeInt(skill.abilityId.getValue());
 			out.writeInt(skill.level);
+		}
+		if (this.talents != null) {
+			// Among the skills, at levels older files never hold: first the points, then the entry of each tier.
+			out.writeInt(this.talents.getValue());
+			out.writeInt(NO_POINTS + this.talentPoints);
+			for (final int entry : this.talentChoices) {
+				out.writeInt(this.talents.getValue());
+				out.writeInt(-1 - entry);
+			}
 		}
 		out.writeInt(this.items.size());
 		for (final StoredItem item : this.items) {
@@ -108,7 +136,17 @@ public final class CStoredUnit {
 		final int skillCount = in.readInt();
 		for (int i = 0; i < skillCount; i++) {
 			final War3ID abilityId = new War3ID(in.readInt());
-			unit.skills.add(new StoredSkill(abilityId, in.readInt()));
+			final int level = in.readInt();
+			if (level >= 0) {
+				unit.skills.add(new StoredSkill(abilityId, level));
+			}
+			else if (unit.talents == null) {
+				unit.talents = abilityId;
+				unit.talentPoints = level - NO_POINTS;
+			}
+			else {
+				unit.talentChoices.add(-1 - level);
+			}
 		}
 		final int itemCount = in.readInt();
 		for (int i = 0; i < itemCount; i++) {
@@ -133,6 +171,10 @@ public final class CStoredUnit {
 			heroData.setIntelligenceBase(game, unit, this.intelligence);
 			heroData.restoreLearnedSkills(game, unit, this.skills);
 			heroData.setSkillPoints(this.skillPoints);
+			final CAbilityTalents talents = CAbilityTalents.of(unit);
+			if ((this.talents != null) && (talents != null) && this.talents.equals(talents.getAlias())) {
+				talents.restore(game, unit, this.talentPoints, this.talentChoices);
+			}
 			unit.setLife(game, unit.getMaximumLife());
 			unit.setMana(unit.getMaximumMana());
 		}
@@ -147,7 +189,12 @@ public final class CStoredUnit {
 					else {
 						item.setCharges(stored.charges);
 					}
-					if (stored.slot < 0) {
+					if (stored.slot <= FIRST_STOWED) {
+						if (!inventory.giveItemToBackpack(game, unit, item, FIRST_STOWED - stored.slot)) {
+							game.removeItem(item);
+						}
+					}
+					else if (stored.slot < 0) {
 						if (!inventory.equipItem(game, unit, item, -1 - stored.slot)) {
 							game.removeItem(item);
 						}
@@ -171,8 +218,12 @@ public final class CStoredUnit {
 		}
 	}
 
+	private static final int NO_POINTS = Integer.MIN_VALUE;
+
 	/** The charges stored for an item whose last charge a script took, which older files never hold. */
 	private static final int SPENT = Integer.MIN_VALUE;
+
+	private static final int FIRST_STOWED = -101;
 
 	private static final class StoredItem {
 		private final War3ID typeId;

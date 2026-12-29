@@ -55,6 +55,11 @@ class ScriptWorldViewTest {
 
 	private static Rectangle viewOf(final int width, final int height, final float interfaceSize,
 			final SimpleFrame worldFrame) {
+		return viewOf(width, height, interfaceSize, worldFrame, true);
+	}
+
+	private static Rectangle viewOf(final int width, final int height, final float interfaceSize,
+			final SimpleFrame worldFrame, final boolean originHidden) {
 		final OrthographicCamera camera = new OrthographicCamera() {
 			@Override
 			public void update() {
@@ -69,7 +74,7 @@ class ScriptWorldViewTest {
 		assertEquals(0, viewport.getScreenY(), "the interface leaves no bar under it");
 
 		final ScriptUiState state = new ScriptUiState();
-		state.setOriginFramesHidden(true);
+		state.setOriginFramesHidden(originHidden);
 		state.setWorldFrame(worldFrame);
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "scriptUiState", state);
@@ -101,6 +106,34 @@ class ScriptWorldViewTest {
 			asked.addSetPoint(new SetPoint(FramePoint.TOPLEFT, root, FramePoint.TOPLEFT, 0, 0));
 			assertEquals((screen[1] * 4) / 3, viewOf(screen[0], screen[1], 1, asked).width, "placed by the script");
 		}
+	}
+
+	@Test
+	void aPlacedWorldFrameMovesTheWorldWithTheInterfaceShown() {
+		final SimpleFrame root = new SimpleFrame("Root", null);
+		final SimpleFrame worldFrame = new SimpleFrame("WorldFrame", root);
+		worldFrame.setSetAllPoints(true);
+		worldFrame.getRenderBounds().set(0, 0, 1600, 1200);
+		assertEquals(null, viewOf(1600, 1200, 1, worldFrame, false), "only asked for: the console keeps its strip");
+		worldFrame.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, root, FramePoint.BOTTOMLEFT, 0, 0));
+		worldFrame.addSetPoint(new SetPoint(FramePoint.TOPRIGHT, root, FramePoint.TOPRIGHT, 0, 0));
+		assertEquals(new Rectangle(0, 0, 1600, 1200), viewOf(1600, 1200, 1, worldFrame, false));
+		worldFrame.getRenderBounds().set(0, 0, 1600, 1200);
+		assertEquals(new Rectangle(0, 0, 2400, 1080), viewOf(2400, 1080, 1, worldFrame, false),
+				"a frame across the design keeps the world across a wide screen");
+	}
+
+	@Test
+	void theWorldFrameIsUnderTheInterfaceButOverTheWorldsBars() {
+		final SimpleFrame root = new SimpleFrame("Root", null);
+		final SimpleFrame bars = new SimpleFrame("SmashWorldBars", root);
+		final SimpleFrame console = new SimpleFrame("ConsoleUI", root);
+		final SimpleFrame worldFrame = new SimpleFrame("WorldFrame", root);
+		root.add(bars);
+		root.add(console);
+		root.add(worldFrame);
+		root.placeLowest(worldFrame, "SmashWorldBars");
+		assertEquals(java.util.List.of(bars, worldFrame, console), root.getChildFrames());
 	}
 
 	@Test

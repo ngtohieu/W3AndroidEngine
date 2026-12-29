@@ -606,34 +606,8 @@
 				"type": "cleanUpCastInstance"
 		}]
 	},{
-		"ids": [{"id":"Afae", "castId": "faeriefire", "autoCastOnId": "faeriefireon", "autoCastOffId": "faeriefireoff"}],
+		"ids": [{"id":"Afae", "castId": "faeriefire", "autoCastOnId": "faeriefireon", "autoCastOffId": "faeriefireoff", "autoCastType": "ATTACKINGALLY"}],
 		"type": "NORMAL_UNITTARGET",
-		"overrideFields": {
-			"autocastTypeOverride": {
-				"type": "conditionalAutocastType",
-				"condition": {
-					"type": "bool",
-					"bool": {
-						"type": "getAbilityDataAsBoolean",
-						"dataField": "B"
-					}
-				},
-				"value1": {
-					"type": "getAutocastTypeFromString",
-					"id": {
-						"type": "rawString",
-						"value": "NEARESTVALID"
-					}
-				},
-				"value2": {
-					"type": "getAutocastTypeFromString",
-					"id": {
-						"type": "rawString",
-						"value": "ATTACKINGALLY"
-					}
-				}
-			}
-		},
 		"extraAutoTargetConditions": [{
 			"type": "not",
 			"condition": {

@@ -236,6 +236,26 @@ class SimFrameRingTest {
 	}
 
 	@Test
+	void aPictureSlowerThanTheStepsLeavesTheFramesTheirArrays() {
+		final SimFrameRing ring = new SimFrameRing(32, pool);
+		final java.util.Set<int[]> arrays = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		int step = 0;
+		for (int picture = 0; picture < 100; picture++) {
+			for (int i = 0; i < 5; i++) {
+				final SimFrame frame = ring.beginWrite();
+				fill(frame, step++);
+				arrays.add(frame.units.handle);
+				ring.publish();
+			}
+			ring.release(ring.publishedCount() - 3);
+			for (long held = ring.oldestHeld(); held < ring.publishedCount(); held++) {
+				assertEquals(held, ring.get(held).tick);
+			}
+		}
+		assertTrue(arrays.size() <= 8, "arrays made: " + arrays.size());
+	}
+
+	@Test
 	void framesStayTheirOwnWhenTheReaderIsLateByTurns() {
 		final SimFrameRing ring = new SimFrameRing(5, pool);
 		final java.util.Random random = new java.util.Random(3);

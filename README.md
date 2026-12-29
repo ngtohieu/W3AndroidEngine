@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Platform: Windows, macOS and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android%208.0%2B-3DDC84?logo=android&logoColor=white">
-  <img alt="Version 0.6.163" src="https://img.shields.io/badge/version-0.6.163-blue">
+  <img alt="Version 0.7.405" src="https://img.shields.io/badge/version-0.7.405-blue">
   <img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-orange">
   <img alt="Engine: Warsmash" src="https://img.shields.io/badge/engine-Warsmash-8a2be2">
   <img alt="Languages: Java 17, JASS2, GLSL" src="https://img.shields.io/badge/code-Java%2017%20%7C%20JASS2%20%7C%20GLSL-lightgrey">
@@ -145,7 +145,7 @@ Legend: **Working** — used in the regular test runs or played on real devices 
 
 | Area | Feature | Status | Notes |
 |---|---|---|---|
-| Game data | Game data folder screen and check on first start | Working | CASC install or extracted files; 1.31 and newer, including Reforged; incomplete data is reported with a choice to import it |
+| Game data | Game data folder screen and check on first start | Working | CASC install or extracted files; 1.30 and newer, including Reforged; incomplete data is reported with a choice to import it |
 | Game data | Import of MPQ games (1.29.2 and older) | In progress | Imported on first start into the app's own game data; tested with 1.29.2 and 1.27.1 |
 | Game data | Import ZIP of prepared data | Working | Classic data, graphics sets and language packs, into the game data folder in use |
 | Launcher | Home, player profiles with levels, statistics and achievements, Options | Working | Classic and Reforged look; on Android profiles, progress and saves can be kept after uninstall |
@@ -182,7 +182,7 @@ Legend: **Working** — used in the regular test runs or played on real devices 
 - Or, community-supported and not tested by the maintainer, a Mac (Apple Silicon or Intel) with Java 17; movies are not expected to work there.
 - Your own copy of W3 with The Frozen Throne: an installed game folder or files extracted from it, for example with
   the [Reforged Extractor toolkit](https://github.com/nikoltu/W3-Android-prep-tool).
-  Supported game file versions: 1.29.2 and older (MPQ, experimental), 1.31.1 (CASC), 1.32.10 and 3.0.1 (Reforged).
+  Supported game file versions: 1.29.2 and older (MPQ, experimental), 1.30.4 and 1.31.1 (CASC), 1.32.10 and 3.0.1 (Reforged).
   The launcher imports MPQ games into its own game data on first start; CASC installs are used in place.
 
 **To build**
@@ -329,7 +329,7 @@ docs/images/            images used in this file
 
 ## Status and roadmap
 
-Current version: **v0.6.163**
+Current version: **v0.7.405**
 
 - **Custom games:** work end-to-end.
 - **Campaigns:** Reign of Chaos and The Frozen Throne can be completed to the end. Tweaking required.
@@ -358,6 +358,8 @@ Known issues: Forsaken Kingdom campaigns cannot be played yet; movies on Windows
   from Legacy Fabric (BSD licence) for Apple Silicon support.
 - **[Lua](https://www.lua.org/) 5.3.6** (MIT, PUC-Rio), **[Eris](https://github.com/fnuecke/eris)** (MIT, Florian Nücke) and
   the math routines of **[musl](https://musl.libc.org/)** (MIT) run the Lua scripts of custom maps.
+- The VP9 decoder of **[libvpx](https://chromium.googlesource.com/webm/libvpx)** (BSD, The WebM Project; licence and patent
+  grant in `android/jni/vpx/libvpx`) plays the menu recordings a phone's own decoders cannot.
 
 ## Licence and legal notice
 

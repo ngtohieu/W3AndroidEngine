@@ -120,6 +120,7 @@ class ReforgedMissionsTest {
 		assertEquals(-1, CampaignResult.continueMission(prologue, progress, played, true, false));
 		assertEquals(2, CampaignResult.playedMission(catalog, prologue, "Campaign/Reforged/ROC/Prologue03.w3x"));
 		assertEquals(4, CampaignResult.playedMission(catalog, prologue, "Campaign\\Reforged\\ROC\\Prologue05.w3x"));
+		assertEquals(1, CampaignResult.playedMission(catalog, prologue, "Campaign\\Reforged\\ROC\\Prologue02_05.w3x"));
 		assertEquals(0, CampaignResult.campaignOfMap(catalog, "Campaign\\Reforged\\ROC\\Prologue04.w3x").getNumber());
 	}
 

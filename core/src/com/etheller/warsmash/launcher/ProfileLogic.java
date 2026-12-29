@@ -13,6 +13,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
  * achievement shows in a skin.
  */
 public final class ProfileLogic {
+	private static final String CUSTOM_KEY = "custom:";
 	public static final int ALL = 0;
 	public static final int MELEE = 1;
 	public static final int LAN = 2;
@@ -99,6 +100,30 @@ public final class ProfileLogic {
 		return count;
 	}
 
+	/**
+	 * The mission of an installed custom campaign a game's key names; null for another key, or when the campaign or its
+	 * mission is no longer there.
+	 */
+	public static CampaignMission customMissionOf(final GameCatalog.Campaigns campaigns, final String mapKey) {
+		final int end = mapKey.lastIndexOf(':');
+		if ((campaigns == null) || !mapKey.startsWith(CUSTOM_KEY) || (end < CUSTOM_KEY.length())) {
+			return null;
+		}
+		return missionOfMap(campaigns.customCampaign(mapKey.substring(CUSTOM_KEY.length(), end)),
+				mapKey.substring(end + 1));
+	}
+
+	static CampaignMission missionOfMap(final CampaignCatalog.Entry campaign, final String file) {
+		if (campaign != null) {
+			for (final CampaignMission mission : campaign.getMissions(false)) {
+				if (MapSections.fileName(mission.getMapFilename()).equalsIgnoreCase(file)) {
+					return mission;
+				}
+			}
+		}
+		return null;
+	}
+
 	/** The mission a campaign game's key names, from the campaigns of the game data; null when it names none. */
 	public static CampaignMission missionOf(final CampaignCatalog catalog, final String mapKey) {
 		if ((catalog == null) || (ProfileGame.missionIndexOf(mapKey) < 0)) {
@@ -107,7 +132,7 @@ public final class ProfileLogic {
 		final String section = ProfileGame.sectionOf(mapKey);
 		final boolean reforged = "reforged".equals(ProfileGame.editionOf(mapKey));
 		for (final CampaignCatalog.Entry entry : catalog.getEntries()) {
-			if (!entry.isCustom() && entry.getSection().equals(section)) {
+			if (!entry.isCustom() && entry.getProgressSection().equals(section)) {
 				final List<CampaignMission> missions = entry.getMissions(reforged);
 				final int index = ProfileGame.missionIndexOf(mapKey);
 				return index < missions.size() ? missions.get(index) : null;
@@ -277,7 +302,7 @@ public final class ProfileLogic {
 		}
 		final boolean hard = hardOnly(def);
 		for (final String chapter : chapters) {
-			final CampaignCatalog.Entry entry = catalog.entryOfSection(chapter);
+			final CampaignCatalog.Entry entry = catalog.entryOfProgressSection(chapter);
 			if (entry == null) {
 				continue;
 			}

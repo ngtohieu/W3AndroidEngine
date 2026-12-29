@@ -317,6 +317,11 @@
 			"reason": "UNABLE_TO_TARGET_SUMMONED_UNITS"
 		}],
 		"extraAutoTargetConditions": [{
+			"type": "isUnitEnemy",
+			"unit": {
+				"type": "getAbilityTargetedUnit"
+			}
+		},{
 			"type": "not",
 			"condition": {
 				"type": "doesUnitHaveBuff",

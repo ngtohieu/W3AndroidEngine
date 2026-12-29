@@ -102,6 +102,12 @@ public class CAbilityImmolation extends AbstractGenericSingleIconNoSmartActiveAb
 		}
 	}
 
+	/** Measured: the order event of a spell done at once comes before its spell events. */
+	@Override
+	public boolean firesOrderEventsBeforeQueueCheck(final int orderId) {
+		return orderId == OrderIds.immolation;
+	}
+
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
@@ -110,12 +116,21 @@ public class CAbilityImmolation extends AbstractGenericSingleIconNoSmartActiveAb
 			return false;
 		}
 		else if (!this.active && (orderId == OrderIds.immolation)) {
-			if (caster.chargeMana(CReleaseCheats.manaCost(game, caster, chargedManaCost()))) {
+			final int manaCost = CReleaseCheats.manaCost(game, caster, chargedManaCost());
+			if (caster.getMana() >= manaCost) {
 				activate(game, caster);
+				// Measured: like the other spells cast at once it ends the walk the unit is on.
+				if (!caster.isFightingByItself() && !caster.isIdleForAttack()) {
+					caster.order(game, OrderIds.stop, null);
+				}
 				// Measured on 1.29: turning it on is a cast with the full event sequence, turning it off is none.
 				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this, null);
 				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this, null);
 				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, null);
+				// Measured on 1.29: the effect event sees the mana from before the cast.
+				if (manaCost > 0) {
+					caster.setMana(Math.max(0, caster.getMana() - manaCost));
+				}
 				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this, null);
 				caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this, null);
 			}
@@ -191,7 +206,8 @@ public class CAbilityImmolation extends AbstractGenericSingleIconNoSmartActiveAb
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
 		if (!this.active && !CReleaseCheats.isManaFree(game, unit)
-				&& (unit.getMana() < (chargedManaCost() + this.bufferManaRequired))) {
+				&& (unit.getMana() < (CReleaseCheats.manaCost(game, unit, chargedManaCost())
+						+ this.bufferManaRequired))) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_MANA);
 		}
 		else {

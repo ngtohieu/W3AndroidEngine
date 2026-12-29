@@ -547,6 +547,24 @@ class LuaEnvironmentTest {
 		}
 	}
 
+	/** As in Lua's own functions: a number is an integer if a 64-bit one is equal to it; natives take the lower half. */
+	@Test
+	void aNumberNoIntegerIsEqualToIsRefusedWhereANativeTakesOne() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			lua.runNow(lua.loadChunk(String.join("\n",
+					"for _, x in ipairs({2.5, 1/0, -1/0, math.huge, math.huge - math.huge, 1e30, 2.0^63}) do",
+					"  local ok, message = pcall(Add, x, 0)",
+					"  if ok or message ~= \"bad argument #1 to 'Add' (number has no integer representation)\" then",
+					"    Log(tostring(x) .. ' ' .. tostring(message))",
+					"  end",
+					"end",
+					"for _, x in ipairs({-2.0^31, '7', 1e10, 2.0^31, '3000000000', -2.0^63}) do Log(tostring(Add(x, 0))) end")
+					.getBytes(StandardCharsets.UTF_8), "integers"));
+			assertEquals(Arrays.asList("-2147483648", "7", "1410065408", "-2147483648", "-1294967296", "0"), fixture.log);
+		}
+	}
+
 	@Test
 	void aWaitInAScriptCoroutineIsAnError() throws Exception {
 		final Fixture fixture = new Fixture(null);

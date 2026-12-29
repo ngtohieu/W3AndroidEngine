@@ -23,6 +23,7 @@ public class CAbilityCloud extends CAbilityPointTargetSpellBase {
 	private float areaOfEffect;
 	private int attacksPrevented;
 	private War3ID buffId;
+	private int channelEndTick;
 
 	public CAbilityCloud(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -58,6 +59,7 @@ public class CAbilityCloud extends CAbilityPointTargetSpellBase {
 					if (!enumUnit.isUnitAlly(simulation.getPlayer(caster.getPlayerIndex()))
 							&& enumUnit.canBeTargetedBy(simulation, caster, false, getTargetsAllowed(),
 									new BooleanAbilityTargetCheckReceiver<CWidget>())) {
+						enumUnit.raiseSpellEffectHitEvents(simulation, caster, 1);
 						final CBuffCloud previous = enumUnit.getFirstAbilityOfType(CBuffCloud.class);
 						if (previous != null) {
 							enumUnit.remove(simulation, previous);
@@ -67,6 +69,13 @@ public class CAbilityCloud extends CAbilityPointTargetSpellBase {
 					}
 					return false;
 				});
-		return false;
+		this.channelEndTick = simulation.getGameTurnTick() + CTimer.wholeSteps(duration);
+		return true;
+	}
+
+	/** Measured on 1.29: the caster channels as long as the cloud lasts. */
+	@Override
+	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		return simulation.getGameTurnTick() < this.channelEndTick;
 	}
 }

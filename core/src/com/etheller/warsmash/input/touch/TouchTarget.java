@@ -56,6 +56,14 @@ public interface TouchTarget {
 	/** Whether a command button with autocast is under the point, in screen pixels. */
 	boolean isOverAutocastButton(int screenX, int screenY);
 
+	/**
+	 * Whether a field whose amount a left click raises and a right click lowers is under the point, in screen pixels:
+	 * gold or lumber to send in the Allies window.
+	 */
+	default boolean isOverAmountField(final int screenX, final int screenY) {
+		return false;
+	}
+
 	boolean hasActiveCommand();
 
 	/** Whether the active command shows a building ghost to place. */
@@ -127,6 +135,19 @@ public interface TouchTarget {
 	}
 
 	/**
+	 * The own or allied unit under the point that the selection can be sent to follow, by a finger held on it in the
+	 * Double tap scheme; null when there is none, or when it is itself all that is selected.
+	 */
+	default Object followTargetAt(final int screenX, final int screenY) {
+		return null;
+	}
+
+	/** Whether the unit under the point is a Way Gate that takes units now. */
+	default boolean isWayGateAt(final int screenX, final int screenY) {
+		return false;
+	}
+
+	/**
 	 * The part of the screen in which a drag scrolls the camera at its edges, in screen pixels with y down: left, top,
 	 * right and the top of the console. Not while the player has no control (cinematics).
 	 *
@@ -182,6 +203,10 @@ public interface TouchTarget {
 	default void touchStick(final float right, final float up, final boolean held) {
 	}
 
+	/** A finger went down here, in screen pixels with y down, beside every button. */
+	default void touchShown(final float screenX, final float screenY, final float radius) {
+	}
+
 	/** Whether the camera has left the player's hero, so that the ring offers the way back. */
 	default boolean touchCameraAwayFromHero() {
 		return false;
@@ -224,5 +249,13 @@ public interface TouchTarget {
 
 	/** A short tap on the bar's hero: its own hero acts as the hero button does. */
 	default void touchArenaTap(final int slot) {
+	}
+
+	/**
+	 * @param out the minimap's left, top, right and bottom in screen pixels with y down
+	 * @return whether a minimap takes presses now
+	 */
+	default boolean touchMinimapBox(final float[] out) {
+		return false;
 	}
 }

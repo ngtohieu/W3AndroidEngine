@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +57,26 @@ class UnpackedMapTest {
 		final War3Map map = War3MapViewer.beginLoadingMap(this.data, "Maps\\Campaign\\Human01.w3m");
 		assertTrue(map.hasJassScript());
 		assertEquals(MapIssue.NONE, MapIssue.ofFile(this.data, "Maps\\Campaign\\Human01.w3m"));
+		map.close();
+	}
+
+	@Test
+	void theStorageIndexUnderTheMapsNameIsNotReadAsAnArchive() throws Exception {
+		final String path = "maps\\campaign\\human01.w3m";
+		final DataSource storage = (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(),
+				new Class<?>[] { DataSource.class }, (proxy, method, arguments) -> {
+					if ((arguments != null) && (arguments.length == 1) && path.equals(arguments[0])) {
+						if ("has".equals(method.getName())) {
+							return true;
+						}
+						if ("read".equals(method.getName())) {
+							return ByteBuffer.wrap("TVFS index".getBytes(StandardCharsets.US_ASCII));
+						}
+					}
+					return method.invoke(this.data, arguments);
+				});
+		final War3Map map = new War3Map(storage, path);
+		assertTrue(map.hasJassScript());
 		map.close();
 	}
 

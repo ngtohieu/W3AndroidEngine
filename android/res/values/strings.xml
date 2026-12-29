@@ -128,7 +128,7 @@
     <string name="data_folder_found_unreadable">Game data found · %1$d files cannot be read</string>
     <string name="data_folder_found_unreadable_one">Game data found · %1$d file cannot be read</string>
     <string name="data_folder_found_unreadable_detail">%1$s · %2$s. Missing files show as gaps in the game; import the ZIP again.</string>
-    <string name="data_content_old_version">This game version is not supported – use Warcraft III 1.31 or newer</string>
+    <string name="data_content_old_version">This game version is not supported – use Warcraft III 1.30 or newer</string>
     <string name="data_content_scripts">Scripts missing in the game data (common.j or Blizzard.j)</string>
     <string name="data_content_required">Files missing in the UI or Units folder of the game data (war3skins.txt, MiscData.txt, CommandFunc.txt or CommandStrings.txt)</string>
     <string name="data_content_no_campaigns">No campaign list in the game data</string>
@@ -136,7 +136,7 @@
     <string name="data_content_no_melee_maps">No melee maps in the game data</string>
     <string name="data_folder_incomplete_detail">%1$s. You can continue, but the maps may not start; prepare the data again with all options or import the full ZIP.</string>
     <string name="data_folder_blocked_detail">%1$s. The game cannot start without these files; prepare the data again with all options or import the full ZIP.</string>
-    <string name="data_folder_old_version_detail">%1$s. Version 1.30 and older keep the game files in MPQ archives, which the game does not read. Use 1.31 or newer, or Reforged.</string>
+    <string name="data_folder_old_version_detail">%1$s. Version 1.29 and older keep the game files in MPQ archives, which the game does not read. Use 1.30 or newer, or Reforged.</string>
     <string name="data_folder_import_cancel">Cancel</string>
     <string name="data_folder_importing_open">Reading the package</string>
     <string name="data_folder_importing_detail">%1$d%% · %2$s of %3$s · %4$d / %5$d files</string>
@@ -144,6 +144,7 @@
     <string name="data_folder_import_cancelling">Stopping – the old data stays as it was</string>
     <string name="data_folder_import_failed">The ZIP was not imported</string>
     <string name="data_folder_import_cancelled">Import cancelled; the old data is kept.</string>
+    <string name="data_folder_import_interrupted">%1$s was not imported: the app was closed before the import finished. Import it again.</string>
     <string name="data_folder_import_not_zip">%1$s is not a ZIP file, or it is damaged. Copy it to the device again.</string>
     <string name="data_folder_import_no_marker">%1$s is not a Reforged Extractor toolkit package: it has no w3-datapacker.txt and is not a graphics set or a language pack.</string>
     <string name="data_folder_import_no_classic">%1$s is the %2$s graphics set, which is added to the Classic game data. Import w3-data-classic.zip first, then this set.</string>
@@ -170,6 +171,7 @@
     <string name="launcher_exit">Exit?</string>
     <string name="launcher_classic">Classic</string>
     <string name="launcher_reforged">Reforged</string>
+    <string name="launcher_forsaken" translatable="false">Forsaken Kingdom</string>
     <string name="launcher_music">Music</string>
     <string name="build_unofficial">unofficial build</string>
     <string name="launcher_data_version_unknown">game version unknown</string>
@@ -220,6 +222,12 @@
     <string name="options_perf_off">Off</string>
     <string name="options_perf_fps">FPS only</string>
     <string name="options_perf_full">Detailed</string>
+    <string name="options_show_clock">Show clock</string>
+    <string name="options_show_clock_tip">The local time beside the FPS display.</string>
+    <string name="options_show_apm">Show actions per minute</string>
+    <string name="options_show_apm_tip">Your orders and selections of the last 60 seconds, beside the FPS display.</string>
+    <string name="options_heat">Cool down when hot</string>
+    <string name="options_heat_tip">When the device is very hot: render scale one step lower and at most 30 FPS until it has cooled.</string>
     <string name="options_applies_live">Takes effect at once; also changes in a running game (in-game Options).</string>
     <string name="options_applies_next">Takes effect the next time a game starts.</string>
     <string name="options_check_updates">Check for updates</string>
@@ -312,14 +320,29 @@ Android will not install the release over this copy, because it is signed with a
     <string name="options_fast">Fast</string>
     <string name="options_tooltips">Enhanced tooltips</string>
     <string name="options_health_bars">Always show health bars</string>
+    <string name="options_team_health_bars">Team colored HP bars</string>
     <string name="options_formation">Formation movement</string>
     <string name="options_cine_portraits">Show portraits in cinematics</string>
     <string name="options_hero_bars">Reforged Hero bars</string>
+    <string name="options_goldmine_counter">Goldmine Unit Counter</string>
+    <string name="options_cooldown_numbers">Cooldown numbers</string>
+    <string name="options_cooldown_numbers_tip">The seconds left on the button of a spell or item that cools down.</string>
+    <string name="options_hero_dots">Hero colors on minimap</string>
+    <string name="options_hero_dots_players">Player colors</string>
+    <string name="options_hero_dots_sides">Allies and enemies</string>
+    <string name="options_hero_dots_tip">Your hero is white, allied heroes are green and enemy heroes red. Only heroes change.</string>
     <string name="options_control_scheme">Controls</string>
     <string name="options_scheme_mouse">Mouse and keyboard</string>
     <string name="options_scheme_touch">Touch</string>
     <string name="options_tip_right_click">Right click</string>
     <string name="options_mouse_sensitivity_tip">Pointer speed; 3 follows the mouse as it is.</string>
+    <string name="options_mouse_direction">Mouse direction</string>
+    <string name="options_mouse_direction_tip">For a mouse whose pointer goes the wrong way in the game: pick the one that sets it right.</string>
+    <string name="options_mouse_direction_auto">Automatic</string>
+    <string name="options_mouse_direction_left">Turned left</string>
+    <string name="options_mouse_direction_right">Turned right</string>
+    <string name="options_mouse_invert_x">Invert horizontal axis</string>
+    <string name="options_mouse_invert_y">Invert vertical axis</string>
     <string name="options_mouse_note">Fingers click like a mouse; the settings below are for the pen.</string>
     <string name="options_touch_note">Fingers use touch controls on the map.</string>
     <string name="options_tip_left_click">Left click</string>
@@ -367,7 +390,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="options_tip_hold_select_line">Select without giving an order</string>
     <string name="options_tap_reach_tip">While placing a building, a tap this close to its outline builds it; farther away moves the outline</string>
     <string name="options_magnet_tap_tip">Reach of a tap that misses a unit; 0 turns the magnet off</string>
-    <string name="options_hud_scale_tip">Takes effect with the next game</string>
+    <string name="options_hud_scale_end_tip">This screen cannot show a larger interface</string>
     <string name="options_touch_mirror">Mirror</string>
     <string name="options_touch_reset">Reset</string>
     <string name="options_touch_done">Done</string>
@@ -417,6 +440,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="game_no_campaigns">No campaigns in the game data</string>
     <string name="campaign_forsaken">Forsaken Kingdom</string>
     <string name="campaign_coming_soon">Coming soon</string>
+    <string name="campaign_completed">Completed</string>
     <string name="campaign_custom">Custom Campaigns</string>
     <string name="campaign_import">Import campaign…</string>
     <string name="campaign_import_title">Import campaign</string>
@@ -523,6 +547,9 @@ Android will not install the release over this copy, because it is signed with a
     <string name="game_import_failed">%1$s could not be copied.</string>
     <string name="options_delete_imported">Imported maps</string>
     <string name="options_delete_imported_button">Delete all</string>
+    <string name="game_delete_map">Delete the map \'%1$s\'?</string>
+    <string name="campaign_delete">Delete the campaign \'%1$s\' (%2$s)? Its saved games and progress stay.</string>
+    <string name="game_delete_failed">%1$s could not be deleted.</string>
     <string name="game_delete_imported_none">No maps were imported.</string>
     <string name="game_delete_imported_question">Delete all %1$d imported maps? This cannot be undone.</string>
     <string name="game_delete_imported_question_one">Delete the %1$d imported map? This cannot be undone.</string>
@@ -532,6 +559,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="game_map_problem_information">Map information missing</string>
     <string name="game_map_folder_up">Up one level</string>
     <string name="game_save_damaged">The saved game is damaged.</string>
+    <string name="game_save_map_missing">The map file %1$s is missing.</string>
     <string name="game_save_other_version">Saved by another version. Saves from older versions cannot be loaded.</string>
     <string name="game_save_other_scripts">Saved with other map scripts.</string>
     <string name="replay_none">No replays</string>
@@ -632,6 +660,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="glue_camp_orcex_header">Bonus Campaign</string>
     <string name="glue_campaign_version_classic">CLASSIC</string>
     <string name="glue_campaign_version_reforged">REFORGED</string>
+    <string name="glue_definitive" translatable="false">Definitive</string>
     <string name="glue_cancel">Cancel</string>
     <string name="glue_change_portrait">Change Portrait</string>
     <string name="glue_closed">Closed</string>
@@ -757,7 +786,8 @@ Android will not install the release over this copy, because it is signed with a
     <string name="lan_observers_referees_head">Observers · Referees</string>
     <string name="lan_search_failed">The search for games cannot run</string>
     <string name="lan_leave_first">Leave the lobby first.</string>
-    <string name="lan_create_failed">The game cannot be created: %1$s</string>
+    <string name="lan_create_failed">The game cannot be created.</string>
+    <string name="lan_create_failed_port">The game cannot be created: no network port could be opened for it.</string>
     <string name="lan_launch_failed">The game could not be started.</string>
     <string name="lan_slot_open">Open</string>
     <string name="lan_slot_closed">Closed</string>
@@ -769,6 +799,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="update_error_insecure">The release\'s APK is not on a secure address.</string>
     <string name="update_error_folder">The download folder cannot be made.</string>
     <string name="update_error_server">The server answered %1$d.</string>
+    <string name="update_error_network">The connection was lost. Retry goes on with what is already downloaded.</string>
     <string name="update_error_size">The download has the wrong size.</string>
     <string name="update_error_checksum">The download does not match the checksum of the release.</string>
     <string name="update_error_replace">The old download cannot be replaced.</string>
@@ -902,6 +933,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="import_fail_write">A file could not be written. Check the free space, then retry.</string>
     <string name="import_fail_no_game_data">The finished folder is not game data.</string>
     <string name="import_fail_changed">The game\'s files changed during the build.</string>
+    <string name="import_fail_busy">Another import is writing the game data folder. Wait until it has ended, then retry.</string>
     <string name="import_fail_io">The build stopped on an error.</string>
     <string name="import_seconds">%1$d s</string>
     <string name="import_minutes">%1$d min</string>
@@ -930,6 +962,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="setup_problem_not_downloaded">%1$d files are not downloaded yet. Let the game launcher finish.</string>
     <string name="setup_problem_not_downloaded_one">%1$d file is not downloaded yet. Let the game launcher finish.</string>
     <string name="setup_problem_required_missing">Files the game cannot run without are missing. Repair the game in its launcher.</string>
+    <string name="setup_problem_incomplete">This installation is incomplete: %1$s missing. Repair the game in its launcher.</string>
     <string name="setup_problem_unsupported">This game version is not supported yet.</string>
     <string name="setup_problem_damaged">%1$d files are damaged. Repair the game in its launcher.</string>
     <string name="setup_problem_damaged_one">%1$d file is damaged. Repair the game in its launcher.</string>
@@ -961,6 +994,26 @@ Android will not install the release over this copy, because it is signed with a
     <string name="options_group_language">Language</string>
     <string name="options_group_language_tip">The language of the Launcher and the game data</string>
     <string name="options_group_profiles">Profiles</string>
+    <string name="options_group_backup">Backup</string>
+    <string name="options_group_backup_tip">Profiles, saved games, replays, hotkeys and settings in one ZIP file. A restored backup replaces those on this device.</string>
+    <string name="backup_save">Save…</string>
+    <string name="backup_restore">Restore…</string>
+    <string name="backup_ask">Restore the backup?</string>
+    <string name="backup_ask_dated">Restore the backup made on %1$s?</string>
+    <string name="backup_ask_line">All profiles, saved games and replays on this device will be deleted and replaced by those of the backup. Its hotkeys and settings replace those here too. This cannot be undone.</string>
+    <string name="backup_not_now">A game, an import or a download is running. Finish it first.</string>
+    <string name="backup_saving">Saving the backup…</string>
+    <string name="backup_restoring">Restoring the backup…</string>
+    <string name="backup_saved">The backup is saved.</string>
+    <string name="backup_restored">The backup is restored.</string>
+    <string name="backup_not_saved">The backup could not be saved.</string>
+    <string name="backup_not_restored">The backup could not be restored.</string>
+    <string name="backup_problem_other">The file is not a backup of this launcher.</string>
+    <string name="backup_problem_damaged">The file is damaged or incomplete.</string>
+    <string name="backup_problem_newer">The backup was made by a newer version. Update this one first.</string>
+    <string name="backup_problem_space">There is not enough free space.</string>
+    <string name="backup_problem_failed">A file could not be read or written.</string>
+    <string name="backup_replace_file">Replace the file %1$s?</string>
     <string name="options_group_updates">Updates</string>
     <string name="options_group_detail">Detail</string>
     <string name="options_group_display">Display</string>
@@ -979,7 +1032,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="options_cell_launcher">Launcher</string>
     <string name="options_cell_game">Data Localization</string>
     <string name="options_cell_drag_speed">Camera speed</string>
-    <string name="options_cell_sensitivity">Sensitivity</string>
+    <string name="options_cell_sensitivity">Mouse sensitivity</string>
     <string name="options_cell_textures">Texture Quality</string>
     <string name="options_cell_long_press">Long press</string>
     <string name="options_cell_tolerance">Tolerance</string>
@@ -989,16 +1042,21 @@ Android will not install the release over this copy, because it is signed with a
     <string name="options_cell_palm_size">Size</string>
     <string name="options_cell_pen_fingers">Touch input + Pen input</string>
     <string name="options_cell_game_hud">Game HUD</string>
+    <string name="options_cell_group_buttons">Control group buttons</string>
     <string name="options_cell_keep_profiles">Keep after uninstall</string>
     <string name="options_cell_skipped">Skipped %1$s</string>
     <string name="options_key_scroll">Key scroll speed</string>
+    <string name="options_touch_point">Show touch point</string>
+    <string name="options_touch_point_tip">A ring shows for a moment where a finger goes down, but not on buttons.</string>
     <string name="options_edge_scroll">Edge scrolling</string>
     <string name="options_arena_minions">Minions</string>
     <string name="options_arena_minions_tip">Summoned, cloned and hired units walk after the hero and fight beside it</string>
     <string name="options_arena_camera">Camera</string>
     <string name="options_arena_camera_tip">The camera glides after the hero until a swipe moves it away</string>
     <string name="options_arena_attack">Attack</string>
-    <string name="options_arena_attack_tip">The hero returns to the enemy it was sent to attack; Reach is how far the Attack button looks; drag from a skill to aim it with the wheel</string>
+    <string name="options_arena_attack_tip">The hero returns to the enemy it was sent to attack; Reach is how far the Attack button looks; drag from a skill to aim it with the wheel; with aim camera the view leans to the aimed spot, and back on the button cancels; the bright marker shines on the target</string>
+    <string name="options_arena_extra">Extra buttons</string>
+    <string name="options_arena_extra_tip">Last Hit attacks an enemy that one hit kills; Heroes only keeps the Attack button and aimed skills to heroes</string>
     <string name="options_arena_stick">Stick and taps</string>
     <string name="options_arena_stick_tip">One double tap time for the Attack and minion buttons; the dead zone is the stick\'s still middle</string>
     <string name="options_arena_screen">Screen</string>
@@ -1014,8 +1072,12 @@ Android will not install the release over this copy, because it is signed with a
     <string name="options_arena_camera_smooth_ms">Smoothness</string>
     <string name="options_arena_attack_resume">Return to locked target</string>
     <string name="options_arena_target_marker">Target marker</string>
+    <string name="options_arena_bright_marker">Bright target marker</string>
     <string name="options_arena_deny_button">Deny button</string>
     <string name="options_arena_cast_wheel">Skill wheel</string>
+    <string name="options_arena_drag_aim">Aim camera and cancel</string>
+    <string name="options_arena_last_hit_button">Last Hit button</string>
+    <string name="options_arena_heroes_only_button">Heroes only button</string>
     <string name="options_arena_attack_reach_pct">Reach</string>
     <string name="options_arena_double_tap_ms">Double tap</string>
     <string name="options_arena_stick_dead_zone">Dead zone</string>
@@ -1035,6 +1097,7 @@ Android will not install the release over this copy, because it is signed with a
     <string name="lan_wait_players_load">Waiting for players to load…</string>
     <string name="lan_wait_players">Waiting for players…</string>
     <string name="lan_wait_loading">%1$s - loading - %2$d %%</string>
+    <string name="lan_delay">%1$d ms</string>
     <string name="lan_wait_row">%1$s - %2$s - %3$d s</string>
     <string name="lan_wait_background">app in background</string>
     <string name="lan_wait_reconnecting">reconnecting</string>
@@ -1067,4 +1130,6 @@ Android will not install the release over this copy, because it is signed with a
     <string name="lan_wait_count">%1$s (%2$d)</string>
     <string name="map_folder_own">Custom Maps</string>
     <string name="map_folder_data">Maps</string>
+    <string name="movie_old_title">Movies</string>
+    <string name="movie_old_data">This game data\'s movies were not played. They need game data of version 1.30.4 or newer, or the game\'s Movies folder in the game data and a device that can play its old video.</string>
 </resources>

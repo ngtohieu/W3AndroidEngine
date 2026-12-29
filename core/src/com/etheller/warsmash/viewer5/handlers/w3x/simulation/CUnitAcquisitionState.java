@@ -4,6 +4,7 @@ import java.util.List;
 
 import java.util.Set;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.ArrivalSpell;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.ArrivalWatch;
@@ -11,19 +12,26 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 
 final class CUnitAcquisitionState {
+	boolean ghostApproachOff;
 	int nextIdleAutocastScanTick;
 	/** The step an autocast that looks at once was turned on. */
 	int autocastLookAtOnceTick;
+	/** The step an enemy's blow last hurt an ally the unit may heal. */
+	int allyHitTick;
+	/** Before this step no blow makes the unit look for an autocast target. */
+	int allyHitLooksFromTick;
 	int nextIdleAcquireScanTick;
 	/** Measured on 1.29: a unit that gave up an attack on a unit it cannot reach looks again only after a while. */
 	int idleLookHeldUntilTick;
-	/** The unit no way was found to, with where both stood then; until that time it is not searched for again. */
+	/** No longer used, nor are the five after it; games saved before have them. */
 	int unreachableUntilTick;
 	int unreachableHandleId;
 	float unreachableFromX;
 	float unreachableFromY;
 	float unreachableX;
 	float unreachableY;
+	/** The units no way was found to, the one longest listed first; null if there are none. */
+	List<UnreachableUnit> unreachableUnits;
 	/** The unit a walk to cast by itself on it was given up, with where both stood then. */
 	int castGivenUpUntilTick;
 	int castGivenUpHandleId;
@@ -68,6 +76,29 @@ final class CUnitAcquisitionState {
 	CUnit farUnit;
 	/** Such units the creep did not get to, each until it stands somewhere else; null if there are none. */
 	List<GivenUpUnit> givenUpUnits;
+
+	/** Where both stood when no way was found; until that time it is not searched for again. */
+	static final class UnreachableUnit {
+		final int handleId;
+		int untilTick;
+		/** The version of the ground, buildings and gates included, on which no way was found. */
+		@SavedDefault("0")
+		int groundVersion;
+		final float fromX;
+		final float fromY;
+		final float x;
+		final float y;
+
+		UnreachableUnit(final int untilTick, final int groundVersion, final CUnit self, final CUnit target) {
+			this.groundVersion = groundVersion;
+			this.handleId = target.getHandleId();
+			this.untilTick = untilTick;
+			this.fromX = self.getX();
+			this.fromY = self.getY();
+			this.x = target.getX();
+			this.y = target.getY();
+		}
+	}
 
 	static final class GivenUpUnit {
 		final CUnit unit;

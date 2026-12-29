@@ -49,15 +49,16 @@ class PlayerTextTest {
 			+ "getSharedPreferences Thread File StringFrame TextureFrame SpriteFrame FrameDefinition phase begin mark "
 			+ "SuppressWarnings setRequestProperty setProperty startSection beginSection");
 
-	/** What a developer reads: reports, logs, counters, a tool without a screen. */
+	/** What a developer reads: reports, logs, counters, a tool without a screen; and what only the graphics driver does. */
 	private static final Set<String> ENGLISH_FILES = names("ProblemReport CrashReport SessionLog AndroidSessionLog ExitLogs "
-			+ "MemoryState ReportNotes MapIssue DataManifest NameListing LanHeadless LanDesyncReport PerfIndicator");
+			+ "MemoryState ReportNotes MapIssue DataManifest NameListing LanHeadless LanDesyncReport PerfIndicator "
+			+ "BackdropTransition");
 
 	/** Texts that stay as they are. */
 	private static final Set<String> ALLOWED = new HashSet<>(Arrays.asList(
 			// Names: a key, products, the languages in their own words, sites.
 			"ControlGroupBar: Shift", "HudLayoutEditor: Shift", "TouchLayoutView: Shift", "LanPage: LAN", "LobbyPage: LAN",
-			"LanPages:  ms", "LauncherLanguage: Español (España)", "LauncherLanguage: Español (Latinoamérica)",
+			"LauncherLanguage: Español (España)", "LauncherLanguage: Español (Latinoamérica)",
 			"LauncherLanguage: Português (Brasil)", "GameDataFolders: Warcraft III", "MapSources: Hive Workshop",
 			"MapDownloads: WC3-Android-launcher map browser (+https://github.com/nikoltu/W3AndroidEngine)",
 			// What is written into files, reports and logs, and what is looked for in them.
@@ -72,7 +73,7 @@ class PlayerTextTest {
 			"MeleeUIMessages: NOTEXTERN Unknown ('", "MeleeUIMessages: NOTEXTERN Unknown Level ",
 			"OptionsPage: Warsmash bug report",
 			"PrefsRepair: <?xml version='1.0' encoding='utf-8' standalone='yes' ?>\\n<map>\\n",
-			"SkinArt: Reforged DE", "SkinArt: Reforged HD", "SkinArt: Reforged UI", "SkinArt: mission pictures",
+			"SkinArt: Forsaken Kingdom UI", "SkinArt: Reforged DE", "SkinArt: Reforged HD", "SkinArt: Reforged UI", "SkinArt: mission pictures",
 			"SkinArt: tutorial loading screen", "WarsmashApplication: low memory",
 			// Why a target was let go and what was built when, for the trace of the hero arena and the start.
 			"MeleeUI: another hero", "MeleeUI: attack cannot target", "MeleeUI: hero dead", "MeleeUI: hero gone",

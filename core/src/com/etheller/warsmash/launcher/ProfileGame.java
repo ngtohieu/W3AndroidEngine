@@ -45,6 +45,8 @@ public final class ProfileGame {
 	 * campaign game: made from the older columns.
 	 */
 	public String mapKey = "";
+	/** What the log names a mission of the game by when it was written before the key was made; else empty. */
+	public String olderKey = "";
 	/** The game's seconds, or {@link #NONE}. */
 	public int seconds = NONE;
 	public String difficulty = "";
@@ -179,10 +181,15 @@ public final class ProfileGame {
 		for (final MatchLog.Match match : matches) {
 			games.add(of(match, catalog));
 		}
-		for (final ProfileGame game : continuedElsewhere(games)) {
-			game.continued = true;
-		}
+		markContinued(games);
 		return games;
+	}
+
+	static void markContinued(final List<ProfileGame> games) {
+		final Set<ProfileGame> others = continuedElsewhere(games);
+		for (final ProfileGame game : games) {
+			game.continued = others.contains(game);
+		}
 	}
 
 	/** Every readable game of a match log file; a missing file gives none. */
@@ -243,8 +250,11 @@ public final class ProfileGame {
 						? DEFAULT_EDITION + ":c" + (match.campaign == NONE ? "?" : match.campaign)
 						: EDITION_CUSTOM + ":" + match.customCampaign) + ":" + match.map;
 			}
-			mapKey = CampaignKeys.canonical(catalog, mapKey, match.campaign);
+			final String named = CampaignKeys.canonical(catalog, mapKey, match.campaign);
+			final String older = CampaignKeys.isCanonical(mapKey) ? "" : match.campaign + " " + mapKey;
+			mapKey = CampaignKeys.ofGame(named, match.map);
 			game.customCampaign = !match.customCampaign.isEmpty() || EDITION_CUSTOM.equals(editionOf(mapKey));
+			game.olderKey = game.customCampaign ? "" : older;
 		}
 		else if (mapKey.isEmpty()) {
 			mapKey = match.map;

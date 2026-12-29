@@ -368,10 +368,12 @@ class AllianceChangeTest extends BuildingTestWorld {
 		set(OWNER, OTHER, heal ? FULL : war());
 		set(OTHER, OWNER, heal ? FULL : war());
 		final CUnit caster = unit(CASTER, OWNER, SITE_X, SITE_Y);
+		TestObjects.set(caster.getUnitType(), "defaultAcquisitionRange", 600f);
 		caster.setMaximumMana(1000);
 		caster.setMana(1000);
 		final int casterId = caster.getHandleId();
-		final int target = unit(KNIGHT, OTHER, SITE_X + 450, SITE_Y).getHandleId();
+		// Slow goes only on one that attacks.
+		final int target = unit(heal ? KNIGHT : ARCHER, OTHER, SITE_X + 450, SITE_Y).getHandleId();
 		at(target).setLife(this.game, 300);
 		final CAbilityAbilityBuilderActiveUnitTarget spell = heal
 				? shippedOnUnit("humanUnitActives", "Ahea", EnumSet.of(CTargetType.GROUND, CTargetType.FRIEND), 250, 1, 1, "25",

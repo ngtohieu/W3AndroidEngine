@@ -4,6 +4,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractCBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -17,6 +18,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 public abstract class CBuffTimed extends AbstractCBuff {
 	private SimulationRenderComponent fx;
 	private final float duration;
+	/** How long it lasts when the unit has bad buffs for a shorter time, else 0. */
+	private float shortenedDuration;
 	private final CExactExpiry expiry = new CExactExpiry();
 	private boolean timerPaused;
 
@@ -25,22 +28,38 @@ public abstract class CBuffTimed extends AbstractCBuff {
 		this.duration = duration;
 	}
 
+	protected boolean showsArt() {
+		return true;
+	}
+
 	protected abstract void onBuffAdd(final CSimulation game, final CUnit unit);
 
 	protected abstract void onBuffRemove(final CSimulation game, final CUnit unit);
 
+	/** Which art of the list of the buff is shown; less than 0 for the whole of it. */
+	protected int getArtIndex() {
+		return -1;
+	}
+
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
+		final float time = CUnitBonuses.buffTime(unit, isPositive(), this.duration);
+		this.shortenedDuration = time == this.duration ? 0 : time;
 		onBuffAdd(game, unit);
-		this.fx = game.createPersistentSpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET);
-		this.expiry.start(game, this.duration);
+		if (showsArt()) {
+			this.fx = getArtIndex() < 0 ? game.createPersistentSpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET)
+					: game.createPersistentSpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET, getArtIndex());
+		}
+		this.expiry.start(game, time);
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
 		this.expiry.cancel(game);
 		onBuffRemove(game, unit);
-		this.fx.remove();
+		if (this.fx != null) {
+			this.fx.remove();
+		}
 	}
 
 	/** Lets the buff last this much longer than it was going to. */
@@ -123,7 +142,7 @@ public abstract class CBuffTimed extends AbstractCBuff {
 
 	@Override
 	public float getDurationMax() {
-		return this.duration;
+		return this.shortenedDuration == 0 ? this.duration : this.shortenedDuration;
 	}
 
 	@Override

@@ -100,6 +100,8 @@ final class Gui implements QuestionLayout.Measure {
 	private float menuText;
 	private IntConsumer menuChosen;
 	private int menuScroll;
+	/** The open menu was opened by the input of this frame. */
+	private boolean menuOpenedNow;
 
 	/** The text field that takes the keys. */
 	Object focus;
@@ -131,6 +133,8 @@ final class Gui implements QuestionLayout.Measure {
 	private final List<float[]> focusPlaces = new ArrayList<>();
 	private final List<Object> focusIds = new ArrayList<>();
 	private float[] focusRing;
+	/** The text field the keyboard is on, as the last frame showed it. */
+	private Object fieldUnderKeys;
 	private int menuCursor = -1;
 	private Object keyStepped;
 	private final Deque<Object> listIds = new ArrayDeque<>();
@@ -150,7 +154,7 @@ final class Gui implements QuestionLayout.Measure {
 	void begin(final LauncherArt art, final LauncherBoard board, final int screenW, final int screenH) {
 		this.art = art;
 		this.b = board;
-		this.palette = SkinArt.Palette.of(art != null && art.reforged);
+		this.palette = SkinArt.Palette.of(art != null && art.reforged, art != null && art.forsaken);
 		this.screenW = screenW;
 		this.screenH = screenH;
 		this.projection.setToOrtho(0, board.width, board.height, 0, -1, 1);
@@ -165,13 +169,21 @@ final class Gui implements QuestionLayout.Measure {
 		this.focusPlaces.clear();
 		this.focusIds.clear();
 		this.focusRing = null;
+		this.fieldUnderKeys = null;
 	}
 
 	void end() {
+		end(() -> {
+		});
+	}
+
+	/** @param cover draws what lies over everything, also over the open menu and the tooltip */
+	void end(final Runnable cover) {
 		if (this.focusRing != null) {
 			drawFocusRing(this.focusRing);
 		}
 		drawMenu();
+		this.menuOpenedNow = false;
 		moveKeyFocus();
 		if ((this.hoverId != null) && Objects.equals(this.hoverId, this.lastHoverId)) {
 			this.hoverTime += Gdx.graphics.getDeltaTime();
@@ -183,6 +195,7 @@ final class Gui implements QuestionLayout.Measure {
 		if ((this.tooltip != null) && (this.hoverTime >= TOOLTIP_SECONDS)) {
 			drawTooltip(this.tooltip);
 		}
+		cover.run();
 		this.batch.end();
 		if (this.justReleased && (this.dragged != null)) {
 			this.dragged = null;
@@ -213,9 +226,22 @@ final class Gui implements QuestionLayout.Measure {
 		this.navigationBack = back;
 	}
 
-	/** The keyboard is on a widget that is shown, so Enter and Space press it rather than the page's main action. */
+	/**
+	 * The keyboard is on a widget that is shown, so Enter and Space press it rather than the page's main action. A widget
+	 * under a dialog is not: the keys are the dialog's.
+	 */
 	boolean keyFocusShown() {
-		return (this.keyFocusShown && (this.keyFocus != null)) || (this.menuId != null);
+		return (this.keyFocusShown && this.focusIds.contains(this.keyFocus)) || (this.menuId != null);
+	}
+
+	/** The text field the keyboard is on takes the letters from now on; false when it is on no field. */
+	boolean typeWhereKeysAre() {
+		if ((this.fieldUnderKeys == null) || (this.menuId != null)) {
+			return false;
+		}
+		this.focus = this.fieldUnderKeys;
+		this.selectedAll = null;
+		return true;
 	}
 
 	/** Enter or Space on the widget the keyboard is on, or on the open menu's item. */
@@ -743,6 +769,8 @@ final class Gui implements QuestionLayout.Measure {
 		this.batch.draw(texture, x, y, w, h, 0, 0, w / tileW, h / tileH);
 	}
 
+	private final TextureRegion cutPart = new TextureRegion();
+
 	/** A frame of nine parts with corners of a size; the middle is stretched unless the frame has none. */
 	void nine(final LauncherArt.Frame frame, final float x, final float y, final float w, final float h,
 			final float border) {
@@ -763,11 +791,23 @@ final class Gui implements QuestionLayout.Measure {
 				if ((row == 1) && (column == 1) && !frame.centre) {
 					continue;
 				}
-				this.batch.draw(frame.parts[(row * 3) + column], xs[column], ys[row], xs[column + 1] - xs[column],
-						ys[row + 1] - ys[row]);
+				final float partW = xs[column + 1] - xs[column];
+				final float partH = ys[row + 1] - ys[row];
+				final TextureRegion part = (column == 1) && SkinArt.middleCut(w, e)
+						? lastColumn(frame.parts[row * 3])
+						: frame.parts[(row * 3) + column];
+				this.batch.draw(part, xs[column], ys[row], partW, partH);
 			}
 		}
 		this.batch.setColor(Color.WHITE);
+	}
+
+	/** The column of texels at a part's right side, sampled at its middle so that no other column bleeds in. */
+	private TextureRegion lastColumn(final TextureRegion part) {
+		final float u = part.getU2() - (0.5f / part.getTexture().getWidth());
+		this.cutPart.setTexture(part.getTexture());
+		this.cutPart.setRegion(u, part.getV(), u, part.getV2());
+		return this.cutPart;
 	}
 
 	/** A plain frame line when the skin lacks its frame art. */
@@ -806,7 +846,8 @@ final class Gui implements QuestionLayout.Measure {
 
 	/**
 	 * A line in small capitals, as the Reforged style sheets set them: the small letters are capitals of
-	 * {@link SmallCaps#SCALE} of the size, standing on the same line. Placed and cut as {@link #text}.
+	 * {@link SmallCaps#SCALE} of the size, standing on the same line. Placed as {@link #text}, but never cut: a run
+	 * measured alone comes out a little narrower than it is laid out with the space before it.
 	 */
 	void smallCaps(final String value, final float x, final float y, final float w, final float h,
 			final float size, final int argb, final int align) {
@@ -821,7 +862,7 @@ final class Gui implements QuestionLayout.Measure {
 		float left = align == Align.center ? x + ((w - total) / 2) : align == Align.right ? (x + w) - total : x;
 		for (int i = 0; i < widths.length; i++) {
 			final SmallCaps.Run run = runs.get(i);
-			text(run.text, left, run.small ? y + lift : y, widths[i] + 1, h, run.small ? smaller : size, argb, Align.left);
+			text(run.text, left, run.small ? y + lift : y, widths[i] + size, h, run.small ? smaller : size, argb, Align.left);
 			left += widths[i];
 		}
 	}
@@ -939,16 +980,36 @@ final class Gui implements QuestionLayout.Measure {
 		if (!fitted.wrapped) {
 			return text(value, x, y, w, h, fitted.size, argb, align);
 		}
-		// The letters are centred as a single line's are, the room for their descenders stands under them.
-		final float letters = linesHeight(value, w, fitted.size);
-		lines(value, x, y + ((h - letters) / 2), w, letters + (fitted.size * 0.5f), fitted.size, argb, align);
+		twoLines(value, x, y, w, h, fitted.size, argb, align);
 		return false;
+	}
+
+	/** The letters are centred as a single line's are, the room for their descenders stands under them. */
+	private void twoLines(final String value, final float x, final float y, final float w, final float h,
+			final float size, final int argb, final int align) {
+		final float letters = linesHeight(value, w, size);
+		lines(value, x, y + ((h - letters) / 2), w, letters + (size * 0.5f), size, argb, align);
 	}
 
 	/** One line that gets smaller before it is cut; true when it was cut nevertheless. */
 	boolean fittedLine(final String value, final float x, final float y, final float w, final float h, final float size,
 			final int argb, final int align) {
 		return (value != null) && text(value, x, y, w, h, FittedLine.line(this, value, w, size).size, argb, align);
+	}
+
+	/** A player's name may be fifteen of the widest letters: it gets smaller than a label may. */
+	static final float NAME_LEAST = 0.5f;
+
+	static float nameSize(final QuestionLayout.Measure measure, final String name, final float w, final float size) {
+		return FittedLine.size(measure, name, w, size, NAME_LEAST);
+	}
+
+	/** A player's name on one line, smaller where it is too wide; cut nevertheless, the whole of it is its tip. */
+	void name(final String name, final float x, final float y, final float w, final float h, final float size,
+			final int argb, final int align) {
+		if ((name != null) && text(name, x, y, w, h, nameSize(this, name, w, size), argb, align) && over(x, y, w, h)) {
+			tip(GlueText.plain(name));
+		}
 	}
 
 	/**
@@ -1165,7 +1226,8 @@ final class Gui implements QuestionLayout.Measure {
 	/** A panel: the skin's panel frame on a dark fill. */
 	void panel(final float x, final float y, final float w, final float h, final float frame) {
 		final float inset = frame * 0.35f;
-		fill(x + inset, y + inset, w - (2 * inset), h - (2 * inset), this.art.reforged ? 0xDB0E0C0A : 0xC7000000);
+		fill(x + inset, y + inset, w - (2 * inset), h - (2 * inset),
+				this.art.forsaken ? 0xDB07100D : this.art.reforged ? 0xDB0E0C0A : 0xC7000000);
 		final LauncherArt.Frame art = this.art.frame(SkinArt.PANEL_BORDER);
 		if (art != null) {
 			nine(art, x, y, w, h, frame);
@@ -1354,20 +1416,25 @@ final class Gui implements QuestionLayout.Measure {
 			drawButton(x, y, w, h, TONE_NORMAL, 0.2f);
 			additive(false);
 		}
-		final float rim = this.art.reforged ? Math.max(8, h * 0.3f) : Math.max(4, h * 0.22f);
-		final float arrow = Math.min(h, 72) * 0.42f;
+		final float rim = dropdownRim(h, this.art.reforged);
+		final float arrow = dropdownArrow(h);
 		if ((swatches != null) && (selected >= 0) && (selected < swatches.length)) {
 			final float sw = w * 0.6f;
 			final float sh = Math.max(8, (h - (2 * rim)) * 0.55f);
 			fill(x + ((w - sw) / 2) - (arrow / 2), y + ((h - sh) / 2), sw, sh, swatches[selected]);
 		}
 		else if ((selected >= 0) && (selected < items.length)) {
-			// A longer item shrinks to the button rather than being cut (Computer (Insane) in a narrow slot).
-			final float room = w - (2 * rim) - (arrow * 2.2f);
-			final float fitted = FittedLine.size(this, items[selected], room, size, 0.65f);
-			final boolean cut = text(items[selected], x + rim + 4, y, room, h, fitted,
-					!enabled ? SkinArt.Palette.DISABLED : this.art.reforged ? this.palette.text : this.palette.gold,
-					Align.left);
+			// A longer item shrinks to the button or goes on two lines rather than being cut (Computer (Insane) in a
+			// narrow slot).
+			final float room = dropdownRoom(this, items[selected], w, h, size, this.art.reforged);
+			final FittedLine fitted = FittedLine.lineOrTwo(this, items[selected], room, h, size, DROPDOWN_LEAST);
+			final int tone = !enabled ? SkinArt.Palette.DISABLED
+					: this.art.reforged ? this.palette.text : this.palette.gold;
+			final boolean cut = !fitted.wrapped
+					&& text(items[selected], x + rim + 4, y, room, h, fitted.size, tone, Align.left);
+			if (fitted.wrapped) {
+				twoLines(items[selected], x + rim + 4, y, room, h, fitted.size, tone, Align.left);
+			}
 			if (cut && ((state & HOVER) != 0)) {
 				tip(GlueText.plain(items[selected]));
 			}
@@ -1384,10 +1451,11 @@ final class Gui implements QuestionLayout.Measure {
 			}
 			else {
 				this.menuId = id;
+				this.menuOpenedNow = true;
 				this.menuItems = items;
 				this.menuColours = swatches;
 				this.menuSelected = selected;
-				this.menuAt = new float[] { x, y, w, h };
+				this.menuAt = new float[] { x, y, swatches != null ? w : menuWidth(this, items, size, w, menuEdge()), h };
 				this.menuText = size;
 				this.menuChosen = chosen;
 				this.menuScroll = 0;
@@ -1396,6 +1464,49 @@ final class Gui implements QuestionLayout.Measure {
 				this.menuEnabled = null;
 			}
 		}
+	}
+
+	private static final float MENU_PADS = 24;
+	/** The part of its size a drop-down button's text gets down to. */
+	static final float DROPDOWN_LEAST = 0.65f;
+
+	private static float dropdownRim(final float h, final boolean reforged) {
+		return reforged ? Math.max(8, h * 0.3f) : Math.max(4, h * 0.22f);
+	}
+
+	private static float dropdownArrow(final float h) {
+		return Math.min(h, 72) * 0.42f;
+	}
+
+	/**
+	 * The width a drop-down button leaves its text, between its rim and its arrow. A text that would be cut has the
+	 * usual gap before the arrow as well, down to a small one.
+	 */
+	static float dropdownRoom(final QuestionLayout.Measure measure, final String text, final float w, final float h,
+			final float size, final boolean reforged) {
+		final float inner = w - (2 * dropdownRim(h, reforged));
+		final float room = inner - (dropdownArrow(h) * 2.2f);
+		if (room > 0) {
+			final FittedLine fitted = FittedLine.lineOrTwo(measure, text, room, h, size, DROPDOWN_LEAST);
+			if (fitted.wrapped || (measure.width(text, fitted.size) <= room)) {
+				return room;
+			}
+		}
+		return Math.max(room, inner - (dropdownArrow(h) * 1.25f) - 8);
+	}
+
+	private float menuEdge() {
+		return this.b.tablet ? 14 : 8;
+	}
+
+	/** The list of a drop-down button is as wide as the button, or as its longest item needs: no choice is cut short. */
+	static float menuWidth(final QuestionLayout.Measure measure, final String[] items, final float size,
+			final float buttonW, final float edge) {
+		float w = buttonW;
+		for (final String item : items) {
+			w = Math.max(w, measure.width(item, size) + (2 * edge) + MENU_PADS);
+		}
+		return w;
 	}
 
 	/**
@@ -1410,6 +1521,7 @@ final class Gui implements QuestionLayout.Measure {
 		}
 		final float edge = this.b.tablet ? 14 : 8;
 		this.menuId = id;
+		this.menuOpenedNow = true;
 		this.menuItems = items;
 		this.menuColours = null;
 		this.menuSelected = -1;
@@ -1450,6 +1562,16 @@ final class Gui implements QuestionLayout.Measure {
 		this.menuId = null;
 	}
 
+	/** The release that opened a menu lies on its button, outside the list: it is not a click elsewhere. */
+	static boolean closesMenu(final boolean openedNow, final boolean clickedInside, final boolean released,
+			final boolean overList) {
+		return !openedNow && !clickedInside && released && !overList;
+	}
+
+	static int rowsThatFit(final int rows, final float room, final float itemH, final float edge) {
+		return Math.max(1, Math.min(rows, (int) ((room - (2 * edge)) / itemH)));
+	}
+
 	/** The open menu's list, over everything: below its button, or above it when it would leave the board. */
 	private void drawMenu() {
 		if (this.menuId == null) {
@@ -1461,24 +1583,31 @@ final class Gui implements QuestionLayout.Measure {
 		final float w = this.menuAt[2];
 		final float h = this.menuAt[3];
 		final float itemH = this.menuContext ? h : Math.max(this.b.tablet ? 88 : 60, h * 0.8f);
-		final float edge = this.b.tablet ? 14 : 8;
-		final int shown = Math.min(this.menuItems.length, Math.max(1, (int) ((this.b.height * 0.6f) / itemH)));
-		final float listH = (shown * itemH) + (2 * edge);
+		final float edge = menuEdge();
+		int shown = Math.min(this.menuItems.length, Math.max(1, (int) ((this.b.height * 0.6f) / itemH)));
 		float y;
+		x = Math.max(4, Math.min(x, this.b.width - w - 4));
 		if (this.menuContext) {
-			x = Math.max(4, Math.min(x, this.b.width - w - 4));
 			y = this.menuAt[1];
-			if ((y + listH) > (this.b.height - 8)) {
-				y = Math.max(4, y - listH);
+			if ((y + (shown * itemH) + (2 * edge)) > (this.b.height - 8)) {
+				y = Math.max(4, y - (shown * itemH) - (2 * edge));
 			}
 		}
 		else {
-			y = this.menuAt[1] + h + 4;
-			if ((y + listH) > (this.b.height - 8)) {
-				y = this.menuAt[1] - 4 - listH;
-			}
+			// Below the button, else on the side with more room, with as many rows as that side holds.
+			final float below = this.b.height - 8 - (this.menuAt[1] + h + 4);
+			final float above = this.menuAt[1] - 8;
+			final boolean down = (((shown * itemH) + (2 * edge)) <= below) || (below >= above);
+			shown = rowsThatFit(shown, down ? below : above, itemH, edge);
+			y = down ? this.menuAt[1] + h + 4 : this.menuAt[1] - 4 - (shown * itemH) - (2 * edge);
 		}
+		final float listH = (shown * itemH) + (2 * edge);
 		edit(x, y, w, listH, edge, 0xF2000000);
+		// Forsaken Kingdom opens its drop-down lists on a teal tile.
+		final TextureRegion tile = this.art.forsaken ? this.art.image(SkinArt.DROPDOWN) : null;
+		if (tile != null) {
+			image(tile, x + (edge * 0.4f), y + (edge * 0.4f), w - (edge * 0.8f), listH - (edge * 0.8f), 1);
+		}
 		if (over(x, y, w, listH) && (this.wheel != 0)) {
 			this.menuScroll = Math.max(0, Math.min(this.menuItems.length - shown, this.menuScroll + this.wheel));
 		}
@@ -1503,7 +1632,7 @@ final class Gui implements QuestionLayout.Measure {
 				fill(x + edge + 16, iy + (itemH * 0.25f), w - (2 * edge) - 32, itemH * 0.5f, this.menuColours[i]);
 			}
 			else {
-				text(this.menuItems[i], x + edge + 16, iy, w - (2 * edge) - 24, itemH, this.menuText,
+				text(this.menuItems[i], x + edge + 16, iy, w - (2 * edge) - MENU_PADS, itemH, this.menuText,
 						!open ? SkinArt.Palette.DISABLED : i == this.menuSelected ? this.palette.gold : this.palette.text,
 						Align.left);
 			}
@@ -1521,8 +1650,8 @@ final class Gui implements QuestionLayout.Measure {
 			this.menuId = null;
 			chosen.accept(chosenItem);
 		}
-		else if (!clickedInside && (this.justReleased || this.rightReleased)
-				&& !inside(this.mouseX, this.mouseY, x, y, w, listH)) {
+		else if (closesMenu(this.menuOpenedNow, clickedInside, this.justReleased || this.rightReleased,
+				inside(this.mouseX, this.mouseY, x, y, w, listH))) {
 			this.menuId = null;
 		}
 		this.layer = 0;
@@ -1562,6 +1691,11 @@ final class Gui implements QuestionLayout.Measure {
 		this.listId = this.listIds.peek();
 	}
 
+	/** Scrolls a list back to its first row, as after other rows were put in it. */
+	void toTop(final Object id) {
+		this.scrolls.put(id, 0f);
+	}
+
 	/** Scrolls a list so that a row is in view. */
 	void reveal(final Object id, final float rowY, final float rowH, final float listH) {
 		final float offset = this.scrolls.getOrDefault(id, 0f);
@@ -1580,6 +1714,9 @@ final class Gui implements QuestionLayout.Measure {
 	void field(final Object id, final StringBuilder text, final float x, final float y, final float w, final float h,
 			final float size, final int maxLength, final String placeholder) {
 		final int state = hit(id, x, y, w, h);
+		if (keyOn(id)) {
+			this.fieldUnderKeys = id;
+		}
 		final float pad = this.b.tablet ? 22 : 12;
 		int caret = Math.max(0, Math.min(text.length(), this.carets.getOrDefault(id, text.length())));
 		if ((state & CLICK) != 0) {

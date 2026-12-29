@@ -31,6 +31,8 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 		implements GenericNoIconAbility, CAbilityRanged, CAbilitySpell {
 	private static final War3ID CODE = War3ID.fromString("Awrp");
 	private static final int ORDER_ID = OrderIds.smart;
+	/** Measured: a unit comes out a cell east of the destination, always. */
+	private static final float EXIT_OFFSET = 32f;
 	private float teleportAreaWidth;
 	private float teleportAreaHeight;
 	private float range;
@@ -231,7 +233,7 @@ public class CAbilityWayGate extends AbstractGenericAliasedAbility
 		}
 		game.spawnTemporarySpellEffectOnPoint(unit.getX(), unit.getY(), 0, CAbilityMove.CODE, CEffectType.SPECIAL,
 				0);
-		unit.setPointAndCheckUnstuck(this.destination.x, this.destination.y, game);
+		unit.setPointAndCheckUnstuck(this.destination.x + EXIT_OFFSET, this.destination.y, game);
 		game.spawnTemporarySpellEffectOnPoint(unit.getX(), unit.getY(), 0, CAbilityMove.CODE, CEffectType.SPECIAL,
 				0);
 		return true;

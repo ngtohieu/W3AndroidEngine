@@ -11,6 +11,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.os.Build;
@@ -20,6 +21,7 @@ import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.BuildOrigin;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapDownloads;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot;
 
@@ -43,15 +45,24 @@ public class WarsmashApplication extends Application {
 		ProfileStorageAndroid.init(this);
 		DataFolderActivity.useFolderCache(this);
 		EngineResources.prepareInBackground(this);
+		com.etheller.warsmash.movie.Movies.setOldVideoSupport(MovieActivity::decodesOldVideo);
 		com.etheller.warsmash.lan.LanSessions.setNetwork(new AndroidLanNetwork(this));
-		com.etheller.warsmash.launcher.LauncherText.use((name, arguments) -> {
-			final Resources words = getResources();
-			final int id = words.getIdentifier(name, "string", getPackageName());
-			if (id == 0) {
-				return name;
-			}
-			return arguments.length == 0 ? words.getString(id) : words.getString(id, arguments);
+		LauncherText.use((name, arguments) -> text(getResources(), name, arguments));
+		LauncherText.useLanguages(language -> {
+			final Configuration configuration = new Configuration(super.getResources().getConfiguration());
+			configuration.setLocale(LauncherLanguage.locale(language));
+			final Resources words = createConfigurationContext(configuration).getResources();
+			return (name, arguments) -> text(words, name, arguments);
 		});
+	}
+
+	/** The text by its resource name, the name itself for one that is not there. */
+	private String text(final Resources words, final String name, final Object... arguments) {
+		final int id = words.getIdentifier(name, "string", getPackageName());
+		if (id == 0) {
+			return name;
+		}
+		return arguments.length == 0 ? words.getString(id) : words.getString(id, arguments);
 	}
 
 	/** Capture a Bug's screenshot. */

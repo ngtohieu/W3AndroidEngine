@@ -150,6 +150,7 @@ final class AutocastRig {
 		set("channelOrderTakesPoint", new HashMap<>());
 		set("newProjectiles", new ArrayList<>());
 		set("units", this.units);
+		set("computerCasting", new CComputerCasting());
 		set("newUnits", new ArrayList<>());
 		set("handleIdToUnit", this.unitsById);
 		set("seededRandom", new java.util.Random(1));

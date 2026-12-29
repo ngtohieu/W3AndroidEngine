@@ -49,6 +49,9 @@ public final class CTerrainData {
 	/** Brings the deformation up to now before a height is read; null while no script deforms the ground. */
 	@SavedTransient
 	private transient Runnable deformationDue;
+	/** The heights on walkable destructables; null where the game runs without their models. */
+	@SavedTransient
+	private transient WalkableHeights walkableHeights;
 	private int visionVersion;
 	/** The tile type of each ground texture the corners index, as raw codes. */
 	private final List<Integer> groundTileIds = new ArrayList<>();
@@ -402,11 +405,31 @@ public final class CTerrainData {
 
 	/**
 	 * The cliff level of the terrain corner nearest to the point, which placing a unit goes by: on a ramp it changes
-	 * half way between the corners.
+	 * half way between the corners. A bridge or lift over it raises it by the whole levels, to the nearest one, that it
+	 * lies above the ground there.
 	 */
 	public int getNearestLayerHeight(final float x, final float y) {
 		final CTerrainCorner corner = nearestCorner(x, y);
-		return corner == null ? OUTSIDE_LAYER_HEIGHT : corner.getLayerHeight();
+		if (corner == null) {
+			return OUTSIDE_LAYER_HEIGHT;
+		}
+		final int level = corner.getLayerHeight();
+		final float walkable = this.walkableHeights == null ? Float.NEGATIVE_INFINITY
+				: this.walkableHeights.getHeight(x, y);
+		if (walkable == Float.NEGATIVE_INFINITY) {
+			return level;
+		}
+		return level + Math.max(0,
+				(int) Math.floor(((walkable / 128f) - corner.computeFinalGroundHeight()) + 0.5f));
+	}
+
+	/** The top of the walkable destructables at a point, negative infinity where there is none. */
+	public interface WalkableHeights {
+		float getHeight(float x, float y);
+	}
+
+	public void setWalkableHeights(final WalkableHeights walkableHeights) {
+		this.walkableHeights = walkableHeights;
 	}
 
 	public boolean isWater(final float x, final float y) {

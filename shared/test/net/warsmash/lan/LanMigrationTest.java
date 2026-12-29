@@ -47,10 +47,12 @@ class LanMigrationTest {
 		final List<Integer> firstTurns = new CopyOnWriteArrayList<Integer>();
 		volatile int migrating;
 		volatile LanHost promoted;
+		volatile Runnable whenMigrating = () -> { };
 
 		@Override
 		public void onMigrating() {
 			this.migrating++;
+			this.whenMigrating.run();
 		}
 
 		@Override
@@ -1234,16 +1236,22 @@ class LanMigrationTest {
 	}
 
 	private int takenOver(final LanHost[] made, final int state, final int turns, final int players) throws Exception {
+		final TurnArchive archive = new TurnArchive();
+		for (int n = 0; n < turns; n++) {
+			archive.append(turn(n, 2, null, null));
+		}
+		return takenOver(made, state, archive, players);
+	}
+
+	private int takenOver(final LanHost[] made, final int state, final TurnArchive archive, final int players)
+			throws Exception {
 		final LanHost.Takeover game = new LanHost.Takeover();
 		game.gameId = 5;
 		game.gameState = state;
 		game.selfId = 2;
 		game.selfToken = tokenOf(2);
 		game.previousHost = 1;
-		game.archive = new TurnArchive();
-		for (int n = 0; n < turns; n++) {
-			game.archive.append(turn(n, 2, null, null));
-		}
+		game.archive = archive;
 		game.setup = new LanGameSetup();
 		game.setup.turnSteps = 2;
 		game.setup.gameId = game.gameId;
@@ -1562,6 +1570,95 @@ class LanMigrationTest {
 		assertTrue(rb.disconnects.isEmpty(), "" + rb.disconnects);
 	}
 
+	/** A device that stood still while the game was taken over comes to a host that is done with it, and hears of it. */
+	@Test
+	void whoComesAfterTheChangeIsToldOfTheNextHostOnce() throws Exception {
+		final Node hostPlayer = startHostAndPlayer();
+		this.env.timings.migrateWaitMs = 200;
+		final Hosts ra = new Hosts();
+		final Hosts rb = new Hosts();
+		final Node a = join("A", ra);
+		final Node b = join("B", rb);
+		this.env.startGame(hostPlayer, a, b);
+		waitFor("some turns", () -> b.client.lastTurn() > 20);
+		final java.util.concurrent.CountDownLatch wakes = new java.util.concurrent.CountDownLatch(1);
+		b.loop.execute(() -> {
+			try {
+				wakes.await();
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		});
+		killHostMachine(hostPlayer);
+		waitFor("the change", () -> !ra.changed.isEmpty());
+		assertTrue(rb.changed.isEmpty());
+		wakes.countDown();
+		waitFor("the new host", () -> !rb.changed.isEmpty());
+		final int turn = b.client.lastTurn();
+		waitFor("its turns", () -> b.client.lastTurn() > turn + 5);
+		assertEquals(1, rb.changed.size());
+		assertEquals(1, ra.changed.size());
+		assertTrue(rb.disconnects.isEmpty(), "" + rb.disconnects);
+	}
+
+	private void whoLeavesWhileTheNextHostIsLookedFor(final boolean firstToTakeOver) throws Exception {
+		final Node hostPlayer = startHostAndPlayer();
+		this.env.timings.absentAfterMs = 60000;
+		this.env.timings.migrateWaitMs = 20000;
+		final Hosts ra = new Hosts();
+		final Hosts rb = new Hosts();
+		final Hosts rc = new Hosts();
+		final Node a = join("A", ra);
+		final Node b = join("B", rb);
+		final Node c = join("C", rc);
+		this.env.startGame(hostPlayer, a, b, c);
+		waitFor("some turns", () -> c.client.lastTurn() > 20);
+		final Node leaver = firstToTakeOver ? a : b;
+		final Hosts next = firstToTakeOver ? rb : ra;
+		final boolean[] told = new boolean[1];
+		final java.util.concurrent.atomic.AtomicBoolean waits = new java.util.concurrent.atomic.AtomicBoolean();
+		((Hosts) leaver.rec).whenMigrating = () -> {
+			leaver.client.leave(LanProtocol.LEAVE_QUIT);
+			waits.set(leaver.client.leaveWaits(() -> told[0] = true));
+		};
+		killHostMachine(hostPlayer);
+		waitFor("the new host", () -> !next.changed.isEmpty() && !rc.changed.isEmpty());
+		assertTrue(waits.get());
+		waitFor("the leave", () -> next.promoted.presenceOf(leaver.client.participantId()) == LanProtocol.PRESENCE_LEFT);
+		waitFor("the end of the link", () -> told[0]);
+		assertEquals(java.util.Arrays.asList(LanClient.LEFT_REASON), leaver.rec.disconnects);
+		assertNull(((Hosts) leaver.rec).promoted);
+		final int turn = c.client.lastTurn();
+		waitFor("the others to play on", () -> c.client.lastTurn() > turn + 5);
+	}
+
+	@Test
+	void theNextHostHearsOfALeaveGivenWhileItWasLookedFor() throws Exception {
+		whoLeavesWhileTheNextHostIsLookedFor(false);
+	}
+
+	/** Who was to take the game over and leaves does not, and does not keep the others waiting. */
+	@Test
+	void theOneAfterItTakesOverFromAPlayerWhoLeaves() throws Exception {
+		whoLeavesWhileTheNextHostIsLookedFor(true);
+	}
+
+	/** Nobody else is left to be told: the search ends with the leave. */
+	@Test
+	void theLastPlayerLeavesWithoutASearch() throws Exception {
+		final Node hostPlayer = startHostAndPlayer();
+		final Hosts ra = new Hosts();
+		final Node a = join("A", ra);
+		this.env.startGame(hostPlayer, a);
+		waitFor("some turns", () -> a.client.lastTurn() > 20);
+		ra.whenMigrating = () -> a.client.leave(LanProtocol.LEAVE_QUIT);
+		killHostMachine(hostPlayer);
+		waitFor("the end", 5000, () -> !ra.disconnects.isEmpty());
+		assertEquals(java.util.Arrays.asList(LanClient.LEFT_REASON), ra.disconnects);
+		assertNull(ra.promoted);
+	}
+
 	/** The new host is still to be given the last turn a player holds, with orders in it: the later ones number after those. */
 	@Test
 	void ordersInATurnTheNewHostStillLacksAreCounted() throws Exception {
@@ -1685,6 +1782,39 @@ class LanMigrationTest {
 				assertEquals(5, ((LanMessages.Rejoin) answer).turnsFrom);
 			}
 		}
+	}
+
+	/** A game longer than what may wait to be sent on a link is given piece by piece. */
+	@Test
+	void aGameLargerThanTheSendQueueIsGivenWhole() throws Exception {
+		final java.util.Random random = new java.util.Random(1);
+		final TurnArchive archive = new TurnArchive();
+		while (archive.bytes() <= 2 * LanProtocol.MAX_OUT_QUEUE_BYTES) {
+			final java.util.List<CmdEntry> commands = new java.util.ArrayList<CmdEntry>();
+			for (int i = 0; i < 90; i++) {
+				final byte[] command = new byte[LanProtocol.MAX_COMMAND_BYTES];
+				random.nextBytes(command);
+				commands.add(new CmdEntry(0, archive.size() * 90 + i + 1, command));
+			}
+			archive.append(new TurnData(archive.size(), 2, commands, new java.util.ArrayList<PresenceEntry>()));
+		}
+		final int turns = archive.size();
+		final LanHost[] made = new LanHost[1];
+		final int port = takenOver(made, LanProtocol.STATE_IN_GAME, archive, 3);
+		final LanLoop players = this.env.newLoop("players");
+		final Bare comes = new Bare(players, port);
+		comes.comes(3, -1);
+		comes.next(LanProtocol.REJOIN);
+		// its link takes nothing for a moment
+		players.execute(() -> java.util.concurrent.locks.LockSupport.parkNanos(1_000_000_000L));
+		for (int given = 0; given < turns;) {
+			final LanMessage m = comes.next(LanProtocol.TURN, LanProtocol.TURN_BLOCK);
+			final int first = m instanceof LanMessages.Turn ? ((LanMessages.Turn) m).turn.n
+					: ((LanMessages.TurnBlock) m).turns.get(0).n;
+			assertEquals(given, first);
+			given += m instanceof LanMessages.Turn ? 1 : ((LanMessages.TurnBlock) m).turns.size();
+		}
+		assertTrue(!comes.closed);
 	}
 
 	/** What went with a dropped game is given back once: but for what a turn carried all the same. */

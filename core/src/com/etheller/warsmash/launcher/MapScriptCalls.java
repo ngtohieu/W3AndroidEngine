@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.parsers.jass.BlizzardSupplement;
 import com.etheller.warsmash.parsers.jass.CommonSupplement;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.util.StreamBytes;
@@ -101,6 +102,7 @@ final class MapScriptCalls {
 			names.addAll(names(text));
 		}
 		names.addAll(CommonSupplement.names());
+		names.addAll(BlizzardSupplement.names());
 		cachedFor = data;
 		cached = complete ? names : new HashSet<>();
 		return cached;

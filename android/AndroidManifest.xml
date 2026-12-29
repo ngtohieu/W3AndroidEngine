@@ -41,6 +41,14 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <!-- Some makers' Android blacks out the strip beside a notch for an app that does not say it draws there. From
+             Android 9 only: before it the interface is not told where the notch is and could end up under it. -->
+        <meta-data
+            android:name="notch.config"
+            android:value="@string/notch_config" />
+        <meta-data
+            android:name="android.notch_support"
+            android:value="@bool/notch_support" />
         <activity
             android:name=".DataFolderActivity"
             android:exported="true"

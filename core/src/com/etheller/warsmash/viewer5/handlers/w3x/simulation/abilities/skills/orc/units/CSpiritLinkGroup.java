@@ -12,7 +12,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 
 public class CSpiritLinkGroup {
-	private static final CDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
+	private static final CDamageFlags DAMAGE_FLAGS = CSpellDamageFlags.notOfASpell();
 
 	private final float distributedDamageFactor;
 	private final List<CUnit> members = new ArrayList<>();

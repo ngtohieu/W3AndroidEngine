@@ -6,6 +6,8 @@ public class CUnitAttackPreDamageListenerDamageModResult {
 	private float damageMultiplier;
 	
 	private boolean miss = false;
+	private boolean critical = false;
+	private boolean buffingTarget = false;
 
 	private boolean unlockBonus;
 	private boolean unlockMultiplier;
@@ -66,6 +68,23 @@ public class CUnitAttackPreDamageListenerDamageModResult {
 
 	public float computeFinalDamage() {
 		return (baseDamage * damageMultiplier);
+	}
+
+	public boolean isCritical() {
+		return this.critical;
+	}
+
+	public void setCritical(final boolean critical) {
+		this.critical = critical;
+	}
+
+	/** The blow puts a slowing or poison buff on its target. */
+	public boolean isBuffingTarget() {
+		return this.buffingTarget;
+	}
+
+	public void setBuffingTarget(final boolean buffingTarget) {
+		this.buffingTarget = buffingTarget;
 	}
 
 	public boolean isMiss() {

@@ -1,7 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohold;
 
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
@@ -25,7 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
  * Shallow water counts as ground only when the target point is within the cargo hold area (and a little more) of
  * the ship and the ship can walk a straight line to the spot: a ship in deep water does nothing for a point in the
  * shallows by it, one out at sea sails through the shallows until it can, and a rock between it and the spot is
- * sailed round first.
+ * sailed round first. All its passengers come off a ship in the same step.
  */
 public class CBehaviorDrop implements CRangedBehavior {
 	private static final float NEAR_WATER_MARGIN = 32f;
@@ -36,6 +38,8 @@ public class CBehaviorDrop implements CRangedBehavior {
 	 * (it does not drop at the cargo hold area as a ship does), then puts the units down on the point itself.
 	 */
 	private static final float FLYING_DROP_RANGE = 80f;
+	/** Measured on 1.29: a ship under way looks whether it can unload every 0.5 s from the start of the order. */
+	private static final int SHIP_LOOK_TICKS = CTimer.wholeSteps(0.5f);
 
 	private final CUnit unit;
 	private final CAbilityDrop ability;
@@ -43,6 +47,8 @@ public class CBehaviorDrop implements CRangedBehavior {
 	private AbilityPointTarget meetingPoint;
 	private AbilityPointTarget dropOrigin;
 	private int lastDropTick = 0;
+	@SavedDefault("0")
+	private int orderedTick;
 	private boolean dropping;
 	private float[] shoreSpot;
 
@@ -53,6 +59,7 @@ public class CBehaviorDrop implements CRangedBehavior {
 
 	public CBehavior reset(final CSimulation game, final AbilityPointTarget target) {
 		this.target = target;
+		this.orderedTick = game.getGameTurnTick();
 		this.meetingPoint = null;
 		this.dropOrigin = null;
 		this.dropping = false;
@@ -76,7 +83,10 @@ public class CBehaviorDrop implements CRangedBehavior {
 		}
 		float[] meeting = CargoReach.reachableOnTheWay(game, this.unit, target.x, target.y,
 				(x, y) -> dropSpotFrom(game, x, y) != null);
-		if (meeting == null) {
+		if (meeting != null) {
+			meeting = sailedUntilNextLook(game, meeting[0], meeting[1]);
+		}
+		else {
 			meeting = CargoReach.nearestReachable(game, this.unit, target.x, target.y);
 		}
 		this.meetingPoint = new AbilityPointTarget(meeting[0], meeting[1]);
@@ -84,6 +94,28 @@ public class CBehaviorDrop implements CRangedBehavior {
 			return unloadAtShore(game, cargoData);
 		}
 		return this.unit.getMoveBehavior().reset(this.meetingPoint, this, false);
+	}
+
+	/** The ship sails on towards the target from where it could first unload until it looks for that. */
+	private float[] sailedUntilNextLook(final CSimulation game, final float fromX, final float fromY) {
+		final double distance = StrictMath.hypot(this.target.x - fromX, this.target.y - fromY);
+		final double farthest = Math.min(distance,
+				this.unit.getSpeed() * SHIP_LOOK_TICKS * WarsmashConstants.SIMULATION_STEP_TIME);
+		final PathingGrid grid = game.getPathingGrid();
+		final float collisionSize = this.unit.getUnitType().getCollisionSize();
+		float x = fromX;
+		float y = fromY;
+		for (double sailed = WALK_CHECK_STEP; sailed <= farthest; sailed += WALK_CHECK_STEP) {
+			final float nextX = (float) (fromX + (((this.target.x - fromX) * sailed) / distance));
+			final float nextY = (float) (fromY + (((this.target.y - fromY) * sailed) / distance));
+			if (!grid.isPathable(nextX, nextY, this.unit.getMovementType(), collisionSize)
+					|| (dropSpotFrom(game, nextX, nextY) == null)) {
+				break;
+			}
+			x = nextX;
+			y = nextY;
+		}
+		return new float[] { x, y };
 	}
 
 	/**
@@ -217,7 +249,18 @@ public class CBehaviorDrop implements CRangedBehavior {
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
-		return this.dropping || !CAbilityCargoHold.canCarry(this.unit) || (dropSpot(simulation) != null) || isAtMeetingPoint();
+		return this.dropping || !CAbilityCargoHold.canCarry(this.unit) || isAtMeetingPoint()
+				|| (looks(simulation) && (dropSpot(simulation) != null));
+	}
+
+	@Override
+	public boolean isWithinRangeAtEndOfWay(final CSimulation simulation) {
+		return isWithinRange(simulation) || (dropSpot(simulation) != null);
+	}
+
+	private boolean looks(final CSimulation simulation) {
+		return (this.unit.getMovementType() != MovementType.FLOAT)
+				|| (((simulation.getGameTurnTick() - this.orderedTick) % SHIP_LOOK_TICKS) == 0);
 	}
 
 	@Override
@@ -226,6 +269,9 @@ public class CBehaviorDrop implements CRangedBehavior {
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
 		if (!this.dropping) {
+			if (!looks(simulation)) {
+				return this;
+			}
 			if (dropSpot(simulation) == null) {
 				// A ship stopped by the shore a little short of its meeting point drops as if it stood there.
 				if ((this.meetingPoint == null)
@@ -249,7 +295,8 @@ public class CBehaviorDrop implements CRangedBehavior {
 			return finish(simulation, cargoData);
 		}
 		final int gameTurnTick = simulation.getGameTurnTick();
-		final int durationTicks = CTimer.ceilSteps(cargoData.getDuration());
+		final int durationTicks = this.unit.getMovementType() == MovementType.FLOAT ? 0
+				: CTimer.ceilSteps(cargoData.getDuration());
 		if (durationTicks <= 0) {
 			while (cargoData.hasUnloadLine()) {
 				if (!dropOne(simulation, cargoData)) {

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.parsers.jass.ai;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -164,6 +165,51 @@ class MissionScriptTest {
 		assertEquals(hall(1), ai.attackCaptain.getGoalUnit());
 	}
 
+	/** Measured with a campaign's script, at 100, 60 and 30 % of life: the wave does not go on from building to building. */
+	@Test
+	void aWaveGoesHomeOnceItsBuildingHasFallenWhateverItsLife() throws Exception {
+		for (final float share : new float[] { 1, 0.6f, 0.3f }) {
+			for (final boolean campaign : new boolean[] { true, false }) {
+				final AIController ai = run("call SetIgnoreInjured(false)", "call InitAssault()", "call AddAssault(3, @foo)",
+						"call SuicidePlayer(Player(1), false)", "call Sleep(10000)");
+				ai.setCampaign(campaign);
+				final List<CUnit> fighters = fighters(3);
+				seconds(7);
+				final CUnit target = ai.attackCaptain.getGoalUnit();
+				assertTrue(target.isBuilding() && (target.getPlayerIndex() == 1));
+				final CUnit other = this.world.game.createUnit(target.getTypeId(), 1, target.getX(), target.getY() - 2000, 270);
+				for (final CUnit fighter : fighters) {
+					fighter.setPoint(target.getX() - 400, target.getY(), this.world.game.getWorldCollision(),
+							this.world.game.getRegionManager());
+					fighter.setLife(this.world.game, fighter.getMaximumLife() * share);
+				}
+				for (final CUnit unit : new ArrayList<>(this.world.game.getUnits())) {
+					if ((unit.getPlayerIndex() == 1) && (unit != target) && (unit != other)) {
+						this.world.game.removeUnit(unit);
+					}
+				}
+				seconds(3);
+				assertEquals(target, ai.attackCaptain.getGoalUnit());
+				target.kill(this.world.game);
+				seconds(2);
+				final String wave = share + (campaign ? " campaign" : " melee");
+				assertFalse(ai.attackCaptain.hasGoal(), wave);
+				final float left = distanceHome(ai, fighters);
+				seconds(5);
+				assertTrue(distanceHome(ai, fighters) < (left - 500), wave);
+				assertEquals(other.getMaximumLife(), other.getLife(), wave);
+			}
+		}
+	}
+
+	private static float distanceHome(final AIController ai, final List<CUnit> fighters) {
+		float farthest = 0;
+		for (final CUnit fighter : fighters) {
+			farthest = Math.max(farthest, (float) fighter.distance(ai.attackCaptain.getHomeX(), ai.attackCaptain.getHomeY()));
+		}
+		return farthest;
+	}
+
 	@Test
 	void theCaptainsHomeIsWhereTheScriptPutsIt() throws Exception {
 		final AIController ai = run("call SetCaptainHome(1, 5000, 5200)", "call SetCaptainHome(2, 4000, 4200)", "call Sleep(1)",
@@ -180,6 +226,42 @@ class MissionScriptTest {
 		assertEquals("2000,2200 2000,2200", homes(ai));
 		seconds(1);
 		assertEquals(own, homes(ai));
+	}
+
+	@Test
+	void aMineMadeInTheVeryStepOfCreateCaptainsCountsForTheHomes() throws Exception {
+		final AIController ai = run("call Sleep(100)");
+		seconds(1);
+		final CUnit hall = hall(0);
+		final CUnit first = ai.towns.get(0).getMine();
+		first.kill(this.world.game);
+		seconds(3);
+		ai.createCaptains();
+		assertEquals((int) hall.getX() + "," + (int) hall.getY() + " " + (int) hall.getX() + "," + (int) hall.getY(),
+				homes(ai));
+
+		final CUnit mine = this.world.game.createUnit(first.getTypeId(), first.getPlayerIndex(), hall.getX(),
+				hall.getY() + 800, 270);
+		mine.setGold(12500);
+		ai.createCaptains();
+		assertEquals((int) hall.getX() + "," + (int) (hall.getY() - 300) + " " + (int) hall.getX() + ","
+				+ (int) ((hall.getY() + mine.getY()) / 2), homes(ai));
+	}
+
+	@Test
+	void aMineMadeInTheVeryStepOfTheFirstCreateCaptainsIsTheTowns() throws Exception {
+		final AIController ai = run("call Sleep(100)");
+		seconds(1);
+		final CUnit hall = hall(0);
+		final CUnit first = ai.towns.get(0).getMine();
+		first.kill(this.world.game);
+		seconds(3);
+		ai.towns.clear();
+		final CUnit mine = this.world.game.createUnit(first.getTypeId(), first.getPlayerIndex(), hall.getX(),
+				hall.getY() + 800, 270);
+		mine.setGold(12500);
+		ai.createCaptains();
+		assertEquals(mine, ai.towns.get(0).getMine());
 	}
 
 	private static String homes(final AIController ai) {

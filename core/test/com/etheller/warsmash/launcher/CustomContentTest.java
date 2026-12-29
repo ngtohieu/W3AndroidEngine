@@ -185,6 +185,27 @@ class CustomContentTest {
 	}
 
 	@Test
+	void onlyAMapPutIntoTheContentFolderByImportingCanBeDeletedAlone() throws IOException {
+		final File root = new File(this.temp, "content");
+		write(new File(root, "Maps/Custom/a.w3x"), "a");
+		write(new File(root, "Maps/Custom/b.w3x"), "b");
+		write(new File(root, "Maps/Custom/notes.txt"), "n");
+		write(new File(root, "Maps/Custom/Download/other.w3x"), "o");
+		write(new File(root, "Maps/Melee/m.w3m"), "m");
+		write(new File(root, "Maps/Top.w3x"), "t");
+
+		final File imported = CustomContent.importedMap(root, "Maps\\Custom\\a.w3x");
+		assertEquals(new File(root, "Maps/Custom/a.w3x"), imported);
+		assertEquals(imported, CustomContent.importedMap(root, "maps\\custom\\a.w3x"));
+		for (final String other : new String[] { "Maps\\Custom\\gone.w3x", "Maps\\Custom\\notes.txt",
+			"Maps\\Custom\\Download\\other.w3x", "Maps\\Custom\\Download/other.w3x", "Maps\\Custom\\..\\Top.w3x",
+			"Maps\\Custom\\../Top.w3x", "Maps\\Melee\\m.w3m", "Maps\\Top.w3x" }) {
+			assertNull(CustomContent.importedMap(root, other), other);
+		}
+		assertNull(CustomContent.importedMap(null, "Maps\\Custom\\a.w3x"));
+	}
+
+	@Test
 	void onlyTheMapsFolderOfTheContentFolderIsOfferedAsGameData() throws Exception {
 		final File root = new File(this.temp, "content");
 		write(new File(root, "Maps/Custom/a.w3x"), "a");
@@ -230,6 +251,26 @@ class CustomContentTest {
 
 		assertTrue(map.delete());
 		assertNotEquals(replaced, GameCatalog.mapFingerprint(ini));
+	}
+
+	@Test
+	void aDownloadedMapCanBeDeletedLikeAnImportedOne() throws Exception {
+		final File root = new File(this.temp, "content");
+		final File file = new File(root, "Maps/Custom/Downloaded/a.w3x");
+		assertTrue(file.getParentFile().mkdirs());
+		write(file, "1");
+		final File unpacked = new File(root, "Maps/Custom/Downloaded/b.w3x");
+		assertTrue(unpacked.mkdirs());
+		write(new File(unpacked, "war3map.j"), "1");
+
+		assertEquals(file, CustomContent.importedMap(root, "Maps\\Custom\\Downloaded\\a.w3x"));
+		assertEquals(unpacked, CustomContent.importedMap(root, "maps\\custom\\downloaded\\b.w3x"));
+		assertNull(CustomContent.importedMap(root, "Maps\\Custom\\Downloaded\\none.w3x"));
+		assertNull(CustomContent.importedMap(root, "Maps\\Custom\\Downloaded\\..\\a.w3x"));
+		assertNull(CustomContent.importedMap(root, "Maps\\Custom\\Other\\a.w3x"));
+		assertTrue(CustomContent.deleteMap(file));
+		assertTrue(CustomContent.deleteMap(unpacked));
+		assertFalse(unpacked.exists());
 	}
 
 	@Test

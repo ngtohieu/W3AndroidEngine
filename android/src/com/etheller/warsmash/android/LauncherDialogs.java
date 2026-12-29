@@ -7,6 +7,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -47,6 +48,8 @@ final class LauncherDialogs extends LauncherViews {
 	View[] dialogButtons;
 	/** A dialog that only its own buttons close (the first profile). */
 	boolean dialogLocked;
+	/** The open menu of a drop-down in the open dialog. */
+	private View menu;
 	private final ArrayDeque<Runnable> queuedQuestions = new ArrayDeque<>();
 
 	LauncherDialogs(final LauncherActivity activity) {
@@ -56,7 +59,7 @@ final class LauncherDialogs extends LauncherViews {
 	/** The open menu of a drop-down, under it or, near the bottom, over it; a player colour menu is a palette. */
 	void showChoices(final View anchor, final String[] items, final int selected, final float textSize,
 			final int[] colors, final boolean[] taken, final IntConsumer chosen) {
-		if (this.dialog != null) {
+		if ((this.menu != null) || ((this.dialog != null) && (colors != null))) {
 			return;
 		}
 		if (colors != null) {
@@ -93,12 +96,15 @@ final class LauncherDialogs extends LauncherViews {
 		}
 		final FrameLayout scrim = new FrameLayout(this.activity);
 		scrim.setClickable(true);
-		scrim.setOnClickListener(v -> closeDialog());
+		scrim.setOnClickListener(v -> closeMenu());
 		final LinearLayout list = new LinearLayout(this.activity);
 		list.setOrientation(LinearLayout.VERTICAL);
-		list.setBackground(new LauncherKit.FrameDrawable(this.activity.art.bitmap(SkinArt.EDIT_BORDER), px(edge))
-				.filled(Color.BLACK).fillInset(px(edge * 0.4f)).fallback(Color.rgb(0x03, 0x04, 0x0A))
-				.line(this.activity.art.line()));
+		// Forsaken Kingdom opens its drop-down lists on a teal tile with rims of its own.
+		list.setBackground(this.activity.art.forsaken() && this.activity.art.has(SkinArt.DROPDOWN)
+				? new BitmapDrawable(this.activity.getResources(), this.activity.art.bitmap(SkinArt.DROPDOWN))
+				: new LauncherKit.FrameDrawable(this.activity.art.bitmap(SkinArt.EDIT_BORDER), px(edge))
+						.filled(Color.BLACK).fillInset(px(edge * 0.4f)).fallback(Color.rgb(0x03, 0x04, 0x0A))
+						.line(this.activity.art.line()));
 		list.setPadding(px(edge), px(edge), px(edge), px(edge));
 		list.setClickable(true);
 		for (int i = 0; i < items.length; i++) {
@@ -108,7 +114,7 @@ final class LauncherDialogs extends LauncherViews {
 			item.setPadding(px(padLeft), 0, px(padRight), 0);
 			markRow(item, i == selected);
 			onTap(item, false, v -> {
-				closeDialog();
+				closeMenu();
 				chosen.accept(choice);
 			});
 			list.addView(item, new LinearLayout.LayoutParams(MATCH, px(itemH)));
@@ -118,7 +124,14 @@ final class LauncherDialogs extends LauncherViews {
 		scroll.addView(list, new FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 		place(scrim, scroll, x, y, w, h);
 		this.activity.root.addView(scrim, new FrameLayout.LayoutParams(MATCH, MATCH));
-		this.dialog = scrim;
+		if (this.dialog != null) {
+			// The menu of a dialog lies over it, and the dialog stays when it closes.
+			hideKeyboard(this.dialog);
+			this.menu = scrim;
+		}
+		else {
+			this.dialog = scrim;
+		}
 		if (selected > 0) {
 			scroll.post(() -> scroll.scrollTo(0, px(selected * itemH) - ((scroll.getHeight() - px(itemH)) / 2)));
 		}
@@ -312,7 +325,31 @@ final class LauncherDialogs extends LauncherViews {
 				new Runnable[] { null, this.activity::leaveLauncher }, this.activity.art.bitmap(SkinArt.QUESTION));
 	}
 
+	/** Closes the menu that is open, over a dialog or by itself. */
+	private void closeMenu() {
+		if (this.menu == null) {
+			closeDialog();
+			return;
+		}
+		this.activity.root.removeView(this.menu);
+		this.menu = null;
+	}
+
+	/** What the back button does to an open dialog: its menu closes first, and one that has to be answered stays. */
+	void goBack() {
+		if (this.menu != null) {
+			closeMenu();
+		}
+		else if (!this.dialogLocked) {
+			closeDialog();
+		}
+	}
+
 	void closeDialog() {
+		if (this.menu != null) {
+			this.activity.root.removeView(this.menu);
+			this.menu = null;
+		}
 		if (this.dialog != null) {
 			hideKeyboard(this.dialog);
 			this.activity.root.removeView(this.dialog);

@@ -18,6 +18,7 @@ import android.util.Log;
 import com.etheller.warsmash.parsers.fdf.DataSourceFDFParserBuilder;
 import com.etheller.warsmash.units.HashedGameObject;
 import com.etheller.warsmash.util.ImageUtils;
+import com.etheller.warsmash.util.KeptBetweenGames;
 
 
 /**
@@ -186,6 +187,7 @@ final class MemoryState {
 		noteAsync(context, event);
 		ImageUtils.dropPrefetched();
 		HashedGameObject.releaseSharedValues();
+		KeptBetweenGames.release();
 		DataSourceFDFParserBuilder.releaseParsed();
 		SAMPLER.execute(() -> {
 			System.gc();

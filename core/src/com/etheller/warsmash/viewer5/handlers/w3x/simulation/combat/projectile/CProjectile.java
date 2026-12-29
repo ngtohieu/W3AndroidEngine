@@ -28,6 +28,8 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 	protected boolean done;
 	private final CUnit source;
 	private boolean reflected = false;
+	/** Of a spell a unit cast without an order, which what the missile does belongs to. */
+	private boolean ofOrderlessCast;
 	private float launchLead;
 	/** Launch time of a missile on the 1.29 missile clock; NaN for others and in games saved before it. */
 	private double missileClockLaunch = Double.NaN;
@@ -160,7 +162,7 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 		final double hitTime = onMissileClock(
 				(CTimer.currentTime(game) + WarsmashConstants.SIMULATION_STEP_TIME) - earlyBy);
 		if (hitTime <= (CTimer.currentTime(game) + HIT_TIME_EPSILON)) {
-			onHitTarget(game);
+			hit(game);
 			return;
 		}
 		hitLater(game, hitTime);
@@ -184,7 +186,7 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 
 	private void hitOn(final CSimulation game, final double hitTime) {
 		if (hitTime <= (CTimer.currentTime(game) + HIT_TIME_EPSILON)) {
-			onHitTarget(game);
+			hit(game);
 		}
 		else {
 			hitLater(game, hitTime);
@@ -204,7 +206,7 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 
 			@Override
 			public void onFire(final CSimulation simulation) {
-				onHitTarget(simulation);
+				hit(simulation);
 			}
 		};
 		timer.startAt(game, hitTime);
@@ -243,7 +245,7 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 		}
 		this.done = true;
 		if (Double.isNaN(this.missileClockLaunch)) {
-			onHitTarget(game);
+			hit(game);
 		}
 		else {
 			hitLater(game, firstMissileTick());
@@ -251,6 +253,25 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 	}
 
 	protected abstract void onHitTarget(CSimulation game);
+
+	private void hit(final CSimulation game) {
+		final boolean before = enterCast(game);
+		try {
+			onHitTarget(game);
+		}
+		finally {
+			game.setInOrderlessCast(before);
+		}
+	}
+
+	/** To be undone with what it returns. */
+	protected final boolean enterCast(final CSimulation game) {
+		return game.setInOrderlessCast(this.ofOrderlessCast || game.isInOrderlessCast());
+	}
+
+	public void setOfOrderlessCast(final boolean ofOrderlessCast) {
+		this.ofOrderlessCast = ofOrderlessCast;
+	}
 
 	/** A unit target that left the game (removed, or removal pending in this step) or is hidden (loaded) takes no hit. */
 	protected final boolean isTargetGone(final CSimulation game) {

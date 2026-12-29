@@ -53,7 +53,7 @@ public final class UnitFrameState {
 	public static final int ALARM = 1 << 25;
 	/** Being built for the first time (an upgrade is {@link #CONSTRUCTING} but not this). */
 	public static final int RISING = 1 << 26;
-	/** A hero that is no illusion: the units the new hero bars are drawn for. */
+	/** A hero the local player sees as one: the units the new hero bars are drawn for (see {@link #showsHeroBar}). */
 	public static final int HERO_BAR = 1 << 27;
 	/** The local player cannot target the unit at all (Locust): clicks go through it. */
 	public static final int UNTARGETABLE_BY_LOCAL = 1 << 28;
@@ -61,6 +61,8 @@ public final class UnitFrameState {
 	public static final int HIDE_HERO_MINIMAP = 1 << 29;
 	/** Paused, as a unit inside a transport, a burrow or a Kodo Beast is. */
 	public static final int PAUSED = 1 << 30;
+	/** The local player saw this structure through a reveal made while the map was setting up. */
+	public static final int SEEN_AT_START = 1 << 31;
 
 	// targetClass: how the local player sees the unit (cursor colour, targeting rejection)
 	public static final int TARGET_ALLY = 1;
@@ -123,6 +125,8 @@ public final class UnitFrameState {
 	public int[] level = new int[0];
 	/** The hero's level (0 for a unit that is no hero), shown in its bar. */
 	public int[] heroLevel = new int[0];
+	/** The local player's workers at the gold mine: inside, on their way to it and bringing its gold home. */
+	public int[] mineWorkers = new int[0];
 	/** Collision size, for picking a building that is still rising. */
 	public float[] collisionSize = new float[0];
 
@@ -186,7 +190,46 @@ public final class UnitFrameState {
 		System.arraycopy(other.relation, 0, relation, 0, n);
 		System.arraycopy(other.level, 0, level, 0, n);
 		System.arraycopy(other.heroLevel, 0, heroLevel, 0, n);
+		System.arraycopy(other.mineWorkers, 0, mineWorkers, 0, n);
 		System.arraycopy(other.collisionSize, 0, collisionSize, 0, n);
+	}
+
+	/** Everything in a row of another frame into a row of this one. */
+	void copyRow(final UnitFrameState other, final int from, final int to) {
+		handle[to] = other.handle[from];
+		serial[to] = other.serial[from];
+		typeId[to] = other.typeId[from];
+		owner[to] = other.owner[from];
+		x[to] = other.x[from];
+		y[to] = other.y[from];
+		z[to] = other.z[from];
+		facing[to] = other.facing[from];
+		speed[to] = other.speed[from];
+		scale[to] = other.scale[from];
+		movementType[to] = other.movementType[from];
+		flags[to] = other.flags[from];
+		invisLevels[to] = other.invisLevels[from];
+		targetClass[to] = other.targetClass[from];
+		hpFraction[to] = other.hpFraction[from];
+		life[to] = other.life[from];
+		manaFraction[to] = other.manaFraction[from];
+		playerColor[to] = other.playerColor[from];
+		vertexColor[to] = other.vertexColor[from];
+		orderId[to] = other.orderId[from];
+		queueFirstType[to] = other.queueFirstType[from];
+		pathCount[to] = other.pathCount[from];
+		teamPlayer[to] = other.teamPlayer[from];
+		fadeRemaining[to] = other.fadeRemaining[from];
+		fadeTimeout[to] = other.fadeTimeout[from];
+		constructRatio[to] = other.constructRatio[from];
+		decayTime[to] = other.decayTime[from];
+		landmark[to] = other.landmark[from];
+		relation[to] = other.relation[from];
+		level[to] = other.level[from];
+		heroLevel[to] = other.heroLevel[from];
+		mineWorkers[to] = other.mineWorkers[from];
+		collisionSize[to] = other.collisionSize[from];
+		System.arraycopy(other.path, from * PATH_POINTS * 2, path, to * PATH_POINTS * 2, PATH_POINTS * 2);
 	}
 
 	/** Row of the handle, or -1; binary search because rows are sorted by handle. */
@@ -238,6 +281,17 @@ public final class UnitFrameState {
 		relation = Arrays.copyOf(relation, capacity);
 		level = Arrays.copyOf(level, capacity);
 		heroLevel = Arrays.copyOf(heroLevel, capacity);
+		mineWorkers = Arrays.copyOf(mineWorkers, capacity);
 		collisionSize = Arrays.copyOf(collisionSize, capacity);
+	}
+
+	/**
+	 * Whether a unit has the hero bar. To a player not allied with its owner an illusion of a hero looks as the hero
+	 * does; the owner's side, and a viewer who is no player, can tell it apart.
+	 *
+	 * @param seesIllusions whether the viewer is one who is shown that the unit is an illusion
+	 */
+	public static boolean showsHeroBar(final boolean hero, final boolean illusion, final boolean seesIllusions) {
+		return hero && !(illusion && seesIllusions);
 	}
 }

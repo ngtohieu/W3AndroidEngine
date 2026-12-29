@@ -23,8 +23,11 @@ public abstract class EventObjectEmitter<EMITTER_OBJECT extends EventObjectEmitt
 			final int keyframe = emitterObject.getValue(valueHeap, instance);
 
 			if (keyframe != this.lastEmissionKey) {
-				this.currentEmission += 1;
 				this.lastEmissionKey = keyframe;
+				if (keyframe != -1) {
+					// before its first key a global sequence that starts over has no event
+					this.currentEmission += 1;
+				}
 			}
 		}
 

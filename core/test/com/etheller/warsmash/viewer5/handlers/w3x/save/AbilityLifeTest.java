@@ -42,8 +42,12 @@ class AbilityLifeTest extends LifeWorld {
 	private static final Set<String> RISES_AGAIN = Set.of("ACrn", "AOre", "Aphx");
 	/** What the test's own units have no data for: a form without a type, the soul in a trap, a bought sight. */
 	private static final Set<String> NOT_CAST = Set.of("Aply", "AOhx", "AIso", "Ashs");
-	/** What a new level does to the life an item gives is not known: the life bonus keeps that of the first level. */
-	private static final Set<String> LEVEL_NOT_MEASURED = Set.of("AIml");
+	/**
+	 * What a new level does to the life an item gives is not known: the life bonus keeps that of the first level. Neither
+	 * is what becomes of a unit in an aura for melee or ranged attackers that at its second level, by the numbers of this
+	 * test, names neither.
+	 */
+	private static final Set<String> LEVEL_NOT_MEASURED = Set.of("AIml", "AEar", "AOac", "Aakb");
 
 	private enum Event {
 		REMOVED, LEVEL, LEVEL_WHILE_OFF, OFF_AND_ON, OFF_AND_REMOVED, TYPE, OFF_AND_TYPE, OWNER, DEATH, LOADED

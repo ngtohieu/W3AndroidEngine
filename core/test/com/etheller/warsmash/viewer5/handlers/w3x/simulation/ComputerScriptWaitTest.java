@@ -55,6 +55,13 @@ class ComputerScriptWaitTest {
 			"    call Nested()", //
 			"    set done = 1", //
 			"endfunction", //
+			"function Loops takes nothing returns nothing", //
+			"    loop", //
+			"        call Sleep(0.33)", //
+			"        set done = done + 1", //
+			"        exitwhen done >= 100", //
+			"    endloop", //
+			"endfunction", //
 			"function Sleeps takes nothing returns nothing", //
 			"    call Sleep(5)", //
 			"    set done = 1", //
@@ -134,6 +141,18 @@ class ComputerScriptWaitTest {
 		assertEquals(1, read("done"));
 		steps(2 * STEPS_PER_SECOND);
 		assertEquals(first, read("count"));
+	}
+
+	/** A wait is the exact time, and the next one counts from when the last was due. */
+	@Test
+	void aHundredShortWaitsTakeTheirSumOfTime() {
+		start("Loops");
+		steps(1);
+		// The first wait starts at the first step; 100 of 0.33 s are 660 steps.
+		steps(659);
+		assertEquals(99, read("done"));
+		steps(1);
+		assertEquals(100, read("done"));
 	}
 
 	@Test

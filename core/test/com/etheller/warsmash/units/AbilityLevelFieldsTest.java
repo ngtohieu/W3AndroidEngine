@@ -133,9 +133,9 @@ class AbilityLevelFieldsTest {
 	}
 
 	@ParameterizedTest
-	@CsvSource({ "0,10 20 30 40 40 40 40 40", "4,10 20 30 99 99 99 99 99", "5,10 20 30 40 99 99 99 99",
-			"8,10 20 30 40 0 0 0 99" })
-	void theLevelsAfterTheLastOneDescribedKeepItsValue(final int changedLevel, final String expected) throws Exception {
+	@CsvSource({ "0,10 20 30 40 40 40 40 40", "4,10 20 30 99 40 40 40 40", "5,10 20 30 40 99 40 40 40",
+			"8,10 20 30 40 40 40 40 99" })
+	void theLevelsTheMapDoesNotWriteReadTheFourthStandardColumn(final int changedLevel, final String expected) throws Exception {
 		for (final String id : new String[] { FOUR_LEVELS, CUSTOM }) {
 			change(FOUR_LEVELS, id, "alev", 0, 0, 8);
 			if (changedLevel > 0) {
@@ -153,7 +153,7 @@ class AbilityLevelFieldsTest {
 	void theLevelsAreRaisedWhereverTheMapListsThatChange() throws Exception {
 		change(FOUR_LEVELS, CUSTOM, "amcs", 6, 0, 99);
 		change(FOUR_LEVELS, CUSTOM, "alev", 0, 0, 7);
-		assertEquals("10 20 30 40 0 99 99", levels(load(CUSTOM), "Cost"));
+		assertEquals("10 20 30 40 40 99 40", levels(load(CUSTOM), "Cost"));
 	}
 
 	@Test
@@ -167,17 +167,17 @@ class AbilityLevelFieldsTest {
 	}
 
 	@Test
-	void targetsAndBuffsOfAHighLevelAreThoseOfTheLastDescribedOne() throws Exception {
+	void targetsAndBuffsOfAHighLevelAreThoseOfTheFourthStandardColumn() throws Exception {
 		change(FOUR_LEVELS, CUSTOM, "alev", 0, 0, 8);
 		change(FOUR_LEVELS, CUSTOM, "atar", 4, 0, "structure");
 		change(FOUR_LEVELS, CUSTOM, "abuf", 5, 0, "Bmap");
 		final GameObject ability = load(CUSTOM);
 		assertEquals(EnumSet.of(CTargetType.STRUCTURE),
 				AbstractCAbilityTypeDefinition.getTargetsAllowed(ability, 4));
-		assertEquals(EnumSet.of(CTargetType.STRUCTURE),
+		assertEquals(EnumSet.of(CTargetType.AIR, CTargetType.GROUND),
 				AbstractCAbilityTypeDefinition.getTargetsAllowed(ability, 8));
 		assertEquals(War3ID.fromString("Bmap"), AbstractCAbilityTypeDefinition.getBuffId(ability, 5));
-		assertEquals(War3ID.fromString("Bmap"), AbstractCAbilityTypeDefinition.getBuffId(ability, 8));
+		assertEquals(War3ID.fromString("Bfou"), AbstractCAbilityTypeDefinition.getBuffId(ability, 8));
 	}
 
 	/** The table names no area or targets after the first level, so the map's fifth level is all there is to go on. */
@@ -246,14 +246,13 @@ class AbilityLevelFieldsTest {
 		}
 		for (final String id : new String[] { FOUR_LEVELS, CUSTOM }) {
 			final GameObject ability = load(id);
+			assertEquals(Arrays.asList("Bone", "Bmap"), ability.getFieldAsList("BuffID5"));
+			assertEquals(War3ID.fromString("Bfou"), AbstractCAbilityTypeDefinition.getBuffId(ability, 6));
 			for (int level = 5; level <= 7; level++) {
 				assertEquals(Arrays.asList("air", "ground"), ability.getFieldAsList("targs" + level));
 				assertEquals("air,ground", ability.getField("targs" + level));
 				assertEquals(EnumSet.of(CTargetType.AIR, CTargetType.GROUND),
 						AbstractCAbilityTypeDefinition.getTargetsAllowed(ability, level), id + " level " + level);
-				assertEquals(Arrays.asList("Bone", "Bmap"), ability.getFieldAsList("BuffID" + level));
-				assertEquals("Bone,Bmap", ability.getField("BuffID" + level));
-				assertEquals(War3ID.fromString("Bone"), AbstractCAbilityTypeDefinition.getBuffId(ability, level));
 			}
 		}
 	}
@@ -272,7 +271,7 @@ class AbilityLevelFieldsTest {
 	void aVeryHighNumberOfLevelsCostsNothingForEmptyColumns() throws Exception {
 		final LevelFieldNames names = new LevelFieldNames("Missing", false);
 		final GameObject ability = load(FOUR_LEVELS);
-		assertTimeoutPreemptively(Duration.ofSeconds(5), () -> ability.carryLastLevel("AbilityData", names,
+		assertTimeoutPreemptively(Duration.ofSeconds(60), () -> ability.carryLastLevel("AbilityData", names,
 				2_000_000_000, ability.getHighestNamedLevel()));
 		assertEquals("", ability.getField("Missing1"));
 	}

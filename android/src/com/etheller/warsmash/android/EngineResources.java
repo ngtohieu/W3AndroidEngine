@@ -1,10 +1,8 @@
 package com.etheller.warsmash.android;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -139,8 +137,14 @@ final class EngineResources {
 
 	private static void copyAll(final Context context, final Set<String> shipped, final File target)
 			throws IOException {
+		final Set<File> folders = new LinkedHashSet<>();
 		for (final String path : shipped) {
-			copyAsset(context, ASSET_ROOT + "/" + path, new File(target, path));
+			final File file = new File(target, path);
+			copyAsset(context, ASSET_ROOT + "/" + path, file);
+			folders.add(file.getParentFile());
+		}
+		for (final File folder : folders) {
+			AtomicFileWrite.sweepFolder(folder);
 		}
 	}
 
@@ -242,14 +246,16 @@ final class EngineResources {
 		if (target.exists() && !target.canWrite()) {
 			target.delete();
 		}
-		try (InputStream in = context.getAssets().open(assetPath);
-				OutputStream out = new FileOutputStream(target)) {
-			final byte[] buffer = new byte[8192];
-			int read;
-			while ((read = in.read(buffer)) != -1) {
-				out.write(buffer, 0, read);
+		// An unpack that is stopped must not leave a half file under a name that the engine reads.
+		AtomicFileWrite.write(target, out -> {
+			try (InputStream in = context.getAssets().open(assetPath)) {
+				final byte[] buffer = new byte[8192];
+				int read;
+				while ((read = in.read(buffer)) != -1) {
+					out.write(buffer, 0, read);
+				}
 			}
-		}
+		});
 	}
 
 	private static void pruneEmptyParents(File folder, final File root) {

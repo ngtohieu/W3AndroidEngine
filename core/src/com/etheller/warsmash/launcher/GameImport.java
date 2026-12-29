@@ -72,6 +72,8 @@ public final class GameImport {
 		NO_GAME_DATA,
 		/** The game's files changed during the build. */
 		SOURCE_CHANGED,
+		/** Another launcher, or another window of this one, writes the game data folder. */
+		TARGET_BUSY,
 		IO
 	}
 
@@ -81,11 +83,24 @@ public final class GameImport {
 		public final Failure failure;
 		/** The file concerned, or empty. */
 		public final String file;
+		/** What is wrong with a game that is {@link Failure#BLOCKED}. */
+		public final List<GameSetup.Problem> problems;
 
 		public Failed(final Failure failure, final String file, final String message, final Throwable cause) {
+			this(failure, file, Collections.emptyList(), message, cause);
+		}
+
+		/** A game with problems that stop it from being used. */
+		public Failed(final Failure failure, final List<GameSetup.Problem> problems, final String message) {
+			this(failure, "", problems, message, null);
+		}
+
+		private Failed(final Failure failure, final String file, final List<GameSetup.Problem> problems,
+				final String message, final Throwable cause) {
 			super(message, cause);
 			this.failure = failure;
 			this.file = file == null ? "" : file;
+			this.problems = problems;
 		}
 
 		public Failed(final Failure failure, final String file) {
@@ -219,6 +234,7 @@ public final class GameImport {
 	private Pause pause = Pause.NONE;
 	private Failure failure = Failure.NONE;
 	private String failedFile = "";
+	private List<GameSetup.Problem> problems = Collections.emptyList();
 	private File source;
 	private Plan plan;
 	private long freeBytes;
@@ -248,6 +264,11 @@ public final class GameImport {
 
 	public synchronized Failure failure() {
 		return this.failure;
+	}
+
+	/** What is wrong with a game that is {@link Failure#BLOCKED}. */
+	public synchronized List<GameSetup.Problem> problems() {
+		return this.problems;
 	}
 
 	public synchronized String failedFile() {
@@ -308,6 +329,7 @@ public final class GameImport {
 		this.progress = null;
 		this.failure = Failure.NONE;
 		this.failedFile = "";
+		this.problems = Collections.emptyList();
 		this.pause = Pause.NONE;
 		this.builtMillis = 0;
 		this.runningSince = -1;
@@ -479,6 +501,11 @@ public final class GameImport {
 		this.failedFile = file == null ? "" : file;
 		this.phase = Phase.FAILED;
 		log("failed " + failure + (this.failedFile.isEmpty() ? "" : " " + this.failedFile));
+	}
+
+	public synchronized void fail(final Failed failed) {
+		this.problems = failed.problems;
+		fail(failed.failure, failed.file);
 	}
 
 	/** Ends the build because its files do not fit, with the space that is free now. */

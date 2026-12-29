@@ -59,10 +59,10 @@ public abstract class SkeletalNode extends GenericNode {
 		this.matrixBase = matrixBase;
 		this.extras = extras;
 		this.extraBase = extraBase;
-		this.pivot = new Vector3();
-		this.localLocation = new Vector3();
-		this.localRotation = new Quaternion(0, 0, 0, 1);
-		this.localScale = new Vector3(1, 1, 1);
+		this.pivot = NO_TRANSLATION;
+		this.localLocation = NO_TRANSLATION;
+		this.localRotation = NO_ROTATION;
+		this.localScale = NO_SCALING;
 		start();
 	}
 
@@ -433,29 +433,31 @@ public abstract class SkeletalNode extends GenericNode {
 		}
 	}
 
-	/** Makes this node hold the default pose of its own where it only shared it (see the constants above). */
+	/** Lets this node read the default pose all share, or gives it one of its own to be written to. */
 	public void shareDefaultPose(final boolean translation, final boolean rotation, final boolean scaling) {
 		if (translation) {
 			this.localLocation = NO_TRANSLATION;
 		}
+		else if (this.localLocation == NO_TRANSLATION) {
+			this.localLocation = new Vector3(NO_TRANSLATION);
+		}
 		if (rotation) {
 			this.localRotation = NO_ROTATION;
+		}
+		else if (this.localRotation == NO_ROTATION) {
+			this.localRotation = new Quaternion(NO_ROTATION);
 		}
 		if (scaling) {
 			this.localScale = NO_SCALING;
 		}
-	}
-
-	public void ownLocalPose() {
-		if (this.localLocation == NO_TRANSLATION) {
-			this.localLocation = new Vector3(NO_TRANSLATION);
-		}
-		if (this.localRotation == NO_ROTATION) {
-			this.localRotation = new Quaternion(NO_ROTATION);
-		}
-		if (this.localScale == NO_SCALING) {
+		else if (this.localScale == NO_SCALING) {
 			this.localScale = new Vector3(NO_SCALING);
 		}
+	}
+
+	/** Makes this node hold the default pose of its own where it only shared it (see the constants above). */
+	public void ownLocalPose() {
+		shareDefaultPose(false, false, false);
 	}
 
 	public void setOverrideWorldRotation(final Quaternion overrideLocalRotation) {

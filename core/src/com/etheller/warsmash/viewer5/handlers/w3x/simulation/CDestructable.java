@@ -4,12 +4,16 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CDestructableBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -21,7 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
-public class CDestructable extends CWidget {
+public class CDestructable extends CWidget implements SavedAddedFields {
 
 	private final CDestructableType destType;
 	private final RemovablePathingMapInstance pathingInstance;
@@ -34,6 +38,10 @@ public class CDestructable extends CWidget {
 	private CUnitAnimationListener peerAnimationListener;
 	@SavedTransient
 	private boolean simulationListenerSet;
+	private CWalkableState walkableState;
+	/** Who holds it for the height on it, told when it is removed. */
+	@SavedTransient
+	private Consumer<CDestructable> walkableRemoval;
 	@SavedTransient
 	private Supplier<? extends CUnitAnimationListener> unitAnimationListenerSource;
 	private boolean removedFromGame;
@@ -43,6 +51,9 @@ public class CDestructable extends CWidget {
 	private boolean invulnerable;
 	private boolean blighted;
 	private Rectangle registeredEnumRectangle;
+	/** The number of its coming into the cell of the map it is in; 0 in a save from before they were counted. */
+	@SavedDefault("0")
+	long cellEntry;
 
 	private List<CDestructableBuff> buffs;
 	private float maxLifeOverride = -1;
@@ -53,6 +64,8 @@ public class CDestructable extends CWidget {
 	private Integer scriptPlayerColor;
 	private float[] scriptVertexColor;
 	private boolean scriptHidden;
+	/** The type a script made it look like, or null for its own; it stays of its own type in all else. */
+	private War3ID scriptSkin;
 
 	public CDestructable(final int handleId, final float x, final float y, final float life,
 			final CDestructableType destTypeInstance, final RemovablePathingMapInstance pathingInstance,
@@ -93,9 +106,52 @@ public class CDestructable extends CWidget {
 		this.scriptVertexColor = scriptVertexColor;
 	}
 
+	/** The type a script made the destructable look like, or null for its own. */
+	public War3ID getScriptSkin() {
+		return this.scriptSkin;
+	}
+
+	public void setScriptSkin(final War3ID scriptSkin) {
+		this.scriptSkin = scriptSkin;
+	}
+
 	/** Whether a script hid the destructable. */
 	public boolean isScriptHidden() {
 		return this.scriptHidden;
+	}
+
+	/** Null for one that is not walked on. */
+	public CWalkableState getWalkableState() {
+		return this.walkableState;
+	}
+
+	public void setWalkableState(final CWalkableState walkableState) {
+		this.walkableState = walkableState;
+	}
+
+	public void setWalkableRemoval(final Consumer<CDestructable> walkableRemoval) {
+		this.walkableRemoval = walkableRemoval;
+	}
+
+	/** What the loading game knows of a walkable one is from its start: one that has fallen since stays down. */
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("walkableState") && (this.walkableState != null)) {
+			this.walkableState.play(isDead() ? "death" : "stand", -1000000);
+		}
+	}
+
+	/** Keeps up with the animation a script or a change of life gives it, for the height on it. */
+	public void playWalkableAnimation(final CSimulation simulation, final String animation) {
+		if (this.walkableState != null) {
+			this.walkableState.play(animation, simulation.getGameTurnTick());
+		}
+	}
+
+	public void queueWalkableAnimation(final CSimulation simulation, final String animation) {
+		if (this.walkableState != null) {
+			this.walkableState.queue(animation, simulation.getGameTurnTick());
+		}
 	}
 
 	public void setScriptHidden(final boolean scriptHidden) {
@@ -170,6 +226,7 @@ public class CDestructable extends CWidget {
 	}
 
 	private void kill(final CSimulation simulation) {
+		playWalkableAnimation(simulation, "death");
 		if (this.pathingInstance != null) {
 			// out of the grid first, so that its cells change once
 			this.pathingInstance.remove();
@@ -197,6 +254,8 @@ public class CDestructable extends CWidget {
 			kill(simulation);
 		}
 		else if (!isDead() && wasDead) {
+			playWalkableAnimation(simulation, "birth");
+			queueWalkableAnimation(simulation, "stand");
 			if (this.pathingInstanceDeath != null) {
 				this.pathingInstanceDeath.remove();
 			}
@@ -270,6 +329,14 @@ public class CDestructable extends CWidget {
 		if (!this.simulationListenerSet) {
 			this.unitAnimationListener = peerAnimationListener;
 		}
+	}
+
+	/** The listener the peer made, made now if the peer has left it for when it is first asked for; render side only. */
+	public CUnitAnimationListener makePeerAnimationListener() {
+		if ((this.peerAnimationListener == null) && (this.unitAnimationListenerSource != null)) {
+			return this.unitAnimationListenerSource.get();
+		}
+		return this.peerAnimationListener;
 	}
 
 	/** With a simulation thread: the listener the simulation calls, made before the peer exists. */
@@ -409,6 +476,9 @@ public class CDestructable extends CWidget {
 			changed(cSimulation);
 		}
 		this.removedFromGame = true;
+		if (this.walkableRemoval != null) {
+			this.walkableRemoval.accept(this);
+		}
 	}
 
 	/** Whether the game was asked to remove it and does so at the end of the step it is in. */

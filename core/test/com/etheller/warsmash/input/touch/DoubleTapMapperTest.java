@@ -19,6 +19,12 @@ class DoubleTapMapperTest {
 		boolean orderable = true;
 		boolean activeCommand;
 		boolean placing;
+		Object follow;
+
+		@Override
+		public Object followTargetAt(final int screenX, final int screenY) {
+			return screenX == 300 ? this.follow : null;
+		}
 
 		void kindAt(final int x, final PointKind kind) {
 			this.kinds.put(x, kind);
@@ -98,6 +104,12 @@ class DoubleTapMapperTest {
 	/** Records the calls that get through, as "tap 100,50" and "order 100,50". */
 	private static final class Recorder implements GestureListener {
 		final List<String> calls = new ArrayList<>();
+		boolean worldTap;
+
+		@Override
+		public boolean panOnDrag(final float x, final float y) {
+			return this.worldTap;
+		}
 
 		private static String at(final float x, final float y) {
 			return (int) x + "," + (int) y;
@@ -457,5 +469,67 @@ class DoubleTapMapperTest {
 	private void pen(final PointerEvent.Action action, final float x, final long time) {
 		this.clock.set(time);
 		this.recognizer.onEvent(new PointerEvent(0, PointerEvent.Tool.STYLUS, action, x, 200, 0, 1, 0, 0, time));
+	}
+
+	private void hold(final float x, final float y) {
+		this.recorder.calls.clear();
+		event(PointerEvent.Action.DOWN, x, y, 5000);
+		idle(6500);
+		assertEquals(List.of("long 300,200"), this.recorder.calls, "no order while the finger is down");
+		event(PointerEvent.Action.UP, x, y, 6600);
+	}
+
+	@Test
+	void aFingerHeldOnAnOwnOrAlliedUnitSendsTheSelectionToItWhenItLifts() {
+		this.recorder.worldTap = true;
+		this.target.follow = new Object();
+		hold(300, 200);
+		assertEquals(List.of("long 300,200", "order 300,200"), this.recorder.calls);
+	}
+
+	@Test
+	void aHoldWithNobodyToSendGivesNoOrder() {
+		hold(300, 200);
+		assertEquals(List.of("long 300,200"), this.recorder.calls);
+	}
+
+	@Test
+	void aHoldThatIsDraggedDrawsTheBoxAndGivesNoOrder() {
+		this.recorder.worldTap = true;
+		this.target.follow = new Object();
+		event(PointerEvent.Action.DOWN, 300, 200, 5000);
+		idle(6500);
+		event(PointerEvent.Action.MOVE, 400, 260, 6550);
+		event(PointerEvent.Action.UP, 400, 260, 6600);
+		assertFalse(this.recorder.calls.contains("order 300,200"), this.recorder.calls.toString());
+		assertTrue(this.recorder.calls.stream().anyMatch(call -> call.startsWith("dragStart")),
+				this.recorder.calls.toString());
+	}
+
+	@Test
+	void aHoldFollowsNobodyWhenTheUnitWalkedOffOrACommandIsAimed() {
+		this.recorder.worldTap = true;
+		this.target.follow = new Object();
+		event(PointerEvent.Action.DOWN, 300, 200, 5000);
+		idle(6500);
+		this.target.follow = new Object();
+		event(PointerEvent.Action.UP, 300, 200, 6600);
+		assertEquals(List.of("long 300,200"), this.recorder.calls);
+		this.recorder.worldTap = false;
+		hold(300, 200);
+		assertEquals(List.of("long 300,200"), this.recorder.calls);
+	}
+
+	@Test
+	void noOtherSchemeFollowsAUnitHeld() {
+		this.recorder.worldTap = true;
+		this.target.follow = new Object();
+		for (final TouchLayout layout : TouchLayout.values()) {
+			if (layout != TouchLayout.DOUBLE_TAP) {
+				this.mapper.setTouchLayout(layout);
+				hold(300, 200);
+				assertFalse(this.recorder.calls.contains("order 300,200"), layout.name() + this.recorder.calls);
+			}
+		}
 	}
 }

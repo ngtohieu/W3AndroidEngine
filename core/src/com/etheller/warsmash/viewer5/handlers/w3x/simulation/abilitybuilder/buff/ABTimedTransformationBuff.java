@@ -17,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.hand
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderSpecialConfigFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.DelayInstantTransformationTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.EndFormTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 
@@ -119,6 +120,10 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 		return this.abil == ability;
 	}
 
+	public War3ID getFormTypeId() {
+		return this.formTypeId;
+	}
+
 	/** The type the unit has again when it leaves the form. */
 	public CUnitType getTypeAfterForm() {
 		return (this.formBefore != null) && this.formBefore.over ? this.formBefore.getTypeAfterForm() : this.targetType;
@@ -161,9 +166,7 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 	/** The time of a form whose buff was taken away before is over. */
 	public void endFormWithoutBuff(final CSimulation game, final CUnit unit) {
 		if (unit.isDead()) {
-			if (unit.isHero()) {
-				unit.keepFormUntilRevived(this);
-			}
+			unit.keepFormUntilRevived(this);
 		}
 		else {
 			onBuffExpire(game, unit);
@@ -172,12 +175,11 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 
 	@Override
 	public void onDeath(CSimulation game, CUnit unit) {
-		if (unit.isHero()) {
-			// Measured on 1.29: the buff ends with the hero, which dies and lies in its form until it is revived.
-			unit.keepFormUntilRevived(this);
-			releaseForm();
-			unit.remove(game, this);
-		}
+		// Measured on 1.29: the buff ends with the hero, which dies and lies in its form until it is revived. Another unit
+		// (Militia) dies in its form and turns into the corpse of its own type.
+		unit.keepFormUntilRevived(this);
+		releaseForm();
+		unit.remove(game, this);
 	}
 
 	@Override
@@ -196,6 +198,10 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 			visibleOrderId = addAlternateTagAfter ? actabil.getBaseOrderId() : actabil.getOffOrderId();
 			transformId = actabil.getBaseOrderId();
 		}
+		else if (abil.getConfig().getCastId() != null) {
+			// The egg of a phoenix has no order to give, but its change is told as one.
+			transformId = OrderIdUtils.getOrderId(abil.getConfig().getCastId());
+		}
 		final boolean quiet = Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.QUIET_TRANSFORM_EVENTS));
 		if (!quiet) {
 			unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this.abil, null);
@@ -204,7 +210,9 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 		unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this.abil, null);
 		if (instantTransformation) {
 			if (dur > 0) {
-				TransformationHandler.playMorphAnimation(unit, addAlternateTagAfter);
+				if (!actions.isKeepsType()) {
+					TransformationHandler.playMorphAnimation(unit, addAlternateTagAfter);
+				}
 				unit.startFormWayBack(game, new DelayInstantTransformationTimer(game, sourceUnit, localStore, unit, actions,
 						addAlternateTagAfter, dur, null, typeAfterForm, keepRatios, abil, null, dur, 0, perm));
 			} else {

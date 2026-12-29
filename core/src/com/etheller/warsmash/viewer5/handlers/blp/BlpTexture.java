@@ -54,8 +54,12 @@ public class BlpTexture extends RawOpenGLTextureResource {
 	}
 
 	@Override
-	protected void load(final InputStream src, final Object options) {
+	protected void load(final InputStream stored, final Object options) {
 		try {
+			final InputStream src = readSizeOnly(stored);
+			if (src == null) {
+				return;
+			}
 			final boolean shadow = isShadowTexture();
 			if (!shadow && (src instanceof IndependentStream)) {
 				// the helper reads the file too, which is most of what a texture costs on the game thread
@@ -291,7 +295,12 @@ public class BlpTexture extends RawOpenGLTextureResource {
 			return;
 		}
 		if (!ImageUtils.IMAGE_IO_AVAILABLE) {
-			reportUnreadable("no decoder for this BLP on this platform");
+			final ImageUtils.RgbaImage picture = ImageUtils.decodeWithoutImageIo(bytes);
+			if (picture == null) {
+				reportUnreadable("it is no image");
+				return;
+			}
+			update(picture.getWidth(), picture.getHeight(), picture.getPixels(), true);
 			return;
 		}
 		img = ImageIO.read(new ByteArrayInputStream(data.array()));

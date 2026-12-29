@@ -175,4 +175,29 @@ class UnitSoundSharedFileTest {
 		play(label("Sound/Yes.wav"));
 		assertEquals(2, this.made.size());
 	}
+
+	/** A map is set up in steps between the menu's frames, and what a step had decoded comes in between them. */
+	@Test
+	void whatAMapHadDecodedBetweenItsStepsGoesWithTheMap() {
+		this.later = true;
+		final SessionResources.Scope map = SessionResources.begin();
+		play(label("Sound/Yes.wav"));
+		SessionResources.end(map);
+		this.pending.get(0).accept(sound());
+		SessionResources.resume(map);
+		assertEquals(0, this.disposed);
+		map.dispose();
+		assertEquals(1, this.disposed);
+	}
+
+	@Test
+	void whatIsDecodedAfterTheMapEndedIsLetGoOfAtOnce() {
+		this.later = true;
+		final SessionResources.Scope map = SessionResources.begin();
+		play(label("Sound/Yes.wav"));
+		map.dispose();
+		this.pending.get(0).accept(sound());
+		assertEquals(1, this.disposed);
+		assertEquals(0, this.plays);
+	}
 }

@@ -76,7 +76,12 @@ class OrdersOfAnyKindTest {
 	}
 
 	private static CUnit walker(final RandomOrdersGame game) {
-		return game.casterOf("AHds");
+		for (final CUnit unit : game.game.getUnits()) {
+			if ((unit.getTypeId().toString().charAt(0) == 'y') && (unit.getFirstAbilityOfType(CAbilityMove.class) != null)) {
+				return unit;
+			}
+		}
+		throw new IllegalStateException();
 	}
 
 	private static void walk(final RandomOrdersGame game, final CUnit unit) {

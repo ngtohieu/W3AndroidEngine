@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -14,6 +15,7 @@ import java.util.function.BiConsumer;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.CommandCardActivationReceiverPreviewCallback;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -23,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.paladin.CAbilityDivineShield;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
@@ -60,7 +63,8 @@ class ShopsToTheEndTest {
 					+ "\npathTex=own4\nHP=1500\nabilList=Aneu,";
 			return "[Xh01]" + hero + "[Xh05]" + hero + "[x0h1]" + fighter + "4\nstockStart=0\n[x0h2]" + fighter
 					+ "4\nstockStart=1\nstockInitial=1\n[x0s1]" + shop + "Apit\nSellitems=xs01,xs02,xs03,xs01\nSellunits=x0h1,x0h2,Xh05\n"
-					+ "[x0s2]" + shop + "Asud\nSellunits=x0h2\n[x0s4]" + shop + "Asud\nSellunits=x0h1\n[x0b9]" + shop + "\n";
+					+ "[x0s2]" + shop + "Asud\nSellunits=x0h2\n[x0s4]" + shop + "Asud\nSellunits=x0h1\n[x0b9]" + shop + "\n[x0s5]"
+					+ shop.replace("own4", "yard12") + "Asud\nSellunits=x0h1\n";
 		}
 
 		@Override
@@ -182,6 +186,85 @@ class ShopsToTheEndTest {
 		return (Object[]) TestObjects.get(building, "selectedPlayerUnitFx");
 	}
 
+	/** A tavern whose hero is not there yet and asks for a building the buyer does not have. */
+	private static final class LateTavern extends Shop {
+		@Override
+		String items() {
+			return super.items()
+					+ "[xs08]\nHP=75\nstockMax=1\nstockStart=60\nstockRegen=5\nabilList=AIde\nRequires=x0s2\n";
+		}
+
+		@Override
+		String abilities() {
+			return super.abilities() + "[AHds]\ncode=AHds\nlevels=1\nCool1=35\nDur1=15\nCost1=25\nBuffID1=BHds\n";
+		}
+
+		@Override
+		String units() {
+			return super.units() + "[x0h9]\n" + OldSaveWorld.FIGHTER + "\nstockMax=1\nstockStart=60\nstockRegen=5\n"
+					+ "Requires=x0s2\n[x0s9]\nisbldg=1\ndefType=fort\ncollision=72\nsight=900\ntargType=structure"
+					+ "\nHP=1500\nabilList=Aneu,Asud,Apit\nSellunits=x0h9\nMakeitems=xs08\n";
+		}
+
+		@Override
+		void before(final int step, final ContinuedGame game) {
+			super.before(step, game);
+			if (step == 1) {
+				game.place("x0s9", PASSIVE, -1000, -1000);
+			}
+		}
+	}
+
+	private static float shownCooldown(final ContinuedGame game, final CAbility ability, final CUnit unit,
+			final int orderId) {
+		final CommandCardActivationReceiverPreviewCallback preview = new CommandCardActivationReceiverPreviewCallback()
+				.setup(game.game.getUnitData(), game.game.getUpgradeData(), null);
+		ability.checkCanUse(game.game, unit, 0, orderId, false, preview.reset());
+		return preview.getCooldownRemaining();
+	}
+
+	@Test
+	void aButtonThatCannotBeUsedStillShowsTheStockComing() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new LateTavern());
+		game.playTo(OPEN);
+		final CUnit tavern = game.unit("x0s9", PASSIVE, 0);
+		int checked = 0;
+		for (final CAbility ability : tavern.getAbilities()) {
+			if (ability instanceof CAbilitySellUnits) {
+				assertTrue(shownCooldown(game, ability, tavern, War3ID.fromString("x0h9").getValue()) > 0);
+				checked++;
+			}
+		}
+		assertEquals(1, checked);
+		for (final CAbility ability : tavern.getAbilities()) {
+			if (ability instanceof CAbilitySellItems) {
+				assertTrue(shownCooldown(game, ability, tavern, War3ID.fromString("xs08").getValue()) > 0);
+				checked++;
+			}
+		}
+		assertEquals(2, checked);
+		game.close();
+	}
+
+	@Test
+	void aSpellThatIsSwitchedOffStillShowsItsCooldown() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new LateTavern());
+		game.playTo(OPEN);
+		final CUnit hero = game.unit("Xh01", 0, 0);
+		final CAbilityDivineShield spell = new CAbilityDivineShield(987654, War3ID.fromString("AHds"));
+		hero.beginCooldown(game.game, spell.getCooldownKey(), 35);
+		spell.setDisabled(true, CAbilityDisableType.ABILITYINTERNAL);
+		assertTrue(shownCooldown(game, spell, hero, OrderIds.divineshield) > 0);
+		// The same spell as the game data make it, which is another class of ability.
+		final CAbility data = game.game.getAbilityData().createAbility(War3ID.fromString("AHds"),
+				game.game.getHandleIdAllocator().createId());
+		hero.add(game.game, data);
+		hero.beginCooldown(game.game, War3ID.fromString("AHds"), 35);
+		data.setDisabled(true, CAbilityDisableType.ABILITYINTERNAL);
+		assertTrue(shownCooldown(game, data, hero, OrderIds.divineshield) > 0);
+		game.close();
+	}
+
 	@Test
 	void anItemWhoseBuyerIsGoneLiesWhereItWasMade() throws IOException {
 		for (final String act : new String[] { "RemoveUnit(GetBuyingUnit())", "UnitRemoveAbility(GetBuyingUnit(), 'AInv')" }) {
@@ -201,6 +284,30 @@ class ShopsToTheEndTest {
 			assertFalse(game.item(0).isHidden() || game.item(0).isDead(), act);
 			game.close();
 		}
+	}
+
+	@Test
+	void aHeroWithNoRoomIsNotSoldAnItemThatWouldLie() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new Shop(SOLD, "DoNothing()") {
+			@Override
+			void before(final int step, final ContinuedGame played) {
+				super.before(step, played);
+				if (step == 2) {
+					final CUnit hero = played.unit("Xh01", 0, 0);
+					for (int i = 0; i < 6; i++) {
+						hero.getInventoryData().giveItem(played.game, hero,
+								played.game.createItem(War3ID.fromString("xs01"), hero.getX(), hero.getY()), false);
+					}
+				}
+				if (step == OPEN) {
+					buy(played, 0, played.unit("x0s1", PASSIVE, 0), "xs01");
+				}
+			}
+		});
+		game.playTo(OPEN + 5);
+		assertEquals(3000, game.game.getPlayer(0).getGold());
+		assertEquals(6, game.game.getItems().size());
+		game.close();
 	}
 
 	@Test
@@ -644,6 +751,33 @@ class ShopsToTheEndTest {
 			assertEquals(2, game.game.getUnitStock(game.unit("x0s1", PASSIVE, 0), false).getStock(War3ID.fromString("Xh05")));
 			game.close();
 		}
+	}
+
+	/**
+	 * Measured on 1.29: units hired at a camp in the open appear a step of 64 further out, on both axes, than the ground
+	 * the camp stands on asks for: outside the whole picture of its pathing, the border that is walked on too, as units
+	 * trained in a building do.
+	 */
+	@Test
+	void unitsHiredAppearOutsideTheBorderOfTheCamp() throws IOException {
+		final ContinuedGame game = market((step, played) -> {
+			if (step == 1) {
+				played.place("x0s5", PASSIVE, 2048, 2048);
+				played.place("Xh01", 0, 2048, 2400);
+			}
+			if (step == OPEN) {
+				buy(played, 0, played.unit("x0s5", PASSIVE, 0), "x0h1");
+				buy(played, 0, played.unit("x0s5", PASSIVE, 0), "x0h1");
+			}
+		});
+		game.playTo(OPEN + 1);
+		final CUnit camp = game.unit("x0s5", PASSIVE, 0);
+		assertEquals("2048.0 2048.0", camp.getX() + " " + camp.getY());
+		final CUnit first = game.unit("x0h1", 0, 0);
+		final CUnit second = game.unit("x0h1", 0, 1);
+		assertEquals("-176.0 -208.0", (first.getX() - camp.getX()) + " " + (first.getY() - camp.getY()));
+		assertEquals(-208f, second.getY() - camp.getY());
+		game.close();
 	}
 
 	/** With no free ground around the camp the unit comes out beyond what stands there. */

@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -545,5 +546,16 @@ class MapDownloadsTest {
 		final File inner = zip("inner.zip", "A.w3m/war3map.w3i", information());
 		final File outer = zip("outer.zip", "inner.zip", Files.readAllBytes(inner.toPath()));
 		assertEquals("A.w3m", MapDownloads.install(content(), outer, "outer.zip").get(0).name());
+	}
+
+	/** Only FileReplace tries again while Windows refuses a move because a virus scanner has the file open. */
+	@Test
+	void aMapIsMovedIntoPlaceThroughTheMoveThatWaitsForAScanner() throws Exception {
+		for (final Class<?> type : new Class<?>[] { MapDownloads.class, CustomContent.class }) {
+			final String source = new String(Files.readAllBytes(
+					Paths.get("src", (type.getName().replace('.', '/') + ".java").split("/"))), StandardCharsets.UTF_8);
+			assertFalse(source.contains("Files.move("), type.getName());
+			assertFalse(source.contains(".renameTo("), type.getName());
+		}
 	}
 }

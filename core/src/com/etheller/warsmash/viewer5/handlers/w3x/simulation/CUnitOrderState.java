@@ -14,4 +14,6 @@ final class CUnitOrderState {
 	CBehavior interruptedDefaultBehavior;
 	CBehavior interruptedBehavior;
 	COrder lastStartedOrder = null;
+	/** Counts the orders of the game in the sequence they were given. */
+	int orderNumber;
 }

@@ -24,6 +24,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.launcher.CustomKeys;
 import com.etheller.warsmash.launcher.ProfileProgress;
 import com.etheller.warsmash.launcher.StorageRoot;
+import com.etheller.warsmash.testing.OwnTime;
 import com.etheller.warsmash.util.ProgramLockTest;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
@@ -195,10 +196,10 @@ public class TwoProgramsProfileTest {
 				holders.add(ProgramLockTest.start(ProgramLockTest.class, "hold", new File(folder(), name).getPath()));
 				assertEquals("held", ProgramLockTest.firstLine(holders.get(holders.size() - 1)));
 			}
-			final long start = System.nanoTime();
+			final long before = OwnTime.waits();
 			assertEquals(free, game());
-			final long millis = (System.nanoTime() - start) / 1_000_000L;
-			assertTrue(millis < 1000, "the game waited " + millis + " ms");
+			final long waits = OwnTime.waits() - before;
+			assertTrue(waits < 10, "the game waited " + waits + " times");
 			CSaveStorage.finishSmallWrites();
 			assertFalse(new File(folder(), "GameCaches.w3v").exists());
 			// Also after the write was given up the game goes on with what it saved.
@@ -306,6 +307,42 @@ public class TwoProgramsProfileTest {
 			CCampaignProgress.setDefaultDifficulty(2);
 			CSaveStorage.finishSmallWrites();
 			System.out.println("done");
+		}
+	}
+
+	/** Other game data have campaign lists of their own; what is reached in one is neither lowered nor dropped. */
+	@Test
+	void theProgressOfEachListOutlivesTheOthers() {
+		final CCampaignProgress.CampaignList[] lists = { CCampaignProgress.CampaignList.COMBINED,
+				CCampaignProgress.CampaignList.FROZEN_THRONE, CCampaignProgress.CampaignList.REIGN_OF_CHAOS };
+		try {
+			CCampaignProgress.setMissionWon(1, 4, 2);
+			CCampaignProgress.setMissionAvailable(1, 5, true);
+			CampaignUnlock.set(folder(), "OrcEx", true);
+			CCampaignProgress.setCustomCampaign("own.w3n");
+			CCampaignProgress.setCustomMissionWon(1000, 3, "own04.w3x", 1);
+			CCampaignProgress.setCustomCampaign(null);
+			for (int i = 1; i <= lists.length; i++) {
+				CSaveStorage.finishSmallWrites();
+				CCampaignProgress.forgetLoaded();
+				CCampaignProgress.setCampaignList(lists[i % lists.length]);
+				if (i < lists.length) {
+					assertFalse(CCampaignProgress.isMissionAvailable(1, 5));
+					CCampaignProgress.setMissionWon(1, 4, 0);
+					CCampaignProgress.setCustomCampaign("own.w3n");
+					CCampaignProgress.setCustomMissionWon(1000, 3, "own04.w3x", 0);
+					CCampaignProgress.setCustomCampaign(null);
+					CampaignUnlock.set(folder(), "Human", true);
+				}
+			}
+			assertTrue(CCampaignProgress.isMissionAvailable(1, 5));
+			final CCampaignProgress.Snapshot first = CCampaignProgress.readSnapshot(folder(), lists[0]);
+			assertEquals(2, first.getMissionWonDifficulty(1, 4));
+			assertEquals(1, CCampaignProgress.readCustomSnapshots(folder()).get("own.w3n").getMissionWonDifficulty(1000, 3));
+			assertEquals("[Human, OrcEx]", CampaignUnlock.read(folder()).toString());
+		}
+		finally {
+			CCampaignProgress.setCampaignList(lists[0]);
 		}
 	}
 }

@@ -14,8 +14,10 @@ import org.junit.jupiter.api.Test;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.input.touch.TouchSettings;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
@@ -98,6 +100,24 @@ class BoardLayoutTest {
 			assertTrue(frame.y >= (console - 0.5f), which);
 			for (int j = 0; j < i; j++) {
 				assertFalse(frame.overlaps(frames.get(j)), which + " covers " + j + ": " + frames.get(j));
+			}
+		}
+	}
+
+	@Test
+	void aMinimizedBoardIsAsWideAsItsTitleWhateverItsColumns() {
+		for (final int[] screen : SCREENS) {
+			try (InterfaceStage stage = new InterfaceStage(screen[0], screen[1], 1)) {
+				final CMultiboard board = board(stage, 3);
+				stage.frame();
+				final float open = bounds(stage, "MultiboardTitleBackdrop").width;
+				board.setMinimized(true);
+				stage.frame();
+				final float minimized = bounds(stage, "MultiboardTitleBackdrop").width;
+				assertTrue(minimized < open, screen[0] + ": " + minimized + " of " + open);
+				board.setColumnCount(1);
+				stage.frame();
+				assertEquals(minimized, bounds(stage, "MultiboardTitleBackdrop").width, 0.5f);
 			}
 		}
 	}
@@ -341,5 +361,120 @@ class BoardLayoutTest {
 			titles.add(((StringFrame) TestObjects.get(item, "title")).getText());
 		}
 		return titles;
+	}
+
+	/** A map's frames are under the dialog on the screen, made before or after it, and only a higher level is over it. */
+	@Test
+	void theDialogOnTheScreenIsOverTheFramesOfTheMap() {
+		try (InterfaceStage stage = new InterfaceStage(1024, 768, 1)) {
+			final List<UIFrame> children = stage.root.getChildFrames();
+			final CScriptDialog dialog = stage.messages.createScriptDialog(null);
+			final UIFrame box = dialog.getScriptDialogFrame();
+			final UIFrame early = stage.root.createSimpleFrame("Early", stage.root, 0);
+			final AbstractRenderableFrame high = (AbstractRenderableFrame) stage.root.createSimpleFrame("High", stage.root, 0);
+			high.setLevel(2);
+			stage.root.placeByLevel(high);
+			assertTrue(children.indexOf(box) < children.indexOf(early));
+			assertEquals(-1, stage.root.getFrontIndex());
+			stage.messages.displayScriptDialog(dialog, true);
+			final AbstractRenderableFrame late = (AbstractRenderableFrame) stage.root.createSimpleFrame("Late", stage.root, 0);
+			assertTrue(children.indexOf(box) > children.indexOf(early));
+			assertTrue(children.indexOf(box) > children.indexOf(late));
+			assertTrue(children.indexOf(box) < children.indexOf(high));
+			assertEquals(-1, stage.root.getFrontIndex(), "something is over it");
+			high.setVisible(false);
+			assertEquals(children.indexOf(box), stage.root.getFrontIndex());
+			late.setLevel(1);
+			stage.root.placeByLevel(late);
+			assertTrue(children.indexOf(box) < children.indexOf(late));
+			final CScriptDialog defeat = stage.messages.createScriptDialog(null);
+			stage.messages.displayScriptDialog(defeat, true);
+			assertTrue(children.indexOf(defeat.getScriptDialogFrame()) > children.indexOf(box));
+			stage.messages.displayScriptDialog(defeat, false);
+			assertEquals(-1, stage.root.getFrontIndex());
+			stage.messages.destroyDialog(defeat);
+		}
+	}
+
+	private static AbstractRenderableFrame frame(final InterfaceStage stage, final String name) {
+		return (AbstractRenderableFrame) stage.root.createSimpleFrame(name, stage.root, 0);
+	}
+
+	private static void assertOrder(final InterfaceStage stage, final UIFrame... fromBelow) {
+		final List<UIFrame> children = stage.root.getChildFrames();
+		for (int i = 1; i < fromBelow.length; i++) {
+			assertTrue(children.indexOf(fromBelow[i - 1]) >= 0, fromBelow[i - 1].getName());
+			assertTrue(children.indexOf(fromBelow[i - 1]) < children.indexOf(fromBelow[i]),
+					fromBelow[i].getName() + " is over " + fromBelow[i - 1].getName());
+		}
+	}
+
+	/** Stacks the layers of the interface as the game does, over one frame of the console. */
+	private static void stackLayers(final InterfaceStage stage) {
+		frame(stage, "Console");
+		stage.ui.tooltipFrame = frame(stage, "Tip");
+		stage.ui.hovertipFrame = frame(stage, "HoverTip");
+		TestObjects.set(stage.ui, "modalFrames", new UIFrame[] { frame(stage, "QuestLog"), frame(stage, "Menu") });
+		stage.ui.stackLayers();
+	}
+
+	/**
+	 * The boards are over the frames a map makes under the interface and over its dialogs, made before or after them,
+	 * and under the tool tips and the menus; a frame a map lifts by its level is over all of them.
+	 */
+	@Test
+	void theBoardsAreOverTheFramesAndTheDialogsOfTheMap() {
+		try (InterfaceStage stage = new InterfaceStage(1024, 768, 1)) {
+			stackLayers(stage);
+			final GameUI root = stage.root;
+			final UIFrame early = frame(stage, "Early");
+			final CScriptDialog dialog = stage.messages.createScriptDialog(null);
+			final UIFrame box = dialog.getScriptDialogFrame();
+			board(stage, 3);
+			leaderboard(stage, 3);
+			timers(stage, 1);
+			stage.frame();
+			final UIFrame late = frame(stage, "Late");
+			stage.messages.displayScriptDialog(dialog, true);
+			final AbstractRenderableFrame high = frame(stage, "High");
+			high.setLevel(1);
+			root.placeByLevel(high);
+			final UIFrame latest = frame(stage, "Latest");
+			for (final String board : new String[] { "Multiboard", "SmashMultiboardCell0", "Leaderboard",
+					"SmashLeaderboardLabels", "TimerDialog" }) {
+				final UIFrame shown = root.getFrameByName(board, 0);
+				assertOrder(stage, early, late, latest, box, shown, stage.ui.tooltipFrame, stage.ui.hovertipFrame,
+						root.getFrameByName("QuestLog", 0), root.getFrameByName("Menu", 0), high);
+			}
+			assertEquals(-1, root.getFrontIndex(), "a lifted frame is over the dialog");
+			high.setVisible(false);
+			assertEquals(root.getChildFrames().indexOf(box), root.getFrontIndex(), "the boards are drawn after it");
+			high.setLevel(0);
+			root.placeByLevel(high);
+			assertOrder(stage, latest, high, box, root.getFrameByName("Multiboard", 0));
+		}
+	}
+
+	/** Where they overlap, the button of the multiboard takes the click; the rest of the board lets it through. */
+	@Test
+	void onlyTheButtonOfTheBoardTakesClicksFromTheFramesUnderIt() {
+		try (InterfaceStage stage = new InterfaceStage(1024, 768, 1)) {
+			stackLayers(stage);
+			board(stage, 3);
+			stage.frame();
+			final UIFrame window = stage.root.createFrame("ScriptDialogButton", stage.root, 0, 0);
+			window.setWidth(stage.viewport.getWorldWidth());
+			window.setHeight(stage.viewport.getWorldHeight());
+			window.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, stage.root, FramePoint.BOTTOMLEFT, 0, 0));
+			window.positionBounds(stage.root, stage.viewport);
+			final Rectangle button = bounds(stage, "MultiboardMinimizeButton");
+			final Rectangle body = bounds(stage, "MultiboardBackdrop");
+			final float x = body.x + (body.width / 2);
+			final float y = body.y + (body.height / 2);
+			assertTrue(bounds(window).contains(x, y) && bounds(window).contains(button.x + 1, button.y + 1));
+			assertEquals("MultiboardMinimizeButton", stage.root.touchDown(button.x + (button.width / 2),
+					button.y + (button.height / 2), 0).getName());
+			assertEquals(window, stage.root.touchDown(x, y, 0));
+		}
 	}
 }

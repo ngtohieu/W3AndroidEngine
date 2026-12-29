@@ -453,7 +453,9 @@ final class MeleeUICinematics {
 	 * enabled or disabled; EnableUserUI alone changes nothing on the screen.
 	 */
 	boolean isScriptDialogDim() {
-		return this.ui.isScriptDialogShown() && !isInterfaceFading() && this.interfaceShown;
+		// A game left from a dialog keeps it open; its dim would lie over the score screen.
+		return !this.ui.scoreScreen.isVisible() && this.ui.isScriptDialogShown() && !isInterfaceFading()
+				&& this.interfaceShown;
 	}
 
 	/** The game ends on its score screen, which takes the place of the interface at once. */
@@ -519,6 +521,12 @@ final class MeleeUICinematics {
 		return this.interfaceShown;
 	}
 
+	/** Whether the buttons drawn over the interface take presses: from the call that hides it on they do not. */
+	boolean isInterfacePressable() {
+		return this.interfaceShown && (getGameInterfaceAlpha() > 0f)
+				&& ((this.ui.scoreScreen == null) || !this.ui.scoreScreen.isVisible());
+	}
+
 	boolean isCinematicPanelsHidden() {
 		return this.cinematicPanelsHidden;
 	}
@@ -559,25 +567,47 @@ final class MeleeUICinematics {
 		this.ui.updateWorldFrameViewport();
 	}
 
+	/** Gives the interface its place in ShowInterface and EnableUserUI again, after a script stops hiding it. */
+	void restoreInterfaceVisibility() {
+		applyInterfaceVisibility();
+	}
+
 	void updateInterfaceVisibility(final boolean show) {
-		this.ui.consoleUI.setVisible(show);
+		// What BlzHideOriginFrames put away stays away until the script brings it back.
+		final boolean parts = show && !this.ui.war3MapViewer.scriptUiState.isOriginFramesHidden();
+		this.ui.consoleUI.setVisible(parts);
 		this.ui.resourceBar.setVisible(show);
-		this.ui.timeIndicator.setVisible(show);
-		this.ui.meleeUIMinimap.setVisible(show);
+		this.ui.timeIndicator.setVisible(parts);
+		this.ui.meleeUIMinimap.setVisible(parts);
 		this.ui.minimapButtonBar.setVisible(show);
-		this.ui.smashSimpleInfoPanel.setVisible(show);
-		this.ui.smashCommandButtons.setVisible(show && (this.ui.replayPanel == null));
+		this.ui.smashSimpleInfoPanel.setVisible(parts);
+		this.ui.smashCommandButtons.setVisible(parts && (this.ui.replayPanel == null));
 		if (this.ui.replayPanel != null) {
 			this.ui.replayPanel.setVisible(show);
 		}
 		this.ui.upperButtonBar.setVisible(show);
 		if (this.ui.heroBar != null) {
-			this.ui.heroBar.setVisible(show);
+			this.ui.heroBar.setVisible(parts);
 		}
 		this.ui.cinematicPanel.setVisible(!show);
+		followCards(this.ui.commandCard);
+		followCards(this.ui.inventoryIcons);
 
 		this.ui.infoPanel.positionPortrait();
 		this.ui.updateWorldFrameViewport();
+	}
+
+	private static void followCards(final CommandCardIcon[][] rows) {
+		if (rows == null) {
+			return;
+		}
+		for (final CommandCardIcon[] row : rows) {
+			for (final CommandCardIcon icon : row) {
+				if (icon != null) {
+					icon.followCard();
+				}
+			}
+		}
 	}
 
 	private static final class Scene {

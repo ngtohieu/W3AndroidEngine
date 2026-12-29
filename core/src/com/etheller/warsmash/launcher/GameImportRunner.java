@@ -31,6 +31,8 @@ public final class GameImportRunner {
 	private final Memory memory;
 	private final Committed committed;
 	private Thread thread;
+	/** Whether the thread is a build's rather than a plan's. */
+	private boolean building;
 	/** The game as it is read when it has no folder path (a picked document tree); null for a folder. */
 	private volatile FolderAccess access;
 	/** Where a build the system kills finds that game again; null when the game is a folder or cannot be found again. */
@@ -75,6 +77,7 @@ public final class GameImportRunner {
 		this.access = access;
 		this.reference = reference;
 		this.flow.planning(source);
+		this.building = false;
 		this.thread = new Thread(() -> planNow(source), "GameImportPlan");
 		this.thread.setDaemon(true);
 		this.thread.start();
@@ -87,6 +90,7 @@ public final class GameImportRunner {
 			return;
 		}
 		this.flow.planning(source);
+		this.building = false;
 		this.thread = new Thread(() -> {
 			DataManifest.awaitRemoval();
 			try (ProgramLock lock = lock()) {
@@ -135,7 +139,7 @@ public final class GameImportRunner {
 		if (e.getCause() != null) {
 			this.flow.log("cause " + e.getCause());
 		}
-		this.flow.fail(e.failure, e.file);
+		this.flow.fail(e);
 	}
 
 	private boolean alive() {
@@ -161,19 +165,44 @@ public final class GameImportRunner {
 
 	/** Writes the package once the flow runs, then puts it in place. */
 	public synchronized void build() {
-		if (alive() || (this.flow.phase() != GameImport.Phase.RUNNING)) {
+		final Thread before = alive() ? this.thread : null;
+		if (((before != null) && this.building) || (this.flow.phase() != GameImport.Phase.RUNNING)) {
 			return;
 		}
-		this.thread = new Thread(this::buildNow, "GameImportBuild");
+		this.building = true;
+		this.thread = new Thread(() -> {
+			if ((before == null) || awaitPlan(before)) {
+				buildNow();
+			}
+		}, "GameImportBuild");
 		this.thread.setDaemon(true);
 		this.thread.start();
+	}
+
+	/**
+	 * The flow shows a plan a moment before the thread that made it ends and lets go of the target.
+	 *
+	 * @return whether the build is still wanted
+	 */
+	private boolean awaitPlan(final Thread plan) {
+		try {
+			plan.join();
+		}
+		catch (final InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+		if (this.flow.active()) {
+			return true;
+		}
+		this.backend.close();
+		return false;
 	}
 
 	/** The target is written by one import at a time, also when the launcher runs twice. */
 	private ProgramLock lock() throws GameImport.Failed {
 		final ProgramLock lock = ProgramLock.tryTake(this.target);
 		if (lock == null) {
-			throw new GameImport.Failed(GameImport.Failure.IO, "", this.target + " is being written by another import",
+			throw new GameImport.Failed(GameImport.Failure.TARGET_BUSY, "", this.target + " is being written by another import",
 					null);
 		}
 		return lock;

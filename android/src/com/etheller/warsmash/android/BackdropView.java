@@ -77,7 +77,8 @@ final class BackdropView extends FrameLayout implements TextureView.SurfaceTextu
 	@Override
 	public void onSurfaceTextureAvailable(final SurfaceTexture texture, final int width, final int height) {
 		this.surface = new Surface(texture);
-		final LoopingVideo player = new LoopingVideo(this.recording, this.surface, new LoopingVideo.Listener() {
+		final LoopingVideo player = new LoopingVideo(this.recording, this.surface,
+				Math.round(this.place.width()), Math.round(this.place.height()), new LoopingVideo.Listener() {
 			@Override
 			public void started() {
 				post(() -> {

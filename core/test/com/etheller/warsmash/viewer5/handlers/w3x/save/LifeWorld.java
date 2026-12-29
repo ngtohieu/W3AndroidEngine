@@ -54,7 +54,7 @@ abstract class LifeWorld {
 			"spellRangeAbility", "collisionTrees", "localStore", "fadeTimer", "vertexColor", "seenByPlayers",
 			"lifeAfterRegen", "manaAfterRegen", "acquisition", "cellEntry", "creationOrder", "creationSerial", "guardX",
 			"guardY", "itemAbilityArt", "x", "y", "nonStackingDisplayBuffs", "movement", "food",
-			"formChangingBack", "drawnFacingTick");
+			"formChangingBack", "drawnFacingTick", "sightGlides");
 
 	/** The same ability that has the numbers of the second level from the first. */
 	static String twin(final String id) {
@@ -293,7 +293,7 @@ abstract class LifeWorld {
 	}
 
 	String look(final CUnit unit) {
-		final float[] color = unit.getVertexColor();
+		final float[] color = unit.getShownVertexColor();
 		final String state = state(unit).replaceAll("(?m)^\\.(stats\\.drawnTurnVelocity|finishedSpell).*$\n", "")
 				.replaceAll(unit.isDead() ? "(?m)^\\.(stats\\.)?mana=.*$\n" : "@@", "");
 		return state + "color " + (color == null ? "[1.0, 1.0, 1.0, 1.0]" : Arrays.toString(color)) + "\nscale "

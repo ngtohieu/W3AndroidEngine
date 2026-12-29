@@ -167,6 +167,49 @@ public final class LanCodec {
 		}
 	}
 
+	/** Asks the host of a game for a part of the picture of its map. */
+	public static final class PictureRequest extends Datagram {
+		public final long gameId;
+		public final int part;
+
+		public PictureRequest(final long gameId, final int part) {
+			this.gameId = gameId;
+			this.part = part;
+		}
+
+		@Override
+		public int type() {
+			return LanProtocol.UDP_PICTURE_REQUEST;
+		}
+	}
+
+	/** A part of the picture of a game's map. All parts but the last are {@link LanProtocol#PICTURE_PART_BYTES} long. */
+	public static final class PicturePart extends Datagram {
+		public final long gameId;
+		public final int mapCrc32;
+		/** Of the whole picture. */
+		public final int pictureCrc32;
+		public final int part;
+		/** 0 for a map without a picture. */
+		public final int parts;
+		public final byte[] bytes;
+
+		public PicturePart(final long gameId, final int mapCrc32, final int pictureCrc32, final int part,
+				final int parts, final byte[] bytes) {
+			this.gameId = gameId;
+			this.mapCrc32 = mapCrc32;
+			this.pictureCrc32 = pictureCrc32;
+			this.part = part;
+			this.parts = parts;
+			this.bytes = bytes;
+		}
+
+		@Override
+		public int type() {
+			return LanProtocol.UDP_PICTURE_PART;
+		}
+	}
+
 	public static byte[] encodeDatagram(final Datagram d) throws LanProtocolException {
 		final ByteWriter w = new ByteWriter(LanProtocol.MAX_DATAGRAM);
 		w.i32(LanProtocol.MAGIC).u8(d.type());
@@ -181,6 +224,13 @@ public final class LanCodec {
 		}
 		else if (d instanceof GamePortrait) {
 			w.i64(((GamePortrait) d).gameId).string(((GamePortrait) d).portrait, LanProtocol.MAX_PORTRAIT);
+		}
+		else if (d instanceof PictureRequest) {
+			w.i64(((PictureRequest) d).gameId).u8(((PictureRequest) d).part);
+		}
+		else if (d instanceof PicturePart) {
+			final PicturePart p = (PicturePart) d;
+			w.i64(p.gameId).i32(p.mapCrc32).i32(p.pictureCrc32).u8(p.part).u8(p.parts).bytes(p.bytes);
 		}
 		else {
 			throw new LanProtocolException("unknown datagram");
@@ -216,6 +266,13 @@ public final class LanCodec {
 				break;
 			case LanProtocol.UDP_GAME_PORTRAIT:
 				d = new GamePortrait(r.i64(), r.name(LanProtocol.MAX_PORTRAIT));
+				break;
+			case LanProtocol.UDP_PICTURE_REQUEST:
+				d = new PictureRequest(r.i64(), r.u8(LanProtocol.MAX_PICTURE_PARTS - 1));
+				break;
+			case LanProtocol.UDP_PICTURE_PART:
+				d = new PicturePart(r.i64(), r.i32(), r.i32(), r.u8(LanProtocol.MAX_PICTURE_PARTS - 1),
+						r.u8(LanProtocol.MAX_PICTURE_PARTS), r.bytes(LanProtocol.PICTURE_PART_BYTES));
 				break;
 			default:
 				throw new LanProtocolException("unknown datagram type " + type);

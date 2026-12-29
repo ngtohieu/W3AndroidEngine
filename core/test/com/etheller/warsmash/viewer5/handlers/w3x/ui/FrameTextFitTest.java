@@ -24,6 +24,7 @@ import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.MenuFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
+import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuest;
@@ -65,6 +66,27 @@ class FrameTextFitTest {
 		FrameTextFit.line(this.stage.root, frame, "Verteidigungsanlagen", 5 * letter);
 		assertTrue(frame.getText().endsWith("..."), frame.getText());
 		assertTrue(frame.getPredictedViewportWidth() <= (5 * letter), "over its place");
+	}
+
+	@Test
+	void theShadowIsAsFarOffAsTheLettersAreLargeAtEveryScreenSize() {
+		for (final int[] screen : new int[][] { { 800, 600 }, { 1600, 1200 }, { 2400, 1080 }, { 2560, 1600 } }) {
+			try (InterfaceStage own = new InterfaceStage(screen[0], screen[1], 1)) {
+				final StringFrame frame = own.root.createStringFrame("Text", own.root, Color.WHITE, TextJustify.LEFT,
+						TextJustify.MIDDLE, 0.02f);
+				frame.setFontShadowColor(Color.BLACK);
+				final float width = 5 * (frame.getFrameFont().getLineHeight() / 2);
+				frame.setFontShadowOffsetX(GameUI.convertX(own.viewport, 0.002f));
+				frame.setFontShadowOffsetY(GameUI.convertY(own.viewport, -0.002f));
+				for (final String text : new String[] { "Tab", "Rohstoff", "Einheiten", "Tab" }) {
+					FrameTextFit.line(own.root, frame, text, width);
+					final float height = frame.getFrameFont().getLineHeight();
+					final Object line = ((java.util.List<?>) TestObjects.get(frame, "internalFrames")).get(0);
+					assertEquals(0.1f, (float) TestObjects.get(line, "fontShadowOffsetX") / height, 0.01f, text);
+					assertEquals(-0.1f, (float) TestObjects.get(line, "fontShadowOffsetY") / height, 0.01f, text);
+				}
+			}
+		}
 	}
 
 	@Test
@@ -120,6 +142,54 @@ class FrameTextFitTest {
 		}
 		dialog.setVisible(true);
 		return dialog;
+	}
+
+	private float below(final UIFrame box, final UIFrame frame) {
+		return GameUI.unconvertY(this.stage.viewport,
+				box.getFramePointY(FramePoint.TOP) - frame.getFramePointY(FramePoint.TOP));
+	}
+
+	/** The box, the title in it and the first button for 0 to 5 buttons. */
+	@Test
+	void aMapsBoxIsAWholeNumberOfTilesAroundItsContent() {
+		for (int buttons = 0; buttons <= 5; buttons++) {
+			final CScriptDialog dialog = mapDialog("Choose", buttons);
+			final SimpleFrame box = dialog.getScriptDialogFrame();
+			final StringFrame title = dialog.getScriptDialogTextFrame();
+			final float text = GameUI.unconvertY(this.stage.viewport, title.getPredictedViewportHeight());
+			final float content = 0.060f + text + (buttons == 0 ? 0 : (0.011f + (buttons * 0.037f)) - 0.003f);
+			float height = 0.096f;
+			while (height < (content - 0.0001f)) {
+				height += 0.048f;
+			}
+			assertEquals(height, GameUI.unconvertY(this.stage.viewport, box.getAssignedHeight()), 0.001f);
+			assertEquals(content < 0.096f ? 0.030f : 0.030f + ((height - content) / 2), below(box, title), 0.001f);
+			for (int i = 0; i < buttons; i++) {
+				assertEquals(below(box, title) + text + 0.011f + (i * 0.037f),
+						below(box, dialog.getButtons().get(i).getButtonFrame()), 0.001f);
+			}
+		}
+	}
+
+	@Test
+	void aMapsBoxWithoutATitleBeginsWithItsButtons() {
+		for (final String title : new String[] { null, "" }) {
+			final CScriptDialog dialog = this.stage.messages.createScriptDialog(new GlobalScope());
+			final SimpleFrame box = dialog.getScriptDialogFrame();
+			assertEquals(0.096f, GameUI.unconvertY(this.stage.viewport, box.getAssignedHeight()), 0.001f);
+			if (title != null) {
+				this.stage.messages.setScriptDialogTitle(dialog, "Choose");
+				this.stage.messages.setScriptDialogTitle(dialog, title);
+			}
+			this.stage.messages.createScriptDialogButton(dialog, "One", (char) 0);
+			this.stage.messages.createScriptDialogButton(dialog, "Two", (char) 0);
+			assertEquals(0.144f, GameUI.unconvertY(this.stage.viewport, box.getAssignedHeight()), 0.001f);
+			assertEquals(0.027f, below(box, dialog.getButtons().get(0).getButtonFrame()), 0.001f);
+			assertEquals(0.064f, below(box, dialog.getButtons().get(1).getButtonFrame()), 0.001f);
+			// a title given later takes its room
+			this.stage.messages.setScriptDialogTitle(dialog, "Choose");
+			assertEquals(0.192f, GameUI.unconvertY(this.stage.viewport, box.getAssignedHeight()), 0.001f);
+		}
 	}
 
 	@Test

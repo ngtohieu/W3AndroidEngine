@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.util.ArrayDeque;
 import java.util.Random;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -23,6 +25,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindin
  * point to point finds, by the eight steps a search takes and by PathingGrid.isPathable, with the same numbers.
  */
 class ReachabilityFillTest {
+	private static final com.sun.management.ThreadMXBean THREADS = (com.sun.management.ThreadMXBean) ManagementFactory
+			.getThreadMXBean();
 	private static final float[] COLLISIONS = { 0f, 16f, 31f, 32f, 47f, 48f, 72f };
 	private static final MovementType[] MOVEMENTS = { MovementType.FOOT, MovementType.FLOAT, MovementType.AMPHIBIOUS };
 
@@ -185,5 +189,43 @@ class ReachabilityFillTest {
 		grid.reads = 0;
 		assertEquals(1, reach.part(new SharedGraph(), grid, 25, 25));
 		assertTrue(grid.reads < 1000, grid.reads + " reads");
+	}
+
+	@Test
+	void aPointTakesTwoBytes() throws IOException {
+		final PathingGrid grid = grid(new Random(1), 512, 512, .01);
+		final SharedGraph graph = new SharedGraph();
+		new Reachability(grid, MovementType.FOOT, 16f, true).part(graph, grid, 100, 100);
+		final long before = THREADS.getThreadAllocatedBytes(Thread.currentThread().getId());
+		final Reachability reach = new Reachability(grid, MovementType.FOOT, 16f, true);
+		reach.part(graph, grid, 100, 100);
+		final long bytes = THREADS.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+		assertTrue(bytes < ((513 * 513 * 2) + 60000), bytes + " bytes");
+		assertEquals(513 * 513 * 2, reach.bytes());
+	}
+
+	@Test
+	void morePartsThanSixteenBitsHold() throws IOException {
+		final int size = 530;
+		final PathingGrid grid = grid(new Random(1), size, size, 0);
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				if (((x & 1) + (y & 1)) != 0) {
+					grid.setCellPathing(x, y, PathingFlags.UNWALKABLE);
+				}
+			}
+		}
+		final SharedGraph graph = new SharedGraph();
+		final Reachability reach = new Reachability(grid, MovementType.FOOT, 0f, false);
+		final int[] asked = IntStream.range(0, size * size).toArray();
+		assertSameParts(grid, reach, graph, MovementType.FOOT, 0f, false, asked, "single cells");
+		assertEquals((size * size) / 4, reach.label(size - 2, size - 2));
+		grid.setCellPathing(11, 10, (short) 0);
+		reach.validate(graph, grid);
+		assertEquals(reach.part(graph, grid, 10, 10), reach.part(graph, grid, 12, 10));
+		grid.setCellPathing(20, 20, PathingFlags.UNWALKABLE);
+		reach.validate(graph, grid);
+		assertEquals(0, reach.part(graph, grid, 20, 20));
+		assertEquals((size * size) / 4, reach.label(size - 2, size - 2));
 	}
 }

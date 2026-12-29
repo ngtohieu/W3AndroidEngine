@@ -12,7 +12,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator;
 
 /**
  * A game cache handle. Measured on 1.29: every InitGameCache call makes a new handle, handles of one file name share
@@ -25,7 +28,7 @@ import com.etheller.warsmash.util.Log;
  * spaces of mission names and keys: a cache read back holds {@code "key two"} as {@code "keytwo"} and reads 0 for the
  * name with the space, while the cache in memory keeps the spaces until it is reloaded.
  */
-public final class CGameCache {
+public final class CGameCache implements CHandle {
 	private static final String STORE_FILE = "GameCaches.w3v";
 	private static final int STORE_VERSION = 1;
 	private static final Map<String, Data> FILES = new HashMap<>();
@@ -35,11 +38,23 @@ public final class CGameCache {
 	private final String fileName;
 	private Data data;
 	private boolean flushed;
+	/** Unnumbered in a save from before it was kept here: the allocator knows the number, if a script asked for it. */
+	@SavedDefault("-2147483648")
+	private int handleId = HandleIdAllocator.UNNUMBERED;
 
 	public CGameCache(final String fileName) {
 		loadFromDiskOnce();
 		this.fileName = fileName.toLowerCase(Locale.ROOT);
 		this.data = FILES.computeIfAbsent(this.fileName, key -> new Data());
+	}
+
+	@Override
+	public int getHandleId() {
+		return this.handleId;
+	}
+
+	public void setHandleId(final int handleId) {
+		this.handleId = handleId;
 	}
 
 	String getFileName() {
@@ -370,7 +385,7 @@ public final class CGameCache {
 	}
 
 	private static String key(final String text) {
-		return text == null ? "" : text.toLowerCase(Locale.ROOT);
+		return text == null ? "" : text.toLowerCase(Locale.ROOT).replace('/', '\\');
 	}
 
 	private static <T> void put(final Map<String, Map<String, T>> values, final String mission, final String key,
@@ -497,11 +512,11 @@ public final class CGameCache {
 		final int missions = in.readInt();
 		for (int i = 0; i < missions; i++) {
 			final Map<String, T> mission = new HashMap<>();
-			values.put(in.readUTF(), mission);
+			values.put(key(in.readUTF()), mission);
 			final int entries = in.readInt();
 			for (int j = 0; j < entries; j++) {
 				final String key = in.readUTF();
-				mission.put(key, reader.read(in));
+				mission.put(key(key), reader.read(in));
 			}
 		}
 	}

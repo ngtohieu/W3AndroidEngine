@@ -119,6 +119,11 @@ class SavingViewer extends War3MapViewer {
 	public void clearRenderPeersForSavedGame() {
 	}
 
+	/** Draws nothing; {@link CDestructable#getScriptSkin} says what would be drawn. */
+	@Override
+	public void setDestructableSkin(final CDestructable destructable, final War3ID skin) {
+	}
+
 	@Override
 	public CDestructable createDestructableForSavedGame(final CreatedDestructable created) {
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();

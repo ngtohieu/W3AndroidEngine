@@ -7,6 +7,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.SavedCamera;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuest;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.ScriptMinimapIcon;
 
@@ -56,6 +57,8 @@ public final class SavedInterfaceState {
 	public float fogHeightMax;
 	public boolean fogDrawOverSky;
 	public float[] waterColor;
+	/** The values of SetHDWaterParamsEx; null when no script set them, and in saves from before they were kept. */
+	public int[] hdWater;
 	public float[] cameraBounds;
 	public String mapMusic;
 	public boolean mapMusicRandom;
@@ -131,4 +134,19 @@ public final class SavedInterfaceState {
 	public List<SavedLook> looks;
 	/** The units that do more than stand; null in saves from before they were kept. */
 	public List<SavedUnitLook> unitLooks;
+	/** The buildings remembered in the fog; null in saves from before they were kept, which show none. */
+	public List<SavedFogGhost> fogGhosts;
+	/** The lines of the message log, oldest first; null in saves from before it was kept, which have the shown texts. */
+	public String[] messageLog;
+	/** The selected unit whose panel and card are shown; 0 for the first, as in saves from before it was kept. */
+	public int selectionLeadHandleId;
+	/** The Quests button flashes for something the player has not looked at yet. */
+	public boolean questsButtonFlashing;
+	/** The hero the player last chose in the Hero Arena scheme and the enemy it is kept on; 0 for none. */
+	public int arenaHeroHandleId;
+	public int arenaTargetHandleId;
+	/** The quest the player last looked at in the quest log; null for the first. */
+	public CQuest selectedQuest;
+	/** The pings running on the minimap, oldest first; null in saves from before they were kept. */
+	public List<SavedMinimapPing> minimapPings;
 }

@@ -76,6 +76,8 @@ public final class GameSetupText {
 			return texts.get(LauncherText.counted("setup_problem_not_downloaded", problem.count), problem.count);
 		case REQUIRED_MISSING:
 			return texts.get("setup_problem_required_missing");
+		case INCOMPLETE:
+			return texts.get("setup_problem_incomplete", problem.message);
 		case UNSUPPORTED_VERSION:
 			return texts.get("setup_problem_unsupported");
 		case HASH_MISMATCH:

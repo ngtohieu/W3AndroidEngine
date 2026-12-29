@@ -36,11 +36,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoSpin;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWayGate;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.keeper.CAbilityEntanglingRoots;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CBuffEnsnare;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -60,7 +63,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerColor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.state.CUnitState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerDamagePoint;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerFlyHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CRarityControl;
@@ -260,7 +262,9 @@ final class UnitNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitFoodUsed",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					return IntegerJassValue.of(whichUnit != null ? whichUnit.getFoodUsed() : 0);
+					// Measured on 1.29: the images of Mirror Image answer the food of their type, which no player pays.
+					return IntegerJassValue.of(whichUnit == null ? 0 : whichUnit.isIllusion() && !whichUnit.isDead()
+							? whichUnit.getUnitType().getFoodUsed() : whichUnit.getFoodUsed());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitFoodMade",
 				(arguments, globalScope, triggerScope) -> {
@@ -348,7 +352,11 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit == null) {
 						return IntegerJassValue.of(0);
 					}
-					return IntegerJassValue.of(whichUnit.getTypeId().getValue());
+					// Measured on 1.29: on a map that is not a melee map a building has its new type for scripts from
+					// the start of its upgrade, on a melee map only from its end.
+					return IntegerJassValue.of((whichUnit.isUpgrading() && !this.simulation.isMeleeMap()
+							? whichUnit.getUpgradeIdType()
+							: whichUnit.getTypeId()).getValue());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOwningPlayer",
 				(arguments, globalScope, triggerScope) -> {
@@ -727,6 +735,9 @@ final class UnitNatives extends CommonNatives {
 					final boolean removePositive = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					final boolean removeNegative = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					// The plain form takes the buffs of either class and any kind, timed life and auras included.
+					if (!removePositive && !removeNegative) {
+						return null;
+					}
 					for (final CBuff buff : matchingBuffs(whichUnit, removePositive, removeNegative, false, false,
 							true, true, false)) {
 						// Measured on 1.29: a unit of Animate Dead does not outlive the buff.
@@ -782,7 +793,11 @@ final class UnitNatives extends CommonNatives {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance());
 					final boolean flag = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					if (unit != null) {
+						final boolean wasPaused = unit.isPaused();
 						unit.pauseByScript(flag, this.simulation);
+						if (flag && !wasPaused) {
+							unit.firePauseOrderEvents(this.simulation);
+						}
 					}
 					return null;
 				});
@@ -1034,6 +1049,7 @@ final class UnitNatives extends CommonNatives {
 						newUnit.setScriptSkinId(skin);
 						if (this.simulation.getUnitData().getUnitType(skin) != null) {
 							this.simulation.getSimulationRenderController().unitUpdatedType(newUnit, skin, true);
+							this.simulation.redrawUnitColor(newUnit);
 						}
 					}
 					CComputerWorkers.onScriptUnitGiven(this.simulation, newUnit);
@@ -1054,7 +1070,13 @@ final class UnitNatives extends CommonNatives {
 						// A channel in progress ends as interrupted, as on death, so what it made
 						// (locusts, a blizzard's waves) does not outlive the removed caster.
 						if (!whichUnit.isDead()) {
-							whichUnit.beginBehavior(this.simulation, null, true);
+							whichUnit.beginBehavior(this.simulation, whichUnit.getStopBehavior(), true);
+						}
+						if (!whichUnit.isDead() && !whichUnit.isRemovalPending() && !whichUnit.isRemovedFromGame()
+								&& !whichUnit.isConstructing()
+								&& (whichUnit.getOverlayedGoldMineData() instanceof CAbilityBlightedGoldMine)) {
+							((CAbilityBlightedGoldMine) whichUnit.getOverlayedGoldMineData())
+									.removeWithParentMine(this.simulation);
 						}
 						this.simulation.removeUnit(whichUnit);
 						if (whichUnit.getInventoryData() != null) {
@@ -1069,7 +1091,7 @@ final class UnitNatives extends CommonNatives {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final boolean show = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					if (whichUnit != null) {
-						whichUnit.setHidden(!show);
+						whichUnit.setHiddenByScript(!show);
 						if (!show) {
 							this.simulation.unitHiddenByScript(whichUnit);
 							meleeUI.hiddenByScript(whichUnit);
@@ -1098,8 +1120,7 @@ final class UnitNatives extends CommonNatives {
 					final float positionX = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if (whichUnit != null) {
 						whichUnit.setRegionEventsDeferred(true);
-						whichUnit.setX(positionX + whichUnit.getStepRestX(this.simulation), this.simulation.getWorldCollision(),
-								this.simulation.getRegionManager());
+						CUnitScriptPlacement.setX(whichUnit, positionX, this.simulation);
 						whichUnit.setRegionEventsDeferred(false);
 						this.simulation.unitRepositioned(whichUnit);
 					}
@@ -1111,8 +1132,7 @@ final class UnitNatives extends CommonNatives {
 					final float positionX = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if (whichUnit != null) {
 						whichUnit.setRegionEventsDeferred(true);
-						whichUnit.setY(positionX + whichUnit.getStepRestY(this.simulation), this.simulation.getWorldCollision(),
-								this.simulation.getRegionManager());
+						CUnitScriptPlacement.setY(whichUnit, positionX, this.simulation);
 						whichUnit.setRegionEventsDeferred(false);
 						this.simulation.unitRepositioned(whichUnit);
 					}
@@ -1210,8 +1230,12 @@ final class UnitNatives extends CommonNatives {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final double range = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					// The original game ignores a range of 50 or less (measured); the unit keeps the range it had.
-					if ((unit != null) && (range > 50)) {
-						unit.setAcquisitionRange((float) range);
+					// A ghost without a weapon (measured on a Shade) goes for nobody after such a call all the same.
+					if (unit != null) {
+						if (range > 50) {
+							unit.setAcquisitionRange((float) range);
+						}
+						unit.setGhostApproachOff(range <= 50);
 					}
 					return null;
 				});
@@ -1243,14 +1267,7 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					if (unit != null) {
-						final CBuffEnsnare snare = CBuffEnsnare.getFlyingSnare(unit);
-						if (snare != null) {
-							return RealJassValue.of(snare.getScriptFlyHeight());
-						}
-						// Measured on 1.29: a script reads the target of SetUnitFlyHeight at once, while the unit
-						// still rises or sinks to it at the rate.
-						final CTimerFlyHeight change = this.simulation.getFlyHeightChange(unit);
-						return RealJassValue.of(change != null ? change.getTargetHeight() : unit.getFlyHeight());
+						return RealJassValue.of(this.simulation.getFlyHeightGoal(unit));
 					}
 					return RealJassValue.ZERO;
 				});
@@ -1294,9 +1311,14 @@ final class UnitNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitMoveSpeed",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
-					// A unit type without a move speed, such as a Farm, reads 0; a rooted Ancient keeps its own speed.
-					return RealJassValue.of((whichUnit != null)
-							&& ((whichUnit.getMoveBehavior() != null) || (whichUnit.getUnitType().getSpeed() > 0))
+					// A unit type without a move speed, such as a Farm, a burrowed unit or a stone form, reads 0 and not the
+					// least speed there is, and so does a stunned unit or one held by roots; a rooted Ancient keeps its own speed.
+					// Measured on 1.29: a unit a Tornado spins reads its speed as before.
+					return RealJassValue.of((whichUnit != null) && !(whichUnit.isStunnedBySpell()
+							&& !CAbilityTornadoSpin.isSpun(whichUnit))
+							&& !CAbilityEntanglingRoots.isRooted(whichUnit)
+							&& ((whichUnit.getUnitType().getSpeed() > 0)
+									|| (!whichUnit.isBuilding() && (whichUnit.getBaseSpeed() > 0)))
 									? whichUnit.getSpeed()
 									: 0.0);
 				});
@@ -1553,6 +1575,11 @@ final class UnitNatives extends CommonNatives {
 						// 1.29: a stop given to a worker inside the mine reads 0 at once.
 						orderId = 0;
 					}
+					else if ((whichUnit != null) && whichUnit.isOnUnseenRallyOrder()) {
+						// 1.29: the events of the end of its training see a new unit without an order, though the rally
+						// order has been given.
+						orderId = 0;
+					}
 					else if ((whichUnit != null) && whichUnit.isWalkingToPost()) {
 												orderId = OrderIds.move;
 					}
@@ -1587,6 +1614,9 @@ final class UnitNatives extends CommonNatives {
 								orderId = OrderIds.resumeharvesting;
 							}
 						}
+					}
+					else if ((whichUnit != null) && whichUnit.isGoingForFarStructure()) {
+						orderId = OrderIds.attack;
 					}
 					else {
 						orderId = 0;
@@ -1709,7 +1739,7 @@ final class UnitNatives extends CommonNatives {
 					final int blue = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					final int alpha = arguments.get(4).visit(IntegerJassValueVisitor.getInstance());
 					if (whichUnit != null) {
-						war3MapViewer.simulation.changeUnitVertexColor(whichUnit, red / 255f, green / 255f,
+						war3MapViewer.simulation.setUnitScriptColor(whichUnit, red / 255f, green / 255f,
 								blue / 255f, alpha / 255f);
 					}
 					return null;
@@ -1931,7 +1961,7 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit == null) {
 						return RealJassValue.ZERO;
 					}
-					return RealJassValue.of(whichUnit.getUnitType().getCastPoint());
+					return RealJassValue.of(whichUnit.getCastPoint());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetUnitCastBackswingPoint",
 				(arguments, globalScope, triggerScope) -> {
@@ -1939,7 +1969,7 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit == null) {
 						return RealJassValue.ZERO;
 					}
-					return RealJassValue.of(whichUnit.getUnitType().getCastBackswingPoint());
+					return RealJassValue.of(whichUnit.getCastBackswingPoint());
 				});
 	}
 
@@ -1995,7 +2025,10 @@ final class UnitNatives extends CommonNatives {
 		return matchingBuffs(unit, flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6]);
 	}
 
-	/** Asking for magic or physical leaves out the buffs that are not; asking for neither takes every buff. */
+	/**
+	 * Measured on 1.29: asking for neither polarity, or neither magic nor physical, takes every one of them; auras and
+	 * timed life are counted only when asked for, and neither goes away on its own to a dispel (autoDispel).
+	 */
 	private static List<CBuff> matchingBuffs(final CUnit unit, final boolean positive, final boolean negative,
 			final boolean magic, final boolean physical, final boolean timedLife, final boolean aura,
 			final boolean autoDispel) {
@@ -2008,10 +2041,10 @@ final class UnitNatives extends CommonNatives {
 				continue;
 			}
 			final CBuff buff = (CBuff) ability;
-			final boolean polarityOk = buff.isPositive() ? positive : negative;
-			final boolean typeOk = (!magic || buff.isMagic()) && (!physical || buff.isPhysical());
+			final boolean polarityOk = (!positive && !negative) || (buff.isPositive() ? positive : negative);
+			final boolean typeOk = (!magic || buff.isCountedAsMagic()) && (!physical || buff.isPhysical());
 			if (polarityOk && typeOk && (timedLife || !buff.isTimedLifeBar()) && (aura || !buff.isAura())
-					&& (!autoDispel || buff.isDispellable())) {
+					&& (!autoDispel || (buff.isAutoDispelled() && !buff.isAura() && !buff.isTimedLifeBar()))) {
 				buffs.add(buff);
 			}
 		}

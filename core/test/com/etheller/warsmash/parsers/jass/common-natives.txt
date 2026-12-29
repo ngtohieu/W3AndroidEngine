@@ -1,36 +1,36 @@
 AbilityId 1
 AbilityId2String 1
 Acos 1
-AddHeroXP 3
+AddHeroXP 3 unit integer boolean
 AddIndicator 5
-AddItemToAllStock 3
-AddItemToStock 4
-AddLightning 6
-AddLightningEx 8
+AddItemToAllStock 3 integer integer integer
+AddItemToStock 4 unit integer integer integer
+AddLightning 6 string boolean real real real real
+AddLightningEx 8 string boolean real real real real real real
 AddPlayerTechResearched 3
 AddResourceAmount 2
-AddSpecialEffect 3
+AddSpecialEffect 3 string real real
 AddSpecialEffectLoc 2
-AddSpecialEffectTarget 3
+AddSpecialEffectTarget 3 string widget string
 AddSpellEffect 4
 AddSpellEffectById 4
 AddSpellEffectByIdLoc 3
 AddSpellEffectLoc 3
 AddSpellEffectTarget 4
 AddSpellEffectTargetById 4
-AddUnitAnimationProperties 3
-AddUnitToAllStock 3
-AddUnitToStock 4
-AddWeatherEffect 2
+AddUnitAnimationProperties 3 unit string boolean
+AddUnitToAllStock 3 integer integer integer
+AddUnitToStock 4 unit integer integer integer
+AddWeatherEffect 2 rect integer
 AdjustCameraField 3
-And 2
+And 2 boolexpr boolexpr
 Asin 1
 Atan 1
-Atan2 2
-AttachSoundToUnit 2
+Atan2 2 real real
+AttachSoundToUnit 2 sound unit
 AutomationTestEnd 0
 AutomationTestStart 1
-BlzDecPlayerTechResearched 3
+BlzDecPlayerTechResearched 3 player integer integer
 BlzEndUnitAbilityCooldown 2
 BlzGetAbilityActivatedExtendedTooltip 2
 BlzGetAbilityActivatedIcon 1
@@ -50,9 +50,9 @@ BlzGetItemDescription 1
 BlzGetItemExtendedTooltip 1
 BlzGetItemIconPath 1
 BlzGetItemTooltip 1
-BlzGetLocalSpecialEffectX 1
-BlzGetLocalSpecialEffectY 1
-BlzGetLocalSpecialEffectZ 1
+BlzGetLocalSpecialEffectX 1 effect
+BlzGetLocalSpecialEffectY 1 effect
+BlzGetLocalSpecialEffectZ 1 effect
 BlzGetLocalUnitZ 1
 BlzGetTriggerPlayerMouseButton 0
 BlzGetTriggerPlayerMousePosition 0
@@ -83,29 +83,29 @@ BlzSetAbilityPosY 2
 BlzSetAbilityResearchExtendedTooltip 3
 BlzSetAbilityResearchTooltip 3
 BlzSetAbilityTooltip 3
-BlzSetEventDamage 1
+BlzSetEventDamage 1 real
 BlzSetHeroProperName 2
 BlzSetItemDescription 2
 BlzSetItemExtendedTooltip 2
 BlzSetItemIconPath 2
 BlzSetItemName 2
 BlzSetItemTooltip 2
-BlzSetSpecialEffectAlpha 2
-BlzSetSpecialEffectColor 4
-BlzSetSpecialEffectColorByPlayer 2
+BlzSetSpecialEffectAlpha 2 effect integer
+BlzSetSpecialEffectColor 4 effect integer integer integer
+BlzSetSpecialEffectColorByPlayer 2 effect player
 BlzSetSpecialEffectHeight 2
-BlzSetSpecialEffectOrientation 4
-BlzSetSpecialEffectPitch 2
-BlzSetSpecialEffectPosition 4
+BlzSetSpecialEffectOrientation 4 effect real real real
+BlzSetSpecialEffectPitch 2 effect real
+BlzSetSpecialEffectPosition 4 effect real real real
 BlzSetSpecialEffectPositionLoc 2
-BlzSetSpecialEffectRoll 2
-BlzSetSpecialEffectScale 2
-BlzSetSpecialEffectTime 2
-BlzSetSpecialEffectTimeScale 2
-BlzSetSpecialEffectX 2
-BlzSetSpecialEffectY 2
-BlzSetSpecialEffectYaw 2
-BlzSetSpecialEffectZ 2
+BlzSetSpecialEffectRoll 2 effect real
+BlzSetSpecialEffectScale 2 effect real
+BlzSetSpecialEffectTime 2 effect real
+BlzSetSpecialEffectTimeScale 2 effect real
+BlzSetSpecialEffectX 2 effect real
+BlzSetSpecialEffectY 2 effect real
+BlzSetSpecialEffectYaw 2 effect real
+BlzSetSpecialEffectZ 2 effect real
 BlzSetUnitAbilityCooldown 4
 BlzSetUnitAbilityManaCost 4
 BlzSetUnitArmor 2
@@ -139,135 +139,135 @@ CameraSetupSetField 4
 ChangeLevel 2
 Cheat 1
 ChooseRandomCreep 1
-ChooseRandomItem 1
-ChooseRandomItemEx 2
+ChooseRandomItem 1 integer
+ChooseRandomItemEx 2 itemtype integer
 ChooseRandomNPBuilding 0
 ClearMapMusic 0
 ClearSelection 0
 ClearTextMessages 0
 CommandAI 3
-Condition 1
+Condition 1 code
 ConvertAIDifficulty 1
-ConvertAllianceType 1
-ConvertAttackType 1
+ConvertAllianceType 1 integer
+ConvertAttackType 1 integer
 ConvertBlendMode 1
 ConvertCameraField 1
-ConvertDamageType 1
+ConvertDamageType 1 integer
 ConvertDialogEvent 1
 ConvertEffectType 1
-ConvertFGameState 1
-ConvertFogState 1
+ConvertFGameState 1 integer
+ConvertFogState 1 integer
 ConvertGameDifficulty 1
-ConvertGameEvent 1
-ConvertGameSpeed 1
+ConvertGameEvent 1 integer
+ConvertGameSpeed 1 integer
 ConvertGameType 1
 ConvertIGameState 1
-ConvertItemType 1
-ConvertLimitOp 1
+ConvertItemType 1 integer
+ConvertLimitOp 1 integer
 ConvertMapControl 1
 ConvertMapDensity 1
 ConvertMapFlag 1
 ConvertMapSetting 1
 ConvertMapVisibility 1
-ConvertMouseButtonType 1
-ConvertPathingType 1
+ConvertMouseButtonType 1 integer
+ConvertPathingType 1 integer
 ConvertPlacement 1
-ConvertPlayerColor 1
-ConvertPlayerEvent 1
-ConvertPlayerGameResult 1
+ConvertPlayerColor 1 integer
+ConvertPlayerEvent 1 integer
+ConvertPlayerGameResult 1 integer
 ConvertPlayerScore 1
 ConvertPlayerSlotState 1
-ConvertPlayerState 1
-ConvertPlayerUnitEvent 1
-ConvertRace 1
-ConvertRacePref 1
+ConvertPlayerState 1 integer
+ConvertPlayerUnitEvent 1 integer
+ConvertRace 1 integer
+ConvertRacePref 1 integer
 ConvertRarityControl 1
 ConvertSoundType 1
 ConvertStartLocPrio 1
 ConvertTexMapFlags 1
-ConvertUnitEvent 1
-ConvertUnitState 1
-ConvertUnitType 1
+ConvertUnitEvent 1 integer
+ConvertUnitState 1 integer
+ConvertUnitType 1 integer
 ConvertVersion 1
 ConvertVolumeGroup 1
-ConvertWeaponType 1
+ConvertWeaponType 1 integer
 ConvertWidgetEvent 1
 CopySaveGame 2
-Cos 1
-CreateBlightedGoldmine 4
+Cos 1 real
+CreateBlightedGoldmine 4 player real real real
 CreateCameraSetup 0
-CreateCorpse 5
+CreateCorpse 5 player integer real real real
 CreateDeadDestructable 6
 CreateDeadDestructableZ 7
 CreateDefeatCondition 0
-CreateDestructable 6
+CreateDestructable 6 integer real real real real integer
 CreateDestructableZ 7
-CreateFogModifierRadius 7
+CreateFogModifierRadius 7 player fogstate real real real boolean boolean
 CreateFogModifierRadiusLoc 6
-CreateFogModifierRect 5
+CreateFogModifierRect 5 player fogstate rect boolean boolean
 CreateForce 0
 CreateGroup 0
-CreateImage 11
-CreateItem 3
+CreateImage 11 string real real real real real real real real real integer
+CreateItem 3 integer real real
 CreateItemPool 0
 CreateLeaderboard 0
 CreateMIDISound 3
 CreateMultiboard 0
 CreateQuest 0
 CreateRegion 0
-CreateSound 7
+CreateSound 7 string boolean boolean boolean integer integer string
 CreateSoundFilenameWithLabel 7
 CreateSoundFromLabel 6
 CreateTextTag 0
 CreateTimer 0
-CreateTimerDialog 1
-CreateTrackable 4
+CreateTimerDialog 1 timer
+CreateTrackable 4 string real real real
 CreateTrigger 0
-CreateUbersplat 9
-CreateUnit 5
+CreateUbersplat 9 real real string integer integer integer integer boolean boolean
+CreateUnit 5 player integer real real real
 CreateUnitAtLoc 4
 CreateUnitAtLocByName 4
 CreateUnitByName 5
 CreateUnitPool 0
-CripplePlayer 3
+CripplePlayer 3 player force boolean
 DecUnitAbilityLevel 2
 DefeatConditionSetDescription 2
-DefineStartLocation 3
-DefineStartLocationLoc 2
+DefineStartLocation 3 integer real real
+DefineStartLocationLoc 2 integer location
 Deg2Rad 1
-DestroyBoolExpr 1
-DestroyCondition 1
-DestroyDefeatCondition 1
-DestroyEffect 1
-DestroyFilter 1
-DestroyFogModifier 1
-DestroyForce 1
-DestroyGroup 1
-DestroyImage 1
-DestroyItemPool 1
-DestroyLeaderboard 1
-DestroyLightning 1
-DestroyMultiboard 1
-DestroyQuest 1
-DestroyTextTag 1
-DestroyTimer 1
-DestroyTimerDialog 1
-DestroyTrigger 1
-DestroyUbersplat 1
-DestroyUnitPool 1
-DestructableRestoreLife 3
-DialogAddButton 3
+DestroyBoolExpr 1 boolexpr
+DestroyCondition 1 conditionfunc
+DestroyDefeatCondition 1 defeatcondition
+DestroyEffect 1 effect
+DestroyFilter 1 filterfunc
+DestroyFogModifier 1 fogmodifier
+DestroyForce 1 force
+DestroyGroup 1 group
+DestroyImage 1 image
+DestroyItemPool 1 itempool
+DestroyLeaderboard 1 leaderboard
+DestroyLightning 1 lightning
+DestroyMultiboard 1 multiboard
+DestroyQuest 1 quest
+DestroyTextTag 1 texttag
+DestroyTimer 1 timer
+DestroyTimerDialog 1 timerdialog
+DestroyTrigger 1 trigger
+DestroyUbersplat 1 ubersplat
+DestroyUnitPool 1 unitpool
+DestructableRestoreLife 3 destructable real boolean
+DialogAddButton 3 dialog string integer
 DialogAddQuitButton 4
 DialogClear 1
 DialogCreate 0
-DialogDestroy 1
-DialogDisplay 3
+DialogDestroy 1 dialog
+DialogDisplay 3 player dialog boolean
 DialogSetMessage 2
 DisableRestartMission 1
-DisableTrigger 1
+DisableTrigger 1 trigger
 DisplayCineFilter 1
 DisplayLoadDialog 0
-DisplayTextToPlayer 4
+DisplayTextToPlayer 4 player real real string
 DisplayTimedTextFromPlayer 5
 DisplayTimedTextToPlayer 5
 DoNotSaveReplay 0
@@ -276,47 +276,47 @@ EnableMinimapFilterButtons 2
 EnableOcclusion 1
 EnablePreSelect 2
 EnableSelect 2
-EnableTrigger 1
+EnableTrigger 1 trigger
 EnableUserControl 1
 EnableUserUI 1
-EnableWeatherEffect 2
+EnableWeatherEffect 2 weathereffect boolean
 EnableWorldFogBoundary 1
 EndCinematicScene 0
 EndGame 1
 EndThematicMusic 0
-EnumDestructablesInRect 3
-EnumItemsInRect 3
-ExecuteFunc 1
-Filter 1
-FinishUbersplat 1
-FirstOfGroup 1
+EnumDestructablesInRect 3 rect boolexpr code
+EnumItemsInRect 3 rect boolexpr code
+ExecuteFunc 1 string
+Filter 1 code
+FinishUbersplat 1 ubersplat
+FirstOfGroup 1 group
 FlashQuestDialogButton 0
-FlushChildHashtable 2
+FlushChildHashtable 2 hashtable integer
 FlushGameCache 1
-FlushParentHashtable 1
+FlushParentHashtable 1 hashtable
 FlushStoredBoolean 3
 FlushStoredInteger 3
 FlushStoredMission 2
 FlushStoredReal 3
 FlushStoredString 3
 FlushStoredUnit 3
-FogEnable 1
-FogMaskEnable 1
-FogModifierStart 1
-FogModifierStop 1
-ForForce 2
-ForGroup 2
-ForceAddPlayer 2
+FogEnable 1 boolean
+FogMaskEnable 1 boolean
+FogModifierStart 1 fogmodifier
+FogModifierStop 1 fogmodifier
+ForForce 2 force code
+ForGroup 2 group code
+ForceAddPlayer 2 force player
 ForceCampaignSelectScreen 0
 ForceCinematicSubtitles 1
-ForceClear 1
-ForceEnumAllies 3
-ForceEnumEnemies 3
-ForceEnumPlayers 2
-ForceEnumPlayersCounted 3
+ForceClear 1 force
+ForceEnumAllies 3 force player boolexpr
+ForceEnumEnemies 3 force player boolexpr
+ForceEnumPlayers 2 force boolexpr
+ForceEnumPlayersCounted 3 force boolexpr integer
 ForcePlayerStartLocation 2
 ForceQuestDialogUpdate 0
-ForceRemovePlayer 2
+ForceRemovePlayer 2 force player
 ForceUICancel 0
 ForceUIKey 1
 GetAIDifficulty 1
@@ -357,12 +357,12 @@ GetCreepCampFilterState 0
 GetCustomCampaignButtonVisible 1
 GetDecayingUnit 0
 GetDefaultDifficulty 0
-GetDestructableLife 1
+GetDestructableLife 1 destructable
 GetDestructableMaxLife 1
 GetDestructableName 1
 GetDestructableOccluderHeight 1
-GetDestructableTypeId 1
-GetDestructableX 1
+GetDestructableTypeId 1 destructable
+GetDestructableX 1 destructable
 GetDestructableY 1
 GetDetectedUnit 0
 GetDyingUnit 0
@@ -392,7 +392,7 @@ GetGameDifficulty 0
 GetGamePlacement 0
 GetGameSpeed 0
 GetGameTypeSelected 0
-GetHandleId 1
+GetHandleId 1 handle
 GetHeroAgi 2
 GetHeroInt 2
 GetHeroLevel 1
@@ -402,13 +402,13 @@ GetHeroStr 2
 GetHeroXP 1
 GetIntegerGameState 1
 GetIssuedOrderId 0
-GetItemCharges 1
+GetItemCharges 1 item
 GetItemLevel 1
 GetItemName 1
-GetItemPlayer 1
+GetItemPlayer 1 item
 GetItemType 1
-GetItemTypeId 1
-GetItemUserData 1
+GetItemTypeId 1 item
+GetItemUserData 1 item
 GetItemX 1
 GetItemY 1
 GetKillingUnit 0
@@ -417,17 +417,17 @@ GetLearnedSkillLevel 0
 GetLearningUnit 0
 GetLeavingUnit 0
 GetLevelingUnit 0
-GetLightningColorA 1
+GetLightningColorA 1 lightning
 GetLightningColorB 1
 GetLightningColorG 1
-GetLightningColorR 1
+GetLightningColorR 1 lightning
 GetLoadedUnit 0
 GetLocalPlayer 0
 GetLocalizedHotkey 1
 GetLocalizedString 1
-GetLocationX 1
-GetLocationY 1
-GetLocationZ 1
+GetLocationX 1 location
+GetLocationY 1 location
+GetLocationZ 1 location
 GetManipulatedItem 0
 GetManipulatingUnit 0
 GetObjectName 1
@@ -439,38 +439,38 @@ GetOrderTargetDestructable 0
 GetOrderTargetItem 0
 GetOrderTargetUnit 0
 GetOrderedUnit 0
-GetOwningPlayer 1
+GetOwningPlayer 1 unit
 GetPlayerAlliance 3
-GetPlayerColor 1
+GetPlayerColor 1 player
 GetPlayerController 1
 GetPlayerHandicap 1
 GetPlayerHandicapXP 1
-GetPlayerId 1
-GetPlayerName 1
+GetPlayerId 1 player
+GetPlayerName 1 player
 GetPlayerNeutralAggressive 0
 GetPlayerNeutralPassive 0
-GetPlayerRace 1
+GetPlayerRace 1 player
 GetPlayerScore 2
 GetPlayerSelectable 1
 GetPlayerSlotState 1
 GetPlayerStartLocation 1
-GetPlayerState 2
+GetPlayerState 2 player playerstate
 GetPlayerStructureCount 2
 GetPlayerTaxRate 3
 GetPlayerTeam 1
-GetPlayerTechCount 3
+GetPlayerTechCount 3 player integer boolean
 GetPlayerTechMaxAllowed 2
-GetPlayerTechResearched 3
+GetPlayerTechResearched 3 player integer boolean
 GetPlayerTypedUnitCount 4
 GetPlayerUnitCount 2
 GetPlayers 0
-GetRandomInt 2
-GetRandomReal 2
-GetRectCenterX 1
+GetRandomInt 2 integer integer
+GetRandomReal 2 real real
+GetRectCenterX 1 rect
 GetRectCenterY 1
 GetRectMaxX 1
-GetRectMaxY 1
-GetRectMinX 1
+GetRectMaxY 1 rect
+GetRectMinX 1 rect
 GetRectMinY 1
 GetRescuer 0
 GetResearched 0
@@ -486,7 +486,7 @@ GetSoldUnit 0
 GetSoundDuration 1
 GetSoundFileDuration 1
 GetSoundIsLoading 1
-GetSoundIsPlaying 1
+GetSoundIsPlaying 1 sound
 GetSpellAbility 0
 GetSpellAbilityId 0
 GetSpellAbilityUnit 0
@@ -498,13 +498,13 @@ GetSpellTargetX 0
 GetSpellTargetY 0
 GetStartLocPrio 2
 GetStartLocPrioSlot 2
-GetStartLocationLoc 1
+GetStartLocationLoc 1 integer
 GetStartLocationX 1
 GetStartLocationY 1
-GetStoredBoolean 3
-GetStoredInteger 3
-GetStoredReal 3
-GetStoredString 3
+GetStoredBoolean 3 gamecache string string
+GetStoredInteger 3 gamecache string string
+GetStoredReal 3 gamecache string string
+GetStoredString 3 gamecache string string
 GetSummonedUnit 0
 GetSummoningUnit 0
 GetTeams 0
@@ -520,9 +520,9 @@ GetTrainedUnit 0
 GetTrainedUnitType 0
 GetTransportUnit 0
 GetTriggerDestructable 0
-GetTriggerEvalCount 1
+GetTriggerEvalCount 1 trigger
 GetTriggerEventId 0
-GetTriggerExecCount 1
+GetTriggerExecCount 1 trigger
 GetTriggerPlayer 0
 GetTriggerUnit 0
 GetTriggerWidget 0
@@ -531,20 +531,20 @@ GetTriggeringTrackable 0
 GetTriggeringTrigger 0
 GetUnitAbilityLevel 2
 GetUnitAcquireRange 1
-GetUnitCurrentOrder 1
+GetUnitCurrentOrder 1 unit
 GetUnitDefaultAcquireRange 1
 GetUnitDefaultFlyHeight 1
 GetUnitDefaultMoveSpeed 1
 GetUnitDefaultPropWindow 1
 GetUnitDefaultTurnSpeed 1
-GetUnitFacing 1
+GetUnitFacing 1 unit
 GetUnitFlyHeight 1
 GetUnitFoodMade 1
 GetUnitFoodUsed 1
 GetUnitLevel 1
 GetUnitLoc 1
 GetUnitMoveSpeed 1
-GetUnitName 1
+GetUnitName 1 unit
 GetUnitPointValue 1
 GetUnitPointValueByType 1
 GetUnitPropWindow 1
@@ -552,58 +552,58 @@ GetUnitRace 1
 GetUnitRallyDestructable 1
 GetUnitRallyPoint 1
 GetUnitRallyUnit 1
-GetUnitState 2
+GetUnitState 2 unit unitstate
 GetUnitTurnSpeed 1
-GetUnitTypeId 1
-GetUnitUserData 1
-GetUnitX 1
-GetUnitY 1
-GetWidgetLife 1
-GetWidgetX 1
+GetUnitTypeId 1 unit
+GetUnitUserData 1 unit
+GetUnitX 1 unit
+GetUnitY 1 unit
+GetWidgetLife 1 widget
+GetWidgetX 1 widget
 GetWidgetY 1
 GetWinningPlayer 0
 GetWorldBounds 0
-GroupAddUnit 2
-GroupClear 1
-GroupEnumUnitsInRange 5
-GroupEnumUnitsInRangeCounted 6
-GroupEnumUnitsInRangeOfLoc 4
-GroupEnumUnitsInRangeOfLocCounted 5
-GroupEnumUnitsInRect 3
-GroupEnumUnitsInRectCounted 4
-GroupEnumUnitsOfPlayer 3
-GroupEnumUnitsOfType 3
+GroupAddUnit 2 group unit
+GroupClear 1 group
+GroupEnumUnitsInRange 5 group real real real boolexpr
+GroupEnumUnitsInRangeCounted 6 group real real real boolexpr integer
+GroupEnumUnitsInRangeOfLoc 4 group location real boolexpr
+GroupEnumUnitsInRangeOfLocCounted 5 group location real boolexpr integer
+GroupEnumUnitsInRect 3 group rect boolexpr
+GroupEnumUnitsInRectCounted 4 group rect boolexpr integer
+GroupEnumUnitsOfPlayer 3 group player boolexpr
+GroupEnumUnitsOfType 3 group string boolexpr
 GroupEnumUnitsOfTypeCounted 4
-GroupEnumUnitsSelected 3
-GroupImmediateOrder 2
-GroupImmediateOrderById 2
-GroupPointOrder 4
+GroupEnumUnitsSelected 3 group player boolexpr
+GroupImmediateOrder 2 group string
+GroupImmediateOrderById 2 group integer
+GroupPointOrder 4 group string real real
 GroupPointOrderById 4
 GroupPointOrderByIdLoc 3
 GroupPointOrderLoc 3
-GroupRemoveUnit 2
+GroupRemoveUnit 2 group unit
 GroupTargetOrder 3
 GroupTargetOrderById 3
-HaveSavedBoolean 3
-HaveSavedHandle 3
-HaveSavedInteger 3
-HaveSavedReal 3
-HaveSavedString 3
+HaveSavedBoolean 3 hashtable integer integer
+HaveSavedHandle 3 hashtable integer integer
+HaveSavedInteger 3 hashtable integer integer
+HaveSavedReal 3 hashtable integer integer
+HaveSavedString 3 hashtable integer integer
 HaveStoredBoolean 3
 HaveStoredInteger 3
 HaveStoredReal 3
 HaveStoredString 3
 HaveStoredUnit 3
-I2R 1
-I2S 1
-IncUnitAbilityLevel 2
-InitGameCache 1
+I2R 1 integer
+I2S 1 integer
+IncUnitAbilityLevel 2 unit integer
+InitGameCache 1 string
 InitHashtable 0
 IsCineFilterDisplayed 0
 IsDestructableInvulnerable 1
 IsFogEnabled 0
 IsFogMaskEnabled 0
-IsFoggedToPlayer 3
+IsFoggedToPlayer 3 real real player
 IsGameTypeSupported 1
 IsHeroUnitId 1
 IsItemIdPawnable 1
@@ -621,43 +621,43 @@ IsLocationInRegion 2
 IsLocationMaskedToPlayer 2
 IsLocationVisibleToPlayer 2
 IsMapFlagSet 1
-IsMaskedToPlayer 3
+IsMaskedToPlayer 3 real real player
 IsMultiboardDisplayed 1
 IsMultiboardMinimized 1
 IsNoDefeatCheat 0
 IsNoVictoryCheat 0
 IsPlayerAlly 2
 IsPlayerEnemy 2
-IsPlayerInForce 2
+IsPlayerInForce 2 player force
 IsPlayerObserver 1
 IsPlayerRacePrefSet 2
 IsPointBlighted 2
-IsPointInRegion 3
-IsQuestCompleted 1
+IsPointInRegion 3 region real real
+IsQuestCompleted 1 quest
 IsQuestDiscovered 1
 IsQuestEnabled 1
 IsQuestFailed 1
-IsQuestItemCompleted 1
+IsQuestItemCompleted 1 questitem
 IsQuestRequired 1
 IsSuspendedXP 1
 IsTerrainPathable 3
 IsTimerDialogDisplayed 1
-IsTriggerEnabled 1
+IsTriggerEnabled 1 trigger
 IsTriggerWaitOnSleeps 1
 IsUnit 2
 IsUnitAlly 2
-IsUnitDetected 2
-IsUnitEnemy 2
+IsUnitDetected 2 unit player
+IsUnitEnemy 2 unit player
 IsUnitFogged 2
 IsUnitHidden 1
 IsUnitIdType 2
 IsUnitIllusion 1
 IsUnitInForce 2
-IsUnitInGroup 2
+IsUnitInGroup 2 unit group
 IsUnitInRange 3
 IsUnitInRangeLoc 3
 IsUnitInRangeXY 4
-IsUnitInRegion 2
+IsUnitInRegion 2 region unit
 IsUnitInTransport 2
 IsUnitInvisible 2
 IsUnitLoaded 1
@@ -666,58 +666,58 @@ IsUnitOwnedByPlayer 2
 IsUnitPaused 1
 IsUnitRace 2
 IsUnitSelected 2
-IsUnitType 2
-IsUnitVisible 2
-IsVisibleToPlayer 3
+IsUnitType 2 unit unittype
+IsUnitVisible 2 unit player
+IsVisibleToPlayer 3 real real player
 IssueBuildOrder 4
-IssueBuildOrderById 4
-IssueImmediateOrder 2
-IssueImmediateOrderById 2
-IssueInstantPointOrder 5
+IssueBuildOrderById 4 unit integer real real
+IssueImmediateOrder 2 unit string
+IssueImmediateOrderById 2 unit integer
+IssueInstantPointOrder 5 unit string real real widget
 IssueInstantPointOrderById 5
 IssueInstantTargetOrder 4
 IssueInstantTargetOrderById 4
 IssueNeutralImmediateOrder 3
-IssueNeutralImmediateOrderById 3
+IssueNeutralImmediateOrderById 3 player unit integer
 IssueNeutralPointOrder 5
 IssueNeutralPointOrderById 5
 IssueNeutralTargetOrder 4
-IssueNeutralTargetOrderById 4
-IssuePointOrder 4
-IssuePointOrderById 4
+IssueNeutralTargetOrderById 4 player unit integer widget
+IssuePointOrder 4 unit string real real
+IssuePointOrderById 4 unit integer real real
 IssuePointOrderByIdLoc 3
 IssuePointOrderLoc 3
-IssueTargetOrder 3
-IssueTargetOrderById 3
-ItemPoolAddItemType 3
-ItemPoolRemoveItemType 2
-KillDestructable 1
-KillSoundWhenDone 1
-KillUnit 1
-LeaderboardAddItem 4
+IssueTargetOrder 3 unit string widget
+IssueTargetOrderById 3 unit integer widget
+ItemPoolAddItemType 3 itempool integer real
+ItemPoolRemoveItemType 2 itempool integer
+KillDestructable 1 destructable
+KillSoundWhenDone 1 sound
+KillUnit 1 unit
+LeaderboardAddItem 4 leaderboard string integer player
 LeaderboardClear 1
-LeaderboardDisplay 2
-LeaderboardGetItemCount 1
+LeaderboardDisplay 2 leaderboard boolean
+LeaderboardGetItemCount 1 leaderboard
 LeaderboardGetLabelText 1
-LeaderboardGetPlayerIndex 2
+LeaderboardGetPlayerIndex 2 leaderboard player
 LeaderboardHasPlayerItem 2
-LeaderboardRemoveItem 2
-LeaderboardRemovePlayerItem 2
-LeaderboardSetItemLabel 3
+LeaderboardRemoveItem 2 leaderboard integer
+LeaderboardRemovePlayerItem 2 leaderboard player
+LeaderboardSetItemLabel 3 leaderboard integer string
 LeaderboardSetItemLabelColor 6
 LeaderboardSetItemStyle 5
-LeaderboardSetItemValue 3
+LeaderboardSetItemValue 3 leaderboard integer integer
 LeaderboardSetItemValueColor 6
-LeaderboardSetLabel 2
+LeaderboardSetLabel 2 leaderboard string
 LeaderboardSetLabelColor 5
 LeaderboardSetSizeByItemCount 2
 LeaderboardSetStyle 5
 LeaderboardSetValueColor 5
-LeaderboardSortItemsByLabel 2
-LeaderboardSortItemsByPlayer 2
-LeaderboardSortItemsByValue 2
+LeaderboardSortItemsByLabel 2 leaderboard boolean
+LeaderboardSortItemsByPlayer 2 leaderboard boolean
+LeaderboardSortItemsByValue 2 leaderboard boolean
 LoadAbilityHandle 3
-LoadBoolean 3
+LoadBoolean 3 hashtable integer integer
 LoadBooleanExprHandle 3
 LoadButtonHandle 3
 LoadDefeatConditionHandle 3
@@ -728,11 +728,11 @@ LoadFogModifierHandle 3
 LoadFogStateHandle 3
 LoadForceHandle 3
 LoadGame 2
-LoadGroupHandle 3
+LoadGroupHandle 3 hashtable integer integer
 LoadHashtableHandle 3
 LoadImageHandle 3
-LoadInteger 3
-LoadItemHandle 3
+LoadInteger 3 hashtable integer integer
+LoadItemHandle 3 hashtable integer integer
 LoadItemPoolHandle 3
 LoadLeaderboardHandle 3
 LoadLightningHandle 3
@@ -742,55 +742,55 @@ LoadMultiboardItemHandle 3
 LoadPlayerHandle 3
 LoadQuestHandle 3
 LoadQuestItemHandle 3
-LoadReal 3
-LoadRectHandle 3
+LoadReal 3 hashtable integer integer
+LoadRectHandle 3 hashtable integer integer
 LoadRegionHandle 3
 LoadSoundHandle 3
-LoadStr 3
+LoadStr 3 hashtable integer integer
 LoadTextTagHandle 3
 LoadTimerDialogHandle 3
-LoadTimerHandle 3
+LoadTimerHandle 3 hashtable integer integer
 LoadTrackableHandle 3
 LoadTriggerActionHandle 3
 LoadTriggerConditionHandle 3
 LoadTriggerEventHandle 3
 LoadTriggerHandle 3
 LoadUbersplatHandle 3
-LoadUnitHandle 3
+LoadUnitHandle 3 hashtable integer integer
 LoadUnitPoolHandle 3
 LoadWidgetHandle 3
-Location 2
-MoveLightning 6
-MoveLightningEx 8
+Location 2 real real
+MoveLightning 6 lightning boolean real real real real
+MoveLightningEx 8 lightning boolean real real real real real real
 MoveLocation 3
-MoveRectTo 3
+MoveRectTo 3 rect real real
 MoveRectToLoc 2
 MultiboardClear 1
-MultiboardDisplay 2
-MultiboardGetColumnCount 1
-MultiboardGetItem 3
-MultiboardGetRowCount 1
-MultiboardGetTitleText 1
+MultiboardDisplay 2 multiboard boolean
+MultiboardGetColumnCount 1 multiboard
+MultiboardGetItem 3 multiboard integer integer
+MultiboardGetRowCount 1 multiboard
+MultiboardGetTitleText 1 multiboard
 MultiboardMinimize 2
-MultiboardReleaseItem 1
-MultiboardSetColumnCount 2
+MultiboardReleaseItem 1 multiboarditem
+MultiboardSetColumnCount 2 multiboard integer
 MultiboardSetItemIcon 2
-MultiboardSetItemStyle 3
-MultiboardSetItemValue 2
-MultiboardSetItemValueColor 5
+MultiboardSetItemStyle 3 multiboarditem boolean boolean
+MultiboardSetItemValue 2 multiboarditem string
+MultiboardSetItemValueColor 5 multiboarditem integer integer integer integer
 MultiboardSetItemWidth 2
 MultiboardSetItemsIcon 2
 MultiboardSetItemsStyle 3
 MultiboardSetItemsValue 2
 MultiboardSetItemsValueColor 5
-MultiboardSetItemsWidth 2
-MultiboardSetRowCount 2
-MultiboardSetTitleText 2
+MultiboardSetItemsWidth 2 multiboard real
+MultiboardSetRowCount 2 multiboard integer
+MultiboardSetTitleText 2 multiboard string
 MultiboardSetTitleTextColor 5
 MultiboardSuppressDisplay 1
 NewSoundEnvironment 1
-Not 1
-Or 2
+Not 1 boolexpr
+Or 2 boolexpr boolexpr
 OrderId 1
 OrderId2String 1
 PanCameraTo 2
@@ -799,21 +799,21 @@ PanCameraToTimedWithZ 4
 PanCameraToWithZ 3
 PauseCompAI 2
 PauseGame 1
-PauseTimer 1
-PauseUnit 2
+PauseTimer 1 timer
+PauseUnit 2 unit boolean
 PingMinimap 3
 PingMinimapEx 7
-PlaceRandomItem 3
-PlaceRandomUnit 5
+PlaceRandomItem 3 itempool real real
+PlaceRandomUnit 5 unitpool player real real real
 PlayCinematic 1
 PlayModelCinematic 1
 PlayMusic 1
 PlayMusicEx 3
 PlayThematicMusic 1
 PlayThematicMusicEx 2
-Player 1
-PlayerGetLeaderboard 1
-PlayerSetLeaderboard 2
+Player 1 integer
+PlayerGetLeaderboard 1 player
+PlayerSetLeaderboard 2 player leaderboard
 Pow 2
 Preload 1
 PreloadEnd 1
@@ -824,72 +824,72 @@ PreloadGenStart 0
 PreloadRefresh 0
 PreloadStart 0
 Preloader 1
-QuestCreateItem 1
-QuestItemSetCompleted 2
+QuestCreateItem 1 quest
+QuestItemSetCompleted 2 questitem boolean
 QuestItemSetDescription 2
-QuestSetCompleted 2
+QuestSetCompleted 2 quest boolean
 QuestSetDescription 2
 QuestSetDiscovered 2
 QuestSetEnabled 2
 QuestSetFailed 2
 QuestSetIconPath 2
 QuestSetRequired 2
-QuestSetTitle 2
+QuestSetTitle 2 quest string
 QueueDestructableAnimation 2
-QueueUnitAnimation 2
-R2I 1
-R2S 1
-R2SW 3
+QueueUnitAnimation 2 unit string
+R2I 1 real
+R2S 1 real
+R2SW 3 real integer integer
 Rad2Deg 1
-Rect 4
+Rect 4 real real real real
 RectFromLoc 2
-RecycleGuardPosition 1
-RegionAddCell 3
-RegionAddCellAtLoc 2
-RegionAddRect 2
-RegionClearCell 3
-RegionClearCellAtLoc 2
-RegionClearRect 2
+RecycleGuardPosition 1 unit
+RegionAddCell 3 region real real
+RegionAddCellAtLoc 2 region location
+RegionAddRect 2 region rect
+RegionClearCell 3 region real real
+RegionClearCellAtLoc 2 region location
+RegionClearRect 2 region rect
 RegisterStackedSound 4
 ReloadGame 0
 ReloadGameCachesFromDisk 0
 RemoveAllGuardPositions 1
-RemoveDestructable 1
-RemoveGuardPosition 1
-RemoveItem 1
+RemoveDestructable 1 destructable
+RemoveGuardPosition 1 unit
+RemoveItem 1 item
 RemoveItemFromAllStock 1
-RemoveItemFromStock 2
-RemoveLocation 1
-RemovePlayer 2
-RemoveRect 1
-RemoveRegion 1
+RemoveItemFromStock 2 unit integer
+RemoveLocation 1 location
+RemovePlayer 2 player playergameresult
+RemoveRect 1 rect
+RemoveRegion 1 region
 RemoveSaveDirectory 1
-RemoveSavedBoolean 3
-RemoveSavedHandle 3
-RemoveSavedInteger 3
-RemoveSavedReal 3
-RemoveSavedString 3
-RemoveUnit 1
+RemoveSavedBoolean 3 hashtable integer integer
+RemoveSavedHandle 3 hashtable integer integer
+RemoveSavedInteger 3 hashtable integer integer
+RemoveSavedReal 3 hashtable integer integer
+RemoveSavedString 3 hashtable integer integer
+RemoveUnit 1 unit
 RemoveUnitFromAllStock 1
 RemoveUnitFromStock 2
-RemoveWeatherEffect 1
+RemoveWeatherEffect 1 weathereffect
 RenameSaveDirectory 2
 ResetTerrainFog 0
 ResetToGameCamera 1
-ResetTrigger 1
+ResetTrigger 1 trigger
 ResetUbersplat 1
 ResetUnitLookAt 1
 RestartGame 1
 RestoreUnit 7
 ResumeMusic 0
-ResumeTimer 1
-ReviveHero 4
+ResumeTimer 1 timer
+ReviveHero 4 unit real real boolean
 ReviveHeroLoc 3
-S2I 1
-S2R 1
+S2I 1 string
+S2R 1 string
 SaveAbilityHandle 4
 SaveAgentHandle 4
-SaveBoolean 4
+SaveBoolean 4 hashtable integer integer boolean
 SaveBooleanExprHandle 4
 SaveButtonHandle 4
 SaveDefeatConditionHandle 4
@@ -900,13 +900,13 @@ SaveFogModifierHandle 4
 SaveFogStateHandle 4
 SaveForceHandle 4
 SaveGame 1
-SaveGameCache 1
+SaveGameCache 1 gamecache
 SaveGameExists 1
-SaveGroupHandle 4
+SaveGroupHandle 4 hashtable integer integer group
 SaveHashtableHandle 4
 SaveImageHandle 4
-SaveInteger 4
-SaveItemHandle 4
+SaveInteger 4 hashtable integer integer integer
+SaveItemHandle 4 hashtable integer integer item
 SaveItemPoolHandle 4
 SaveLeaderboardHandle 4
 SaveLightningHandle 4
@@ -916,40 +916,40 @@ SaveMultiboardItemHandle 4
 SavePlayerHandle 4
 SaveQuestHandle 4
 SaveQuestItemHandle 4
-SaveReal 4
-SaveRectHandle 4
+SaveReal 4 hashtable integer integer real
+SaveRectHandle 4 hashtable integer integer rect
 SaveRegionHandle 4
 SaveSoundHandle 4
-SaveStr 4
+SaveStr 4 hashtable integer integer string
 SaveTextTagHandle 4
 SaveTimerDialogHandle 4
-SaveTimerHandle 4
+SaveTimerHandle 4 hashtable integer integer timer
 SaveTrackableHandle 4
 SaveTriggerActionHandle 4
 SaveTriggerConditionHandle 4
 SaveTriggerEventHandle 4
 SaveTriggerHandle 4
 SaveUbersplatHandle 4
-SaveUnitHandle 4
+SaveUnitHandle 4 hashtable integer integer unit
 SaveUnitPoolHandle 4
 SaveWidgetHandle 4
-SelectHeroSkill 2
-SelectUnit 2
-SetAllItemTypeSlots 1
-SetAllUnitTypeSlots 1
-SetAllyColorFilterState 1
+SelectHeroSkill 2 unit integer
+SelectUnit 2 unit boolean
+SetAllItemTypeSlots 1 integer
+SetAllUnitTypeSlots 1 integer
+SetAllyColorFilterState 1 integer
 SetAltMinimapIcon 1
-SetBlight 5
+SetBlight 5 player real real real boolean
 SetBlightLoc 4
 SetBlightPoint 4
 SetBlightRect 3
 SetCameraBounds 8
 SetCameraField 3
 SetCameraOrientController 3
-SetCameraPosition 2
+SetCameraPosition 2 real real
 SetCameraQuickPosition 2
 SetCameraRotateMode 4
-SetCameraTargetController 4
+SetCameraTargetController 4 unit real real boolean
 SetCampaignAvailable 2
 SetCampaignMenuRace 1
 SetCampaignMenuRaceEx 1
@@ -968,50 +968,50 @@ SetCreepCampFilterState 1
 SetCustomCampaignButtonVisible 2
 SetDayNightModels 2
 SetDefaultDifficulty 1
-SetDestructableAnimation 2
+SetDestructableAnimation 2 destructable string
 SetDestructableAnimationSpeed 2
-SetDestructableInvulnerable 2
-SetDestructableLife 2
+SetDestructableInvulnerable 2 destructable boolean
+SetDestructableLife 2 destructable real
 SetDestructableMaxLife 2
 SetDestructableOccluderHeight 2
-SetDoodadAnimation 7
-SetDoodadAnimationRect 4
+SetDoodadAnimation 7 real real real integer boolean string boolean
+SetDoodadAnimationRect 4 rect integer string boolean
 SetEdCinematicAvailable 2
-SetFloatGameState 2
-SetFogStateRadius 6
+SetFloatGameState 2 fgamestate real
+SetFogStateRadius 6 player fogstate real real real boolean
 SetFogStateRadiusLoc 5
-SetFogStateRect 4
+SetFogStateRect 4 player fogstate rect boolean
 SetGameDifficulty 1
 SetGamePlacement 1
-SetGameSpeed 1
+SetGameSpeed 1 gamespeed
 SetGameTypeSupported 2
 SetHeroAgi 3
 SetHeroInt 3
-SetHeroLevel 3
+SetHeroLevel 3 unit integer boolean
 SetHeroStr 3
 SetHeroXP 3
 SetImageAboveWater 3
 SetImageColor 5
 SetImageConstantHeight 3
-SetImagePosition 4
+SetImagePosition 4 image real real real
 SetImageRender 2
-SetImageRenderAlways 2
+SetImageRenderAlways 2 image boolean
 SetImageType 2
 SetIntegerGameState 2
 SetIntroShotModel 1
 SetIntroShotText 1
-SetItemCharges 2
+SetItemCharges 2 item integer
 SetItemDropID 2
 SetItemDropOnDeath 2
 SetItemDroppable 2
 SetItemInvulnerable 2
 SetItemPawnable 2
 SetItemPlayer 3
-SetItemPosition 3
-SetItemTypeSlots 2
-SetItemUserData 2
-SetItemVisible 2
-SetLightningColor 5
+SetItemPosition 3 item real real
+SetItemTypeSlots 2 unit integer
+SetItemUserData 2 item integer
+SetItemVisible 2 item boolean
+SetLightningColor 5 lightning real real real real
 SetMapDescription 1
 SetMapFlag 2
 SetMapMusic 3
@@ -1020,9 +1020,9 @@ SetMissionAvailable 3
 SetMusicPlayPosition 1
 SetMusicVolume 1
 SetOpCinematicAvailable 2
-SetPlayerAbilityAvailable 3
-SetPlayerAlliance 4
-SetPlayerColor 2
+SetPlayerAbilityAvailable 3 player integer boolean
+SetPlayerAlliance 4 player player alliancetype boolean
+SetPlayerColor 2 player playercolor
 SetPlayerController 2
 SetPlayerHandicap 2
 SetPlayerHandicapXP 2
@@ -1031,20 +1031,20 @@ SetPlayerOnScoreScreen 2
 SetPlayerRacePreference 2
 SetPlayerRaceSelectable 2
 SetPlayerStartLocation 2
-SetPlayerState 3
+SetPlayerState 3 player playerstate integer
 SetPlayerTaxRate 4
 SetPlayerTeam 2
-SetPlayerTechMaxAllowed 3
-SetPlayerTechResearched 3
+SetPlayerTechMaxAllowed 3 player integer integer
+SetPlayerTechResearched 3 player integer integer
 SetPlayerUnitsOwner 2
 SetPlayers 1
-SetRandomSeed 1
-SetRect 5
+SetRandomSeed 1 integer
+SetRect 5 rect real real real real
 SetRectFromLoc 3
 SetReservedLocalHeroButtons 1
 SetResourceAmount 2
 SetResourceDensity 1
-SetSkyModel 1
+SetSkyModel 1 string
 SetSoundChannel 2
 SetSoundConeAngles 4
 SetSoundConeOrientation 4
@@ -1054,197 +1054,197 @@ SetSoundDuration 2
 SetSoundParamsFromLabel 2
 SetSoundPitch 2
 SetSoundPlayPosition 2
-SetSoundPosition 4
+SetSoundPosition 4 sound real real real
 SetSoundVelocity 4
-SetSoundVolume 2
+SetSoundVolume 2 sound integer
 SetStartLocPrio 4
 SetStartLocPrioCount 2
 SetTeams 1
 SetTerrainFog 5
 SetTerrainFogEx 7
-SetTerrainPathable 4
-SetTerrainType 6
+SetTerrainPathable 4 real real pathingtype boolean
+SetTerrainType 6 real real integer integer integer integer
 SetTextTagAge 2
 SetTextTagColor 5
-SetTextTagFadepoint 2
-SetTextTagLifespan 2
-SetTextTagPermanent 2
-SetTextTagPos 4
-SetTextTagPosUnit 3
+SetTextTagFadepoint 2 texttag real
+SetTextTagLifespan 2 texttag real
+SetTextTagPermanent 2 texttag boolean
+SetTextTagPos 4 texttag real real real
+SetTextTagPosUnit 3 texttag unit real
 SetTextTagSuspended 2
-SetTextTagText 3
-SetTextTagVelocity 3
-SetTextTagVisibility 2
+SetTextTagText 3 texttag string real
+SetTextTagVelocity 3 texttag real real
+SetTextTagVisibility 2 texttag boolean
 SetThematicMusicPlayPosition 1
-SetTimeOfDayScale 1
+SetTimeOfDayScale 1 real
 SetTutorialCleared 1
 SetUbersplatRender 2
-SetUbersplatRenderAlways 2
-SetUnitAbilityLevel 3
+SetUbersplatRenderAlways 2 ubersplat boolean
+SetUnitAbilityLevel 3 unit integer integer
 SetUnitAcquireRange 2
-SetUnitAnimation 2
+SetUnitAnimation 2 unit string
 SetUnitAnimationByIndex 2
 SetUnitAnimationWithRarity 3
 SetUnitBlendTime 2
-SetUnitColor 2
-SetUnitCreepGuard 2
+SetUnitColor 2 unit playercolor
+SetUnitCreepGuard 2 unit boolean
 SetUnitExploded 2
-SetUnitFacing 2
-SetUnitFacingTimed 3
-SetUnitFlyHeight 3
+SetUnitFacing 2 unit real
+SetUnitFacingTimed 3 unit real real
+SetUnitFlyHeight 3 unit real real
 SetUnitFog 5
-SetUnitInvulnerable 2
-SetUnitLookAt 6
-SetUnitMoveSpeed 2
-SetUnitOwner 3
-SetUnitPathing 2
-SetUnitPosition 3
+SetUnitInvulnerable 2 unit boolean
+SetUnitLookAt 6 unit string unit real real real
+SetUnitMoveSpeed 2 unit real
+SetUnitOwner 3 unit player boolean
+SetUnitPathing 2 unit boolean
+SetUnitPosition 3 unit real real
 SetUnitPositionLoc 2
-SetUnitPropWindow 2
-SetUnitRescuable 3
+SetUnitPropWindow 2 unit real
+SetUnitRescuable 3 unit player boolean
 SetUnitRescueRange 2
-SetUnitScale 4
-SetUnitState 3
+SetUnitScale 4 unit real real real
+SetUnitState 3 unit unitstate real
 SetUnitTimeScale 2
-SetUnitTurnSpeed 2
+SetUnitTurnSpeed 2 unit real
 SetUnitTypeSlots 2
-SetUnitUseFood 2
-SetUnitUserData 2
-SetUnitVertexColor 5
-SetUnitX 2
-SetUnitY 2
+SetUnitUseFood 2 unit boolean
+SetUnitUserData 2 unit integer
+SetUnitVertexColor 5 unit integer integer integer integer
+SetUnitX 2 unit real
+SetUnitY 2 unit real
 SetWaterBaseColor 4
 SetWaterDeforms 1
-SetWidgetLife 2
-ShowDestructable 2
-ShowImage 2
+SetWidgetLife 2 widget real
+ShowDestructable 2 destructable boolean
+ShowImage 2 image boolean
 ShowInterface 2
 ShowUbersplat 2
-ShowUnit 2
-Sin 1
-SquareRoot 1
+ShowUnit 2 unit boolean
+Sin 1 real
+SquareRoot 1 real
 StartCampaignAI 2
 StartMeleeAI 2
-StartSound 1
+StartSound 1 sound
 StopCamera 0
 StopMusic 1
-StopSound 3
-StoreBoolean 4
-StoreInteger 4
-StoreReal 4
-StoreString 4
+StopSound 3 sound boolean boolean
+StoreBoolean 4 gamecache string string boolean
+StoreInteger 4 gamecache string string integer
+StoreReal 4 gamecache string string real
+StoreString 4 gamecache string string string
 StoreUnit 4
-StringCase 2
-StringHash 1
-StringLength 1
-SubString 3
+StringCase 2 string boolean
+StringHash 1 string
+StringLength 1 string
+SubString 3 string integer integer
 SuspendHeroXP 2
-SuspendTimeOfDay 1
+SuspendTimeOfDay 1 boolean
 SyncSelections 0
-SyncStoredBoolean 3
-SyncStoredInteger 3
-SyncStoredReal 3
-SyncStoredString 3
+SyncStoredBoolean 3 gamecache string string
+SyncStoredInteger 3 gamecache string string
+SyncStoredReal 3 gamecache string string
+SyncStoredString 3 gamecache string string
 SyncStoredUnit 3
 Tan 1
-TerrainDeformCrater 6
-TerrainDeformRandom 7
-TerrainDeformRipple 10
-TerrainDeformStop 2
+TerrainDeformCrater 6 real real real real integer boolean
+TerrainDeformRandom 7 real real real real real integer integer
+TerrainDeformRipple 10 real real real real integer integer real real real boolean
+TerrainDeformStop 2 terraindeformation integer
 TerrainDeformStopAll 0
-TerrainDeformWave 10
+TerrainDeformWave 10 real real real real real real real real integer integer
 TimerDialogDisplay 2
 TimerDialogSetRealTimeRemaining 2
 TimerDialogSetSpeed 2
 TimerDialogSetTimeColor 5
 TimerDialogSetTitle 2
 TimerDialogSetTitleColor 5
-TimerGetElapsed 1
-TimerGetRemaining 1
-TimerGetTimeout 1
-TimerStart 4
-TriggerAddAction 2
-TriggerAddCondition 2
-TriggerClearActions 1
-TriggerClearConditions 1
-TriggerEvaluate 1
-TriggerExecute 1
-TriggerExecuteWait 1
-TriggerRegisterDeathEvent 2
-TriggerRegisterDialogButtonEvent 2
-TriggerRegisterDialogEvent 2
-TriggerRegisterEnterRegion 3
-TriggerRegisterFilterUnitEvent 4
-TriggerRegisterGameEvent 2
-TriggerRegisterGameStateEvent 4
-TriggerRegisterLeaveRegion 3
-TriggerRegisterPlayerAllianceChange 3
-TriggerRegisterPlayerChatEvent 4
-TriggerRegisterPlayerEvent 3
-TriggerRegisterPlayerStateEvent 5
-TriggerRegisterPlayerUnitEvent 4
-TriggerRegisterTimerEvent 3
-TriggerRegisterTimerExpireEvent 2
-TriggerRegisterTrackableHitEvent 2
-TriggerRegisterTrackableTrackEvent 2
-TriggerRegisterUnitEvent 3
-TriggerRegisterUnitInRange 4
-TriggerRegisterUnitStateEvent 5
-TriggerRegisterVariableEvent 4
-TriggerRemoveAction 2
-TriggerRemoveCondition 2
-TriggerSleepAction 1
+TimerGetElapsed 1 timer
+TimerGetRemaining 1 timer
+TimerGetTimeout 1 timer
+TimerStart 4 timer real boolean code
+TriggerAddAction 2 trigger code
+TriggerAddCondition 2 trigger boolexpr
+TriggerClearActions 1 trigger
+TriggerClearConditions 1 trigger
+TriggerEvaluate 1 trigger
+TriggerExecute 1 trigger
+TriggerExecuteWait 1 trigger
+TriggerRegisterDeathEvent 2 trigger widget
+TriggerRegisterDialogButtonEvent 2 trigger button
+TriggerRegisterDialogEvent 2 trigger dialog
+TriggerRegisterEnterRegion 3 trigger region boolexpr
+TriggerRegisterFilterUnitEvent 4 trigger unit unitevent boolexpr
+TriggerRegisterGameEvent 2 trigger gameevent
+TriggerRegisterGameStateEvent 4 trigger gamestate limitop real
+TriggerRegisterLeaveRegion 3 trigger region boolexpr
+TriggerRegisterPlayerAllianceChange 3 trigger player alliancetype
+TriggerRegisterPlayerChatEvent 4 trigger player string boolean
+TriggerRegisterPlayerEvent 3 trigger player playerevent
+TriggerRegisterPlayerStateEvent 5 trigger player playerstate limitop real
+TriggerRegisterPlayerUnitEvent 4 trigger player playerunitevent boolexpr
+TriggerRegisterTimerEvent 3 trigger real boolean
+TriggerRegisterTimerExpireEvent 2 trigger timer
+TriggerRegisterTrackableHitEvent 2 trigger trackable
+TriggerRegisterTrackableTrackEvent 2 trigger trackable
+TriggerRegisterUnitEvent 3 trigger unit unitevent
+TriggerRegisterUnitInRange 4 trigger unit real boolexpr
+TriggerRegisterUnitStateEvent 5 trigger unit unitstate limitop real
+TriggerRegisterVariableEvent 4 trigger string limitop real
+TriggerRemoveAction 2 trigger triggeraction
+TriggerRemoveCondition 2 trigger triggercondition
+TriggerSleepAction 1 real
 TriggerSyncReady 0
 TriggerSyncStart 0
-TriggerWaitForSound 2
-TriggerWaitOnSleeps 2
-UnitAddAbility 2
+TriggerWaitForSound 2 sound real
+TriggerWaitOnSleeps 2 trigger boolean
+UnitAddAbility 2 unit integer
 UnitAddIndicator 5
-UnitAddItem 2
-UnitAddItemById 2
+UnitAddItem 2 unit item
+UnitAddItemById 2 unit integer
 UnitAddItemToSlotById 3
-UnitAddSleep 2
+UnitAddSleep 2 unit boolean
 UnitAddSleepPerm 2
 UnitAddType 2
-UnitApplyTimedLife 3
+UnitApplyTimedLife 3 unit integer real
 UnitCanSleep 1
 UnitCanSleepPerm 1
 UnitCountBuffsEx 8
-UnitDamagePoint 11
-UnitDamageTarget 8
-UnitDropItemPoint 4
-UnitDropItemSlot 3
-UnitDropItemTarget 3
+UnitDamagePoint 11 unit real real real real real boolean boolean attacktype damagetype weapontype
+UnitDamageTarget 8 unit widget real boolean boolean attacktype damagetype weapontype
+UnitDropItemPoint 4 unit item real real
+UnitDropItemSlot 3 unit item integer
+UnitDropItemTarget 3 unit item widget
 UnitHasBuffsEx 8
-UnitHasItem 2
+UnitHasItem 2 unit item
 UnitId 1
 UnitId2String 1
 UnitIgnoreAlarm 2
 UnitIgnoreAlarmToggled 1
 UnitInventorySize 1
 UnitIsSleeping 1
-UnitItemInSlot 2
-UnitMakeAbilityPermanent 3
-UnitModifySkillPoints 2
+UnitItemInSlot 2 unit integer
+UnitMakeAbilityPermanent 3 unit boolean integer
+UnitModifySkillPoints 2 unit integer
 UnitPauseTimedLife 2
-UnitPoolAddUnitType 3
+UnitPoolAddUnitType 3 unitpool integer real
 UnitPoolRemoveUnitType 2
-UnitRemoveAbility 2
+UnitRemoveAbility 2 unit integer
 UnitRemoveBuffs 3
 UnitRemoveBuffsEx 8
-UnitRemoveItem 2
-UnitRemoveItemFromSlot 2
+UnitRemoveItem 2 unit item
+UnitRemoveItemFromSlot 2 unit integer
 UnitRemoveType 2
 UnitResetCooldown 1
 UnitSetConstructionProgress 2
 UnitSetUpgradeProgress 2
 UnitSetUsesAltIcon 2
-UnitShareVision 3
-UnitStripHeroLevel 2
+UnitShareVision 3 unit player boolean
+UnitStripHeroLevel 2 unit integer
 UnitSuspendDecay 2
-UnitUseItem 2
-UnitUseItemPoint 4
-UnitUseItemTarget 3
+UnitUseItem 2 unit item
+UnitUseItemPoint 4 unit item real real
+UnitUseItemTarget 3 unit item widget
 UnitWakeUp 1
 UnregisterStackedSound 4
 VersionCompatible 1

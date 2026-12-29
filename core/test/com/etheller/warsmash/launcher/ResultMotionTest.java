@@ -43,9 +43,10 @@ class ResultMotionTest {
 		assertEquals(4, runs.size());
 		assertEquals("U", runs.get(0).text);
 		assertEquals(false, runs.get(0).small);
-		assertEquals("NITS ", runs.get(1).text);
+		assertEquals("NITS", runs.get(1).text);
 		assertEquals(true, runs.get(1).small);
-		assertEquals("K", runs.get(2).text);
+		assertEquals(" K", runs.get(2).text);
+		assertEquals(false, runs.get(2).small);
 		assertEquals("ILLED", runs.get(3).text);
 	}
 }

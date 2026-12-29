@@ -2,7 +2,12 @@ package com.etheller.warsmash.launcher;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.Locale;
 
 import com.etheller.warsmash.datasources.GraphicsSet;
@@ -16,6 +21,32 @@ import com.etheller.warsmash.datasources.LayeredDataSource;
 public final class SkinArt {
 	public static final String CLASSIC_SKIN = "classic";
 	public static final String REFORGED_SKIN = "reforged";
+	/** The Reforged interface in the colours of Forsaken Kingdom, where the data has its art (Reforged 3.0). */
+	public static final String FORSAKEN_SKIN = "forsaken";
+
+	/** Whether a skin is drawn with the Reforged interface. */
+	public static boolean isReforged(final String skin) {
+		return REFORGED_SKIN.equals(skin) || FORSAKEN_SKIN.equals(skin);
+	}
+
+	/** The skin the game itself is given: it knows the Forsaken Kingdom one as Reforged. */
+	public static String gameSkin(final String skin) {
+		return FORSAKEN_SKIN.equals(skin) ? REFORGED_SKIN : skin;
+	}
+
+	/** Mark that the game data has the Forsaken Kingdom interface. */
+	public static final String FORSAKEN = "forsaken";
+	private static final String FORSAKEN_MARK = "webui\\widgets\\buttons\\wc3_btn_green_normal_fk_4k.png";
+	public static final String LOGO_FK = "logo-fk.png";
+	/** The background of an open drop-down list, of the Forsaken Kingdom skin only. */
+	public static final String DROPDOWN = "dropdown.png";
+	/** The main menu scene of Forsaken Kingdom. */
+	public static final String FORSAKEN_SCENE = "mainmenu_fk";
+
+	/** The game's recording of the change to a main menu, a video with transparency. */
+	public static String transitionFile(final MenuScene to) {
+		return "webms/transition_to_" + to.key + ".webm";
+	}
 
 	public static final String BACKGROUND = "background.jpg";
 	/** The picture behind the windows of the game import: the Reforged skin's is a picture of its menu scene. */
@@ -66,6 +97,16 @@ public final class SkinArt {
 	public static final String KNOB = "knob.png";
 	public static final String EDIT_BORDER = "edit-border.9.png";
 	public static final String EDIT_BACKGROUND = "edit-background.png";
+
+	/**
+	 * The empty margins {left, top, right, bottom} of a framing picture of this size, to cut off before it is sliced:
+	 * the Reforged edit box stands in a soft shadow, and slicing the shadow with it would stretch its lines into the
+	 * box.
+	 */
+	public static int[] frameMargins(final String name, final int width, final int height) {
+		return EDIT_BORDER.equals(name) && (width == 800) && (height == 120) ? new int[] { 12, 2, 12, 21 }
+				: new int[4];
+	}
 	public static final String RAIL_BACKGROUND = "rail-background.jpg";
 	public static final String CAMPAIGN_ARROW = "campaign-arrow.png";
 	public static final String PULLDOWN_ARROW = "pulldown-arrow.png";
@@ -85,6 +126,13 @@ public final class SkinArt {
 	public static final String VERSION_CLASSIC = "version-classic.png";
 	/** The Reforged chapter icons: a cinematic, a chapter won, a chapter not won yet. */
 	public static final String CHAPTER_CINEMATIC = "chapter-cinematic.png";
+	/** The shield of the campaigns that came with the Definitive Edition. */
+	public static final String VERSION_DEFINITIVE = "version-definitive.png";
+	/** The chain and the chain-and-cog corners framing a campaign's first window. */
+	public static final String SIDE_CHAIN = "side-chain.png";
+	public static final String SIDE_CORNER_LEFT = "side-corner-left.png";
+	public static final String SIDE_CORNER_RIGHT = "side-corner-right.png";
+	public static final String SIDE_COG = "side-cog.png";
 	public static final String CHAPTER_WON = "chapter-won.png";
 	public static final String CHAPTER_OPEN = "chapter-open.png";
 	public static final String CHEVRON_RIGHT = "chevron-right.png";
@@ -363,8 +411,12 @@ public final class SkinArt {
 	 * prepared art made for an older set is made again (the prepared files are named by the items).
 	 */
 	public static int revision(final boolean reforged) {
+		return revision(reforged, false);
+	}
+
+	public static int revision(final boolean reforged, final boolean forsaken) {
 		int hash = 17;
-		for (final Item item : items(reforged)) {
+		for (final Item item : items(reforged, forsaken)) {
 			hash = (31 * hash) + item.name.hashCode();
 			hash = (31 * hash) + item.kind.ordinal();
 			hash = (31 * hash) + (item.path == null ? 0 : item.path.hashCode());
@@ -377,6 +429,98 @@ public final class SkinArt {
 
 	/** Every piece of a skin's art, the ones the preparation screen draws with first. */
 	public static List<Item> items(final boolean reforged) {
+		return items(reforged, false);
+	}
+
+	/** @param forsaken the Forsaken Kingdom skin: the Reforged one with that campaign's art where the data has it */
+	public static List<Item> items(final boolean reforged, final boolean forsaken) {
+		final List<Item> items = baseItems(reforged);
+		if (reforged) {
+			for (final MenuScene scene : MenuScene.values()) {
+				if ((scene != MenuScene.FORSAKEN) || forsaken) {
+					items.add(item(transitionFile(scene), "transition_to_" + scene.key + ".webm", Kind.COPY,
+							recordingPath("transition_to_" + scene.key)));
+				}
+			}
+		}
+		if (forsaken) {
+			dressForsaken(items);
+		}
+		return items;
+	}
+
+	/** The name a piece's Forsaken Kingdom art is kept under, beside the Reforged piece of the plain name. */
+	public static String forsakenVariant(final String name) {
+		return "fk-" + name;
+	}
+
+	/**
+	 * Whether the Forsaken Kingdom look can be drawn: the game data holds what makes it (its menu scene, logo, buttons
+	 * and frames; a lesser piece that is missing is drawn with the Reforged one) and does not say that it is a Reforged
+	 * game older than 3.0.
+	 *
+	 * @param version the data's game version, empty or a word where it tells none
+	 */
+	public static boolean hasForsakenArt(final Predicate<String> has, final String version) {
+		final Matcher known = version == null ? null : GAME_VERSION.matcher(version);
+		if ((known != null) && known.lookingAt()) {
+			final int major = Integer.parseInt(known.group(1));
+			// Numbers below 1.30 are no evidence: Reforged data keeps the old patch notes they can be read from.
+			if ((major == 2) || ((major == 1) && (Integer.parseInt(known.group(2)) >= 30))) {
+				return false;
+			}
+		}
+		return has.test(recordingPath(FORSAKEN_SCENE)) && has.test(FORSAKEN_LOGO)
+				&& has.test(FORSAKEN_BUTTON) && has.test(FORSAKEN_FRAME);
+	}
+
+	private static final Pattern GAME_VERSION = Pattern.compile("(\\d{1,4})\\.(\\d{1,4})");
+	private static final String FORSAKEN_LOGO = "webui\\common\\fk_reforged-logo.png";
+	private static final String FORSAKEN_BUTTON = "webui\\widgets\\buttons\\wc3_btn_green_normal_fk_4k.png";
+	private static final String FORSAKEN_FRAME = "webui\\baseframes\\war3_metal_frame_4k_fk.png";
+
+	/** Adds the Forsaken Kingdom art beside the Reforged pieces, under its own names. */
+	private static void dressForsaken(final List<Item> items) {
+		final String buttons = "webui\\widgets\\buttons\\";
+		final String frames = "webui\\baseframes\\";
+		final String poster = recordingPath(FORSAKEN_SCENE);
+		final List<Item> dressed = new ArrayList<>();
+		dressed.add(item(BACKGROUND, FORSAKEN_SCENE + ".jpg", Kind.POSTER, poster));
+		dressed.add(item(SETUP_BACKGROUND, FORSAKEN_SCENE + ".jpg", Kind.POSTER, poster));
+		dressed.add(web(PANEL_BORDER, frames + "war3_metal_frame_4k_fk.png", 90, false));
+		dressed.add(web(DIALOG_BORDER, frames + "war3_metal_frame_4k_fk.png", 90, false));
+		dressed.add(web(DIALOG_BACKGROUND, frames + "fk_war3_stone_bg_landscape_4k.png", 0, false));
+		dressed.add(web(RAIL_BACKGROUND, frames + "fk_test_texture-wood.png", 0, false));
+		dressed.add(web(BUTTON_BORDER, buttons + "wc3_btn_green_normal_fk_4k.png", 30, true));
+		dressed.add(web(BUTTON_BORDER_DOWN, buttons + "wc3_btn_green_down_fk_4k.png", 30, true));
+		dressed.add(web(BUTTON_BORDER_DISABLED, buttons + "wc3_btn_green_disabled_fk_4k.png", 30, true));
+		dressed.add(web(BUTTON_GREEN, buttons + "wc3_btn_green_fk_hover_4k.png", 30, true));
+		dressed.add(web(BUTTON_GREEN_DOWN, buttons + "wc3_btn_green_down_fk_4k.png", 30, true));
+		dressed.add(web(KNOB, "webui\\widgets\\slider\\war3_slider_normal_fk_4k.png", 0, false));
+		dressed.add(web(HOLDER, buttons + "war3_button_frame_fk.png", 30, true));
+		dressed.add(web(DROPDOWN, "webui\\widgets\\dropdowns\\war3_dropdown_tile_normal_fk.png", 0, false));
+		for (final Item piece : dressed) {
+			items.add(new Item(forsakenVariant(piece.name), piece.shown, piece.kind, piece.path, piece.slice,
+					piece.centre));
+		}
+		items.add(web(LOGO_FK, FORSAKEN_LOGO, 0, false));
+		items.add(item("webms/" + FORSAKEN_SCENE + ".webm", FORSAKEN_SCENE + ".webm", Kind.SCENE, FORSAKEN_SCENE));
+	}
+
+	/** The sheets of the mouse pointers over the menu pictures, for a launcher that has the system draw its pointer. */
+	public static List<Item> pointers() {
+		final Set<String> sections = new LinkedHashSet<>();
+		for (final MenuScene scene : MenuScene.values()) {
+			sections.addAll(Arrays.asList(scene.cursorSkins()));
+		}
+		final List<Item> items = new ArrayList<>();
+		for (final String section : sections) {
+			items.add(image(PointerPicture.file(section), PointerPicture.path(section), Kind.PLAIN));
+		}
+		return items;
+	}
+
+	private static List<Item> baseItems(final boolean reforged) {
 		final List<Item> items = new ArrayList<>();
 		if (reforged) {
 			items.add(web(BACKGROUND, "webui\\common\\homescreen.jpg", 0, false));
@@ -430,9 +574,16 @@ public final class SkinArt {
 		items.add(item(REFORGED, "Reforged UI", Kind.MARK, "webui\\common\\homescreen.jpg"));
 		items.add(item(GRAPHICS_HD, "Reforged HD", Kind.MARK, GraphicsSet.REFORGED.getMarkPath()));
 		items.add(item(GRAPHICS_DE, "Reforged DE", Kind.MARK, GraphicsSet.DE.getMarkPath()));
+		items.add(item(FORSAKEN, "Forsaken Kingdom UI", Kind.MARK, FORSAKEN_MARK));
 		for (final String base : SCENES) {
 			final String scene = sceneName(base, reforged);
 			items.add(item("webms/" + scene + ".webm", scene + ".webm", Kind.SCENE, scene));
+		}
+		if (reforged) {
+			// The two parts of Forsaken Kingdom; they have no classic recordings.
+			for (final String scene : CampaignChoice.FORSAKEN_SCENES) {
+				items.add(item("webms/" + scene + ".webm", scene + ".webm", Kind.SCENE, scene));
+			}
 		}
 		return items;
 	}
@@ -542,6 +693,11 @@ public final class SkinArt {
 		items.add(web(VERSION_REFORGED, campaign + "reforged-banner.png", 0, false));
 		items.add(web(VERSION_CLASSIC, campaign + "classic-banner.png", 0, false));
 		items.add(web(CHAPTER_CINEMATIC, campaign + "non-playable_icon.png", 0, false));
+		items.add(web(VERSION_DEFINITIVE, campaign + "definitive-banner.png", 0, false));
+		items.add(web(SIDE_CHAIN, "webui\\modal\\reportmodal\\chain-repeatable.png", 0, false));
+		items.add(web(SIDE_CORNER_LEFT, "webui\\components\\corner-machine-left.png", 0, false));
+		items.add(web(SIDE_CORNER_RIGHT, "webui\\components\\corner-machine-right.png", 0, false));
+		items.add(web(SIDE_COG, campaign + "wc3_campaignselect_cog.png", 0, false));
 		items.add(web(CHAPTER_WON, campaign + "wc3_victoryscreen_difficulty_normal.png", 0, false));
 		items.add(web(CHAPTER_OPEN, campaign + "wc3_victoryscreen_difficulty_unplayed.png", 0, false));
 		final String icons = "webui\\icons\\";
@@ -593,6 +749,15 @@ public final class SkinArt {
 	/** The holder's corner piece, as a fraction of its height, for stretching it round a button of any shape. */
 	public static final float HOLDER_CORNER = 24f / 101f;
 
+	/**
+	 * Whether a nine-part frame is too narrow for the middle pieces of its top and bottom, which hold a whole ornament:
+	 * squeezed between corners hardly a width apart it shows as a crumpled scrap. The corner's last column is drawn
+	 * across such a middle instead, a plain run of the edge.
+	 */
+	public static boolean middleCut(final float width, final float corner) {
+		return (width - (2 * corner)) < (2 * corner);
+	}
+
 	/** The holder's frame part of the 512 x 128 image, scaled to the image's width: left, top, width, height, end. */
 	public static int[] holderCut(final int imageWidth) {
 		final float unit = imageWidth / 512f;
@@ -630,8 +795,22 @@ public final class SkinArt {
 			this.buttonText = reforged ? REFORGED_BUTTON_TEXT : this.gold;
 		}
 
+		/** Forsaken Kingdom letters its menu in yellow over dark teal. */
+		private Palette() {
+			this.gold = 0xFFF2D42A;
+			this.text = 0xFFF2EBDD;
+			this.text2 = 0xFF9FA896;
+			this.line = 0xFF34463C;
+			this.buttonText = 0xFFF5DC30;
+		}
+
 		private static final Palette CLASSIC = new Palette(false);
 		private static final Palette REFORGED_PALETTE = new Palette(true);
+		private static final Palette FORSAKEN_PALETTE = new Palette();
+
+		public static Palette of(final boolean reforged, final boolean forsaken) {
+			return forsaken ? FORSAKEN_PALETTE : of(reforged);
+		}
 
 		public static Palette of(final boolean reforged) {
 			return reforged ? REFORGED_PALETTE : CLASSIC;

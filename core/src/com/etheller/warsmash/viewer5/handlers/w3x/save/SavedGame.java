@@ -37,6 +37,7 @@ import java.util.zip.GZIPOutputStream;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
 import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
@@ -45,7 +46,9 @@ import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.UnknownEnumHandle;
 import com.etheller.warsmash.launcher.MapFiles;
+import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.ProjectInfo;
+import com.etheller.warsmash.launcher.SavedMaps;
 import com.etheller.warsmash.parsers.jass.FrameNatives;
 import com.etheller.warsmash.parsers.jass.Jass2;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
@@ -389,6 +392,17 @@ public final class SavedGame {
 		private List<SavedLightning> lightnings;
 		private List<SavedWeather> weathers;
 		private List<SavedUbersplat> ubersplats;
+		/**
+		 * The frame event registrations: a registration is held by its trigger, and nothing else saved may hold that,
+		 * as when a script kept the trigger in a local. Null in a save made before they were kept here.
+		 */
+		private List<Object> frameRegistrations;
+	}
+
+	/** The registrations of a loaded game; an older save has only those whose triggers something else held. */
+	static List<Object> frameRegistrationsOf(final Object kept, final SavedObjectGraph.Reader reader) {
+		return kept != null ? new ArrayList<Object>((List<?>) kept)
+				: new ArrayList<Object>(reader.objectsOf(FrameNatives.Registration.class));
 	}
 
 	static final class ScopeThreads {
@@ -501,12 +515,18 @@ public final class SavedGame {
 	private static final class Checked {
 		final Loadability reason;
 		final String mapFile;
+		final String customCampaign;
 		String state;
 		File file;
 
-		Checked(final Loadability reason, final String mapFile) {
+		Checked(final Loadability reason) {
+			this(reason, null, null);
+		}
+
+		Checked(final Loadability reason, final String mapFile, final String customCampaign) {
 			this.reason = reason;
 			this.mapFile = mapFile;
+			this.customCampaign = customCampaign;
 		}
 	}
 
@@ -552,11 +572,11 @@ public final class SavedGame {
 			final DataInputStream in = new DataInputStream(opened);
 			opened.mark(8);
 			if (in.readInt() != MAGIC) {
-				return new Checked(Loadability.DAMAGED, null);
+				return new Checked(Loadability.DAMAGED);
 			}
 			final int version = in.readInt();
 			if ((version < OLDEST_FORMAT_VERSION) || (version > FORMAT_VERSION)) {
-				return new Checked(Loadability.OTHER_VERSION, null);
+				return new Checked(Loadability.OTHER_VERSION);
 			}
 			opened.reset();
 			final CRC32 headerSum = new CRC32();
@@ -573,16 +593,16 @@ public final class SavedGame {
 			}
 		}
 		catch (final IOException | RuntimeException e) {
-			return new Checked(Loadability.DAMAGED, null);
+			return new Checked(Loadability.DAMAGED);
 		}
 		// Unpacked a piece at a time: a running game may have no room for the whole table.
 		try (DataInputStream table = gunzip(tableBytes)) {
 			SavedObjectGraph.checkClassesMatch(table, header.formatVersion);
 		}
 		catch (final IOException | RuntimeException e) {
-			return new Checked(Loadability.OTHER_VERSION, null);
+			return new Checked(Loadability.OTHER_VERSION);
 		}
-		return new Checked(Loadability.LOADABLE, header.mapFile);
+		return new Checked(Loadability.LOADABLE, header.mapFile, header.customCampaign);
 	}
 
 	/** What {@link #checkFile} says, read again only after the file changed. */
@@ -681,6 +701,12 @@ public final class SavedGame {
 			}
 		}
 		return Loadability.LOADABLE;
+	}
+
+	/** What keeps the map of a save this engine can load from being played: it or its custom campaign may be gone. */
+	public static MapIssue mapIssue(final FileHandle file, final SavedMaps maps) {
+		final Checked checked = checked(file);
+		return maps.issue(checked.customCampaign, checked.mapFile);
 	}
 
 	private static boolean sameMap(final String saved, final String running) {
@@ -794,6 +820,7 @@ public final class SavedGame {
 			root.luaState = luaEnvironment == null ? null : luaEnvironment.capture();
 			root.gameCaches = bytesOf(CGameCache::writeAll);
 			root.interfaceState = viewer.captureInterfaceState();
+			root.frameRegistrations = viewer.scriptUiState.captureFrameRegistrations();
 			root.scriptPaused = viewer.isGamePaused(War3MapViewer.PauseSource.SCRIPT);
 			root.playerPaused = viewer.isGamePaused(War3MapViewer.PauseSource.PLAYER);
 			root.effects = new ArrayList<>();
@@ -1204,7 +1231,7 @@ public final class SavedGame {
 				this.sounds = this.reader.objectsOf(CSound.class);
 				this.restoredSounds = this.reader.objectsOf(SimSound.class);
 				this.luaContinuations = this.reader.objectsOf(LuaContinuation.class);
-				this.frameRegistrations = new ArrayList<Object>(this.reader.objectsOf(FrameNatives.Registration.class));
+				this.frameRegistrations = frameRegistrationsOf(this.root.frameRegistrations, this.reader);
 				if (this.mapping != null) {
 					this.mapping.apply(this.reader.objectsOf(JassThread.class),
 							this.reader.objectsOf(CodeJassValue.class), this.programs, this.header.scopeSizes);
@@ -1279,14 +1306,7 @@ public final class SavedGame {
 				sound.resumeAfterLoad(simulation.getGameTurnTick());
 			}
 			this.sounds = Collections.emptyList();
-			simulation.setSaveBasicFilename(this.file.nameWithoutExtension());
-			if (!this.viewer.isSavedGameLoadedByScript()) {
-				simulation.markSaveLoaded();
-			}
-			// Zone maps restore their saves from the player's own save folder only on a player's load; a load by the
-			// map's LoadGame (zone travel) is told apart by this flag.
-			this.viewer.getMapConfig().setMapFlag(CMapFlag.MAP_RELOADED, this.viewer.isSavedGameLoadedByScript());
-			simulation.fireGameEvent(JassGameEventsWar3.EVENT_GAME_LOADED);
+			announceLoad(this.viewer, this.file);
 		}
 	}
 
@@ -1298,6 +1318,27 @@ public final class SavedGame {
 		for (final SavedWeather weather : weathers) {
 			weather.show(viewer);
 		}
+	}
+
+	/**
+	 * Tells the map's scripts and the profile's record of a load. The same game going on after the graphics were lost is
+	 * none to them: zone maps would drop their zone saves for those of a player's save that was never made.
+	 */
+	static void announceLoad(final War3MapViewer viewer, final FileHandle file) {
+		if (CSaveStorage.isContinuation(file)) {
+			return;
+		}
+		if (!viewer.isSavedGameLoadedByScript()) {
+			viewer.simulation.markSaveLoaded();
+		}
+		viewer.simulation.setSaveBasicFilename(file.nameWithoutExtension());
+		// A zone transition saves in the step that removed the summoned units and the heroes it carries over; arrival
+		// scripts count units to decide what to summon again, so those must be gone first.
+		viewer.simulation.finishRemovals();
+		// Zone maps restore their saves from the player's own save folder only on a player's load; a load by the map's
+		// LoadGame (zone travel) is told apart by this flag.
+		viewer.getMapConfig().setMapFlag(CMapFlag.MAP_RELOADED, viewer.isSavedGameLoadedByScript());
+		viewer.simulation.fireGameEvent(JassGameEventsWar3.EVENT_GAME_LOADED);
 	}
 
 	/** Races and enum values the engine has no constant for exist once per game, because scripts compare identity. */
@@ -1317,6 +1358,9 @@ public final class SavedGame {
 			else if (value instanceof UnknownEnumHandle) {
 				original = handle.getType().getUnknownEnumValue(((UnknownEnumHandle) value).getHandleId()).getJavaValue();
 			}
+			else if (value instanceof ConvertedConstant) {
+				original = handle.getType().getConvertedConstant(((ConvertedConstant) value).getValue()).getJavaValue();
+			}
 			if (original != null) {
 				handle.replaceCopy(original);
 			}
@@ -1331,6 +1375,7 @@ public final class SavedGame {
 		restoreBuffIds(reader, simulation);
 		// Scripts, timers and buffs may still hold them, and nothing shows them that would give them a listener.
 		for (final CUnit unit : reader.objectsOf(CUnit.class)) {
+			unit.forgetUnsavedStateListeners();
 			if (unit.isRemovedFromGame()) {
 				unit.setUnitAnimationListener(CUnitAnimationListener.NONE);
 			}

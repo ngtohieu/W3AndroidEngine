@@ -2367,6 +2367,8 @@ public final class SavedObjectGraph {
 	static {
 		FORMER_CLASS_NAMES.put("com.etheller.warsmash.parsers.jass.Jass2$CommonEnvironment$7",
 				"com.etheller.warsmash.parsers.jass.TriggerNatives$TimerEventRegistration");
+		FORMER_CLASS_NAMES.put("com.etheller.warsmash.parsers.jass.CampaignNatives$1",
+				"com.etheller.warsmash.parsers.jass.CampaignNatives$CooldownReset");
 		FORMER_CLASS_NAMES.put("com.etheller.warsmash.util.SubscriberSetNotifier$1",
 				"com.etheller.warsmash.util.SubscriberSetNotifier$SubscriberSet");
 		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer$1",
@@ -2385,6 +2387,21 @@ public final class SavedObjectGraph {
 		FORMER_CLASS_NAMES.put(
 				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.mountainking.CAbilityThunderBolt$1",
 				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.mountainking.CAbilityThunderBolt$BoltHit");
+		FORMER_CLASS_NAMES.put(
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.forsakenpaladin.CAbilityConsecration$1",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.forsakenpaladin.CAbilityConsecration$Pulses");
+		FORMER_CLASS_NAMES.put(
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.projectile.ABActionCreateUnitTargetedBouncingProjectile$1",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.projectile.ABActionCreateUnitTargetedBouncingProjectile$FirstMissile");
+		FORMER_CLASS_NAMES.put(
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.projectile.ABActionCreateUnitTargetedBouncingProjectile$2",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.projectile.ABActionCreateUnitTargetedBouncingProjectile$Jump");
+		FORMER_CLASS_NAMES.put(
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.projectile.ABActionCreateUnitTargetedBouncingProjectile$4",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.projectile.ABActionCreateUnitTargetedBouncingProjectile$NextMissile");
+		FORMER_CLASS_NAMES.put(
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.structural.ABActionChainEffect$2",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.structural.ABActionChainEffect$Jump");
 		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.test.CAbilityChannelTest",
 				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannel");
 		FORMER_CLASS_NAMES.put("com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.test.CBehaviorChannelTest",
@@ -2693,7 +2710,13 @@ public final class SavedObjectGraph {
 
 		/** The JDK collection underneath needs its own constructor; the subclass's fields are read over it after. */
 		private static Object construct(final Class<?> type) throws ReflectiveOperationException {
-			final java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructors()[0];
+			// They come in no order, and one that copies from its argument fails on the null it gets here.
+			java.lang.reflect.Constructor<?> constructor = null;
+			for (final java.lang.reflect.Constructor<?> declared : type.getDeclaredConstructors()) {
+				if ((constructor == null) || (declared.getParameterCount() < constructor.getParameterCount())) {
+					constructor = declared;
+				}
+			}
 			constructor.setAccessible(true);
 			final Class<?>[] parameters = constructor.getParameterTypes();
 			final Object[] arguments = new Object[parameters.length];

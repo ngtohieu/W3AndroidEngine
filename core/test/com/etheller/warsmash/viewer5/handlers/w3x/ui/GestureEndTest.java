@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static com.etheller.warsmash.viewer5.handlers.w3x.ui.HudPartsTest.none;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,6 +50,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.DestructableRows;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
@@ -58,7 +60,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameSource;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameWriter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableChanges;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -114,10 +118,14 @@ class GestureEndTest {
 			final RenderDestructable tree = TestObjects.allocate(RenderDestructable.class);
 			final CDestructable simulationTree = TestObjects.allocate(CDestructable.class);
 			TestObjects.set(simulationTree, "handleId", 900);
-			TestObjects.set(simulationTree, "destType", TestObjects.allocate(CDestructableType.class));
+			final CDestructableType treeType = TestObjects.allocate(CDestructableType.class);
+			TestObjects.set(treeType, "targetedAs", EnumSet.noneOf(CTargetType.class));
+			TestObjects.set(simulationTree, "destType", treeType);
 			TestObjects.set(simulationTree.getDestType(), "name", "Tree");
-			final int row = this.frame.trees.addRow();
-			this.frame.trees.handle[row] = 900;
+			TestObjects.set(simulationTree.getDestType(), "targetedAs", EnumSet.of(CTargetType.TREE));
+			TestObjects.set(simulationTree, "life", 1f);
+			this.frame.trees = new DestructableRows().write(Collections.singletonList(simulationTree),
+					new CDestructableChanges());
 			TestObjects.set(tree, "simulationDestructable", simulationTree);
 			peers("destructableToRenderPeer").put(simulationTree, tree);
 			put("tree", tree, 4);
@@ -134,6 +142,7 @@ class GestureEndTest {
 			for (int i = 0; i < 2; i++) {
 				final CPlayer player = TestObjects.allocate(CPlayer.class);
 				TestObjects.set(player, "id", i);
+				TestObjects.set(player, "heroes", new ArrayList<>());
 				TestObjects.set(player, "alliances", new EnumSet[] { EnumSet.noneOf(CAllianceType.class),
 						EnumSet.noneOf(CAllianceType.class) });
 				players.add(player);
@@ -300,6 +309,13 @@ class GestureEndTest {
 			}
 		}
 
+		/** The thing under the pointer, by its circle and by what the bar, the cursor and the text over it go by. */
+		String hover() {
+			final RenderWidget over = this.ui.mouseOverUnit;
+			assertEquals(over == null ? Collections.emptyList() : Arrays.asList(over), this.viewer.lit);
+			return over == null ? "nothing" : this.names.get(over);
+		}
+
 		/** What the player sees of the game after the gesture. */
 		String state() {
 			final List<String> chosen = new ArrayList<>();
@@ -427,6 +443,9 @@ class GestureEndTest {
 						}
 						if (world.ui.tooltipFrame.isVisible()) {
 							faults.add(what + ": the tip stays");
+						}
+						if (!world.hover().equals("nothing")) {
+							faults.add(what + ": the finger still hovers over " + world.hover());
 						}
 					}
 				}
@@ -599,7 +618,8 @@ class GestureEndTest {
 							faults.add(what + "not picked up");
 						}
 						world.fingers.up(0, at);
-						if ((world.ui.mouseOverUIFrame != null) || world.ui.tooltipFrame.isVisible()) {
+						if ((world.ui.mouseOverUIFrame != null) || world.ui.tooltipFrame.isVisible()
+								|| !world.hover().equals("nothing")) {
 							faults.add(what + "the finger still hovers");
 						}
 						byFinger = world.state();
@@ -678,7 +698,8 @@ class GestureEndTest {
 								|| world.fingers.answered().toString().contains("issue")) {
 							faults.add(what + "something was ordered or called off");
 						}
-						if ((world.ui.mouseOverUIFrame != null) || world.ui.tooltipFrame.isVisible()) {
+						if ((world.ui.mouseOverUIFrame != null) || world.ui.tooltipFrame.isVisible()
+								|| !world.hover().equals("nothing")) {
 							faults.add(what + "the finger still hovers");
 						}
 					}
@@ -687,6 +708,152 @@ class GestureEndTest {
 		}
 		none(faults);
 		assertTrue((kept > 0) && (moved > 0), kept + " and " + moved);
+	}
+
+	/** The world has no unit types, by which a second click on an own unit takes all of its kind. */
+	private static void clickAnew(final World world) {
+		TestObjects.set(TestObjects.get(world.ui, "input"), "lastClickUnit", null);
+	}
+
+	private static void tap(final World world, final float[] at) {
+		world.fingers.down(0, at);
+		world.fingers.up(0, at);
+	}
+
+	private static final String[] THINGS = { "own", "enemy", "building", "item", "tree" };
+
+	/** What the pointer finds there: a tree cannot be selected and is not hovered over, only ordered to. */
+	private static String seen(final String thing) {
+		return thing.equals("tree") ? "nothing" : thing;
+	}
+
+	/** The finger is over a thing for as long as it is down, and over nothing at once when it lifts. */
+	@Test
+	void aFingerHoversOnlyWhileItIsDown() throws IOException {
+		for (final TouchLayout layout : ALL_LAYOUTS) {
+			for (final String thing : THINGS) {
+				final String what = thing + ", " + layout;
+				// with nothing selected it selects, with a fighter it orders, and with a command it gives the target
+				for (final Gesture before : Arrays.asList(NOTHING, (world, end) -> world.select("own"), AIMING)) {
+					try (World world = new World(this.saves, HudStage.Data.WIDE, layout)) {
+						final float[] at = ends(world).get(thing);
+						before.with(world, at);
+						world.fingers.down(0, at);
+						assertEquals(seen(thing), world.hover(), what);
+						world.fingers.up(0, at);
+						assertEquals("nothing", world.hover(), what);
+						if (before != NOTHING) {
+							// the order of a second tap
+							world.fingers.pass(48);
+							clickAnew(world);
+							tap(world, at);
+						}
+						assertEquals("nothing", world.hover(), what);
+						world.fingers.pass(600);
+						assertEquals("nothing", world.hover(), what);
+					}
+				}
+			}
+		}
+	}
+
+	/** The command stays and waits for another target. */
+	@Test
+	void aRefusedTargetIsNotHoveredOver() throws IOException {
+		for (final TouchLayout layout : ALL_LAYOUTS) {
+			try (World world = new World(this.saves, HudStage.Data.WIDE, layout)) {
+				world.select("own");
+				world.aim();
+				final CAbility refuses = refusing();
+				TestObjects.set(world.ui.activeCommandUnit.getSimulationUnit(), "abilities",
+						new ArrayList<>(Arrays.asList(refuses)));
+				world.ui.activeCommand = refuses;
+				tap(world, ends(world).get("enemy"));
+				world.fingers.pass(600);
+				assertNotNull(world.ui.activeCommand, layout.toString());
+				assertEquals("nothing", world.hover(), layout.toString());
+			}
+		}
+	}
+
+	private static CAbility refusing() {
+		final CAbility command = command();
+		return (CAbility) Proxy.newProxyInstance(CAbility.class.getClassLoader(), new Class<?>[] { CAbility.class },
+				(proxy, method, arguments) -> {
+					if (method.getName().equals("checkCanTarget")) {
+						((AbilityTargetCheckReceiver<?>) arguments[6]).orderIdNotAccepted();
+						return null;
+					}
+					return method.getName().equals("equals") ? (Object) (proxy == arguments[0])
+							: method.invoke(command, arguments);
+				});
+	}
+
+	/** Rested on the thing to give the order, or gone on to a second finger's camera. */
+	@Test
+	void theOtherGesturesLeaveNoHoverEither() throws IOException {
+		for (final TouchLayout layout : ALL_LAYOUTS) {
+			for (final String thing : THINGS) {
+				final String what = thing + ", " + layout;
+				try (World world = new World(this.saves, HudStage.Data.WIDE, layout)) {
+					final float[] at = ends(world).get(thing);
+					world.select("own");
+					world.fingers.down(0, at);
+					world.fingers.pass(900);
+					assertEquals(seen(thing), world.hover(), what);
+					world.fingers.up(0, at);
+					assertEquals("nothing", world.hover(), what);
+					world.fingers.down(0, at);
+					world.fingers.down(1, world.spot(SPOTS));
+					world.fingers.up(1, world.spot(SPOTS));
+					world.fingers.up(0, at);
+					assertEquals("nothing", world.hover(), what + " by two fingers");
+				}
+			}
+		}
+	}
+
+	/** The mouse hovers as ever, also over the very thing a finger has just left. */
+	@Test
+	void aMouseGoesOnHoveringAfterAFinger() throws IOException {
+		for (final String thing : THINGS) {
+			try (World world = new World(this.saves, HudStage.Data.WIDE, TouchLayout.SMART)) {
+				final float[] at = ends(world).get(thing);
+				tap(world, at);
+				assertEquals("nothing", world.hover());
+				world.fingers.mouse(at, 0);
+				world.fingers.pass(1000);
+				assertEquals(seen(thing), world.hover());
+				clickAnew(world);
+				world.fingers.mouse(at, 1);
+				world.fingers.mouse(at, 0);
+				world.fingers.pass(600);
+				assertEquals(seen(thing), world.hover());
+			}
+		}
+	}
+
+	@Test
+	void aPenGoesOnHoveringOverTheWorld() throws IOException {
+		for (final TouchLayout layout : ALL_LAYOUTS) {
+			for (final String thing : THINGS) {
+				try (World world = new World(this.saves, HudStage.Data.WIDE, layout)) {
+					final float[] at = ends(world).get(thing);
+					tap(world, at);
+					world.fingers.pass(1000);
+					world.select("own");
+					world.fingers.tool = PointerEvent.Tool.STYLUS;
+					for (final int rest : new int[] { 0, 900 }) {
+						clickAnew(world);
+						world.fingers.down(0, at);
+						world.fingers.pass(rest);
+						world.fingers.up(0, at);
+						world.fingers.pass(600);
+						assertEquals(seen(thing), world.hover(), thing + ", " + layout + ", " + rest);
+					}
+				}
+			}
+		}
 	}
 
 	/** A pen goes on hovering over the button it lifts from, as the mouse does. */

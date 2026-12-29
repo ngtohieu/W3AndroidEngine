@@ -48,7 +48,10 @@ public class CAbilityAcolyteHarvest extends AbstractGenericSingleIconActiveAbili
 	/** An Acolyte that is gone gives its place at the mine back, as one that is ordered away or dies. */
 	@Override
 	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
-		this.behaviorAcolyteHarvest.end(game, true);
+		// made only once the ability is first switched on
+		if (this.behaviorAcolyteHarvest != null) {
+			this.behaviorAcolyteHarvest.end(game, true);
+		}
 	}
 
 	@Override

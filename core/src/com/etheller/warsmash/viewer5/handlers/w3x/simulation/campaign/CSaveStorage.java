@@ -11,9 +11,7 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,6 +38,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
  */
 public final class CSaveStorage {
 	public static final String SAVE_EXTENSION = ".w3z";
+	/** The save a running game goes on from when it has to be set up again; not one of the player's. */
+	public static final String CONTINUATION_SAVE = "context-loss" + SAVE_EXTENSION;
 	private static final String CURRENT_PROFILE_FALLBACK = "Player";
 	private static String profile = CURRENT_PROFILE_FALLBACK;
 	/** The profile's folder was moved or deleted since it was set: what is kept of it in memory is another one's. */
@@ -100,6 +100,10 @@ public final class CSaveStorage {
 
 	public static FileHandle profileFile(final String name) {
 		return StorageRoot.local("Save/" + profile + "/" + name);
+	}
+
+	public static boolean isContinuation(final FileHandle file) {
+		return CONTINUATION_SAVE.equals(file.path());
 	}
 
 	public static FileHandle savedGame(final String name) {
@@ -265,13 +269,7 @@ public final class CSaveStorage {
 
 	/** The target is either the old file or the new one, never a half-copied mix, where the file system can do that. */
 	static void replaceFile(final File from, final File to) throws IOException {
-		try {
-			Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING,
-					StandardCopyOption.ATOMIC_MOVE);
-		}
-		catch (final AtomicMoveNotSupportedException exc) {
-			Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
-		}
+		AtomicFileWrite.replace(from, to);
 	}
 
 	/**

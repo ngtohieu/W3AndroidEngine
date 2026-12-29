@@ -69,6 +69,7 @@ class TextUseTest {
 		final Pattern name = Pattern.compile("<string name=\"([^\"]+)\"");
 		final Set<String> texts = matches(name, read(new File(RESOURCES + "values/strings.xml").toPath()));
 		texts.addAll(matches(name, read(new File(RESOURCES + "values/strings_lan_host.xml").toPath())));
+		texts.addAll(matches(name, read(new File(RESOURCES + "values/notch.xml").toPath())));
 		return texts;
 	}
 

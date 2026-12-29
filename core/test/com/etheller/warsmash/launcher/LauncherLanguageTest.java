@@ -149,6 +149,9 @@ class LauncherLanguageTest {
 			for (final String file : FILES) {
 				final Map<String, String> english = read(new File(new File(res, "values"), file));
 				final Map<String, String> translated = read(new File(new File(res, LauncherLanguage.folder(code)), file));
+				if (!LauncherLanguage.folder(code).equals("values")) {
+					english.keySet().removeAll(untranslated(new File(new File(res, "values"), file)));
+				}
 				assertEquals(new ArrayList<>(english.keySet()), new ArrayList<>(translated.keySet()), code + " " + file);
 				for (final Map.Entry<String, String> entry : english.entrySet()) {
 					assertEquals(places(entry.getValue()), places(translated.get(entry.getKey())),
@@ -165,6 +168,17 @@ class LauncherLanguageTest {
 			strings.put(matcher.group(1), matcher.group(2));
 		}
 		return strings;
+	}
+
+	/** The names that are the same in all languages: they stand in the English table alone. */
+	private static List<String> untranslated(final File file) throws IOException {
+		final List<String> names = new ArrayList<>();
+		final Matcher matcher = Pattern.compile("<string name=\"([^\"]+)\" translatable=\"false\"")
+				.matcher(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+		while (matcher.find()) {
+			names.add(matcher.group(1));
+		}
+		return names;
 	}
 
 	private static List<String> places(final String text) {

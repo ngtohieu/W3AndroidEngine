@@ -23,14 +23,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
  * An aura of an Ability Builder template: the units around its owner that it may target get its effect. Units leave
- * every 3 s and join every 0.4 s; a disabled aura checks like 1.29 (see {@link AuraCheckClock}).
+ * every 3 s and join every 0.5 s; a disabled aura checks like 1.29 (see {@link AuraCheckClock}).
  */
 public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends AbilityGenericSingleIconPassiveAbility
 		implements AbilityTemplate {
 	private static final int LEAVE_GROUP_TICKS = CTimer.wholeSteps(3);
-	private static final int ENTER_GROUP_TICKS = CTimer.wholeSteps(0.4);
+	private static final int ENTER_GROUP_TICKS = CTimer.wholeSteps(0.5);
+	private static final int POLYMORPH_HOLD_TICKS = CTimer.wholeSteps(0.5);
 	private static final int RESET_GROUP_TICKS = LEAVE_GROUP_TICKS * 2;
-	private static final int FIRST_ENTER_TICK = CTimer.wholeSteps(0.5f) - 1;
+	private static final int FIRST_ENTER_TICK = CTimer.wholeSteps(0.6f) - 1;
 	private static final Rectangle recycleRect = new Rectangle();
 
 	protected List<CAbilityTypeAbilityBuilderLevelData> levelData;
@@ -44,6 +45,8 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	private final AuraCheckClock checkClock = new AuraCheckClock();
 	private boolean expiringAfterDeath = false;
 	private boolean removalExpiry = false;
+	/** The ticks an aura that a polymorph does not switch off, that of a carried item, has been kept from its units. */
+	private int polymorphTicks = 0;
 
 	protected EnumSet<CTargetType> targetsAllowed = null;
 	protected float range = 0;
@@ -86,12 +89,24 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		this.auraGroup = new LinkedHashSet<>();
 		this.localStore.put(ABLocalStoreKeys.AURAGROUP, this.auraGroup);
 		this.lastSeenLevel = getLevel();
-		// Measured on 1.29: an aura given to a unit takes its first units half a second later, its leave checks
+		// Measured on 1.29: an aura given to a unit takes its first units 0.6 s later, its leave checks
 		// still count from the add.
 		this.enterFromTick = FIRST_ENTER_TICK;
 		this.entering = false;
 		this.loopTick = 0;
 		onAuraStarted(game, unit);
+		// Measured: only the unit that has the aura is in it from the first moment.
+		if (!unit.isDead() && unit.bestowsAuras(game)) {
+			takeIn(game, unit, unit);
+		}
+	}
+
+	private void takeIn(final CSimulation game, final CUnit source, final CUnit enumUnit) {
+		if (!this.auraGroup.contains(enumUnit)
+				&& enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, this.targetsAllowed)
+				&& canJoin(enumUnit) && !keepsOut(source, enumUnit)) {
+			addUnitToAura(game, enumUnit);
+		}
 	}
 
 	/** Added again to the unit it was on, its units still in the aura. */
@@ -125,9 +140,17 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
 		if (!unit.bestowsAuras(game)) {
-			// A unit that stopped bestowing (it turned invisible, burrowed) takes the buffs it handed out back.
-			emptyAura(game, unit);
-			return;
+			if (!unit.bestowsAurasInItsOwnForm(game)) {
+				// A unit that stopped bestowing (it turned invisible, burrowed) takes the buffs it handed out back.
+				emptyAura(game, unit);
+				return;
+			}
+			if (!isDisabled()) {
+				waitForEndOfPolymorph(game, unit);
+				return;
+			}
+			// Measured on 1.29: the units around one that is polymorphed keep the buff as those around a dead one do.
+			letGo(game, unit);
 		}
 		// A disabled aura (player-disabled or unmet requirements) stays in the unit's ability list and keeps
 		// ticking; one added while disabled never ran onAdd.
@@ -143,10 +166,12 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			this.checkClock.enabled();
 		}
 		final int clockState = this.checkClock.tickEnabled();
+		final boolean polymorphEnded = this.polymorphTicks > 0;
+		this.polymorphTicks = 0;
 		if (clockState == AuraCheckClock.WAIT) {
 			return;
 		}
-		if (clockState == AuraCheckClock.RESUME) {
+		if ((clockState == AuraCheckClock.RESUME) || polymorphEnded) {
 			this.loopTick = 0;
 			this.enterFromTick = 0;
 			this.entering = true;
@@ -170,12 +195,8 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			game.getWorldCollision().enumUnitsInRect(recycleRect, new CUnitEnumFunction() {
 				@Override
 				public boolean call(final CUnit enumUnit) {
-					if (unit.canReach(enumUnit, AbstractCAbilityAbilityBuilderAuraTemplate.this.range)
-							&& !AbstractCAbilityAbilityBuilderAuraTemplate.this.auraGroup.contains(enumUnit)
-							&& enumUnit.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY,
-									AbstractCAbilityAbilityBuilderAuraTemplate.this.targetsAllowed)
-							&& canJoin(enumUnit) && !keepsOut(unit, enumUnit)) {
-						addUnitToAura(game, enumUnit);
+					if (unit.canReach(enumUnit, AbstractCAbilityAbilityBuilderAuraTemplate.this.range)) {
+						takeIn(game, unit, enumUnit);
 					}
 					return false;
 				}
@@ -183,6 +204,18 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		}
 		this.loopTick++;
 		this.loopTick = this.loopTick % RESET_GROUP_TICKS;
+	}
+
+	/**
+	 * Measured on 1.29: the bearer of an item with an aura and the units around it lose the buff together at a leave
+	 * check, not at once; all have it again in the step the polymorph ends.
+	 */
+	private void waitForEndOfPolymorph(final CSimulation game, final CUnit unit) {
+		if ((this.polymorphTicks >= POLYMORPH_HOLD_TICKS) && ((this.loopTick % LEAVE_GROUP_TICKS) == 0)) {
+			emptyAura(game, unit);
+		}
+		this.polymorphTicks++;
+		this.loopTick = (this.loopTick + 1) % RESET_GROUP_TICKS;
 	}
 
 	private void letGoOfThoseLeaving(final CSimulation game, final CUnit unit) {

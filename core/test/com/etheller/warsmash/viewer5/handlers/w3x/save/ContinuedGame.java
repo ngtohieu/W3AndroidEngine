@@ -53,7 +53,6 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
-import com.etheller.warsmash.parsers.jass.FrameNatives;
 import com.etheller.warsmash.parsers.jass.Jass2;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.lua.JassToLuaTranspiler;
@@ -179,6 +178,11 @@ final class ContinuedGame {
 
 		/** Whether the script is written out as Lua and played as a map's Lua script. */
 		boolean inLua() {
+			return false;
+		}
+
+		/** Whether the game is saved as before the saved games had a list of the frame registrations. */
+		boolean savesNoFrameRegistrations() {
 			return false;
 		}
 
@@ -344,7 +348,7 @@ final class ContinuedGame {
 	/** The program of the map's script. */
 	JassProgram program;
 	private final Story story;
-	private final War3MapViewer viewer = TestObjects.allocate(ScreenlessViewer.class);
+	final War3MapViewer viewer = TestObjects.allocate(ScreenlessViewer.class);
 	private final List<JassAIEnvironment> ai = new ArrayList<>();
 	private final List<CTimerDialog> timerDialogs = new ArrayList<>();
 	private final List<CScriptDialog> scriptDialogs = new ArrayList<>();
@@ -848,6 +852,9 @@ final class ContinuedGame {
 			shown.scriptDialogs = new ArrayList<>(this.scriptDialogs);
 			TestObjects.set(root, "interfaceState", shown);
 		}
+		if (!this.story.savesNoFrameRegistrations()) {
+			TestObjects.set(root, "frameRegistrations", this.viewer.scriptUiState.captureFrameRegistrations());
+		}
 		final SavedGameRules rules = rules();
 		rules.nameDestructables(this.game.getDestructables());
 		final ByteArrayOutputStream bodies = new ByteArrayOutputStream(1 << 17);
@@ -931,7 +938,8 @@ final class ContinuedGame {
 			((SavedGame.ScopeThreads) threads.get(i)).restore(scopes.get(i));
 		}
 		this.viewer.scriptUiState
-				.restoreFrameRegistrations(new ArrayList<>(reader.objectsOf(FrameNatives.Registration.class)));
+				.restoreFrameRegistrations(
+				SavedGame.frameRegistrationsOf(TestObjects.get(root, "frameRegistrations"), reader));
 		if (this.story.inLua()) {
 			SavedGame.luaEnvironmentOf(this.viewer).restore(
 					(LuaEnvironment.Snapshot) TestObjects.get(root, "luaState"), reader.objectsOf(LuaContinuation.class));

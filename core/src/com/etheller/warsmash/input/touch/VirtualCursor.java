@@ -64,6 +64,15 @@ public final class VirtualCursor {
 		active = true;
 	}
 
+	/** Stands the cursor where the desktop's held pointer cannot go itself. */
+	public static void standAt(final int screenX, final int screenY) {
+		moveTo(screenX, screenY);
+	}
+
+	public static void followSystemPointer() {
+		useSystemCursor();
+	}
+
 	/** A real mouse or touchpad pointer is over the screen at this position; fingers and pens never set this. */
 	public static void mouseAt(final int screenX, final int screenY) {
 		mouseX = screenX;

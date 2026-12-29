@@ -5,6 +5,8 @@ import java.net.InetSocketAddress;
 import java.util.Collections;
 import java.util.List;
 
+import net.warsmash.lan.protocol.LanProtocol;
+
 /** What the platform contributes to LAN play: addresses, reachability and the power/radio locks that keep a session alive. */
 public interface LanNetwork {
 	boolean isNetworkAvailable();
@@ -14,6 +16,11 @@ public interface LanNetwork {
 
 	/** Destinations for discovery datagrams (limited broadcast plus the broadcast address of every interface). */
 	List<InetAddress> broadcastAddresses();
+
+	/** The port games are announced and searched on. */
+	default int discoveryPort() {
+		return LanProtocol.DEFAULT_PORT;
+	}
 
 	/**
 	 * Changes whenever the networks the phone is on change (Wi-Fi switch, VPN up or down). Sockets opened earlier keep

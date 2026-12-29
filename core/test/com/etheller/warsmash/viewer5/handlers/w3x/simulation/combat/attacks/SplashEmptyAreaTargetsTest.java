@@ -80,11 +80,17 @@ class SplashEmptyAreaTargetsTest {
 
 	/** One hit of 100 damage on the target; full damage within 100, half within 200, a quarter within 400. */
 	private void attack(final CUnit attacker, final CWeaponType weaponType, final EnumSet<CTargetType> areaTargets) {
+		attack(attacker, weaponType, areaTargets, 0);
+	}
+
+	/** The same with a hit this far from the target's centre. */
+	private void attack(final CUnit attacker, final CWeaponType weaponType, final EnumSet<CTargetType> areaTargets,
+			final float off) {
 		final CUnitAttackMissileSplash attack = new CUnitAttackMissileSplash(0.5f, 0.5f, CAttackType.NORMAL, 1.5f, 100, 1, 1,
 				0, 600, 250f, true, EnumSet.of(CTargetType.GROUND), "sound", weaponType,
 				EnumSet.noneOf(SecondaryTag.class), 0f, "art", true, 900, 100, 200, 400, areaTargets, 0.5f, 0.25f,
 				weaponType == CWeaponType.ARTILLERY);
-		attack.doDamage(this.game, attacker, this.target, 100f, X, Y, 0, CUnitAttackListener.DO_NOTHING,
+		attack.doDamage(this.game, attacker, this.target, 100f, X, Y + off, 0, CUnitAttackListener.DO_NOTHING,
 				attack.initialSettings());
 		this.hits.sort(null);
 	}
@@ -139,6 +145,32 @@ class SplashEmptyAreaTargetsTest {
 		this.hits.clear();
 		attack(attacker, CWeaponType.MSPLASH, EnumSet.of(CTargetType.GROUND));
 		assertHits("target 100.0");
+	}
+
+	/** Measured on 1.29: the rings are for the others; a missile that follows its target hits that with all its damage. */
+	@Test
+	void theTargetOfAMissileThatFollowsItTakesFullDamageWhereverTheMissileLands() {
+		final CUnit attacker = unit("attacker", OWN, 3000);
+		for (final float off : new float[] { 0, 150, 300, 500 }) {
+			this.hits.clear();
+			attack(attacker, CWeaponType.MSPLASH, EnumSet.of(CTargetType.GROUND), off);
+			assertHits("target 100.0");
+			this.hits.clear();
+			attack(attacker, CWeaponType.MSPLASH, EnumSet.of(CTargetType.AIR), off);
+			assertHits("target 100.0");
+		}
+	}
+
+	@Test
+	void theTargetOfAnArtilleryShotTakesWhatTheRingsSay() {
+		final CUnit attacker = unit("attacker", OWN, 3000);
+		final String[][] damages = { { "target 100.0" }, { "target 50.0" }, { "target 25.0" }, {} };
+		final float[] offs = { 0, 150, 300, 500 };
+		for (int i = 0; i < offs.length; i++) {
+			this.hits.clear();
+			attack(attacker, CWeaponType.ARTILLERY, EnumSet.of(CTargetType.GROUND), offs[i]);
+			assertHits(damages[i]);
+		}
 	}
 
 	@Test

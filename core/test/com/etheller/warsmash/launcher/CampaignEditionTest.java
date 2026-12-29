@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -80,9 +81,7 @@ class CampaignEditionTest {
 		catalog.setEdition(edition);
 		final AtomicReference<GameCatalog.Campaigns> answer = new AtomicReference<>();
 		catalog.campaigns(answer::set);
-		for (int i = 0; (i < 400) && (answer.get() == null); i++) {
-			Thread.sleep(25);
-		}
+		Waiting.until(() -> answer.get() != null);
 		assertNotNull(answer.get());
 		return answer.get();
 	}

@@ -27,6 +27,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 class CorpseUsersTest extends CorpseTestWorld {
 	private static final int LIVES = 20;
 	private static final int EATS = 5;
+	/** Raise Dead takes no body whose death animation still plays. */
+	private static final int LIES = (DEATH * SECOND) + 2;
 
 	private enum User {
 		RAISER, EATER, WAGON, RESURRECTER, ANIMATOR, SPIRIT_WALKER;
@@ -131,7 +133,7 @@ class CorpseUsersTest extends CorpseTestWorld {
 				continue;
 			}
 			newGame();
-			this.corpse = corpse(TAUREN, OWNER, X, Y, 20);
+			this.corpse = corpse(TAUREN, OWNER, X, Y, LIES);
 			final CUnit a = user(first, 80);
 			final CUnit b = user(second, -80);
 			run(2);
@@ -154,7 +156,7 @@ class CorpseUsersTest extends CorpseTestWorld {
 	void aCorpseThatIsEatenIsTakenAway(final User other) throws IOException {
 		for (final int before : new int[] { 1, 12, 30 }) {
 			newGame();
-			this.corpse = corpse(TAUREN, OWNER, X, Y, 20);
+			this.corpse = corpse(TAUREN, OWNER, X, Y, LIES);
 			final CUnit eater = user(User.EATER, 60);
 			final CUnit taker = user(other, -80);
 			run(2);
@@ -203,7 +205,7 @@ class CorpseUsersTest extends CorpseTestWorld {
 			for (int end = 0; end < 4; end++) {
 				final String when = user + " step " + step + " end " + end;
 				newGame();
-				this.corpse = corpse(TAUREN, OWNER, X, Y, 20);
+				this.corpse = corpse(TAUREN, OWNER, X, Y, LIES);
 				final CUnit unit = user(user, 60);
 				run(2);
 				use(user, unit);
@@ -213,7 +215,7 @@ class CorpseUsersTest extends CorpseTestWorld {
 					unit.kill(this.game);
 				}
 				else if (end == 1) {
-					unit.beginBehavior(this.game, null, true);
+					unit.beginBehavior(this.game, unit.getStopBehavior(), true);
 					this.game.removeUnit(unit);
 				}
 				else if (end == 2) {

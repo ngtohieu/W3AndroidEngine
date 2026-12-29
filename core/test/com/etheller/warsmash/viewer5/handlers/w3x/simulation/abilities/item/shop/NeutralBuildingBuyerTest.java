@@ -29,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStop;
@@ -210,5 +211,13 @@ class NeutralBuildingBuyerTest {
 		TestObjects.set(carrier, "x", 1100f);
 		tick(TICKS_PER_POLL);
 		assertSame(carrier, this.neutralBuilding.getSelectedPlayerUnit(BUYER));
+	}
+
+	@Test
+	void aHeroWithoutAnInventoryStaysTheBuyer() {
+		this.buyer.getAbilities().add(TestObjects.allocate(CAbilityHero.class));
+		carrier(5, 1100);
+		tick(2 * TICKS_PER_POLL);
+		assertSame(this.buyer, this.neutralBuilding.getSelectedPlayerUnit(BUYER));
 	}
 }

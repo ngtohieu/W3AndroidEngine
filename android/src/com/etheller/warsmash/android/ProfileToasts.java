@@ -190,7 +190,7 @@ final class ProfileToasts extends ProfileViews {
 		else {
 			header = glueLabel("RANK_UP_TITLE", getString(R.string.profile_rank_up));
 			final CampaignCatalog.Entry entry = this.activity.campaigns.catalog
-					.entryOfSection(com.etheller.warsmash.launcher.ProfileGame.sectionOf(toast.campaign));
+					.entryOfProgressSection(com.etheller.warsmash.launcher.ProfileGame.sectionOf(toast.campaign));
 			final CharSequence campaign = entry == null ? "" : glueLabel(entry.getData().getName(), entry.getData().getName());
 			name = tierName(toast.value) + (campaign.length() > 0 ? " · " + campaign : "");
 			mark = badge(toast.value, icon, false);

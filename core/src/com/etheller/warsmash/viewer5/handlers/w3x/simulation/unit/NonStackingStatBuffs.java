@@ -122,6 +122,18 @@ public final class NonStackingStatBuffs {
 		return total;
 	}
 
+	/** Whether a buff under the stacking key changes the stat. */
+	public boolean has(final NonStackingStatBuffType type, final String key) {
+		final Map<String, List<NonStackingStatBuff>> buffKeyMap = this.nonStackingBuffs.get(type);
+		final List<NonStackingStatBuff> buffs = buffKeyMap == null ? null : buffKeyMap.get(key);
+		return (buffs != null) && !buffs.isEmpty();
+	}
+
+	/** What the buffs under the stacking key change the stat by. */
+	public float value(final NonStackingStatBuffType type, final String key) {
+		return has(type, key) ? valueForKey(key, this.nonStackingBuffs.get(type).get(key)) : 0;
+	}
+
 	/** The largest bonus of one stat under any stacking key; what other keys take away still counts in full. */
 	public float largestBonus(final NonStackingStatBuffType type) {
 		final Map<String, List<NonStackingStatBuff>> buffKeyMap = this.nonStackingBuffs.get(type);

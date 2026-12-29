@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.lightning;
 
+import java.util.Random;
+
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.viewer5.*;
 
 public class LightningEffectNode extends BatchedInstance {
@@ -9,6 +12,13 @@ public class LightningEffectNode extends BatchedInstance {
 	protected boolean showing;
 	protected boolean source;
 	protected float textureAnimationPosition;
+	/** The time of the frame not yet drawn. */
+	private float frameTime;
+	/** How far each inner point of the bolt is off the straight line, three values a point, null before the first draw. */
+	private float[] jitter;
+	private int jitterPoints;
+	private final float[] jitterEnds = new float[6];
+	private Random random;
 	protected float[] color;
 	protected float lifeSpanRemaining;
 
@@ -85,11 +95,67 @@ public class LightningEffectNode extends BatchedInstance {
 			this.friend.updateAnimations(dt);
 		}
 		else {
-			final LightningEffectModel model = (LightningEffectModel) this.model;
-			float textureCoordinateSpeed = 3.5f;
-			textureAnimationPosition += dt * model.getTexCoordScale() * textureCoordinateSpeed;
-			textureAnimationPosition = (((textureAnimationPosition) % 1.0f) + 1.0f) % 1.0f;
+			// both ends come here in a frame, so the time is kept and not added up
+			this.frameTime = dt;
 		}
+	}
+
+	/** The bolt of a graphics package only slides its texture, and keeps to the straight line. */
+	float[] slideOnly() {
+		final float position = (this.textureAnimationPosition
+				+ (this.frameTime * ((LightningEffectModel) this.model).getTexCoordScale() * 3.5f)) % 1.0f;
+		this.textureAnimationPosition = position < 0 ? position + 1.0f : position;
+		this.frameTime = 0;
+		return null;
+	}
+
+	/**
+	 * Makes the bolt's new shape for a frame: the texture slides on and every inner point moves a quarter of the way
+	 * to a new random place about the straight line. A bolt that is new or has been moved takes the new places whole.
+	 *
+	 * @return the offsets of the points from the straight line, three values a point
+	 */
+	float[] animate(final Vector3 from, final Vector3 to, final int points) {
+		final LightningEffectModel model = (LightningEffectModel) this.model;
+		final float dt = this.frameTime;
+		this.frameTime = 0;
+		final float period = model.getTexCoordScale();
+		if (period != 0) {
+			final float position = (this.textureAnimationPosition + (dt / period)) % 1.0f;
+			this.textureAnimationPosition = position < 0 ? position + 1.0f : position;
+		}
+		final float[] ends = this.jitterEnds;
+		final boolean fresh = (this.jitter == null) || (this.jitterPoints != points) || (ends[0] != from.x)
+				|| (ends[1] != from.y) || (ends[2] != from.z) || (ends[3] != to.x) || (ends[4] != to.y)
+				|| (ends[5] != to.z);
+		if (!fresh && (dt <= 0)) {
+			return this.jitter;
+		}
+		if ((this.jitter == null) || (this.jitter.length < (points * 3))) {
+			this.jitter = new float[points * 3];
+		}
+		if (this.random == null) {
+			// only for the looks, never the simulation's numbers
+			this.random = new Random();
+		}
+		ends[0] = from.x;
+		ends[1] = from.y;
+		ends[2] = from.z;
+		ends[3] = to.x;
+		ends[4] = to.y;
+		ends[5] = to.z;
+		this.jitterPoints = points;
+		final float amplitude = model.getNoiseScale() * from.dst(to);
+		final float weight = fresh ? 1 : LightningShape.weight(dt);
+		for (int i = 3; i < ((points - 1) * 3); i++) {
+			final float target = amplitude * ((this.random.nextFloat() * 2) - 1);
+			this.jitter[i] = fresh ? target : this.jitter[i] + ((target - this.jitter[i]) * weight);
+		}
+		for (int i = 0; i < 3; i++) {
+			this.jitter[i] = 0;
+			this.jitter[((points - 1) * 3) + i] = 0;
+		}
+		return this.jitter;
 	}
 
 	/** Fades a lightning that has a life span; returns true when the span has run out. */

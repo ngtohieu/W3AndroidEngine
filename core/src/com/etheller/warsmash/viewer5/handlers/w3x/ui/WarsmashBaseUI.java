@@ -10,6 +10,15 @@ public interface WarsmashBaseUI {
 
 	void render(SpriteBatch batch, GlyphLayout glyphLayout);
 
+	/** Whether {@link #renderCineFilter} has anything to draw. */
+	default boolean isCineFilterShown() {
+		return false;
+	}
+
+	/** Draws the cinematic filter, over the world and under the portrait and all of the interface. */
+	default void renderCineFilter(final SpriteBatch batch) {
+	}
+
 	/**
 	 * Draws the frames over the minimap (the map's own windows, the multiboard), in a layer above the 3D models of the
 	 * console under them.

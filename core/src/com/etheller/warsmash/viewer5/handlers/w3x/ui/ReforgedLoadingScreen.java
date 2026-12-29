@@ -135,11 +135,20 @@ final class ReforgedLoadingScreen {
 
 	private static final float DESIGN_HEIGHT = 1080;
 	private static final Color GOLD = new Color(0xffd428ff);
+	private static final Color OUTLINE = new Color(0, 0, 0, 0.6f);
 	private static final Color CHAPTER_GOLD = new Color(0xffdd33ff);
 	private static final Color LIGHT = new Color(0xe6e6e6ff);
 	private static final Color TEAM_LIGHT = new Color(0xe6e6e6d1);
 	/** The page draws the teams at 82 % opacity. */
 	private static final float TEAM_ALPHA = 0.82f;
+
+	private static final Color BAND_GREY = new Color(30 / 255f, 30 / 255f, 30 / 255f, 1);
+	private static final Color BAND_LOADING = new Color(60 / 255f, 60 / 255f, 60 / 255f, 1);
+	/** In a player's row: where its band begins and ends, how far in the name starts, how strong the band gets. */
+	private static final float BAND_LEFT = 52;
+	private static final float BAND_WIDTH = 326;
+	private static final float NAME_LEFT = 106;
+	private static final float BAND_ALPHA = 0.8f;
 
 	/** A player as the list of a map's loading screen shows it. */
 	static final class Player {
@@ -212,7 +221,6 @@ final class ReforgedLoadingScreen {
 	private List<Team> teams = Collections.emptyList();
 
 	private String barText = "";
-	private float barAlpha = 1;
 	private float ratio;
 	private List<String> tips;
 	private long tipShown;
@@ -224,7 +232,7 @@ final class ReforgedLoadingScreen {
 	private final List<BitmapFontCache> detailsCaches = new ArrayList<>();
 	private final List<BitmapFontCache> teamCaches = new ArrayList<>();
 	private final List<BitmapFontCache> barTextCaches = new ArrayList<>();
-	/** Where the player list's rows go, in screen pixels from the bottom left: x, y, scale. */
+	/** Where the player list's rows go, in screen pixels from the bottom left: x, y, scale; and where the band's color begins. */
 	private final List<float[]> playerRows = new ArrayList<>();
 	private final List<Player> rowPlayers = new ArrayList<>();
 	/** The map preview's frame in screen pixels: x, y, size. */
@@ -441,10 +449,9 @@ final class ReforgedLoadingScreen {
 		this.ratio = Math.max(0, Math.min(1, ratio));
 	}
 
-	/** The text inside the bar; its alpha pulses while the screen waits for a tap. */
-	void setBarText(final String barText, final float alpha) {
+	/** The text inside the bar. It does not pulse, as the page's does not. */
+	void setBarText(final String barText) {
 		this.barText = barText == null ? "" : barText;
-		this.barAlpha = alpha;
 		this.tips = null;
 	}
 
@@ -453,7 +460,7 @@ final class ReforgedLoadingScreen {
 		if (tips.isEmpty()) {
 			return;
 		}
-		setBarText(tips.get(0), 1);
+		setBarText(tips.get(0));
 		this.tips = tips;
 		this.tipShown = TimeUtils.millis();
 	}
@@ -505,8 +512,6 @@ final class ReforgedLoadingScreen {
 			renderCampaign(batch, width, height);
 		}
 		for (final BitmapFontCache cache : this.barTextCaches) {
-			// Not draw(batch, alpha), which would give the shadow the text's colour.
-			cache.setAlphas(this.barAlpha);
 			cache.draw(batch);
 		}
 	}
@@ -576,7 +581,7 @@ final class ReforgedLoadingScreen {
 
 		for (int i = 0; i < this.playerRows.size(); i++) {
 			final float[] row = this.playerRows.get(i);
-			drawPlayer(batch, this.rowPlayers.get(i), row[0], row[1], row[2]);
+			drawPlayer(batch, this.rowPlayers.get(i), row[0], row[1], row[2], row[3]);
 		}
 		for (final BitmapFontCache cache : this.teamCaches) {
 			cache.draw(batch);
@@ -653,9 +658,10 @@ final class ReforgedLoadingScreen {
 	 * @param x     left of the row
 	 * @param top   top of the row, from the bottom of the screen
 	 * @param scale screen pixels for one pixel of the page
+	 * @param colorFrom where in the row the band goes over into the player's colour
 	 */
 	private void drawPlayer(final SpriteBatch batch, final Player player, final float x, final float top,
-			final float scale) {
+			final float scale, final float colorFrom) {
 		batch.setColor(1, 1, 1, TEAM_ALPHA);
 		if (this.playerFrame != null) {
 			final float border = 30 * scale;
@@ -664,17 +670,19 @@ final class ReforgedLoadingScreen {
 		}
 		// The band of a player who is ready: black to grey at 35 %, then to the player's colour at 80 % alpha.
 		final Color color = playerColor(player.color);
-		final float bandLeft = x + (52 * scale);
-		final float bandMiddle = bandLeft + (326 * scale * 0.35f);
-		final float bandRight = x + (378 * scale);
+		final float bandLeft = x + (BAND_LEFT * scale);
+		final float bandMiddle = x + (colorFrom * scale);
+		final float bandRight = x + ((BAND_LEFT + BAND_WIDTH) * scale);
 		final float bandTop = top - (5 * scale);
 		final float bandBottom = top - (72 * scale);
-		final float grey = 30 / 255f;
+		final float grey = BAND_GREY.r;
 		gradient(batch, bandLeft, bandBottom, bandMiddle, bandTop, new Color(0, 0, 0, TEAM_ALPHA),
 				new Color(grey, grey, grey, 1));
 		final boolean loading = (player.loadState >= 0) && (player.loadState < 100);
+		final Color bandEnd = new Color(loading ? BAND_LOADING : color);
+		bandEnd.a = BAND_ALPHA;
 		gradient(batch, bandMiddle, bandBottom, bandRight, bandTop, new Color(grey, grey, grey, TEAM_ALPHA),
-				loading ? new Color(grey * 2, grey * 2, grey * 2, 0.8f) : new Color(color.r, color.g, color.b, 0.8f));
+				bandEnd);
 		batch.setColor(1, 1, 1, TEAM_ALPHA);
 
 		final Texture portrait = (player.local && (this.localPortrait != null)) ? this.localPortrait
@@ -700,6 +708,32 @@ final class ReforgedLoadingScreen {
 					Math.min(1, 96 / pictureH), 1, 0);
 		}
 		batch.setColor(Color.WHITE);
+	}
+
+	/** The band's colour at a place of the row, when it goes over into the player's colour from another place on. */
+	static Color bandAt(final Color player, final float colorFrom, final float at) {
+		final float share = (at - colorFrom) / ((BAND_LEFT + BAND_WIDTH) - colorFrom);
+		return TextContrast.over(player, BAND_ALPHA * Math.max(0, Math.min(1, share)), BAND_GREY);
+	}
+
+	/**
+	 * The name in the player's colour, as much lighter as it takes to be read on the band, also on the grey one of a
+	 * player who still loads. The band is brightest where the name ends.
+	 */
+	static Color nameColor(final Color player, final float nameEnd) {
+		final float from = BAND_LEFT + (BAND_WIDTH * 0.35f);
+		final Color onGrey = TextContrast.lightened(player, TEAM_ALPHA, bandAt(BAND_LOADING, from, nameEnd));
+		return TextContrast.lightened(onGrey, TEAM_ALPHA, bandAt(player, from, nameEnd));
+	}
+
+	/** The place in the row where the band's colour begins: later under a long name that not even white is read on. */
+	static float bandMiddle(final Color player, final float nameEnd) {
+		final Color name = nameColor(player, nameEnd);
+		float from = BAND_LEFT + (BAND_WIDTH * 0.35f);
+		while ((from < nameEnd) && !TextContrast.readable(name, TEAM_ALPHA, bandAt(player, from, nameEnd))) {
+			from++;
+		}
+		return from;
 	}
 
 	private static Color playerColor(final int index) {
@@ -801,8 +835,16 @@ final class ReforgedLoadingScreen {
 		final BitmapFont barFont = font(30 * s);
 		final float barTop = height - barBottom - (70 * s);
 		final float lineH = 30 * 1.125f * s;
-		line(this.barTextCaches, barFont, null, this.barText.toUpperCase(Locale.ROOT), 0.22f * 30 * s, centre,
-				(barTop + (((70 * s) - lineH) / 2)) - (4 * s), lineH, GOLD, 2 * s, height);
+		final String text = this.barText.toUpperCase(Locale.ROOT);
+		final float textTop = (barTop + (((70 * s) - lineH) / 2)) - (4 * s);
+		// The page outlines these letters on all four sides; a shadow below alone leaves them faint on the bright fill.
+		for (final float dx : new float[] { -s, s }) {
+			for (final float dy : new float[] { -s, s }) {
+				line(this.barTextCaches, barFont, null, text, 0.22f * 30 * s, centre + dx, textTop + dy, lineH, OUTLINE,
+						0, height);
+			}
+		}
+		line(this.barTextCaches, barFont, null, text, 0.22f * 30 * s, centre, textTop, lineH, GOLD, 2 * s, height);
 	}
 
 	/**
@@ -938,14 +980,15 @@ final class ReforgedLoadingScreen {
 			for (final Player player : team.players) {
 				final float rowX = x * s;
 				final float rowTop = top * s;
-				this.playerRows.add(new float[] { rowX, height - rowTop, z });
-				this.rowPlayers.add(player);
 				// PlayerName: 24 in the player's colour, 14 from the top and 106 in, cut at 240 wide.
 				final float tracking = 0.06f * 24 * z;
 				final String name = fit(nameFont, nameSmall, player.name, tracking, 240 * z);
-				final Color nameColor = playerColor(player.color);
+				final float nameEnd = NAME_LEFT + (width(nameFont, nameSmall, name, tracking) / z);
+				final Color nameColor = nameColor(playerColor(player.color), nameEnd);
 				nameColor.a = TEAM_ALPHA;
-				place(this.teamCaches, nameFont, nameSmall, name, tracking, rowX + (106 * z), rowTop + (14 * z),
+				this.playerRows.add(new float[] { rowX, height - rowTop, z, bandMiddle(playerColor(player.color), nameEnd) });
+				this.rowPlayers.add(player);
+				place(this.teamCaches, nameFont, nameSmall, name, tracking, rowX + (NAME_LEFT * z), rowTop + (14 * z),
 						24 * 1.1f * z, nameColor, 1 * z, height);
 				// Race-Name: 16, light, ending at the icon, its bottom 27 above the row's bottom.
 				final float raceTracking = 0.08f * 16 * z;
@@ -1075,7 +1118,7 @@ final class ReforgedLoadingScreen {
 	private static List<String> wrap(final BitmapFont font, final String text, final float tracking,
 			final float maxWidth) {
 		final List<String> lines = new ArrayList<>();
-		for (final String paragraph : text.split("\n", -1)) {
+		for (final String paragraph : text.split("\r\n|\r|\n", -1)) {
 			if (LineBreaks.hasBreakable(paragraph)) {
 				lines.addAll(LineBreaks.wrap(paragraph, maxWidth, shown -> width(font, shown, tracking)));
 				continue;

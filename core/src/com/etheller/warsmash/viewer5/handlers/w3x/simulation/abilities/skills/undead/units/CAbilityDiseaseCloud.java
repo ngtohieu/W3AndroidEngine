@@ -2,9 +2,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.u
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.COrderlessEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPassiveSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
@@ -19,7 +22,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
  * aura duration but never kills; while they stay close it starts over. A carrier with a plague ward type leaves
  * a cloud behind for a while when it dies.
  */
-public class CAbilityDiseaseCloud extends CAbilityPassiveSpellBase {
+public class CAbilityDiseaseCloud extends CAbilityPassiveSpellBase implements COrderlessEffect {
 	private static final War3ID TIMED_LIFE_BUFF_ID = War3ID.fromString("BTLF");
 	private static final int AREA_CHECK_TICKS = CTimer.wholeSteps(1.0f);
 
@@ -85,8 +88,21 @@ public class CAbilityDiseaseCloud extends CAbilityPassiveSpellBase {
 			return;
 		}
 		this.nextAreaCheckTick = gameTurnTick + AREA_CHECK_TICKS;
-		game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), getAreaOfEffect(), (enumUnit) -> {
-			if ((enumUnit != source) && enumUnit.canBeTargetedBy(game, source, getTargetsAllowed())) {
+		spread(game, source, source.getX(), source.getY());
+	}
+
+	/** Not measured: cast by an item, it spreads its disease once, around the target. */
+	@Override
+	public void doOrderlessEffect(final CSimulation game, final CUnit caster, final AbilityTarget target) {
+		final AbilityTarget around = target == null ? caster : target;
+		spread(game, caster, around.getX(), around.getY());
+	}
+
+	private void spread(final CSimulation game, final CUnit source, final float x, final float y) {
+		game.getWorldCollision().enumUnitsInRange(x, y, getAreaOfEffect(), (enumUnit) -> {
+			// 1.29: the undead do not catch it, whoever they belong to
+			if ((enumUnit != source) && !enumUnit.getClassifications().contains(CUnitClassification.UNDEAD)
+					&& enumUnit.canBeTargetedBy(game, source, getTargetsAllowed())) {
 				final CBuffDisease existing = CUndeadUnitAbilities.findBuff(enumUnit, CBuffDisease.class,
 						this.diseaseBuffId);
 				if (existing != null) {

@@ -155,6 +155,19 @@ public final class CustomCampaigns {
 		}
 	}
 
+	/**
+	 * Deletes a campaign that was put into the content folder by importing or downloading: a file directly in its
+	 * Campaigns folder. Every other file stays, and so do the campaign's saved games and progress.
+	 */
+	public static boolean delete(final File root, final File campaign) {
+		final String name = campaign.getName();
+		if ((root == null) || !name.equals(campaignFileName(name))
+				|| !campaign.getAbsoluteFile().equals(new File(new File(root, FOLDER), name).getAbsoluteFile())) {
+			return false;
+		}
+		return campaign.delete();
+	}
+
 	/** Opens the file as the campaign pages would: its information and at least one mission. */
 	static void check(final File file) throws CustomContent.ImportException {
 		try (War3Campaign campaign = War3Campaign.open(file)) {

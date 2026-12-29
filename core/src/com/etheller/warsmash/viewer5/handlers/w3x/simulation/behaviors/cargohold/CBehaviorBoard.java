@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohol
 
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -19,6 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CRangedBe
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /**
@@ -28,12 +30,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
  * footman walks up to it and goes aboard within the cargo hold range (edge to edge). A footman already that near does not move until the
  * transport stops. Ordering either of them elsewhere ends the other's order too. A unit that waits while the
  * transport sails to it looks whether it is within range only every half second.
+ * <p>
+ * Of several units boarding one ship the ship fetches the nearest, chosen again every half second, and then the next.
  */
 public class CBehaviorBoard implements CRangedBehavior {
 	/** From the unit's edge to the point it walks to. */
 	static final float WAIT_DISTANCE = 500f;
 	// The unit heads off again when the transport it waits for has moved this far.
 	private static final float FOLLOW_AGAIN_DISTANCE = 128f;
+	private static final int SHIP_CHOICE_TICKS = CTimer.wholeSteps(0.5f);
 
 	private final CUnit unit;
 	private CUnit transport;
@@ -44,6 +49,7 @@ public class CBehaviorBoard implements CRangedBehavior {
 	private float plannedForY;
 	private boolean plannedWhileTransportMoving;
 	private int startTick;
+	private boolean shipFetching;
 
 	public CBehaviorBoard(final CUnit unit) {
 		this.unit = unit;
@@ -57,6 +63,7 @@ public class CBehaviorBoard implements CRangedBehavior {
 		this.transport = transport;
 		this.loadAbility = loadAbility;
 		this.walkPoint = null;
+		this.shipFetching = false;
 		this.startTick = game.getGameTurnTick();
 		if (wasBoarding && (previousTransport != transport)) {
 			// This one behavior runs for both orders, so the end of the old order would only see the new transport.
@@ -143,6 +150,35 @@ public class CBehaviorBoard implements CRangedBehavior {
 		return (cargoData != null) && this.transport.canReach(this.unit, cargoData.getCastRange());
 	}
 
+	/** Whether the ship should come for this unit now: it fetches one farther away, or has just taken one aboard. */
+	private boolean isNextForShip(final CSimulation game) {
+		if (this.transport.getMovementType() != MovementType.FLOAT) {
+			return false;
+		}
+		final COrder order = this.transport.getCurrentOrder();
+		if (order != null) {
+			// A ship sent elsewhere is not called back when it gets there.
+			this.shipFetching = order.getOrderId() == OrderIds.load;
+		}
+		final CUnit fetched = this.loadAbility.getLastFetched();
+		// A Load that was switched off and on again has not gone for anyone yet.
+		if (!this.shipFetching || (fetched == null) || ((game.getGameTurnTick() % SHIP_CHOICE_TICKS) != 0) || (fetched == this.unit)
+				|| !this.transport.getOrderQueue().isEmpty()
+				|| !this.transport.getCargoData().hasCapacity(this.unit.getUnitType().getCargoSize())) {
+			return false;
+		}
+		if (order == null) {
+			// Not when it was stopped on its way: then the one it went for is not aboard.
+			return fetched.getLoadedIn() == this.transport;
+		}
+		return isBoarding(fetched, this.transport)
+				&& (distanceToTransport(this.unit) < distanceToTransport(fetched));
+	}
+
+	private double distanceToTransport(final CUnit passenger) {
+		return StrictMath.hypot(passenger.getX() - this.transport.getX(), passenger.getY() - this.transport.getY());
+	}
+
 	private boolean needsNewPlan() {
 		if (this.plannedWhileTransportMoving != isTransportMoving()) {
 			return true;
@@ -163,7 +199,8 @@ public class CBehaviorBoard implements CRangedBehavior {
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
-		return !checkTargetStillValid(simulation) || isWithinCargoRange() || isAtWalkEnd() || needsNewPlan();
+		return !checkTargetStillValid(simulation) || isWithinCargoRange() || isAtWalkEnd() || needsNewPlan()
+				|| isNextForShip(simulation);
 	}
 
 	@Override
@@ -181,6 +218,9 @@ public class CBehaviorBoard implements CRangedBehavior {
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
 			return this.unit.pollNextOrderBehavior(simulation);
+		}
+		if (isNextForShip(simulation)) {
+			pair(simulation, this.unit, this.transport, this.loadAbility);
 		}
 		if (needsNewPlan() || !isAtWalkEnd()) {
 			final CBehavior next = plan(simulation);
@@ -299,6 +339,17 @@ public class CBehaviorBoard implements CRangedBehavior {
 				&& isBoarding(passenger, transport)) {
 			passenger.order(game, OrderIds.stop, null);
 		}
+	}
+
+	/** Whether the passenger has come as near to the standing transport as it can. */
+	static boolean standsAtWalkEnd(final CUnit passenger, final CUnit transport) {
+		final CBehavior behavior = passenger.getCurrentBehavior();
+		if (!(behavior instanceof CBehaviorBoard)) {
+			return false;
+		}
+		final CBehaviorBoard board = (CBehaviorBoard) behavior;
+		return (board.transport == transport) && !board.plannedWhileTransportMoving && !board.needsNewPlan()
+				&& board.isAtWalkEnd();
 	}
 
 	public static boolean isBoarding(final CUnit passenger, final CUnit transport) {

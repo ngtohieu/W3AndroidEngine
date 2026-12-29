@@ -204,8 +204,35 @@ public class CPlayerUnitOrderListenerDelaying implements CPlayerUnitOrderListene
 
 	@Override
 	public void frameEvent(final int frameId, final int eventType, final float value, final String text) {
-		this.actions.add(() -> {
-			this.delegate.frameEvent(frameId, eventType, value, text);
-		});
+		this.actions.add(new FrameInput(() -> this.delegate.frameEvent(frameId, eventType, value, text)));
+	}
+
+	/**
+	 * A paused game ends no step, and the script's own menu that is to end the pause must still answer. What an event
+	 * causes waits for the next time here too.
+	 */
+	public void publishFrameEvents() {
+		int i = 0;
+		for (int left = this.actions.size(); left > 0; left--) {
+			if (this.actions.get(i) instanceof FrameInput) {
+				this.actions.remove(i).run();
+			}
+			else {
+				i++;
+			}
+		}
+	}
+
+	private static final class FrameInput implements Runnable {
+		private final Runnable input;
+
+		private FrameInput(final Runnable input) {
+			this.input = input;
+		}
+
+		@Override
+		public void run() {
+			this.input.run();
+		}
 	}
 }

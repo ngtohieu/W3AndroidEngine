@@ -83,6 +83,16 @@ class DefendWhenPolymorphedTest {
 	}
 
 	@Test
+	void aDeathOrdersDefendOffUnlessItWasAlreadyDisabled() {
+		final CAbility defend = give("reactions", "Adef");
+		CUnitStats.orderAbilitiesOff(this.unit, this.rig.game);
+		assertEquals(List.of(OrderIds.undefend), this.orders);
+		defend.setDisabled(true, CAbilityDisableType.DISABLED_EFFECT);
+		CUnitStats.orderAbilitiesOff(this.unit, this.rig.game);
+		assertEquals(1, this.orders.size());
+	}
+
+	@Test
 	void magicDefenseGivesItsOwnOrderAndOtherSpellsNone() {
 		give("reactions", "Amdf");
 		give("humanUnitActives", "Ahea");

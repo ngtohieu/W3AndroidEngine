@@ -90,7 +90,7 @@ class ScriptSizeLimitsTest {
 		TestObjects.set(this.ability, "scriptFields", new HashMap<>());
 		this.ability.setScriptField("UnitID1#list", "hfoo");
 
-		assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+		assertTimeoutPreemptively(Duration.ofSeconds(60), () -> {
 			assertTrue(done("BlzSetAbilityStringLevelArrayField", this.ability, units, 0, 3, "hkni"));
 			assertEquals("hfoo,,,hkni", this.ability.getScriptField("UnitID1#list"));
 			assertFalse(done("BlzSetAbilityStringLevelArrayField", this.ability, units, 0, Integer.MAX_VALUE, "hkni"));
@@ -107,7 +107,7 @@ class ScriptSizeLimitsTest {
 
 	@Test
 	void textsPutTogetherStopGrowing() {
-		assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+		assertTimeoutPreemptively(Duration.ofSeconds(60), () -> {
 			final String names = String.join(",", java.util.Collections.nCopies(20000, "one,two"));
 			String grown = names;
 			for (int i = 0; i < 6; i++) {

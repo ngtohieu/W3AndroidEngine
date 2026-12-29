@@ -78,6 +78,9 @@ public interface CPlayerJass {
 
 	String getName();
 
+	/** What GetPlayerName gives. */
+	String getScriptName();
+
 	RemovableTriggerEvent addEvent(final GlobalScope globalScope, final Trigger whichTrigger,
 			final JassGameEventsWar3 eventType);
 

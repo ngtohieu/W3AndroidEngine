@@ -25,6 +25,10 @@ final class DrawnTurn {
 		this.velocity = 0;
 	}
 
+	boolean isTurning() {
+		return this.turning;
+	}
+
 	/** @return the facing in degrees after that many seconds */
 	float turn(final OrientationInterpolation curve, final float gameFacing, final float deltaTime) {
 		final float target = normalize(gameFacing);

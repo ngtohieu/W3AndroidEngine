@@ -26,6 +26,8 @@ public class ABActionTransformUnit implements ABAction {
 	private ABUnitCallback unit;
 	private ABIDCallback baseUnitId;
 	private ABIDCallback alternateUnitId;
+	/** Heroes of another type keep it and get only what the actions give; without it every unit changes. */
+	private ABIDCallback normalUnitId;
 
 	private ABBooleanCallback keepRatios;
 
@@ -73,6 +75,11 @@ public class ABActionTransformUnit implements ABAction {
 			return;
 		}
 
+		// Measured on 1.29: a hero whose own type is not the normal form of Metamorphosis keeps its type id.
+		final boolean keepsType = (this.normalUnitId != null) && u1.isHero() && !altId.equals(u1.getTypeId())
+				&& !TransformationHandler.getOwnTypeId(u1)
+						.equals(this.normalUnitId.callback(game, caster, localStore, castId));
+
 		final CUnitType baseType = game.getUnitData().getUnitType(baseId);
 		CUnitType targetType = null;
 
@@ -88,6 +95,9 @@ public class ABActionTransformUnit implements ABAction {
 				// No need to do anything
 				return;
 			}
+		} else if (keepsType) {
+			addAlternateTagAfter = !localStore.containsKey(ABLocalStoreKeys.FORMWITHOUTTYPE);
+			targetType = u1.getUnitType();
 		} else {
 			// Transforming to alt
 			addAlternateTagAfter = true;
@@ -126,6 +136,7 @@ public class ABActionTransformUnit implements ABAction {
 		}
 		OnTransformationActions actions = new OnTransformationActions(goldCost, lumberCost, foodCost,
 				onTransformActions, onUntransformActions, castId);
+		actions.setKeepsType(keepsType);
 
 		boolean perm = false;
 		boolean isKeepRatios = true;
@@ -196,6 +207,7 @@ public class ABActionTransformUnit implements ABAction {
 			if (dur > 0) {
 				OnTransformationActions unActions = new OnTransformationActions(-goldCost, -lumberCost, null, null,
 						onUntransformActions, castId);
+				unActions.setKeepsType(keepsType);
 				TransformationHandler.createInstantTransformBackBuff(game, caster, localStore, u1,
 						baseType, isKeepRatios, unActions, abil, theBuffId,
 						addAlternateTagAfter, transTime, dur, perm);

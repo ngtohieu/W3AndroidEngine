@@ -193,6 +193,36 @@ class AbilityLeftoversTest {
 		assertEquals(1.25f, this.unit.getManaRegen());
 	}
 
+	private void takeForm(final int maximum, final float mana) {
+		final CUnitType form = this.game.getUnitData().getUnitType(ProductionTestGame.RIFLEMAN);
+		TestObjects.set(this.game.getUnitData().getUnitType(ProductionTestGame.FOOTMAN), "manaMaximum", 400);
+		TestObjects.set(form, "manaMaximum", maximum);
+		TestObjects.set(form, "manaInitial", 75);
+		TestObjects.set(TestObjects.get(this.unit, "stats"), "baseMaximumMana", 400);
+		TestObjects.set(TestObjects.get(this.unit, "stats"), "maximumMana", 400);
+		this.unit.setMana(mana);
+		this.unit.setTypeId(this.game, ProductionTestGame.RIFLEMAN, false);
+		assertEquals(maximum, this.unit.getMaximumMana());
+	}
+
+	@Test
+	void aFormOfLessManaLeavesTheUnitWhatItHolds() {
+		takeForm(300, 50);
+		assertEquals(50, this.unit.getMana());
+	}
+
+	@Test
+	void aFormOfLessManaFillsUpToItsMaximumOnly() {
+		takeForm(300, 390);
+		assertEquals(300, this.unit.getMana());
+	}
+
+	@Test
+	void aFormWithoutManaHasNone() {
+		takeForm(0, 390);
+		assertEquals(0, this.unit.getMana());
+	}
+
 	@Test
 	void aMoonWellSwitchedOffAndOnByDayRegeneratesInTheNextNight() {
 		final CAbilityMoonWell well = well(true);
@@ -398,7 +428,7 @@ class AbilityLeftoversTest {
 		teleport.doChannelEnd(this.game, this.unit, target, false);
 		assertFalse(target.isPaused());
 
-		target.setPaused(true);
+		target.setPaused(true, this.game);
 		teleport.doEffect(this.game, this.unit, target);
 		teleport.doChannelEnd(this.game, this.unit, target, false);
 		assertTrue(target.isPaused());
@@ -447,7 +477,7 @@ class AbilityLeftoversTest {
 		final CAbilityDevourCargo cargo = filled(new CAbilityDevourCargo(20, ID), "DataB1=5\n");
 		this.unit.add(this.game, cargo);
 		final CUnit victim = this.game.addUnit(ProductionTestGame.RIFLEMAN);
-		victim.setPaused(true);
+		victim.setPaused(true, this.game);
 		cargo.devour(this.game, this.unit, victim, null);
 		run(this.unit, 2);
 		assertFalse(cargo.isEmpty());

@@ -1,6 +1,7 @@
 package net.warsmash.lan;
 
 import static net.warsmash.lan.LanTestSupport.waitFor;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import net.warsmash.lan.protocol.LanCodec;
 import net.warsmash.lan.protocol.LanMessage;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.client.LanClient;
@@ -187,6 +189,200 @@ class LanDiscoveryTest {
 		searchDisc.close();
 		hostDisc.close();
 		waitFor("locks released", () -> searchNet.released == 1 && hostNet.released == 1);
+	}
+
+	private static final class Pair implements AutoCloseable {
+		final LanDiscovery host;
+		final LanDiscovery searcher;
+		final Listener l = new Listener();
+
+		Pair(final LanTestSupport env, final LanDiscovery host, final int hostUdp, final int searchUdp)
+				throws Exception {
+			this.host = host;
+			this.searcher = new LanDiscovery(env.newLoop("searcher"), new LoopbackNetwork(), searchUdp, hostUdp);
+			this.searcher.setListener(this.l);
+			this.searcher.open();
+		}
+
+		LanDiscovery.Found game() {
+			final List<LanDiscovery.Found> games = this.searcher.games();
+			return games.isEmpty() ? null : games.get(0);
+		}
+
+		@Override
+		public void close() {
+			this.searcher.close();
+			if (this.host != null) {
+				this.host.close();
+			}
+		}
+	}
+
+	private Pair announced(final int mapCrc32, final byte[] picture) throws Exception {
+		final int hostUdp = freeUdpPort();
+		final int searchUdp = freeUdpPort();
+		this.env.startHost();
+		final LanDiscovery host = new LanDiscovery(this.env.hostLoop, new LoopbackNetwork(), hostUdp, searchUdp);
+		host.open();
+		if (picture != null) {
+			host.setPicture(mapCrc32, picture);
+		}
+		final Pair pair = new Pair(this.env, host, hostUdp, searchUdp);
+		this.env.host.setDiscovery(host);
+		waitFor("announcement", () -> pair.game() != null);
+		return pair;
+	}
+
+	private static byte[] noise(final int length) {
+		final byte[] bytes = new byte[length];
+		new java.util.Random(length).nextBytes(bytes);
+		return bytes;
+	}
+
+	@Test
+	void thePictureOfTheMapComesInPartsWhenAskedFor() throws Exception {
+		final int crc = LanTestSupport.hostConfig().map.crc32;
+		final byte[] picture = noise(20000);
+		try (Pair pair = announced(crc, picture)) {
+			assertEquals(null, pair.game().picture, "nobody asked");
+			final long start = System.nanoTime();
+			pair.searcher.requestPicture(pair.game().info.gameId);
+			waitFor("the picture", () -> pair.game().picture != null);
+			System.out.println("picture of 20000 bytes after " + ((System.nanoTime() - start) / 1000000) + " ms");
+			assertArrayEquals(picture, pair.game().picture);
+			// it stays while the same map is announced
+			final int before = pair.l.found.size();
+			pair.searcher.search();
+			waitFor("another announcement", () -> pair.l.found.size() > before);
+			assertArrayEquals(picture, pair.game().picture);
+		}
+	}
+
+	@Test
+	void aMapWithoutAPictureIsAnsweredToo() throws Exception {
+		try (Pair pair = announced(LanTestSupport.hostConfig().map.crc32, new byte[0])) {
+			pair.searcher.requestPicture(pair.game().info.gameId);
+			waitFor("the answer", () -> pair.game().picture != null);
+			assertEquals(0, pair.game().picture.length);
+		}
+	}
+
+	@Test
+	void thePictureOfAnotherMapIsNotGiven() throws Exception {
+		try (Pair pair = announced(LanTestSupport.hostConfig().map.crc32 + 1, noise(3000))) {
+			pair.searcher.requestPicture(pair.game().info.gameId);
+			Thread.sleep(700);
+			assertEquals(null, pair.game().picture);
+		}
+	}
+
+	/** A host written by hand: what it says to each question, and how often it was asked. */
+	private static final class RawHost implements AutoCloseable {
+		final DatagramSocket socket;
+		final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+
+		RawHost(final DatagramSocket socket, final net.warsmash.lan.protocol.LanData.GameInfo info,
+				final java.util.function.Function<LanCodec.PictureRequest, LanCodec.PicturePart[]> answer) {
+			this.socket = socket;
+			final Thread t = new Thread(() -> {
+				final byte[] buf = new byte[2048];
+				try {
+					while (true) {
+						final java.net.DatagramPacket p = new java.net.DatagramPacket(buf, buf.length);
+						socket.receive(p);
+						final LanCodec.Datagram d = LanCodec.decodeDatagram(buf, 0, p.getLength());
+						if (d instanceof LanCodec.Search) {
+							send(new LanCodec.GameAnnounce(info), p);
+						}
+						else if (d instanceof LanCodec.PictureRequest) {
+							this.asked.incrementAndGet();
+							for (final LanCodec.PicturePart part : answer.apply((LanCodec.PictureRequest) d)) {
+								send(part, p);
+							}
+						}
+					}
+				}
+				catch (final java.io.IOException | net.warsmash.lan.protocol.LanProtocolException e) {
+					// closed
+				}
+			}, "raw-host");
+			t.setDaemon(true);
+			t.start();
+		}
+
+		private void send(final LanCodec.Datagram d, final java.net.DatagramPacket to)
+				throws java.io.IOException, net.warsmash.lan.protocol.LanProtocolException {
+			final byte[] b = LanCodec.encodeDatagram(d);
+			this.socket.send(new java.net.DatagramPacket(b, b.length, to.getSocketAddress()));
+		}
+
+		@Override
+		public void close() {
+			this.socket.close();
+		}
+	}
+
+	private Pair searching(final DatagramSocket host) throws Exception {
+		this.env.timings.gameExpiryMs = 60000;
+		final Pair pair = new Pair(this.env, null, host.getLocalPort(), freeUdpPort());
+		pair.searcher.search();
+		waitFor("announcement", () -> pair.game() != null);
+		return pair;
+	}
+
+	private static net.warsmash.lan.protocol.LanData.GameInfo info() {
+		final net.warsmash.lan.protocol.LanData.GameInfo info = new net.warsmash.lan.protocol.LanData.GameInfo();
+		info.gameId = 77;
+		info.mapCrc32 = 5;
+		info.tcpPort = 6113;
+		info.state = LanProtocol.STATE_LOBBY;
+		return info;
+	}
+
+	@Test
+	void aHostThatDoesNotKnowTheQuestionIsLeftAloneAfterAWhile() throws Exception {
+		final DatagramSocket socket = new DatagramSocket(0);
+		try (RawHost host = new RawHost(socket, info(), r -> new LanCodec.PicturePart[0]);
+				Pair pair = searching(socket)) {
+			for (int i = 0; i < 10; i++) {
+				pair.searcher.requestPicture(77);
+			}
+			Thread.sleep(1300);
+			assertTrue(host.asked.get() >= 2 && host.asked.get() <= 4, "asked " + host.asked);
+			assertEquals(null, pair.game().picture);
+		}
+	}
+
+	@Test
+	void partsThatDoNotAddUpAreNotShown() throws Exception {
+		final DatagramSocket socket = new DatagramSocket(0);
+		final byte[] whole = new byte[LanProtocol.PICTURE_PART_BYTES];
+		try (RawHost host = new RawHost(socket, info(), r -> new LanCodec.PicturePart[] {
+				// of another map, a short one in the middle, one behind the end, then all of them with a wrong sum
+				new LanCodec.PicturePart(77, 6, 1, 0, 1, whole), new LanCodec.PicturePart(77, 5, 1, 0, 2, new byte[9]),
+				new LanCodec.PicturePart(77, 5, 1, 3, 2, whole), new LanCodec.PicturePart(77, 5, 1, 0, 2, whole),
+				new LanCodec.PicturePart(77, 5, 1, 1, 2, whole) }); Pair pair = searching(socket)) {
+			pair.searcher.requestPicture(77);
+			waitFor("the end", () -> pair.game().picture != null);
+			assertEquals(0, pair.game().picture.length);
+		}
+	}
+
+	@Test
+	void lostPartsAreAskedForAgain() throws Exception {
+		final DatagramSocket socket = new DatagramSocket(0);
+		final byte[] picture = noise(9000);
+		final java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+		crc.update(picture);
+		final java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+		try (RawHost host = new RawHost(socket, info(), r -> n.incrementAndGet() % 3 != 0 ? new LanCodec.PicturePart[0]
+				: new LanCodec.PicturePart[] { new LanCodec.PicturePart(77, 5, (int) crc.getValue(), r.part, 9,
+						Arrays.copyOfRange(picture, r.part * 1024, Math.min(9000, (r.part + 1) * 1024))) });
+				Pair pair = searching(socket)) {
+			pair.searcher.requestPicture(77);
+			waitFor("the picture", () -> pair.game().picture != null);
+			assertArrayEquals(picture, pair.game().picture);
+		}
 	}
 
 	@Test

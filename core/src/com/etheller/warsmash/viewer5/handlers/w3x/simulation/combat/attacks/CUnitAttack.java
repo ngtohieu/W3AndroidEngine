@@ -7,11 +7,14 @@ import java.util.Map;
 import java.util.Random;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CListenerWalk;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType;
@@ -450,6 +453,9 @@ public abstract class CUnitAttack {
 			}
 		}
 
+		CUnitBonuses.rollCriticalAttack(simulation, attacker, result);
+		result.setCritical(!result.isMiss() && (result.getDamageMultiplier() > 1));
+
 		// Measured on 1.29: the dealt factor scales an illusion's attacks only, not damage scripts make it deal.
 		if (attacker.isIllusion()) {
 			result.setDamageMultiplier(result.getDamageMultiplier() * attacker.getIllusionDamageDealtFactor());
@@ -482,6 +488,23 @@ public abstract class CUnitAttack {
 			walk.finish(first);
 		}
 		return stacking;
+	}
+
+	/** After the damage of a hit, which the result tells about. */
+	protected final void runAfterHit(final CSimulation simulation, final CUnit attacker, final AbilityTarget target,
+			final float actualDamage, final CUnitAttackSettings settings,
+			final CUnitAttackPreDamageListenerDamageModResult result) {
+		if (result.isBuffingTarget()) {
+			// Measured: such a blow raises the damaged event a second time, with no damage.
+			final CUnit hit = target.visit(AbilityTargetVisitor.UNIT);
+			if (hit != null) {
+				hit.raiseSpellEffectHitEvents(simulation, attacker, 1);
+			}
+		}
+		runPostDamageListeners(simulation, attacker, target, actualDamage, settings);
+		if (attacker.hasEventCasts() && !result.isMiss()) {
+			CAbilityCastOnEvent.onAttackHit(simulation, attacker, target, result.isCritical());
+		}
 	}
 
 	public void runPostDamageListeners(final CSimulation simulation, final CUnit attacker, final AbilityTarget target,

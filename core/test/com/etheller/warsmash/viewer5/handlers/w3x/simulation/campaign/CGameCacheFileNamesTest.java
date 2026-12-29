@@ -64,6 +64,16 @@ class CGameCacheFileNamesTest {
 	}
 
 	@Test
+	void bothSlashesNameTheSameEntry() {
+		final CGameCache cache = new CGameCache("slashes.w3v");
+		cache.storeInteger("a/b", "c\\d", 3);
+		assertEquals(3, cache.getInteger("a\\b", "c/d"));
+		assertTrue(cache.save());
+		CGameCache.reloadAllFromDisk();
+		assertEquals(3, cache.getInteger("a/b", "c/d"));
+	}
+
+	@Test
 	void aSavedGameKeepsTheSpaces() throws Exception {
 		final CGameCache cache = new CGameCache("spaces2.w3v");
 		cache.storeInteger("mission one", "key two", 7);

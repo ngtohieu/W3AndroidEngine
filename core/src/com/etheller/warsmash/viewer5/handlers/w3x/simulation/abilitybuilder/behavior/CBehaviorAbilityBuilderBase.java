@@ -16,6 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
@@ -64,6 +65,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 
 	/** The channel event of this cast was fired, so its end is told too. */
 	private boolean castEventsFired = false;
+	private int orderedTick;
 	/** Paused by the cast event: the cast has begun, its cast point runs from the end of the pause. */
 	private boolean pausedInCastEvent = false;
 
@@ -76,6 +78,8 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	private boolean instant = false;
 	private boolean waitsForCastTime = false;
 	private boolean effectAtCastStart = false;
+	/** Of the spell, null where the caster's own counts. */
+	private Float castBackswing;
 	private CBehaviorCategory behaviorCategory = null;
 	private EnumSet<SecondaryTag> channelTags;
 	private boolean firstAnimation;
@@ -110,8 +114,16 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		this.effectAtCastStart = effectAtCastStart;
 	}
 
+	public void setCastBackswing(final Float castBackswing) {
+		this.castBackswing = castBackswing;
+	}
+
+	private float castBackswingSeconds() {
+		return this.castBackswing != null ? this.castBackswing : this.unit.getCastBackswingPoint();
+	}
+
 	private float castPointSeconds() {
-		return this.effectAtCastStart ? 0 : this.unit.getUnitType().getCastPoint();
+		return this.effectAtCastStart ? 0 : this.unit.getCastPoint();
 	}
 
 	public void setBehaviorCategory(CBehaviorCategory behaviorCategory) {
@@ -123,9 +135,11 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 			this.autoOrder = autoOrder;
 			return this;
 		}
+		endReplacedChannel(game);
 		this.doneCastTime = false;
 		this.doneEffect = false;
 		this.channeled = false;
+		this.orderedTick = game.getGameTurnTick();
 		this.castStartTick = 0;
 		cancelBackswing(game);
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
@@ -133,7 +147,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(castPointSeconds());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
+				+ CTimer.wholeSteps(castBackswingSeconds());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = this.unit.getPlayerIndex();
 		this.orderId = this.ability.getBaseOrderId();
@@ -152,9 +166,11 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 			this.autoOrder = autoOrder;
 			return this;
 		}
+		endReplacedChannel(game);
 		this.doneCastTime = false;
 		this.doneEffect = false;
 		this.channeled = false;
+		this.orderedTick = game.getGameTurnTick();
 		this.castStartTick = 0;
 		cancelBackswing(game);
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
@@ -162,7 +178,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(castPointSeconds());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
+				+ CTimer.wholeSteps(castBackswingSeconds());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = issuingPlayerIndex;
 		this.orderId = orderId;
@@ -182,6 +198,21 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	}
 
 	@Override
+	public boolean isInCastTime() {
+		return (this.castStartTick != 0) && !this.doneEffect;
+	}
+
+	@Override
+	public boolean isTakenUp(final CSimulation game) {
+		return game.getGameTurnTick() > this.orderedTick;
+	}
+
+	@Override
+	public boolean isAboutToCast() {
+		return (this.castStartTick == 0) && !this.doneEffect;
+	}
+
+	@Override
 	public boolean leavesAnimation() {
 		return this.doneEffect && !this.channeled;
 	}
@@ -193,9 +224,11 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 
 	@Override
 	public CBehavior reset(final CSimulation game, final AbilityPointTarget target, final boolean autoOrder) {
+		endReplacedChannel(game);
 		this.doneCastTime = false;
 		this.doneEffect = false;
 		this.channeled = false;
+		this.orderedTick = game.getGameTurnTick();
 		this.castStartTick = 0;
 		cancelBackswing(game);
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
@@ -203,7 +236,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(castPointSeconds());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
+				+ CTimer.wholeSteps(castBackswingSeconds());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = this.unit.getPlayerIndex();
 		this.orderId = this.ability.getBaseOrderId();
@@ -220,9 +253,11 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	@Override
 	public CBehavior reset(final CSimulation game, final AbilityPointTarget target, int issuingPlayerIndex, int orderId,
 			final boolean autoOrder) {
+		endReplacedChannel(game);
 		this.doneCastTime = false;
 		this.doneEffect = false;
 		this.channeled = false;
+		this.orderedTick = game.getGameTurnTick();
 		this.castStartTick = 0;
 		cancelBackswing(game);
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
@@ -230,7 +265,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(castPointSeconds());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
+				+ CTimer.wholeSteps(castBackswingSeconds());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = issuingPlayerIndex;
 		this.orderId = orderId;
@@ -273,6 +308,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		if ((this.castStartTick == 0) && isTurningToCast(withinFacingWindow)) {
 			return this;
 		}
+		final int cast = this.castId;
 		if (isWaitingForCooldown(game)) {
 			return this;
 		}
@@ -301,7 +337,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this.ability, this.target);
 			if (isEndedInEvent(prevBeh)) {
 				CUnitScriptPlacement.finishCastStoppedInChannelEvent(this.unit, game, this.ability);
-				return leaveCastEndedInEvent(game, prevBeh);
+				return leaveCastEndedInEvent(game, prevBeh, cast);
 			}
 			else if (this.unit.isPaused()) {
 				return this;
@@ -338,14 +374,14 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 				final CBehavior castingBehavior = this.unit.getCurrentBehavior();
 				this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this.ability, this.target);
 				if (isEndedInEvent(castingBehavior) && !this.unit.isDead()) {
-					return leaveCastEndedInEvent(game, castingBehavior);
+					return leaveCastEndedInEvent(game, castingBehavior, cast);
 				}
 				this.doneCastTime = true;
 			}
 			CBehavior beh = tryDoEffect(game);
 			if (beh != null) {
 				if (beh != this) {
-					cleanupInputs();
+					cleanupInputs(cast);
 				}
 				return beh;
 			}
@@ -387,7 +423,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 
 					this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this.ability, this.target);
 					if (isEndedInEvent(prevBeh)) {
-						return leaveCastEndedInEvent(game, prevBeh);
+						return leaveCastEndedInEvent(game, prevBeh, cast);
 					} else if (this.unit.isPaused()) {
 						this.pausedInCastEvent = true;
 						return this;
@@ -432,7 +468,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 						if ((this.unit.getCurrentBehavior() != castingBehavior) || this.unit.isDead()) {
 							// Only a stunned caster repeats the cast later.
 							if (this.unit.getBehaviorBesideStun() != this) {
-								cleanupInputs();
+								cleanupInputs(cast);
 							}
 							return this.unit.getCurrentBehavior();
 						}
@@ -465,7 +501,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		if (this.backswing == null) {
 			this.backswing = new CExactExpiry();
 		}
-		this.backswing.start(game, castPointSeconds() + this.unit.getUnitType().getCastBackswingPoint());
+		this.backswing.start(game, castPointSeconds() + castBackswingSeconds());
 	}
 
 	private void cancelBackswing(final CSimulation game) {
@@ -521,7 +557,10 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 
 	private boolean isUsable(final CSimulation game) {
 		if (isCastAheadOfCooldown(game)) {
-			return !this.ability.isDisabled() && (this.unit.getMana() >= this.ability.getUIManaCost());
+			final int price = this.ability.getChargedManaCost();
+			final int keptMana = this.ability.getUIManaCost() - price;
+			return !this.ability.isDisabled()
+					&& (this.unit.getMana() >= (CReleaseCheats.manaCost(game, this.unit, price) + keptMana));
 		}
 		if ((this.ability instanceof CAbilityAbilityBuilderActiveAutoTarget) && (this.ability.getItem() != null)) {
 			// A script that uses the item starts its cooldown with the order, as with the other items without a target.
@@ -555,9 +594,9 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	/**
 	 * Measured on 1.29: a cast whose caster is stunned in one of its events ends there; it does not go on after the stun.
 	 */
-	private CBehavior leaveCastEndedInEvent(final CSimulation game, final CBehavior castingBehavior) {
+	private CBehavior leaveCastEndedInEvent(final CSimulation game, final CBehavior castingBehavior, final int cast) {
 		this.unit.endIfInterrupted(game, castingBehavior);
-		cleanupInputs();
+		cleanupInputs(cast);
 		return this.unit.getCurrentBehavior();
 	}
 
@@ -568,11 +607,19 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	}
 
 	private void cleanupInputs() {
+		cleanupInputs(this.castId);
+	}
+
+	/**
+	 * @param cast the cast that is over: the unit may be on its way to the next cast of the same spell, ordered in an
+	 *             event of this one or queued behind it, which has its own inputs already
+	 */
+	private void cleanupInputs(final int cast) {
 		if (this.channeling) {
 			// The end of the channel still needs them, and takes them away itself.
 			return;
 		}
-		this.ability.cleanupInputs(castId);
+		this.ability.cleanupInputs(cast);
 	}
 
 	/**
@@ -608,11 +655,12 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 				return dropped;
 			}
 		}
+		final int cast = this.castId;
 		CBehavior beh = tryDoEffect(game);
 		if (beh != null) {
 			// The same spell ordered again in its effect event keeps the inputs of its new cast.
 			if (beh != this) {
-				cleanupInputs();
+				cleanupInputs(cast);
 			}
 			return beh;
 		}
@@ -712,7 +760,8 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 			final int manaCost = CReleaseCheats.manaCost(game, this.unit, this.ability.getChargedManaCost());
 			// The effect may take the ability from the unit, change its numbers or use its item up.
 			final War3ID cooldownKey = cooldownKey(this.ability);
-			final float cooldown = this.ability.getCooldown();
+			final float cooldown = CUnitBonuses.cooldown(this.unit, this.ability,
+					this.ability.getCooldown());
 			if (this.channeling) {
 				game.unitLoopSoundEffectEvent(this.unit, this.ability.getAlias());
 			} else {
@@ -735,7 +784,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 				return this.unit.getCurrentBehavior();
 			}
 
-			showCastTimeTargetArt(game);
+			showCastTimeTargetArt(game, this.ability, this.target);
 			this.ability.runEndCastingActions(game, unit, orderId);
 			chargeItem(game, item);
 			if (!this.unit.isRemovedFromGame() && !hasEndedOwnCooldown(this.ability)) {
@@ -778,25 +827,26 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	 * art its buff carries. The stock spells of this kind keep their art on the buff or draw it in their own actions; a
 	 * map's copy that names a Targetart the base spell has none of gets it here.
 	 */
-	private void showCastTimeTargetArt(final CSimulation game) {
-		final CUnit targetUnit = (this.target == null) ? null : this.target.visit(AbilityTargetVisitor.UNIT);
+	public static void showCastTimeTargetArt(final CSimulation game, final AbilityBuilderActiveAbility ability,
+			final AbilityTarget target) {
+		final CUnit targetUnit = (target == null) ? null : target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit == null) {
 			return;
 		}
 		final CAbilityData abilityData = game.getAbilityData();
-		final GameObject data = abilityData.getEditorData(this.ability.getAlias().asStringValue());
+		final GameObject data = abilityData.getEditorData(ability.getAlias().asStringValue());
 		if ((data == null) || data.getField("Targetart").isEmpty()) {
 			return;
 		}
 		final String code = data.readSLKTag("code");
-		if ((code == null) || code.equals(this.ability.getAlias().asStringValue())) {
+		if ((code == null) || code.equals(ability.getAlias().asStringValue())) {
 			return;
 		}
 		final GameObject base = abilityData.getEditorData(code);
 		if ((base != null) && !base.getField("Targetart").isEmpty()) {
 			return;
 		}
-		game.createTemporarySpellEffectOnUnit(targetUnit, this.ability.getAlias(), CEffectType.TARGET);
+		game.createTemporarySpellEffectOnUnit(targetUnit, ability.getAlias(), CEffectType.TARGET);
 	}
 
 	/** An item ability of an item that is in no inventory slot is used the moment it is picked up; a carried item casts. */
@@ -822,9 +872,10 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 			this.castEventsFired = true;
 			this.ability.runBeginCastingActions(game, unit, orderId);
 
+			final int cast = this.castId;
 			CBehavior beh = tryDoEffect(game);
 			if (beh != null) {
-				cleanupInputs();
+				cleanupInputs(cast);
 				this.unit.beginBehavior(game, beh);
 				return;
 			}
@@ -882,10 +933,27 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		}
 	}
 
+	/**
+	 * The caster got the order for the spell it channels once more: the channel ends before the new cast begins, with what
+	 * it began and at its own target.
+	 */
+	private void endReplacedChannel(final CSimulation game) {
+		if (!this.channeling) {
+			return;
+		}
+		final int newCastId = this.castId;
+		this.castId = this.previousCastId;
+		checkEndChannel(game, true);
+		this.castId = newCastId;
+		if (this.previousCastId != newCastId) {
+			ABLocalStoreKeys.cleanUpEndedCast(this.localStore, this.previousCastId);
+		}
+	}
+
 	private void endChannel(final CSimulation game, final boolean interrupted) {
 		this.localStore.put(ABLocalStoreKeys.INTERRUPTED, interrupted);
 		game.unitStopSoundEffectEvent(this.unit, this.ability.getAlias());
-		this.ability.runEndChannelActions(game, this.unit, this.orderId);
+		this.ability.runEndChannelActions(game, this.unit, this.orderId, this.castId);
 		cleanupInputs();
 	}
 
@@ -910,7 +978,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	}
 
 	private boolean reaches(final CSimulation simulation, final float range) {
-		return this.unit.canCastReach(this.target, range) || reachesByFootprint(simulation);
+		return reachesTarget(simulation, range) || reachesByFootprint(simulation);
 	}
 
 	private boolean reachesByFootprint(final CSimulation simulation) {
@@ -995,7 +1063,7 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 	}
 
 	public void setCastId(int castId) {
-		if (castId != this.castId) {
+		if ((castId != this.castId) && !this.channeling) {
 			ABLocalStoreKeys.cleanUpEndedCast(this.localStore, this.castId);
 		}
 		this.previousCastId = this.castId;

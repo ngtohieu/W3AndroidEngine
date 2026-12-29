@@ -48,6 +48,19 @@ public final class ProfileMirror {
 		if (!profiles.any()) {
 			return false;
 		}
+		final File file = new File(folder, FILE);
+		try {
+			KeptFile.writeText(file, content(profiles), ProfileMirror::replaceable);
+		}
+		catch (final IOException e) {
+			LauncherLog.w("Unable to write " + file, e);
+			return false;
+		}
+		return true;
+	}
+
+	/** The list with what the preferences hold of its profiles, as the copy's file has it. */
+	static byte[] content(final Profiles profiles) throws IOException {
 		final Properties properties = new Properties();
 		properties.setProperty(VERSION, CURRENT_VERSION);
 		final List<String> names = profiles.names();
@@ -73,16 +86,8 @@ public final class ProfileMirror {
 			}
 		}
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-		final File file = new File(folder, FILE);
-		try {
-			properties.store(bytes, null);
-			KeptFile.writeText(file, bytes.toByteArray(), ProfileMirror::replaceable);
-		}
-		catch (final IOException e) {
-			LauncherLog.w("Unable to write " + file, e);
-			return false;
-		}
-		return true;
+		properties.store(bytes, null);
+		return bytes.toByteArray();
 	}
 
 	/** A later version's list is read, but it may hold more than is written again: it is kept beside. */
@@ -103,9 +108,18 @@ public final class ProfileMirror {
 		if (!file.isFile()) {
 			return null;
 		}
+		final Entries entries = entries(KeptFile.readText(file, text -> true));
+		if (entries == null) {
+			LauncherLog.w("Unable to read the profile list copy " + file, null);
+		}
+		return entries;
+	}
+
+	/** The list of a copy's text, or null when it is none. */
+	static Entries entries(final byte[] content) {
 		final Properties properties = new Properties();
 		try {
-			properties.load(new ByteArrayInputStream(KeptFile.readText(file, text -> true)));
+			properties.load(new ByteArrayInputStream(content));
 			final int count = Integer.parseInt(properties.getProperty(ENGINE + "ProfileCount", "-1"));
 			if (count < 0) {
 				return null;
@@ -135,8 +149,48 @@ public final class ProfileMirror {
 			return entries;
 		}
 		catch (final IOException | RuntimeException e) {
-			LauncherLog.w("Unable to read the profile list copy " + file, e);
 			return null;
+		}
+	}
+
+	/** Puts the list of a copy in the place of the present one, whose profiles leave nothing behind. */
+	static void replace(final Profiles profiles, final Entries entries) {
+		final LauncherStore.Edit launcher = profiles.launcherStore().edit();
+		for (final String name : profiles.names()) {
+			for (final String field : Profiles.FIELDS) {
+				launcher.remove(Profiles.key(name, field));
+			}
+		}
+		for (final String choice : Profiles.CHOSEN) {
+			launcher.remove(choice);
+		}
+		for (final Map<String, Object> values : entries.extras.values()) {
+			put(launcher, values);
+		}
+		launcher.commit();
+		profiles.writeNames(entries.names);
+		final LauncherStore.Edit engine = profiles.engineStore().edit();
+		if (entries.current == null) {
+			engine.remove(CURRENT);
+		}
+		else {
+			engine.putString(CURRENT, entries.current);
+		}
+		engine.commit();
+	}
+
+	private static void put(final LauncherStore.Edit launcher, final Map<String, Object> values) {
+		for (final Map.Entry<String, Object> value : values.entrySet()) {
+			final Object v = value.getValue();
+			if (v instanceof String) {
+				launcher.putString(value.getKey(), (String) v);
+			}
+			else if (v instanceof Integer) {
+				launcher.putInt(value.getKey(), (Integer) v);
+			}
+			else if (v instanceof Long) {
+				launcher.putLong(value.getKey(), (Long) v);
+			}
 		}
 	}
 
@@ -216,18 +270,7 @@ public final class ProfileMirror {
 			added++;
 			final Map<String, Object> values = entries == null ? null : entries.extras.get(name);
 			if (values != null) {
-				for (final Map.Entry<String, Object> value : values.entrySet()) {
-					final Object v = value.getValue();
-					if (v instanceof String) {
-						launcher.putString(value.getKey(), (String) v);
-					}
-					else if (v instanceof Integer) {
-						launcher.putInt(value.getKey(), (Integer) v);
-					}
-					else if (v instanceof Long) {
-						launcher.putLong(value.getKey(), (Long) v);
-					}
-				}
+				put(launcher, values);
 			}
 		}
 		if (added == 0) {

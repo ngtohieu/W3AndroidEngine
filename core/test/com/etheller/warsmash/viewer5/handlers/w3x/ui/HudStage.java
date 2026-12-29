@@ -45,6 +45,7 @@ import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.SimpleScene;
+import com.etheller.warsmash.viewer5.WorldScene;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.PlayerPanelWriter;
@@ -109,6 +110,8 @@ final class HudStage implements AutoCloseable {
 	private HeroArenaBar arenaBar;
 	private HeroArenaRoster arenaRoster;
 
+	static final int FIRST_HERO = 100;
+
 	HudStage(final int width, final int height, final int sizePercent, final Data data, final boolean arena,
 			final int heroes) throws IOException {
 		this(width, height, sizePercent, data, arena, heroes, "");
@@ -130,6 +133,9 @@ final class HudStage implements AutoCloseable {
 			TestObjects.set(packages, "graphics", GraphicsSet.REFORGED);
 			TestObjects.set(this.stage.viewer, "gameDataSource", packages);
 		}
+		final Scene world = TestObjects.allocate(WorldScene.class);
+		TestObjects.set(world, "covered", new Rectangle());
+		TestObjects.set(this.stage.viewer, "worldScene", world);
 		TestObjects.set(this.stage.viewer, "scriptUiState", new ScriptUiState());
 		TestObjects.set(this.stage.viewer, "gameData", TestObjects.allocate(GameDataConstants.class));
 		final TouchInputRouter router = new TouchInputRouter(TouchSettings.defaults(DENSITY, ControlScheme.TOUCH),
@@ -200,8 +206,8 @@ final class HudStage implements AutoCloseable {
 		final UiFrameState state = new UiFrameState();
 		state.heroCount = count;
 		for (int i = 0; i < count; i++) {
-			state.heroes[i] = 100 + i;
-			state.heroDetails[i].unitHandle = 100 + i;
+			state.heroes[i] = FIRST_HERO + i;
+			state.heroDetails[i].unitHandle = FIRST_HERO + i;
 			state.heroDetails[i].name = "Hero";
 			state.heroDetails[i].hp = 1;
 			state.heroDetails[i].maxHp = 1;
@@ -209,7 +215,7 @@ final class HudStage implements AutoCloseable {
 		if (this.arena) {
 			final HeroArenaRoster.Slot own = this.arenaRoster.ally(0);
 			TestObjects.set(own, "mine", true);
-			TestObjects.set(own, "heroId", 100);
+			TestObjects.set(own, "heroId", FIRST_HERO);
 		}
 		final UiFrameWriter writer = TestObjects.allocate(UiFrameWriter.class);
 		TestObjects.set(writer, "panelWriter", TestObjects.allocate(PlayerPanelWriter.class));
@@ -246,6 +252,22 @@ final class HudStage implements AutoCloseable {
 			ui.groups.updateHeroBar();
 		}
 		collect();
+	}
+
+	/** The player chooses another size for the group buttons and has them where they want them. */
+	void setGroupButtons(final float scale, final TouchHudLayout layout) {
+		TouchInputRouter.installedRouter().setGroupButtonScale(scale);
+		TouchHudLayout.install(layout);
+		if (this.arena) {
+			arenaHud().layout();
+		}
+		this.stage.ui.groups.anchorHeroBar();
+		this.stage.root.positionBounds(this.stage.root, this.stage.viewport);
+		collect();
+	}
+
+	HeroArenaHud arenaHud() {
+		return (HeroArenaHud) TestObjects.get(this.stage.ui, "arenaHud");
 	}
 
 	/** The Hero Arena console with every round button in use. */
@@ -419,6 +441,8 @@ final class HudStage implements AutoCloseable {
 				new Rectangle()), false);
 		// the player's own hero is on the bar of the teams under the Hero Arena scheme
 		for (int i = this.arena ? 1 : 0; i < this.heroes; i++) {
+			// as the game shows the button of a hero there is, which the place of the frame rate goes by
+			ui.groups.getHeroBarIcon(i).setVisible(true);
 			frame("hero button " + i, ui.groups.getHeroBarIcon(i), true);
 		}
 		frame("idle worker", ui.idleWorkerIcon, true);
@@ -485,13 +509,12 @@ final class HudStage implements AutoCloseable {
 		final ControlGroupBar bar = new ControlGroupBar(this.stage.viewport, () -> this.data.reforged, () -> this.arena,
 				ui::arenaTopLimit, ui::consoleRightTop, null, null, null);
 		bar.columnLeft();
-		final float[] column = (float[]) TestObjects.get(bar, "column");
-		final float size = (float) TestObjects.call(bar, "rowSize", new Class<?>[] { int.class },
-				TouchHudGeometry.GROUP_SLOTS);
-		TestObjects.set(bar, "rowSize", size);
+		TestObjects.call(bar, "arrange", new Class<?>[] { int.class }, TouchHudGeometry.GROUP_SLOTS);
+		final float size = (float) TestObjects.get(bar, "rowSize");
 		for (int row = 0; row < TouchHudGeometry.GROUP_SLOTS; row++) {
 			final float y = (float) TestObjects.call(bar, "rowBottom", new Class<?>[] { int.class }, row);
-			world("group " + row, new Rectangle((column[0] + column[2]) - size, y, size, size), true);
+			final float x = (float) TestObjects.call(bar, "rowX", new Class<?>[] { int.class }, row);
+			world("group " + row, new Rectangle(x, y, size, size), true);
 		}
 		if (TouchInputRouter.shiftShown()) {
 			final float[] shift = (float[]) TestObjects.get(bar, "shift");
@@ -501,15 +524,22 @@ final class HudStage implements AutoCloseable {
 
 	/** The frame rate as MeleeUI has it drawn, seven letters of its font wide. */
 	private void fpsText() {
+		this.parts.add(new Part("FPS text", fpsText(7), false, false));
+	}
+
+	/** Where a text of one line of this many letters stands in the frame rate's place, in the design's units. */
+	Rectangle fpsText(final int letters) {
 		final HudViewport viewport = this.stage.viewport;
 		final float left = GameUI.convertX(viewport, this.screen[0]);
 		final float textLeft = left + 8;
-		final float width = 7 * 14 * 0.6f;
+		final float width = letters * 14 * 0.6f;
 		final float barsLeft = viewport.getScale() > 1 ? left
 				: (float) TestObjects.call(this.stage.ui, "topBarFramesLeft", new Class<?>[0]);
 		final float top = PerfIndicator.top(Math.min(viewport.getMinWorldHeight(), viewport.getWorldHeight()),
 				PerfIndicator.reaches(textLeft + width + 8, barsLeft) ? topBarBottom() : Double.NaN, 8);
-		world("FPS text", new Rectangle(textLeft, top - 14, width, 14), false);
+		final float x = PerfIndicator.beside(textLeft, width, top, 14,
+				this.stage.ui.groups.heroButtonsBounds(new Rectangle()), 8);
+		return toDesign(new Rectangle(x, top - 14, width, 14));
 	}
 
 	/** How far two parts lie over each other on the screen, in the design's units of height; 0 or less when they do not. */
@@ -560,8 +590,18 @@ final class HudStage implements AutoCloseable {
 		measure();
 	}
 
+	/** The camera sees what the viewport shows, as after its update. */
+	void look() {
+		final HudViewport viewport = this.stage.viewport;
+		final com.badlogic.gdx.graphics.Camera camera = viewport.getCamera();
+		camera.combined.setToOrtho2D(camera.position.x - (viewport.getWorldWidth() / 2),
+				camera.position.y - (viewport.getWorldHeight() / 2), viewport.getWorldWidth(), viewport.getWorldHeight());
+		camera.invProjectionView.set(camera.combined).inv();
+	}
+
 	/** The screen as the interface shows it now. */
 	void measure() {
+		look();
 		this.stage.root.updateRootBounds();
 		this.stage.root.positionBounds(this.stage.root, this.stage.viewport);
 		HudScreen.bounds(this.stage.viewport, this.data.reforged, this.screen);

@@ -27,6 +27,8 @@ public final class HdEnvironmentMaps {
 	public static final int UNIT = 5;
 	private static final int WIDTH = 512;
 	private static final int HEIGHT = 256;
+	/** The picture's smallest level, a single texel. */
+	public static final int LAST_LEVEL = 31 - Integer.numberOfLeadingZeros(WIDTH);
 	/** The probe's second level: its sharpest one is more detail than the picture keeps. */
 	private static final int FACE_LEVEL = 1;
 	private static final int BLEND_STEPS = 16;

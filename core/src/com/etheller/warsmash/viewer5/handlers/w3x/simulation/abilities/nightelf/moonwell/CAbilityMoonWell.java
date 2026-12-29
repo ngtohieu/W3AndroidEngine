@@ -235,6 +235,17 @@ public class CAbilityMoonWell extends CAbilitySpellBase implements CAutocastAbil
 		}
 	}
 
+	/** Whether the well would fill the unit by itself once it stands within reach, as long as there is energy left. */
+	public boolean replenishesByItself(final CSimulation game, final CUnit well, final CUnit unit) {
+		return this.autoCastActive && !isDisabled() && unit.canBeTargetedBy(game, well, getTargetsAllowed())
+				&& canFill(game, unit);
+	}
+
+	/** Whether there is as much energy as the well keeps back from its own look for hurt units. */
+	public boolean hasEnergyToSpare(final CUnit well) {
+		return well.getMana() > this.autocastRequirement;
+	}
+
 	private static boolean needsNothing(final CWidget target) {
 		final CUnit unitTarget = target.visit(AbilityTargetVisitor.UNIT);
 		return (unitTarget != null) && !needsLife(unitTarget) && !needsMana(unitTarget);

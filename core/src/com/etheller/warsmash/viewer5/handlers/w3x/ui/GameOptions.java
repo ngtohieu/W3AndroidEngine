@@ -35,8 +35,9 @@ public final class GameOptions {
 	public static final int UNIT_SHADOWS_BLOB = 1;
 	public static final int UNIT_SHADOWS_FULL = 2;
 	private int startedUnitShadows = -1;
+	private boolean startedReforged;
 	private static final String FILE_NAME = "Options.dat";
-	private static final float[] PARTICLE_FACTORS = { 0.5f, 1.0f, 1.5f };
+	private static final float[] PARTICLE_FACTORS = { 0.5f, 0.75f, 1.0f };
 	/** The fire models a burning building shows at each Fire Quality; High shows all of them, as Warcraft III does. */
 	private static final int[] FIRE_POINTS = { 0, 1, 2, Integer.MAX_VALUE };
 	private static final float SLOWEST_SCROLL_FACTOR = 0.25f;
@@ -206,6 +207,45 @@ public final class GameOptions {
 		setFlag("newHeroBars", value);
 	}
 
+	/**
+	 * The number of the player's workers under each gold mine they use. Until the player chooses, a game that looks as
+	 * Reforged has it and one that looks as Classic has not.
+	 */
+	public boolean isGoldmineCounter() {
+		return flag(LauncherOptions.KEY_GOLDMINE_COUNTER, this.startedReforged);
+	}
+
+	public void setGoldmineCounter(final boolean value) {
+		setFlag(LauncherOptions.KEY_GOLDMINE_COUNTER, value);
+	}
+
+	/** The seconds left on a button that cools down. */
+	public boolean isCooldownNumbers() {
+		return flag(LauncherOptions.KEY_COOLDOWN_NUMBERS, true);
+	}
+
+	public void setCooldownNumbers(final boolean value) {
+		setFlag(LauncherOptions.KEY_COOLDOWN_NUMBERS, value);
+	}
+
+	/**
+	 * What the heroes on the minimap are coloured by: {@link LauncherOptions#HERO_COLORS_OF_PLAYERS} or
+	 * {@link LauncherOptions#HERO_COLORS_BY_SIDE}.
+	 */
+	public int getHeroMinimapColors() {
+		return number(LauncherOptions.KEY_HERO_MINIMAP_COLORS, LauncherOptions.HERO_COLORS_OF_PLAYERS,
+				LauncherOptions.HERO_COLORS_BY_SIDE);
+	}
+
+	public void setHeroMinimapColors(final int colors) {
+		this.values.put(LauncherOptions.KEY_HERO_MINIMAP_COLORS, colors);
+	}
+
+	/** Whether the game on screen started with the Reforged or DE graphics. */
+	public void noteStartedReforged(final boolean reforged) {
+		this.startedReforged = reforged;
+	}
+
 	public int getMouseScroll() {
 		return number("mouseScroll", NEUTRAL_SCROLL, 100);
 	}
@@ -259,6 +299,15 @@ public final class GameOptions {
 
 	public void setAlwaysShowStatusBars(final boolean value) {
 		setFlag("statusBars", value);
+	}
+
+	/** The life bar over a unit takes the colour its owner is shown with, not the colour of the life left. */
+	public boolean isTeamColoredHealthBars() {
+		return flag("teamColorBars", false);
+	}
+
+	public void setTeamColoredHealthBars(final boolean value) {
+		setFlag("teamColorBars", value);
 	}
 
 	public boolean isFormationMovement() {
@@ -407,6 +456,42 @@ public final class GameOptions {
 
 	public void setFrameCap(final int framesPerSecond) {
 		this.values.put("frameCap", framesPerSecond);
+	}
+
+	/** Whether a device that is very hot draws the game smaller and less often until it has cooled. */
+	public boolean isHeatRelief() {
+		return flag("heatRelief", false);
+	}
+
+	public void setHeatRelief(final boolean value) {
+		setFlag("heatRelief", value);
+	}
+
+	/** Whether a ring shows for a moment where a finger goes down. */
+	public boolean isShowTouchPoint() {
+		return flag("showTouchPoint", false);
+	}
+
+	public void setShowTouchPoint(final boolean value) {
+		setFlag("showTouchPoint", value);
+	}
+
+	/** Whether the time of day stands beside the frame rate. */
+	public boolean isShowClock() {
+		return flag("showClock", false);
+	}
+
+	public void setShowClock(final boolean value) {
+		setFlag("showClock", value);
+	}
+
+	/** Whether the player's actions per minute stand beside the frame rate. */
+	public boolean isShowActions() {
+		return flag("showApm", false);
+	}
+
+	public void setShowActions(final boolean value) {
+		setFlag("showApm", value);
 	}
 
 	/** What the game shows of its own speed: {@link LauncherOptions#PERF_OFF}, {@link LauncherOptions#PERF_FPS} or {@link LauncherOptions#PERF_FULL}. */

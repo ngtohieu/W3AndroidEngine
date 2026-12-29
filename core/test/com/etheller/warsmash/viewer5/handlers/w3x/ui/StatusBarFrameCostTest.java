@@ -121,6 +121,7 @@ class StatusBarFrameCostTest {
 		TestObjects.set(root, "missingTextures", new HashMap<>());
 		final Map<String, Object> textures = new HashMap<>();
 		for (final String path : new String[] { "SimpleHpBarConsole_V0", "SimpleHpBarConsole", "Textures\\Black32.blp",
+				"Textures\\white.blp",
 				"HeroFrameBackground", "HeroFrameLevelBackground" }) {
 			textures.put(path, NoTexture.make());
 		}
@@ -152,6 +153,7 @@ class StatusBarFrameCostTest {
 		for (final BitmapFont[] sizes : fonts) {
 			java.util.Arrays.fill(sizes, TestObjects.allocate(BitmapFont.class));
 		}
+		TestObjects.set(this.tooltips, "mineFont", TestObjects.allocate(BitmapFont.class));
 	}
 
 	/** One frame for ever; the interface asks for it several times a unit. */
@@ -182,6 +184,84 @@ class StatusBarFrameCostTest {
 			this.ui.hpBarFrames.get(i).setVisible(false);
 		}
 		this.tooltips.hideUnusedHeroBars();
+		this.tooltips.hideUnusedMineCounters();
+	}
+
+	/** A gold mine: neutral, invulnerable, and used by so many of the player's workers. */
+	private void mine(final int row, final int workers) {
+		this.units.flags[row] &= ~(UnitFrameState.HAS_MANA | UnitFrameState.HERO_BAR);
+		this.units.targetClass[row] = UnitFrameState.TARGET_NEUTRAL | UnitFrameState.TARGET_INVULNERABLE;
+		this.units.mineWorkers[row] = workers;
+	}
+
+	/** What the boxes under the gold mines say, by the row of the mine they stand under. */
+	private Map<Integer, String> mineBoxes() {
+		final Map<Integer, String> shown = new java.util.TreeMap<>();
+		for (final Object counter : (List<?>) TestObjects.get(this.tooltips, "mineCounters")) {
+			if (!((AbstractUIFrame) TestObjects.get(counter, "frame")).isVisible()) {
+				continue;
+			}
+			final Rectangle box = ((com.etheller.warsmash.parsers.fdf.frames.TextureFrame) TestObjects.get(counter,
+					"rim")).getRenderBounds();
+			assertEquals(600 * 0.028f, box.height, 0.001f);
+			for (int i = 0; i < UNITS; i++) {
+				// the selection circle is 40 across and the box lies in its lower part
+				if ((Math.abs((300 + x(i)) - (box.x + (box.width / 2))) < 1)
+						&& (Math.abs(MeleeUITooltips.mineCounterTop(300 + y(i), 20) - (box.y + box.height)) < 1)) {
+					shown.put(i, (String) TestObjects.get(TestObjects.get(counter, "text"), "text"));
+				}
+			}
+		}
+		return shown;
+	}
+
+	@Test
+	void aGoldMineShowsTheWorkersOfThePlayerUnderIt() {
+		mine(12, 3);
+		mine(23, 0);
+		mine(34, 11);
+		GameOptions.get().setGoldmineCounter(true);
+		// without the bars of the units, and without the mine being selected or under the mouse
+		this.ui.hpBarFrameIndex = 0;
+		this.tooltips.showStatusBars(false);
+		this.tooltips.hideUnusedMineCounters();
+		assertEquals(Map.of(12, "3/5", 34, "11/5"), mineBoxes());
+		assertEquals(0, this.ui.hpBarFrameIndex);
+
+		this.units.mineWorkers[12] = 4;
+		this.units.mineWorkers[34] = 0;
+		this.units.mineWorkers[23] = 1;
+		frame();
+		assertEquals(Map.of(12, "4/5", 23, "1/5"), mineBoxes());
+		this.units.flags[12] &= ~UnitFrameState.VISIBLE_TO_LOCAL;
+		this.units.flags[23] |= UnitFrameState.DEAD;
+		frame();
+		assertEquals(Map.of(), mineBoxes());
+	}
+
+	@Test
+	void theWorkersAreNotShownWithTheOptionOff() {
+		mine(12, 3);
+		GameOptions.get().setGoldmineCounter(false);
+		frame();
+		assertEquals(Map.of(), mineBoxes());
+	}
+
+	/** The mines move over the screen, as they do while the camera scrolls. */
+	@Test
+	void theCountersOfTheGoldMinesAllocateNothing() {
+		for (int i = 1; i < UNITS; i += 6) {
+			mine(i, 1 + (i % 7));
+		}
+		GameOptions.get().setGoldmineCounter(true);
+		frame();
+		assertEquals(10, mineBoxes().size());
+		assertEquals(0, AllocatedBytes.perRun(() -> {
+			for (int i = 0; i < UNITS; i++) {
+				this.ui.war3MapViewer.units.get(i).location[0] += 0.001f;
+			}
+			frame();
+		}));
 	}
 
 	@Test

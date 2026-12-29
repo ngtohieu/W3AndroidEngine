@@ -283,7 +283,7 @@ class ChangedWhileWalkedTest {
 		return said;
 	}
 
-	/** Two regions side by side that a unit enters with one step, and what the first one's trigger does then. */
+	/** Two regions side by side that a unit enters with one step, and what the trigger of the one told first, the later one, does then. */
 	private static List<String> twoRegions(final String inTheFirst) throws IOException {
 		return said(100, "native SetUnitPosition takes unit u, real x, real y returns nothing",
 				"native RemoveRegion takes region r returns nothing",
@@ -295,7 +295,7 @@ class ChangedWhileWalkedTest {
 				"elseif GetTriggeringRegion() == zones[1] then", "call Say(who + what + \" 1\")", "else",
 				"call Say(who + what + \" 2\")", "endif", "endfunction",
 				"function Entered takes nothing returns nothing", "call Tell(\"in\")",
-				"if not done and GetTriggeringRegion() == zones[1] then", "set done = true", inTheFirst, "endif",
+				"if not done and GetTriggeringRegion() == zones[2] then", "set done = true", inTheFirst, "endif",
 				"endfunction", "function LeftZone takes nothing returns nothing", "call Tell(\"out\")", "endfunction",
 				"function Zone takes integer i, real from, real to returns nothing",
 				"local trigger t = CreateTrigger()", "set zones[i] = CreateRegion()",
@@ -312,22 +312,22 @@ class ChangedWhileWalkedTest {
 
 	@Test
 	void theUnitThatWalksGoesOnEnteringWhenItsTriggerMovesAnother() throws IOException {
-		assertEquals(Arrays.asList("walker in 0", "walker in 1", "walker in 2", "walker out 0"), twoRegions(""));
-		assertEquals(Arrays.asList("walker in 0", "walker in 1", "walker in 2", "walker out 0", "other in 0"),
+		assertEquals(Arrays.asList("walker in 0", "walker in 2", "walker in 1", "walker out 0"), twoRegions(""));
+		assertEquals(Arrays.asList("walker in 0", "walker in 2", "walker in 1", "walker out 0", "other in 0"),
 				twoRegions("call SetUnitPosition(other, 700, 700)"));
 	}
 
 	@Test
 	void aUnitMovedByItsOwnEnterTriggerLeavesEachRegionOnce() throws IOException {
-		assertEquals(Arrays.asList("walker in 0", "walker in 1", "walker out 1", "walker out 0"),
+		assertEquals(Arrays.asList("walker in 0", "walker in 2", "walker out 2", "walker out 0"),
 				twoRegions("call SetUnitPosition(walker, 3000, 3000)"));
 	}
 
 	@Test
 	void aRegionRemovedByATriggerHasNoMoreEvents() throws IOException {
-		assertEquals(Arrays.asList("walker in 0", "walker in 1", "walker out 0"),
-				twoRegions("call RemoveRegion(zones[2])"));
-		assertEquals(Arrays.asList("walker in 0", "walker in 1", "walker in 2"),
+		assertEquals(Arrays.asList("walker in 0", "walker in 2", "walker out 0"),
+				twoRegions("call RemoveRegion(zones[1])"));
+		assertEquals(Arrays.asList("walker in 0", "walker in 2", "walker in 1"),
 				twoRegions("call RemoveRegion(zones[0])"));
 	}
 

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.management.ManagementFactory;
@@ -21,6 +22,7 @@ import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.lan.LanRejoin;
 import com.etheller.warsmash.networking.GameTurnManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
@@ -61,7 +63,10 @@ class SkipAheadTest {
 		all.add("frame " + frame.tick + " " + frame.gameTimeMillis + " " + frame.timeOfDay);
 		all.addAll(rows(frame.units, true));
 		all.addAll(rows(frame.items, true));
-		all.addAll(rows(frame.trees, true));
+		for (int row = frame.trees.nextRow(-1); row >= 0; row = frame.trees.nextRow(row)) {
+			all.add("tree " + frame.trees.handle(row) + " " + frame.trees.x(row) + " " + frame.trees.y(row) + " "
+					+ frame.trees.life(row) + " " + frame.trees.flags(row));
+		}
 		all.addAll(rows(frame.projectiles, false));
 	}
 
@@ -115,6 +120,19 @@ class SkipAheadTest {
 		}
 		assertTrue(everything.indexOf("spawnProjectileArt") > 0, "a missile in the air");
 		assertTrue(everything.indexOf("spawnPersistent") > 0, "the art of a buff");
+	}
+
+	/** The next game of the process has a render thread of its own. */
+	@ParameterizedTest
+	@EnumSource(SimThreadMode.class)
+	void aClosedGameLeavesNoRenderThreadBehind(final SimThreadMode mode) throws Exception {
+		new SkippingGame(mode).close();
+		final Throwable[] wrong = new Throwable[1];
+		final Thread other = new Thread(SimThreadGuard::assertGl);
+		other.setUncaughtExceptionHandler((thread, exc) -> wrong[0] = exc);
+		other.start();
+		other.join();
+		assertNull(wrong[0]);
 	}
 
 	private static List<String> moments(final SkippingGame game) {
@@ -220,7 +238,11 @@ class SkipAheadTest {
 
 				@Override
 				public void turnCompleted(final int gameTurnTick) {
-					LockSupport.parkNanos(20_000_000L);
+					// a wake left over from the hand-over to the game's thread ends the first park at once
+					final long end = System.nanoTime() + 20_000_000L;
+					for (long left = 20_000_000L; left > 0; left = end - System.nanoTime()) {
+						LockSupport.parkNanos(left);
+					}
 				}
 
 				@Override

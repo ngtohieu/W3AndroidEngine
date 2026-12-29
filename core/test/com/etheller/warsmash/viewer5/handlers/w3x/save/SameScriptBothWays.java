@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import com.etheller.warsmash.util.War3ID;
 
 /**
  * Plays one script twice, as JASS and written out as Lua, and compares after every step what it said and everything the
@@ -106,6 +110,16 @@ final class SameScriptBothWays {
 		for (final int save : saves) {
 			assertEquals("", differences(teller, end, save), "saved after step " + save);
 		}
+	}
+
+	/** What a script said, with the four letters of each type it wrote as a number. */
+	static String withTypeNames(final List<String> said) {
+		final Matcher number = Pattern.compile("\\d{10}").matcher(String.join("\n", said));
+		final StringBuffer named = new StringBuffer();
+		while (number.find()) {
+			number.appendReplacement(named, new War3ID(Integer.parseInt(number.group())).toString());
+		}
+		return number.appendTail(named).toString();
 	}
 
 	/** The checksum has the variables of a JASS script, which one in Lua keeps to itself. */

@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -48,9 +50,16 @@ final class LauncherArt {
 		final boolean centre;
 
 		Frame(final Texture texture, final int slice, final boolean centre) {
+			this(texture, slice, centre, new int[4]);
+		}
+
+		/** @param margins what is left out at the picture's left, top, right and bottom */
+		Frame(final Texture texture, final int slice, final boolean centre, final int[] margins) {
 			this.centre = centre;
-			final int[] xs = { 0, slice, texture.getWidth() - slice, texture.getWidth() };
-			final int[] ys = { 0, slice, texture.getHeight() - slice, texture.getHeight() };
+			final int right = texture.getWidth() - margins[2];
+			final int bottom = texture.getHeight() - margins[3];
+			final int[] xs = { margins[0], margins[0] + slice, right - slice, right };
+			final int[] ys = { margins[1], margins[1] + slice, bottom - slice, bottom };
 			for (int row = 0; row < 3; row++) {
 				for (int column = 0; column < 3; column++) {
 					final TextureRegion part = new TextureRegion(texture, xs[column], ys[row],
@@ -85,6 +94,10 @@ final class LauncherArt {
 			"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc" };
 
 	final boolean reforged;
+	/** Whether the chosen skin has the Forsaken Kingdom menu picture among its own. */
+	final boolean offersForsaken;
+	/** Whether the pictures drawn are the Forsaken Kingdom ones; see {@link SkinChoice#look}. */
+	boolean forsaken;
 	private final DataSource data;
 	private final Map<String, SkinArt.Item> items = new HashMap<>();
 	private final Map<String, TextureRegion> images = new HashMap<>();
@@ -112,9 +125,15 @@ final class LauncherArt {
 
 	/** Asks the game data what it has of the skin, so it is made away from the window for an open game. */
 	LauncherArt(final DataSource data, final boolean reforged) {
+		this(data, reforged ? SkinArt.REFORGED_SKIN : SkinArt.CLASSIC_SKIN);
+	}
+
+	LauncherArt(final DataSource data, final String skin) {
 		this.data = data;
-		this.reforged = reforged;
-		for (final SkinArt.Item item : SkinArt.items(reforged)) {
+		this.reforged = SkinArt.isReforged(skin);
+		this.offersForsaken = SkinArt.FORSAKEN_SKIN.equals(skin);
+		this.forsaken = this.offersForsaken;
+		for (final SkinArt.Item item : SkinArt.items(this.reforged, this.offersForsaken)) {
 			this.items.put(item.name, item);
 			if (drawn(item.kind) && inData(item)) {
 				this.present.add(item.name);
@@ -155,7 +174,8 @@ final class LauncherArt {
 	void prepare(final Collection<String> firstPictures) {
 		generator(false);
 		generator(true);
-		for (final String name : firstPictures) {
+		for (final String asked : firstPictures) {
+			final String name = named(asked);
 			if (this.present.contains(name)) {
 				this.first.add(name);
 				ask(name, name, false);
@@ -197,17 +217,72 @@ final class LauncherArt {
 		return this.first.isEmpty();
 	}
 
+	/** Draws from now on with the look that goes with the menu picture. */
+	void look(final boolean forsakenScene) {
+		this.forsaken = this.offersForsaken && forsakenScene;
+	}
+
+	/** A piece's name in the look drawn. */
+	private String named(final String name) {
+		if (this.forsaken) {
+			final String variant = SkinArt.forsakenVariant(name);
+			if (this.present.contains(variant)) {
+				return variant;
+			}
+		}
+		return name;
+	}
+
+	/**
+	 * Has the other look's pictures read, those of every piece already drawn and those named, so that the change of
+	 * the menu picture finds them there.
+	 *
+	 * @return the keys to wait for with {@link #awaits}
+	 */
+	List<String> preload(final boolean forsakenScene, final String... more) {
+		final boolean shown = this.forsaken;
+		final List<String> names = new ArrayList<>();
+		for (final String key : this.images.keySet()) {
+			if (this.items.containsKey(key)) {
+				final String plain = SkinArt.forsakenVariant("");
+				names.add(key.startsWith(plain) ? key.substring(plain.length()) : key);
+			}
+		}
+		Collections.addAll(names, more);
+		look(forsakenScene);
+		final List<String> asked = new ArrayList<>();
+		for (final String name : names) {
+			final String key = named(name);
+			if (this.present.contains(key) && !this.images.containsKey(key)) {
+				ask(key, key, false);
+				asked.add(key);
+			}
+		}
+		this.forsaken = shown;
+		return asked;
+	}
+
+	boolean awaits(final List<String> keys) {
+		for (final String key : keys) {
+			if (this.pictures.awaits(key)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	DataSource data() {
 		return this.data;
 	}
 
 	/** Whether the game data has a picture of the skin; {@link #image} may still be waiting for it. */
 	boolean has(final String name) {
-		return this.present.contains(name);
+		return this.present.contains(named(name));
 	}
 
 	/** A picture of the skin by its launcher name; null when the game data lacks it and until it is read. */
-	TextureRegion image(final String name) {
+	TextureRegion image(final String asked) {
+		final String name = named(asked);
 		final TextureRegion region = this.images.get(name);
 		if ((region == null) && this.present.contains(name)) {
 			ask(name, name, false);
@@ -241,7 +316,8 @@ final class LauncherArt {
 	 * Where the frame of a picture of the skin lies inside it (see {@link FrameGeometry}), measured when it is read; the
 	 * whole box when none.
 	 */
-	FrameGeometry geometry(final String name) {
+	FrameGeometry geometry(final String asked) {
+		final String name = named(asked);
 		final FrameGeometry found = this.geometries.get(name);
 		if (found == null) {
 			image(name);
@@ -259,7 +335,8 @@ final class LauncherArt {
 	}
 
 	/** A picture of the skin without its colours and darkened, for what cannot be chosen yet; null when missing. */
-	TextureRegion muted(final String name) {
+	TextureRegion muted(final String asked) {
+		final String name = named(asked);
 		final String key = "muted:" + name;
 		final TextureRegion region = this.images.get(key);
 		if ((region == null) && !this.images.containsKey(key) && this.present.contains(name)) {
@@ -269,7 +346,8 @@ final class LauncherArt {
 	}
 
 	/** A framing picture cut into nine parts: edge files and Reforged frames with their slice. */
-	Frame frame(final String name) {
+	Frame frame(final String asked) {
+		final String name = named(asked);
 		Frame frame = this.frames.get(name);
 		if (frame != null) {
 			return frame;
@@ -284,7 +362,8 @@ final class LauncherArt {
 			else {
 				final int slice = item.slice > 0 ? item.slice : 32;
 				frame = new Frame(texture,
-						Math.min(slice, Math.min(texture.getWidth(), texture.getHeight()) / 3), item.centre);
+						Math.min(slice, Math.min(texture.getWidth(), texture.getHeight()) / 3), item.centre,
+						SkinArt.frameMargins(name, texture.getWidth(), texture.getHeight()));
 			}
 			this.frames.put(name, frame);
 		}
@@ -319,13 +398,30 @@ final class LauncherArt {
 		}
 		case TILES:
 			return pixmap(LauncherImages.tiles(this.data, item.path));
-		case WEB:
-			return encoded(item.path);
+		case WEB: {
+			final Pixmap picture = encoded(item.path);
+			// The shield is a large file drawn small, which plain filtering would leave jagged.
+			return SkinArt.VERSION_DEFINITIVE.equals(item.name) && (picture != null) ? halved(picture, 512) : picture;
+		}
 		case POSTER:
 			return pixmap(ScenePoster.first(this.data, item.path));
 		default:
 			return null;
 		}
+	}
+
+	/** The picture halved until it is no larger than a size; the one given is disposed of when halved. */
+	private static Pixmap halved(final Pixmap picture, final int largest) {
+		Pixmap small = picture;
+		while (Math.max(small.getWidth(), small.getHeight()) > largest) {
+			final Pixmap half = new Pixmap(small.getWidth() / 2, small.getHeight() / 2, Pixmap.Format.RGBA8888);
+			half.setBlending(Pixmap.Blending.None);
+			half.setFilter(Pixmap.Filter.BiLinear);
+			half.drawPixmap(small, 0, 0, small.getWidth(), small.getHeight(), 0, 0, half.getWidth(), half.getHeight());
+			small.dispose();
+			small = half;
+		}
+		return small;
 	}
 
 	/** A PNG or JPEG of the game data. */

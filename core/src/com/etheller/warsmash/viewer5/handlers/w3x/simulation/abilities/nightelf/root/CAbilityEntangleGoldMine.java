@@ -29,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.root.CBehaviorUproot;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbilityDisableWhileUnderConstructionVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
@@ -120,12 +121,18 @@ public class CAbilityEntangleGoldMine extends CAbilityTargetSpellBase {
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
-		if (this.entangledMine != null) {
+		if ((this.entangledMine != null) || isTearingItselfOut(unit)) {
 			receiver.disabled();
 		}
 		else {
 			super.innerCheckCanUse(game, unit, playerIndex, orderId, receiver);
 		}
+	}
+
+	/** Measured on 1.29: the order is refused while the tree tears itself out. */
+	private static boolean isTearingItselfOut(final CUnit unit) {
+		final CAbilityRoot root = unit.getFirstAbilityOfType(CAbilityRoot.class);
+		return (root != null) && root.isToggleOn() && (unit.getCurrentBehavior() instanceof CBehaviorUproot);
 	}
 
 	@Override
@@ -137,21 +144,29 @@ public class CAbilityEntangleGoldMine extends CAbilityTargetSpellBase {
 		if (caster.isMovementDisabled() && !reached && !uproots) {
 			return caster.pollNextOrderBehavior(game);
 		}
-		this.instant = orderId == OrderIds.entangleinstant;
-		if (uproots) {
-			final CUnit mine = target.visit(AbilityTargetVisitor.UNIT);
-			final AbilityPointTarget place = CBuildingPlaceSearch.findRootPlace(game, caster, mine, getCastRange());
-			if (place == null) {
-				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
-						CommandStringErrorKeys.UNABLE_TO_BUILD_THERE);
-				return caster.pollNextOrderBehavior(game);
-			}
-			return root.beginRootByMine(place, mine, this);
+		// Measured on 1.29: a tree that walks takes root by the mine first, too.
+		if (uproots || ((root != null) && !root.isToggleOn())) {
+			return beginRootByMine(game, caster, root, orderId, target);
 		}
+		this.instant = orderId == OrderIds.entangleinstant;
 		if (reached && !caster.isPaused()) {
 			return takeReachedMine(game, caster, target);
 		}
 		return super.begin(game, caster, playerIndex, orderId, autoOrder, target);
+	}
+
+	/** The tree goes to a place it reaches the mine from, takes root there and takes the mine. */
+	CBehavior beginRootByMine(final CSimulation game, final CUnit tree, final CAbilityRoot root, final int orderId,
+			final CWidget target) {
+		this.instant = orderId == OrderIds.entangleinstant;
+		final CUnit mine = target.visit(AbilityTargetVisitor.UNIT);
+		final AbilityPointTarget place = CBuildingPlaceSearch.findRootPlace(game, tree, mine, getCastRange());
+		if (place == null) {
+			game.getCommandErrorListener().showInterfaceError(tree.getPlayerIndex(),
+					CommandStringErrorKeys.UNABLE_TO_BUILD_THERE);
+			return tree.pollNextOrderBehavior(game);
+		}
+		return root.beginRootByMine(game, place, mine, this);
 	}
 
 	/** Whether an order for the mine makes the tree leave the place it is rooted at. */
@@ -244,7 +259,7 @@ public class CAbilityEntangleGoldMine extends CAbilityTargetSpellBase {
 			if ((goldMineData != null) && goldMineData.isBaseMine()) {
 				goldMineData.letMinersOut(simulation);
 				unitTarget.setHidden(true);
-				unitTarget.setPaused(true);
+				unitTarget.setPaused(true, simulation);
 				// == stuff copied from build behavior ==
 				this.entangledMine = simulation.createUnit(this.resultingTypeId, unit.getPlayerIndex(),
 						unitTarget.getX(), unitTarget.getY(), simulation.getGameplayConstants().getBuildingAngle());

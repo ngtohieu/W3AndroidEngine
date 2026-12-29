@@ -82,6 +82,9 @@ class LuaByHandBothRunsTest {
 				" __pairs = function(t) TriggerSleepAction(0.1) return function(_, k) if not k then TriggerSleepAction(0) return 1, 2 end end, t end})",
 				"say(m.a) m.b = 4 say(m.b, m(1), m == setmetatable({}, getmetatable(m)), m < m, m .. 'x', #m)",
 				"say(pcall(function() for k, v in pairs(m) do say(k, v) end end))", "say(pcall(tostring, setmetatable({}, {__tostring = function() TriggerSleepAction(0) return 'x' end})))");
+		story("pairsOrder", "local t = {} for i = 1, 12 do t['k' .. i] = i t[i * 7] = i t[{}] = i end t.k5 = nil t[14] = nil",
+				"for k, v in pairs(t) do say(type(k), v) TriggerSleepAction(0) end",
+				"for k, v in pairs(t) do say(type(k), v) end");
 		story("waitInLoops", "for w in string.gmatch('one two three', '%a+') do say(w) TriggerSleepAction(0.1) end",
 				"for i, v in ipairs({5, 6, 7}) do say(i, v) TriggerSleepAction(0.05) end",
 				"for i, v in ipairs(setmetatable({}, {__index = function(t, i) if i < 3 then return i * 2 end end})) do say(i, v) TriggerSleepAction(0) end",

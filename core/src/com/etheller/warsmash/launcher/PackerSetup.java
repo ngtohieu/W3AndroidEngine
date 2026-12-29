@@ -3,6 +3,7 @@ package com.etheller.warsmash.launcher;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -20,6 +21,9 @@ import com.nikoltu.w3prep.W3Packer;
  * sample of its files before the pointer to it is written. Each call opens the game for itself and closes it again.
  */
 public final class PackerSetup implements GameSetup.Backend {
+	/** So many missing archives are named; a game can have a hundred. */
+	private static final int NAMED_ARCHIVES = 3;
+
 	/** What the describing and the pointer need from the game: it is read where it is. */
 	private final FolderAccess access;
 	private volatile Progress checking;
@@ -52,8 +56,15 @@ public final class PackerSetup implements GameSetup.Backend {
 
 	@Override
 	public GameSetup.Found inspect(final File folder) throws GameSetup.Failed {
-		try (W3Packer.Source source = open(folder)) {
-			return found(W3Packer.describe(source), folder);
+		try {
+			final List<String> missing = this.access != null ? Collections.emptyList()
+					: DataFolderCheck.missingArchives(folder);
+			if (!missing.isEmpty()) {
+				return incomplete(folder, missing);
+			}
+			try (W3Packer.Source source = open(folder)) {
+				return found(W3Packer.describe(source), folder);
+			}
 		}
 		catch (final PackException e) {
 			throw new GameSetup.Failed(e.getKind() == PackException.Kind.NOT_AN_INSTALL, e.getKind() + ": "
@@ -62,6 +73,22 @@ public final class PackerSetup implements GameSetup.Backend {
 		catch (final IOException | RuntimeException e) {
 			throw new GameSetup.Failed(false, String.valueOf(e), e);
 		}
+	}
+
+	/** The game as its build info names it; the archives that are missing may be the ones that tell the rest. */
+	private static GameSetup.Found incomplete(final File folder, final List<String> missing) {
+		final StringBuilder names = new StringBuilder();
+		for (int i = 0; i < Math.min(missing.size(), NAMED_ARCHIVES); i++) {
+			names.append(i == 0 ? "" : ", ").append(missing.get(i));
+		}
+		if (missing.size() > NAMED_ARCHIVES) {
+			names.append(", …");
+		}
+		return new GameSetup.Found("casc", DataFolderCheck.installedVersion(folder), "",
+				DataFolderCheck.locale(DataFolderCheck.Kind.CASC, folder), Collections.emptyList(), 0, 0,
+				Collections.singletonList(new GameSetup.Problem(GameSetup.Issue.INCOMPLETE, true, missing.size(),
+						names.toString())),
+				folder);
 	}
 
 	private W3Packer.Source open(final File folder) throws PackException, IOException {
@@ -76,7 +103,7 @@ public final class PackerSetup implements GameSetup.Backend {
 		DataManifest.resumePackageRemoval(target, this.log);
 		try (ProgramLock lock = ProgramLock.tryTake(target)) {
 			if (lock == null) {
-				throw new GameSetup.Failed(false, target + " is being written by an import", null);
+				throw new GameSetup.Failed(GameImport.Failure.TARGET_BUSY, target + " is being written by an import", null);
 			}
 			try (W3Packer.Source source = open(folder)) {
 				return writePointer(source, target, folder);
@@ -140,7 +167,7 @@ public final class PackerSetup implements GameSetup.Backend {
 	}
 
 	private List<GameSetup.Problem> writePointer(final W3Packer.Source source, final File target, final File folder)
-			throws IOException, com.nikoltu.w3prep.PackCancelledException {
+			throws IOException, com.nikoltu.w3prep.PackCancelledException, GameSetup.Failed {
 		final SourceInfo info = W3Packer.describe(source);
 		this.described = found(info, folder);
 		if (info.isBlocked()) {
@@ -161,7 +188,12 @@ public final class PackerSetup implements GameSetup.Backend {
 		}
 		// The files of a package the folder held before are listed while its manifest is still the package's.
 		final List<String> oldPackage = DataManifest.listedFiles(target);
-		W3Packer.writePointer(source, info, verification, target.toPath());
+		try {
+			W3Packer.writePointer(source, info, verification, target.toPath());
+		}
+		catch (final IOException e) {
+			throw new GameSetup.Failed(GameImport.Failure.WRITE_FAILED, String.valueOf(e), e);
+		}
 		if (!oldPackage.isEmpty()) {
 			DataManifest.removePackageFiles(target, oldPackage, this.log);
 			DataFolderCheck.forget(target);

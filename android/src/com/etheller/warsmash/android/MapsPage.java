@@ -39,6 +39,7 @@ import android.widget.Toast;
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.EpicWar;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapDownloads;
 import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.MapSources;
@@ -73,6 +74,8 @@ final class MapsPage extends LauncherViews {
 	private volatile boolean cancelRequested;
 	private volatile boolean downloading;
 	private MapDownloads.Installed installed;
+	/** Downloads of every launcher of this process that are not over; the interface thread's. */
+	private static int running;
 
 	MapsPage(final LauncherActivity activity) {
 		super(activity);
@@ -587,7 +590,13 @@ final class MapsPage extends LauncherViews {
 
 	/** The file a page's download goes to; one that is there at the start of the app was cut off with it. */
 	static File downloadFile(final Context context) {
-		return new File(new File(context.getCacheDir(), "mapdl"), "download.part");
+		// Not in the cache folder: a download fills the storage, and Android then empties that folder under it.
+		return new File(com.etheller.warsmash.launcher.KeptFolder.of(context.getNoBackupFilesDir(), context.getCacheDir(),
+				"mapdl"), "download.part");
+	}
+
+	static boolean isDownloading() {
+		return running > 0;
 	}
 
 	private void startDownload(final String url, final String userAgent, final String cookies, final String referer,
@@ -609,6 +618,7 @@ final class MapsPage extends LauncherViews {
 			return;
 		}
 		this.downloading = true;
+		running++;
 		this.cancelRequested = false;
 		setBar(getString(R.string.mapdl_downloading, name, 0), this.activity.art.text(), true, false);
 		showProgress(name, 0, length);
@@ -654,11 +664,8 @@ final class MapsPage extends LauncherViews {
 			}
 			catch (final CustomContent.ImportException e) {
 				problem = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
-						: getString(e.problem == CustomContent.Problem.UNREADABLE ? R.string.game_import_unreadable
-								: e.problem == CustomContent.Problem.NO_INFORMATION ? R.string.game_import_no_information
-										: e.problem == CustomContent.Problem.NOT_A_MAP_NAME
-												? R.string.mapdl_not_a_map
-												: R.string.game_import_failed, name);
+						: e.problem == CustomContent.Problem.NOT_A_MAP_NAME ? getString(R.string.mapdl_not_a_map, name)
+								: LauncherText.get(e.problem.mapText, name);
 				Log.w(TAG, "The downloaded map was not installed: " + name, e);
 			}
 			catch (final IOException | RuntimeException e) {
@@ -673,6 +680,7 @@ final class MapsPage extends LauncherViews {
 			final List<MapDownloads.Installed> result = made;
 			this.activity.runOnUiThread(() -> {
 				this.downloading = false;
+				running--;
 				if (this.activity.isDestroyed() || (this.statusText == null) || (this.web == null)) {
 					if (result != null) {
 						for (final MapDownloads.Installed each : result) {
@@ -726,6 +734,7 @@ final class MapsPage extends LauncherViews {
 			this.activity.reloadContent();
 			return;
 		}
+		this.activity.mapFilter.clear();
 		this.activity.preferences.edit().putString(KEY_MAP, made.gamePath())
 				.putString(KEY_MAP_FOLDER, MapFolders.idOf(made.gamePath())).apply();
 		this.activity.customPage.forget();

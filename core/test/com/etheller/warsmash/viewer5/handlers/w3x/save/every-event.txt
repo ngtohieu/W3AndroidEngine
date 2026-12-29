@@ -153,6 +153,12 @@
 215: T0 PLAYER_UNIT_CONSTRUCT_START GetTriggerUnit=u0 GetConstructingStructure=u0 GetTriggerWidget=yes GetTriggerPlayer=p0
 215: T9 UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=u13 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024
 215: T0 PLAYER_UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=u13 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024
+216: T9 UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u13 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1408.000 GetSpellTargetY=2560.000
+216: T0 PLAYER_UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u13 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1408.000 GetSpellTargetY=2560.000
+216: T9 UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u13 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1408.000 GetSpellTargetY=2560.000
+216: T0 PLAYER_UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u13 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1408.000 GetSpellTargetY=2560.000
+216: T9 UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u13 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1408.000 GetSpellTargetY=2560.000
+216: T0 PLAYER_UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u13 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1408.000 GetSpellTargetY=2560.000
 220: T0 PLAYER_STATE_LIMIT GetTriggerPlayer=p0 GetEventPlayerState=yes
 220: T0 PLAYER_UNIT_TRAIN_START GetTriggerUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0 GetTrainedUnitType=x001
 220: T9 UNIT_TRAIN_START GetTriggerUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0 GetTrainedUnitType=x001
@@ -169,6 +175,10 @@
 255: T0 PLAYER_STATE_LIMIT GetTriggerPlayer=p0 GetEventPlayerState=yes
 256: T9 UNIT_CONSTRUCT_FINISH GetTriggerUnit=u13 GetConstructedStructure=u13 GetTriggerWidget=yes GetTriggerPlayer=p0
 256: T0 PLAYER_UNIT_CONSTRUCT_FINISH GetTriggerUnit=u13 GetConstructedStructure=u13 GetTriggerWidget=yes GetTriggerPlayer=p0
+257: T9 UNIT_SPELL_FINISH GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetTriggerPlayer=p0 GetSpellAbilityId=Arep
+257: T0 PLAYER_UNIT_SPELL_FINISH GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetTriggerPlayer=p0 GetSpellAbilityId=Arep
+257: T9 UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetTriggerPlayer=p0 GetSpellAbilityId=Arep
+257: T0 PLAYER_UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetTriggerPlayer=p0 GetSpellAbilityId=Arep
 260: T0 PLAYER_STATE_LIMIT GetTriggerPlayer=p0 GetEventPlayerState=yes
 260: T0 PLAYER_UNIT_RESEARCH_START GetTriggerUnit=u9 GetResearchingUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0 GetResearched=Rx01
 260: T9 UNIT_RESEARCH_START GetTriggerUnit=u9 GetResearchingUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0 GetResearched=Rx01
@@ -185,13 +195,27 @@
 324: T0 PLAYER_UNIT_CONSTRUCT_START GetTriggerUnit=u0 GetConstructingStructure=u0 GetTriggerWidget=yes GetTriggerPlayer=p0
 324: T9 UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=u14 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024
 324: T0 PLAYER_UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=u14 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024
+325: T9 UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+325: T0 PLAYER_UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+325: T9 UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+325: T0 PLAYER_UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+325: T9 UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+325: T0 PLAYER_UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
 326: T0 PLAYER_UNIT_DEATH GetTriggerUnit=u14 GetDyingUnit=u14 GetTriggerWidget=yes GetTriggerPlayer=p0
 326: T9 UNIT_DEATH GetTriggerUnit=u14 GetDyingUnit=u14 GetTriggerWidget=yes GetTriggerPlayer=p0
 326: T9 UNIT_CONSTRUCT_CANCEL GetTriggerUnit=u14 GetCancelledStructure=u14 GetTriggerWidget=yes GetTriggerPlayer=p0
 326: T0 PLAYER_UNIT_CONSTRUCT_CANCEL GetTriggerUnit=u14 GetCancelledStructure=u14 GetTriggerWidget=yes GetTriggerPlayer=p0
+326: T9 UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+326: T0 PLAYER_UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
 329:   after a wait PLAYER_UNIT_CONSTRUCT_START GetTriggerUnit=u14 GetConstructingStructure=u14 GetTriggerWidget=yes GetTriggerPlayer=p0 -> PLAYER_UNIT_CONSTRUCT_START GetTriggerUnit=gone GetConstructingStructure=gone GetTriggerWidget=yes GetTriggerPlayer=p0
 329:   after a wait UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=u14 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024 -> UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=gone GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024
 329:   after a wait PLAYER_UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=u14 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024 -> PLAYER_UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u8 GetOrderedUnit=u8 GetOrderTargetUnit=gone GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852024
+330:   after a wait UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+330:   after a wait PLAYER_UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> PLAYER_UNIT_SPELL_CHANNEL GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+330:   after a wait UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+330:   after a wait PLAYER_UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> PLAYER_UNIT_SPELL_CAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+330:   after a wait UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+330:   after a wait PLAYER_UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> PLAYER_UNIT_SPELL_EFFECT GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
 330: T0 PLAYER_STATE_LIMIT GetTriggerPlayer=p0 GetEventPlayerState=yes
 330: T0 PLAYER_UNIT_UPGRADE_START GetTriggerUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0
 330: T9 UNIT_UPGRADE_START GetTriggerUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0
@@ -199,6 +223,8 @@
 331:   after a wait UNIT_DEATH GetTriggerUnit=u14 GetDyingUnit=u14 GetTriggerWidget=yes GetTriggerPlayer=p0 -> UNIT_DEATH GetTriggerUnit=gone GetDyingUnit=gone GetTriggerWidget=yes GetTriggerPlayer=p0
 331:   after a wait UNIT_CONSTRUCT_CANCEL GetTriggerUnit=u14 GetCancelledStructure=u14 GetTriggerWidget=yes GetTriggerPlayer=p0 -> UNIT_CONSTRUCT_CANCEL GetTriggerUnit=gone GetCancelledStructure=gone GetTriggerWidget=yes GetTriggerPlayer=p0
 331:   after a wait PLAYER_UNIT_CONSTRUCT_CANCEL GetTriggerUnit=u14 GetCancelledStructure=u14 GetTriggerWidget=yes GetTriggerPlayer=p0 -> PLAYER_UNIT_CONSTRUCT_CANCEL GetTriggerUnit=gone GetCancelledStructure=gone GetTriggerWidget=yes GetTriggerPlayer=p0
+331:   after a wait UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
+331:   after a wait PLAYER_UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=u14 GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000 -> PLAYER_UNIT_SPELL_ENDCAST GetTriggerUnit=u8 GetSpellAbilityUnit=u8 GetSpellTargetUnit=gone GetTriggerPlayer=p0 GetSpellAbilityId=Arep GetSpellTargetX=1792.000 GetSpellTargetY=2560.000
 349: T0 PLAYER_UNIT_UPGRADE_FINISH GetTriggerUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0
 349: T9 UNIT_UPGRADE_FINISH GetTriggerUnit=u9 GetTriggerWidget=yes GetTriggerPlayer=p0
 360: T9 UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u11 GetOrderedUnit=u11 GetOrderTargetUnit=u1 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852046
@@ -256,14 +282,14 @@
 403: T5 PLAYER_UNIT_SELL GetTriggerUnit=u12 GetSellingUnit=u12 GetSoldUnit=u0 GetBuyingUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p15
 403: T8 UNIT_TARGET_IN_RANGE GetTriggerUnit=u0 GetTriggerWidget=yes GetTriggerPlayer=p0
 405: T8 UNIT_TARGET_IN_RANGE GetTriggerUnit=u12 GetTriggerWidget=yes GetTriggerPlayer=p15
-418: T9 UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0
-418: T0 PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0
-418: T9 UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0
-418: T0 PLAYER_UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0
-423:   after a wait UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0 -> UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=gone GetTriggerPlayer=p0
-423:   after a wait PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0 -> PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=gone GetTriggerPlayer=p0
-423:   after a wait UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0 -> UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=gone GetManipulatedItem=gone GetTriggerPlayer=p0
-423:   after a wait PLAYER_UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0 -> PLAYER_UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=gone GetManipulatedItem=gone GetTriggerPlayer=p0
+407: T9 UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0
+407: T0 PLAYER_UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0
+407: T9 UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0
+407: T0 PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0
+412:   after a wait UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0 -> UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=gone GetManipulatedItem=gone GetTriggerPlayer=p0
+412:   after a wait PLAYER_UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=i1 GetManipulatedItem=i1 GetTriggerPlayer=p0 -> PLAYER_UNIT_PAWN_ITEM GetTriggerUnit=u2 GetSellingUnit=u2 GetBuyingUnit=u12 GetManipulatingUnit=u2 GetTriggerWidget=yes GetSoldItem=gone GetManipulatedItem=gone GetTriggerPlayer=p0
+412:   after a wait UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0 -> UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=gone GetTriggerPlayer=p0
+412:   after a wait PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0 -> PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=gone GetTriggerPlayer=p0
 440: T9 UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i0 GetTriggerPlayer=p0
 440: T0 PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i0 GetTriggerPlayer=p0
 440: T9 UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i0 GetTriggerPlayer=p0
@@ -274,6 +300,8 @@
 440: T0 PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i0 GetTriggerPlayer=p0
 440: T0 PLAYER_UNIT_DEATH GetTriggerUnit=u2 GetDyingUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p0
 440: T9 UNIT_DEATH GetTriggerUnit=u2 GetDyingUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p0
+460: T9 UNIT_ISSUED_ORDER GetTriggerUnit=u1 GetOrderedUnit=u1 GetTriggerWidget=yes GetTriggerPlayer=p0 GetIssuedOrderId=851972
+460: T0 PLAYER_UNIT_ISSUED_ORDER GetTriggerUnit=u1 GetOrderedUnit=u1 GetTriggerWidget=yes GetTriggerPlayer=p0 GetIssuedOrderId=851972
 460: T9 UNIT_LOADED GetTriggerUnit=u1 GetTransportUnit=u11 GetLoadedUnit=u1 GetTriggerWidget=yes GetTriggerPlayer=p0
 460: T0 PLAYER_UNIT_LOADED GetTriggerUnit=u1 GetTransportUnit=u11 GetLoadedUnit=u1 GetTriggerWidget=yes GetTriggerPlayer=p0
 470: T0 PLAYER_STATE_LIMIT GetTriggerPlayer=p0 GetEventPlayerState=yes

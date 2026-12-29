@@ -157,6 +157,10 @@ class SavedInterfaceStateTest {
 		state.musicVolume = 40;
 		state.musicStopped = true;
 		state.selectionDisabled = true;
+		final SavedMinimapPing ping = new SavedMinimapPing();
+		ping.x = 3;
+		ping.secondsLeft = 2.5f;
+		state.minimapPings = Arrays.asList(ping);
 		final SavedInterfaceState loaded = read(table(state));
 		assertFalse(loaded.scriptSwitches.cameraAllowsHotkeyTargetLock);
 		assertFalse(loaded.scriptSwitches.selectionEnabled);
@@ -167,6 +171,7 @@ class SavedInterfaceStateTest {
 		assertTrue(loaded.commandButtonEffects.get(1).matches(0, 7));
 		assertEquals(10f, loaded.minimapIcons.get(0).getX());
 		assertFalse(loaded.minimapIcons.get(0).isVisible());
+		assertEquals(2.5f, loaded.minimapPings.get(0).secondsLeft);
 		assertEquals(40, loaded.musicVolume);
 		assertTrue(loaded.musicStopped);
 	}
@@ -180,6 +185,7 @@ class SavedInterfaceStateTest {
 		assertFalse(SavedGameRules.isDroppedClass(
 				com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace.class));
 		assertFalse(SavedGameRules.isDroppedClass(SavedMusicPlace.class));
+		assertFalse(SavedGameRules.isDroppedClass(SavedMinimapPing.class));
 		assertFalse(SavedGameRules.isDroppedClass(SavedLook.class));
 	}
 

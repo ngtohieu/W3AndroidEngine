@@ -117,6 +117,7 @@ class ItemPickupModelTest {
 	void itemsOnTheGroundThatAUnitCanTakeAreNamedInTheGamesOrder() {
 		taker(6);
 		final CItem first = item(1000, 1000);
+		first.setNameOverride("Named by a script");
 		TestObjects.set(item(1000, 1000), "hidden", true);
 		TestObjects.set(item(1000, 1000), "life", 0f);
 		TestObjects.set(item(1000, 1000), "removed", true);
@@ -128,6 +129,8 @@ class ItemPickupModelTest {
 		assertEquals(41, model.itemCount);
 		assertEquals(first.getHandleId(), model.itemHandle[0]);
 		assertEquals(first.getCreationSerial(), model.itemSerial[0]);
+		assertEquals("Named by a script", model.itemName[0]);
+		assertEquals(null, model.itemName[40]);
 		assertEquals(2039, model.itemPlace[40 * 3]);
 		assertEquals(3000, model.itemPlace[(40 * 3) + 1]);
 	}

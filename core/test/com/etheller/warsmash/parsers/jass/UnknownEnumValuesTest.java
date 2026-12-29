@@ -3,6 +3,7 @@ package com.etheller.warsmash.parsers.jass;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -126,6 +127,16 @@ class UnknownEnumValuesTest {
 
 		setController(player, CMapControl.COMPUTER.ordinal());
 		assertEquals(CMapControl.COMPUTER.ordinal(), controllerOf(player));
+	}
+
+	@Test
+	void aPlayerKeepsASkinThatIsNoRace() {
+		final CBasePlayer player = this.config.getPlayer(3);
+		final JassValue who = new HandleJassValue(this.playerType, player);
+		call(this.program, "SetPlayerRaceSkin", who, enumValue(this.gameType, null, 128));
+		assertEquals(128, player.getRaceSkin().getBitMaskValue());
+		call(this.program, "SetPlayerRaceSkin", who, enumValue(this.gameType, null, 64));
+		assertNull(player.getRaceSkin());
 	}
 
 	@Test

@@ -37,6 +37,8 @@ public final class GameCameraManager extends CameraManager {
 	private static final float SMOOTHING_SECONDS = 0.1f;
 	// Measured on 1.29: a script's smoothing factor is kept between 0 and this.
 	private static final float MAX_SMOOTHING_FACTOR = 10f;
+	/** About 0.06 degrees: nearer to straight down than this the world's up gives no direction on screen. */
+	private static final double STRAIGHT_DOWN_SINE = 0.001;
 	// SetCameraOrientController: how high above the unit's ground the eye stands. Not measured.
 	private static final float ORIENT_EYE_HEIGHT = 100f;
 	private final CameraPreset[] presets;
@@ -82,6 +84,7 @@ public final class GameCameraManager extends CameraManager {
 	private final Vector3 noisyEye = new Vector3();
 	private final Vector3 noisyTarget = new Vector3();
 	private final Vector3 shownTarget = new Vector3();
+	private float shownTargetHeight;
 	private final MovingState renderState = new MovingState();
 	private IntSupplier stepClock;
 	/** The step the picture shows; with a simulation thread the simulation's own step may be ahead of it. */
@@ -115,6 +118,7 @@ public final class GameCameraManager extends CameraManager {
 	private final Vector3 viewTarget = new Vector3();
 	private final Vector3 viewForward = new Vector3();
 	private final Vector3 viewUp = new Vector3();
+	private final Vector3 viewBaseUp = new Vector3();
 	private final Vector3 viewRight = new Vector3();
 	private final Vector3 viewTemp = new Vector3();
 	private final Vector3 viewLookAt = new Vector3();
@@ -168,6 +172,7 @@ public final class GameCameraManager extends CameraManager {
 		// moves smoothly between steps.
 		this.renderState.save(this);
 		advance(Math.min(WarsmashConstants.SIMULATION_STEP_TIME, this.renderLead));
+		this.shownTargetHeight = this.target.z;
 		placeCamera(this.noisyEye, this.noisyTarget);
 		this.renderState.restore(this);
 	}
@@ -545,6 +550,14 @@ public final class GameCameraManager extends CameraManager {
 		return this.shownTarget;
 	}
 
+	/**
+	 * How high the game camera's target was in the last picture, without the shaking of an earthquake. {@link #target}
+	 * itself takes the height of the ground under it only at the next step.
+	 */
+	public float getShownTargetHeight() {
+		return this.shownTargetHeight;
+	}
+
 	private void placeCameraView(final Vector3 eye, final Vector3 lookAt) {
 		this.shownTarget.set(lookAt);
 		if (this.cinematicCamera != null) {
@@ -572,7 +585,7 @@ public final class GameCameraManager extends CameraManager {
 				: 2 * (float) StrictMath.atan(StrictMath.tan(this.fov / 2) * this.projectionHeightScale), this.camera.getAspect(), Math.max(MIN_NEAR_Z, setup.getNearZ()),
 				this.farZ < 0 ? Math.max(MIN_FAR_Z, setup.getFarZ()) : this.farZ);
 		if ((this.roll == 0) && (this.localPitch == 0) && (this.localYaw == 0) && (this.localRoll == 0)) {
-			this.camera.moveToAndFace(eye, lookAt, this.worldUp);
+			this.camera.moveToAndFace(eye, lookAt, viewUpBase());
 			return;
 		}
 		// The roll turns the camera about the line from the eye to the target; measured on 1.29, a positive roll turns
@@ -580,7 +593,7 @@ public final class GameCameraManager extends CameraManager {
 		// yaw about the camera's up, then pitch about its right, then roll about the view. The eye and the target the
 		// natives report stay where they are.
 		final Vector3 forward = this.viewForward.set(lookAt).sub(eye).nor();
-		final Vector3 right = this.viewRight.set(forward).crs(this.worldUp);
+		final Vector3 right = this.viewRight.set(forward).crs(viewUpBase());
 		if (right.len2() < 1e-8f) {
 			right.set((float) StrictMath.cos(this.horizontalAngle), (float) StrictMath.sin(this.horizontalAngle), 0);
 		}
@@ -595,6 +608,29 @@ public final class GameCameraManager extends CameraManager {
 		rotateTowards(up, right, this.localRoll);
 		this.viewLookAt.set(eye).add(forward);
 		this.camera.moveToAndFace(eye, this.viewLookAt, up);
+	}
+
+	/**
+	 * The up the view is faced with. An angle of attack is a turn of the camera and not a point it looks at: looking
+	 * straight down (270) the top of the picture is still the way the camera heads, and past that the picture does not
+	 * turn over. Maps that draw their menus on the ground set such angles.
+	 */
+	private Vector3 viewUpBase() {
+		final double sinVertical = StrictMath.sin(this.verticalAngle);
+		if (Math.abs(sinVertical) < STRAIGHT_DOWN_SINE) {
+			final float cosVertical = StrictMath.cos(this.verticalAngle) < 0 ? -1 : 1;
+			final double heading = viewHeading();
+			return this.viewBaseUp.set(-cosVertical * (float) StrictMath.sin(heading),
+					cosVertical * (float) StrictMath.cos(heading), 0);
+		}
+		return sinVertical < 0 ? this.viewBaseUp.set(this.worldUp).scl(-1) : this.worldUp;
+	}
+
+	/** The way the picture heads: that of the unit it is taken from, turned as far as the rotate mode has come. */
+	private double viewHeading() {
+		final double heading = this.orientUnit == null ? this.horizontalAngle
+				: Math.toRadians(this.orientUnit.getPresentedFacing()) - (Math.PI / 2);
+		return this.rotateModeActive ? heading + currentRotateAngle() : heading;
 	}
 
 	/**
@@ -937,7 +973,12 @@ public final class GameCameraManager extends CameraManager {
 	}
 
 	public void resize(final Rectangle viewport) {
-		this.camera.viewport(viewport);
+		resize(viewport, 0);
+	}
+
+	/** See {@link com.etheller.warsmash.viewer5.Camera#viewport(Rectangle, float)}. */
+	public void resize(final Rectangle viewport, final float below) {
+		this.camera.viewport(viewport, below);
 	}
 
 	/**

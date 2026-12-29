@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
@@ -9,6 +8,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
@@ -58,6 +58,16 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 	}
 
 	@Override
+	public boolean isInCastTime() {
+		return (this.castStartTick != 0) && !this.doneEffect;
+	}
+
+	@Override
+	public boolean isAboutToCast() {
+		return (this.castStartTick == 0) && !this.doneEffect;
+	}
+
+	@Override
 	public boolean isInBackswing() {
 		return this.doneEffect && !this.channeling;
 	}
@@ -85,7 +95,7 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 					return leaveCastEndedInEvent(simulation);
 				}
 				final int castingTicks = this.ability.isCastingTimeBeforeCast() && !this.ability.isInstantCast()
-						? Math.round(this.ability.getCastingTime() / WarsmashConstants.SIMULATION_STEP_TIME) : 0;
+						? CTimer.wholeSteps(this.ability.getCastingTime()) : 0;
 				if (castingTicks > 0) {
 					this.castEventTick = this.castStartTick + castingTicks;
 					this.unit.getUnitAnimationListener().playAnimation(false, PrimaryTag.STAND,
@@ -133,8 +143,15 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			if (next != null) {
 				return next;
 			}
-			if (!this.castEventsFired) {
+			if (!this.castEventsFired && !(this.channeled && isCastToldOverInChannel())) {
 				// The cast was ended in its effect or in a tick of its channel: the unit does what it was then told.
+				return this.unit.getCurrentBehavior();
+			}
+		}
+		if (this.channeling && this.doneEffect && this.castEventsFired && this.ability.isCastToldOverAfterBackswing()
+				&& backswingOver(simulation)) {
+			tellCastOver(simulation);
+			if (this.unit.getCurrentBehavior() != this) {
 				return this.unit.getCurrentBehavior();
 			}
 		}
@@ -175,14 +192,14 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 
 	/** Measured on 1.29: a spell cast from an item has no cast point and no backswing, whatever the unit's. */
 	private float castPointTime() {
-		return (this.ability.isInstantCast() || isItemSpellCast()) ? 0 : this.unit.getUnitType().getCastPoint();
+		return (this.ability.isInstantCast() || isItemSpellCast()) ? 0 : this.ability.getCastPoint(this.unit);
 	}
 
 	private float backswingEndTime() {
 		if (this.ability.isInstantCast() || isItemSpellCast()) {
 			return 0;
 		}
-		return this.ability.hasCastBackswing() ? castPointTime() + this.unit.getUnitType().getCastBackswingPoint()
+		return this.ability.hasCastBackswing() ? castPointTime() + this.unit.getCastBackswingPoint()
 				: castPointTime();
 	}
 
@@ -198,7 +215,22 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 		return this.backswing.isDue(simulation) && this.backswing.check(simulation, this::endBackswingInStep);
 	}
 
+	private boolean isCastToldOverInChannel() {
+		return this.ability.isCastToldOverAtEffect() || this.ability.isCastToldOverAfterBackswing();
+	}
+
+	private void tellCastOver(final CSimulation simulation) {
+		this.castEventsFired = false;
+		this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this.ability, null);
+		this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability, null);
+	}
+
 	private void endBackswingInStep(final CSimulation simulation) {
+		if (this.channeling && this.castEventsFired && this.ability.isCastToldOverAfterBackswing()
+				&& (this.unit.getCurrentBehavior() == this) && !this.unit.isDead()) {
+			tellCastOver(simulation);
+			return;
+		}
 		if (this.doneEffect && !this.channeling && (this.unit.getCurrentBehavior() == this) && !this.unit.isDead()) {
 			this.unit.beginBehavior(simulation, this.unit.pollNextOrderBehavior(simulation));
 		}
@@ -219,7 +251,8 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			}
 			// The effect may take the ability from the unit or use its item up.
 			final War3ID cooldownKey = this.ability.getCooldownKey();
-			final float cooldown = this.ability.getCooldown();
+			final float cooldown = CUnitBonuses.cooldown(this.unit, this.ability,
+					this.ability.getCooldown());
 			// 1.29: the effect event still sees the mana from before the cast and no cooldown; the cost is paid after it,
 			// and the cooldown starts after the effect and the item charge.
 			// Taken before the event: an order given in it may use another item.
@@ -238,7 +271,9 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 			}
 			this.channeling = this.ability.doEffect(simulation, this.unit, null);
 			// 1.29: a spell without a target takes its Effectart on the caster, the caster being its target.
-			simulation.createTemporarySpellEffectOnUnit(this.unit, this.ability.getAlias(), CEffectType.EFFECT);
+			if (this.ability.showsEffectArt()) {
+				simulation.createTemporarySpellEffectOnUnit(this.unit, this.ability.getAlias(), CEffectType.EFFECT);
+			}
 			CAbilityInventory.spendItemCharge(simulation, this.unit, item);
 			if (!this.unit.isRemovedFromGame()) {
 				this.unit.beginCooldown(simulation, cooldownKey, cooldown);
@@ -247,6 +282,10 @@ public class CBehaviorNoTargetSpellBase implements CBehavior {
 				simulation.unitLoopSoundEffectEvent(this.unit, this.ability.getAlias());
 			} else {
 				simulation.unitSoundEffectEvent(this.unit, this.ability.getAlias());
+			}
+			if (this.channeling && this.castEventsFired && this.ability.isCastToldOverAtEffect()) {
+				this.castEventsFired = false;
+				this.ability.tellCastOverAtEffect(simulation, this.unit);
 			}
 		}
 		this.channeled |= this.channeling;

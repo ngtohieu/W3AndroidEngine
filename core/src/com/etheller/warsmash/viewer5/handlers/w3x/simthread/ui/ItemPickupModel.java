@@ -25,6 +25,8 @@ public final class ItemPickupModel {
 	public int[] itemHandle = new int[16];
 	public int[] itemSerial = new int[16];
 	public War3ID[] itemType = new War3ID[16];
+	/** The name a script gave the item, or null where it has that of its type. */
+	public String[] itemName = new String[16];
 	/** x, y and fly height of each item. */
 	public float[] itemPlace = new float[48];
 	public int unitCount;
@@ -46,6 +48,7 @@ public final class ItemPickupModel {
 		System.arraycopy(other.itemHandle, 0, this.itemHandle, 0, this.itemCount);
 		System.arraycopy(other.itemSerial, 0, this.itemSerial, 0, this.itemCount);
 		System.arraycopy(other.itemType, 0, this.itemType, 0, this.itemCount);
+		System.arraycopy(other.itemName, 0, this.itemName, 0, this.itemCount);
 		System.arraycopy(other.itemPlace, 0, this.itemPlace, 0, this.itemCount * 3);
 		reserveUnits(other.unitCount);
 		this.unitCount = other.unitCount;
@@ -58,6 +61,7 @@ public final class ItemPickupModel {
 			this.itemHandle = Arrays.copyOf(this.itemHandle, capacity);
 			this.itemSerial = Arrays.copyOf(this.itemSerial, capacity);
 			this.itemType = Arrays.copyOf(this.itemType, capacity);
+			this.itemName = Arrays.copyOf(this.itemName, capacity);
 			this.itemPlace = Arrays.copyOf(this.itemPlace, capacity * 3);
 		}
 	}
@@ -91,6 +95,7 @@ public final class ItemPickupModel {
 			this.itemHandle[at] = item.getHandleId();
 			this.itemSerial[at] = item.getCreationSerial();
 			this.itemType[at] = item.getTypeId();
+			this.itemName[at] = item.getNameOverride();
 			this.itemPlace[at * 3] = item.getX();
 			this.itemPlace[(at * 3) + 1] = item.getY();
 			this.itemPlace[(at * 3) + 2] = item.getFlyHeight();

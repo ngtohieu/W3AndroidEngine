@@ -29,6 +29,7 @@ class TouchRouterFlowTest {
 		boolean ringShown = true;
 		int centered;
 		boolean autocast;
+		boolean amountField;
 		/** Moves and the end of the finger's hover, only noted by the tests that ask for them. */
 		List<String> hovers = new ArrayList<>();
 		final List<String> points = new ArrayList<>();
@@ -168,6 +169,11 @@ class TouchRouterFlowTest {
 		@Override
 		public boolean isOverAutocastButton(final int screenX, final int screenY) {
 			return this.autocast && (screenX >= 1500);
+		}
+
+		@Override
+		public boolean isOverAmountField(final int screenX, final int screenY) {
+			return this.amountField && (screenX >= 1500);
 		}
 
 		@Override
@@ -511,6 +517,21 @@ class TouchRouterFlowTest {
 		assertEquals(List.of("downL", "upL"), this.screen.calls);
 		this.screen.calls.clear();
 		this.screen.autocast = true;
+		fingerAt(PointerEvent.Action.DOWN, 1600, 2000);
+		idle(2600);
+		fingerAt(PointerEvent.Action.UP, 1600, 2700);
+		assertEquals(List.of("downL", "downR", "upR"), this.screen.calls);
+	}
+
+	@Test
+	void aLongPressOnATradeAmountLowersItAndOneElsewhereOnTheInterfaceDoesNot() {
+		startWithoutMouse();
+		fingerAt(PointerEvent.Action.DOWN, 1600, 1000);
+		idle(1600);
+		fingerAt(PointerEvent.Action.UP, 1600, 1700);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+		this.screen.calls.clear();
+		this.screen.amountField = true;
 		fingerAt(PointerEvent.Action.DOWN, 1600, 2000);
 		idle(2600);
 		fingerAt(PointerEvent.Action.UP, 1600, 2700);

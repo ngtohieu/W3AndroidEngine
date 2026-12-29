@@ -107,7 +107,7 @@ public class CUnitAttackMissile extends CUnitAttack {
 			float damageDealt = widget.damage(cSimulation, source, damageFlags, getAttackType(),
 					getWeaponType().getDamageType(), getWeaponSound(), modDamage.computeFinalDamage(),
 					modDamage.getBonusDamage());
-			runPostDamageListeners(cSimulation, source, target, damageDealt, settings);
+			runAfterHit(cSimulation, source, target, damageDealt, settings, modDamage);
 			attackListener.onHit(target, damage);
 		}
 	}

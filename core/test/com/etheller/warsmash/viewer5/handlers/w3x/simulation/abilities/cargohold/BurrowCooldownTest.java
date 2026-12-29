@@ -58,15 +58,13 @@ class BurrowCooldownTest {
 		assertTrue(burrow.isDisableAttacks());
 
 		hold.addUnit(burrow, unit(2));
-		assertEquals(COOLDOWN, attack.getCooldownTimeBase(), 0f);
-		assertEquals(COOLDOWN / 1.5f, attack.getCooldownTime(), 0f);
+		assertEquals(COOLDOWN / 2.5f, attack.getCooldownTime(), 0f);
 		hold.addUnit(burrow, unit(3));
-		assertEquals(COOLDOWN / 2, attack.getCooldownTimeBase(), 0f);
-		assertEquals((COOLDOWN / 2) / 1.5f, attack.getCooldownTime(), 0f);
+		assertEquals(COOLDOWN / 3.5f, attack.getCooldownTime(), 0f);
 
 		// without the bonus it is as fast as one that never had it
 		attack.setAttackSpeedModifier(0f);
-		assertEquals(COOLDOWN / 2, attack.getCooldownTime(), 0f);
+		assertEquals(COOLDOWN / 3, attack.getCooldownTime(), 0f);
 	}
 
 	@Test
@@ -83,6 +81,7 @@ class BurrowCooldownTest {
 			hold.removeUnitAtIndex(burrow, 0);
 			hold.onRemove(null, burrow);
 			assertEquals(COOLDOWN, attack.getCooldownTimeBase(), 0f);
+			assertEquals(COOLDOWN / 1.5f, attack.getCooldownTime(), 0f);
 		}
 	}
 
@@ -106,7 +105,7 @@ class BurrowCooldownTest {
 		hold.onRemove(null, burrow);
 		assertTrue(hold.isEmpty());
 		assertFalse(burrow.isDisableAttacks());
-		assertEquals(COOLDOWN, attack.getCooldownTimeBase(), 0f);
+		assertEquals(COOLDOWN, attack.getCooldownTime(), 0f);
 	}
 
 	@Test
@@ -119,9 +118,9 @@ class BurrowCooldownTest {
 		final CUnit second = unit(3);
 		hold.addUnit(burrow, first);
 		hold.addUnit(burrow, second);
-		assertEquals(COOLDOWN / 2, attack.getCooldownTime(), 0f);
+		assertEquals(COOLDOWN / 3, attack.getCooldownTime(), 0f);
 		hold.removeUnit(first);
-		assertEquals(COOLDOWN, attack.getCooldownTime(), 0f);
+		assertEquals(COOLDOWN / 2, attack.getCooldownTime(), 0f);
 		assertFalse(burrow.isDisableAttacks());
 		hold.removeUnit(second);
 		assertTrue(burrow.isDisableAttacks());

@@ -13,13 +13,23 @@ public final class UniformCache {
 	/** Longer arrays cost more to compare than the call they would save. */
 	public static final int MAX_CACHED_LENGTH = 16;
 
-	private float[][] floats = new float[32][];
-	private boolean[] floatKnown = new boolean[32];
+	private static final int LENGTH_BITS = 5;
+	private static final int LENGTH_MASK = (1 << LENGTH_BITS) - 1;
+
+	/**
+	 * For each location the place of its values, and below it how many of them are known, 0 for none. The check is made
+	 * thousands of times a frame, so all values lie in one array.
+	 */
+	private int[] places = new int[32];
+	private float[] floats = new float[32 * 4];
+	/** The first places are nobody's, so that place 0 stands for none. */
+	private int used = MAX_CACHED_LENGTH;
 	private int[] ints = new int[32];
 	private boolean[] intKnown = new boolean[32];
 
 	public void clear() {
-		Arrays.fill(this.floatKnown, false);
+		Arrays.fill(this.places, 0);
+		this.used = MAX_CACHED_LENGTH;
 		Arrays.fill(this.intKnown, false);
 	}
 
@@ -40,60 +50,68 @@ public final class UniformCache {
 	}
 
 	public boolean changed(final int location, final float x) {
-		final float[] slot = slot(location, 1);
-		if (slot == null) {
+		if (location < 0) {
 			return false;
 		}
-		final boolean known = markKnown(location);
-		if (known && same(slot, 0, x)) {
+		int at = knownPlace(location, 1);
+		if (at < 0) {
+			at = makePlace(location, 1);
+		}
+		else if (same(at, x)) {
 			return false;
 		}
-		slot[0] = x;
+		this.floats[at] = x;
 		return true;
 	}
 
 	public boolean changed(final int location, final float x, final float y) {
-		final float[] slot = slot(location, 2);
-		if (slot == null) {
+		if (location < 0) {
 			return false;
 		}
-		final boolean known = markKnown(location);
-		if (known && same(slot, 0, x) && same(slot, 1, y)) {
+		int at = knownPlace(location, 2);
+		if (at < 0) {
+			at = makePlace(location, 2);
+		}
+		else if (same(at, x) && same(at + 1, y)) {
 			return false;
 		}
-		slot[0] = x;
-		slot[1] = y;
+		this.floats[at] = x;
+		this.floats[at + 1] = y;
 		return true;
 	}
 
 	public boolean changed(final int location, final float x, final float y, final float z) {
-		final float[] slot = slot(location, 3);
-		if (slot == null) {
+		if (location < 0) {
 			return false;
 		}
-		final boolean known = markKnown(location);
-		if (known && same(slot, 0, x) && same(slot, 1, y) && same(slot, 2, z)) {
+		int at = knownPlace(location, 3);
+		if (at < 0) {
+			at = makePlace(location, 3);
+		}
+		else if (same(at, x) && same(at + 1, y) && same(at + 2, z)) {
 			return false;
 		}
-		slot[0] = x;
-		slot[1] = y;
-		slot[2] = z;
+		this.floats[at] = x;
+		this.floats[at + 1] = y;
+		this.floats[at + 2] = z;
 		return true;
 	}
 
 	public boolean changed(final int location, final float x, final float y, final float z, final float w) {
-		final float[] slot = slot(location, 4);
-		if (slot == null) {
+		if (location < 0) {
 			return false;
 		}
-		final boolean known = markKnown(location);
-		if (known && same(slot, 0, x) && same(slot, 1, y) && same(slot, 2, z) && same(slot, 3, w)) {
+		int at = knownPlace(location, 4);
+		if (at < 0) {
+			at = makePlace(location, 4);
+		}
+		else if (same(at, x) && same(at + 1, y) && same(at + 2, z) && same(at + 3, w)) {
 			return false;
 		}
-		slot[0] = x;
-		slot[1] = y;
-		slot[2] = z;
-		slot[3] = w;
+		this.floats[at] = x;
+		this.floats[at + 1] = y;
+		this.floats[at + 2] = z;
+		this.floats[at + 3] = w;
 		return true;
 	}
 
@@ -105,12 +123,14 @@ public final class UniformCache {
 			forget(location);
 			return true;
 		}
-		final float[] slot = slot(location, length);
-		final boolean known = markKnown(location);
-		if (known) {
+		int at = knownPlace(location, length);
+		if (at < 0) {
+			at = makePlace(location, length);
+		}
+		else {
 			boolean differs = false;
 			for (int i = 0; i < length; i++) {
-				if (!same(slot, i, values[offset + i])) {
+				if (!same(at + i, values[offset + i])) {
 					differs = true;
 					break;
 				}
@@ -119,52 +139,51 @@ public final class UniformCache {
 				return false;
 			}
 		}
-		RenderMathUtils.copy(values, offset, slot, 0, length);
+		RenderMathUtils.copy(values, offset, this.floats, at, length);
 		return true;
 	}
 
 	/** For values written some way that bypasses the cache. */
 	public void forget(final int location) {
-		if (location >= 0) {
-			if (location < this.floatKnown.length) {
-				this.floatKnown[location] = false;
-			}
-			if (location < this.intKnown.length) {
-				this.intKnown[location] = false;
-			}
+		if ((location >= 0) && (location < this.places.length)) {
+			this.places[location] &= ~LENGTH_MASK;
+			this.intKnown[location] = false;
 		}
 	}
 
-	private static boolean same(final float[] slot, final int index, final float value) {
-		return Float.floatToRawIntBits(slot[index]) == Float.floatToRawIntBits(value);
+	private boolean same(final int at, final float value) {
+		return Float.floatToRawIntBits(this.floats[at]) == Float.floatToRawIntBits(value);
 	}
 
-	private boolean markKnown(final int location) {
-		final boolean known = this.floatKnown[location];
-		this.floatKnown[location] = true;
-		return known;
-	}
-
-	private float[] slot(final int location, final int length) {
-		if (location < 0) {
-			return null;
+	/** Where the values of the location lie, -1 when not that many of them are known. */
+	private int knownPlace(final int location, final int length) {
+		if (location >= this.places.length) {
+			return -1;
 		}
-		if (location >= this.floats.length) {
+		final int place = this.places[location];
+		return (place & LENGTH_MASK) == length ? place >>> LENGTH_BITS : -1;
+	}
+
+	/** The place of the location, whose values are known from now on. */
+	private int makePlace(final int location, final int length) {
+		if (location >= this.places.length) {
 			grow(location);
 		}
-		float[] slot = this.floats[location];
-		if ((slot == null) || (slot.length != length)) {
-			slot = new float[length];
-			this.floats[location] = slot;
-			this.floatKnown[location] = false;
+		int at = this.places[location] >>> LENGTH_BITS;
+		if (at == 0) {
+			at = this.used;
+			this.used += MAX_CACHED_LENGTH;
+			if (this.used > this.floats.length) {
+				this.floats = Arrays.copyOf(this.floats, this.used * 2);
+			}
 		}
-		return slot;
+		this.places[location] = (at << LENGTH_BITS) | length;
+		return at;
 	}
 
 	private void grow(final int location) {
-		final int size = Math.max(location + 1, this.floats.length * 2);
-		this.floats = Arrays.copyOf(this.floats, size);
-		this.floatKnown = Arrays.copyOf(this.floatKnown, size);
+		final int size = Math.max(location + 1, this.places.length * 2);
+		this.places = Arrays.copyOf(this.places, size);
 		this.ints = Arrays.copyOf(this.ints, size);
 		this.intKnown = Arrays.copyOf(this.intKnown, size);
 	}

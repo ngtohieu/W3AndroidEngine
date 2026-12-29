@@ -8,6 +8,8 @@ package com.etheller.warsmash.input.touch;
 public final class ThumbRing {
 	/** How far past the ring's edge a finger still lands on it, as a part of the radius. */
 	static final float GRAB_MARGIN = 0.25f;
+	/** The reach over the minimap of a ring that lies over it, as a part of the radius: a thumb short of the ring must not move the camera. */
+	static final float MINIMAP_MARGIN = 0.5f;
 	/** The part of the radius round the middle in which the finger gives no push, unless the settings say otherwise. */
 	static final float DEFAULT_DEAD_ZONE = 0.12f;
 	static final float CURVE = 1.5f;
@@ -66,6 +68,26 @@ public final class ThumbRing {
 		final float dx = px - this.centerX;
 		final float dy = py - this.centerY;
 		return (this.radius > 0) && (((dx * dx) + (dy * dy)) <= (reach * reach));
+	}
+
+	private final float[] minimap = new float[4];
+
+	/**
+	 * Whether a finger that lands there is the ring's: on the drawn ring whatever lies under it, on the margin round it
+	 * unless a button stands there, and, where the ring lies over the minimap, a little farther out on the minimap.
+	 */
+	public boolean takes(final float px, final float py, final TouchTarget target) {
+		if (contains(px, py)
+				&& (isDrawnAt(px, py) || !target.isOverClickableUi(Math.round(px), Math.round(py)))) {
+			return true;
+		}
+		if (!isWithin(px, py, 1 + MINIMAP_MARGIN) || !target.touchMinimapBox(this.minimap)
+				|| (px < this.minimap[0]) || (px > this.minimap[2]) || (py < this.minimap[1])
+				|| (py > this.minimap[3])) {
+			return false;
+		}
+		return isDrawnAt(Math.max(this.minimap[0], Math.min(this.minimap[2], this.centerX)),
+				Math.max(this.minimap[1], Math.min(this.minimap[3], this.centerY)));
 	}
 
 	public float fingerX() {

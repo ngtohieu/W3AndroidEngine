@@ -37,6 +37,12 @@ public class CAbilityFanOfKnives extends CAbilityNoTargetSpellBase {
 		return OrderIds.fanofknives;
 	}
 
+	/** Measured on 1.29: the knives fly at once, whatever the caster's cast point. */
+	@Override
+	public float getCastPoint(final CUnit caster) {
+		return 0;
+	}
+
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.damagePerTarget = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);

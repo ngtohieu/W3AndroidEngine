@@ -38,6 +38,11 @@
 			"addStateMods": [{
 					"type": "changeAttackActionToMovement"
 				},{
+					"type": "escapeAttackMissiles",
+					"unit": {
+						"type": "getBuffedUnit"
+					}
+				},{
 					"type": "addAttackModifier",
 					"unit": {
 						"type": "getBuffedUnit"

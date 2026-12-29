@@ -23,14 +23,15 @@ public class StandardObjectData {
 	private static final String[] CLASSIC_FALLBACK_QUALITIES = { "de" };
 	/**
 	 * The skin fields a graphics package changes that only change how things look. The simulation keeps the Classic
-	 * values of the others (missile launch and impact heights, variation counts), so a game plays the same with any
-	 * graphics. The icons show the units and spells, so they follow the graphics, not the interface.
+	 * values of the others (missile launch and impact heights), so a game plays the same with any graphics; what it needs
+	 * of these fields it reads with {@link GameObject#getClassic()}. The icons show the units and spells, so they follow
+	 * the graphics, not the interface.
 	 */
 	private static final Set<String> GRAPHICS_FIELDS = new HashSet<>(Arrays.asList("file", "fileVerFlags",
 			"portrait", "modelScale", "scale", "legacyScale", "selZ", "walk", "run", "blend", "red", "green", "blue",
 			"unitSound", "defScale", "minScale", "maxScale", "texFile", "texID", "portraitmodel", "lightweight",
 			"selSize", "colorR", "colorG", "colorB", "Casterart", "Targetart", "Specialart", "Effectart",
-			"projectileVisOffsetX", "projectileVisOffsetY", "Art", "Researchart"));
+			"projectileVisOffsetX", "projectileVisOffsetY", "Art", "Researchart", "numVar"));
 	private static final String[] UNIT_TEXT_FILES = { "Units\\CampaignUnitFunc.txt", "Units\\CampaignUnitStrings.txt",
 			"Units\\HumanUnitFunc.txt", "Units\\HumanUnitStrings.txt", "Units\\NeutralUnitFunc.txt",
 			"Units\\NeutralUnitStrings.txt", "Units\\NightElfUnitFunc.txt", "Units\\NightElfUnitStrings.txt",
@@ -215,6 +216,12 @@ public class StandardObjectData {
 		}
 	}
 
+	private static String[] with(final String[] paths, final String... more) {
+		final String[] result = Arrays.copyOf(paths, paths.length + more.length);
+		System.arraycopy(more, 0, result, paths.length, more.length);
+		return result;
+	}
+
 	private static Object[] concat(final Object[] a, final Object... b) {
 		final Object[] result = Arrays.copyOf(a, a.length + b.length);
 		System.arraycopy(b, 0, result, a.length, b.length);
@@ -251,9 +258,8 @@ public class StandardObjectData {
 		final DataTable unitWeapons = new DataTable(this.worldEditStrings);
 
 		try {
-			for (final String path : UNIT_TEXT_FILES) {
-				profile.readTXT(this.source.getResourceAsStream(path), true);
-			}
+			profile.readTXT(this.source, with(UNIT_TEXT_FILES, "Units\\UnitSkin.txt", "Units\\UnitWeaponsFunc.txt",
+					"Units\\UnitWeaponsSkin.txt"));
 
 			readTable(unitAbilities, "Units\\UnitAbilities.slk");
 
@@ -264,18 +270,6 @@ public class StandardObjectData {
 			readTable(unitUI, "Units\\UnitUI.slk");
 
 			readTable(unitWeapons, "Units\\UnitWeapons.slk");
-			final InputStream unitSkin = this.source.getResourceAsStream("Units\\UnitSkin.txt");
-			if (unitSkin != null) {
-				profile.readTXT(unitSkin, true);
-			}
-			final InputStream unitWeaponsFunc = this.source.getResourceAsStream("Units\\UnitWeaponsFunc.txt");
-			if (unitWeaponsFunc != null) {
-				profile.readTXT(unitWeaponsFunc, true);
-			}
-			final InputStream unitWeaponsSkin = this.source.getResourceAsStream("Units\\UnitWeaponsSkin.txt");
-			if (unitWeaponsSkin != null) {
-				profile.readTXT(unitWeaponsSkin, true);
-			}
 			profile.joinTwins(unitData);
 			fillFromMapTextFiles(profile, unitData.keySet(), UNIT_TEXT_FILES);
 			applyQualities(profile);
@@ -305,13 +299,8 @@ public class StandardObjectData {
 		final DataTable itemData = new DataTable(this.worldEditStrings);
 
 		try {
-			profile.readTXT(this.source.getResourceAsStream("Units\\ItemFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\ItemStrings.txt"), true);
+			profile.readTXT(this.source, with(ITEM_TEXT_FILES, "Units\\ItemSkin.txt"));
 			readTable(itemData, "Units\\ItemData.slk");
-			final InputStream itemSkin = this.source.getResourceAsStream("Units\\ItemSkin.txt");
-			if (itemSkin != null) {
-				profile.readTXT(itemSkin, true);
-			}
 			profile.joinTwins(itemData);
 			fillFromMapTextFiles(profile, itemData.keySet(), ITEM_TEXT_FILES);
 			applyQualities(profile);
@@ -422,15 +411,9 @@ public class StandardObjectData {
 			return read;
 		}
 		final DataTable texts = new DataTable(this.worldEditStrings);
-		for (final String path : ABILITY_TEXT_FILES) {
-			texts.readTXT(this.source.getResourceAsStream(path), true);
-		}
 		// Reforged keeps the art of buffs and effects (building fires) with that of abilities, in AbilitySkin.txt; its
 		// function files have the sections without the fields.
-		final InputStream abilitySkin = this.source.getResourceAsStream("Units\\AbilitySkin.txt");
-		if (abilitySkin != null) {
-			texts.readTXT(abilitySkin, true);
-		}
+		texts.readTXT(this.source, with(ABILITY_TEXT_FILES, "Units\\AbilitySkin.txt"));
 		this.abilityTexts = texts.copy();
 		return texts;
 	}
@@ -496,23 +479,7 @@ public class StandardObjectData {
 		final DataTable upgradeData = new DataTable(this.worldEditStrings);
 
 		try {
-			profile.readTXT(this.source.getResourceAsStream("Units\\CampaignUpgradeFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\CampaignUpgradeStrings.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\HumanUpgradeFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\HumanUpgradeStrings.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\NeutralUpgradeFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\NeutralUpgradeStrings.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\NightElfUpgradeFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\NightElfUpgradeStrings.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\OrcUpgradeFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\OrcUpgradeStrings.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\UndeadUpgradeFunc.txt"), true);
-			profile.readTXT(this.source.getResourceAsStream("Units\\UndeadUpgradeStrings.txt"), true);
-
-			final InputStream upgradeSkin = this.source.getResourceAsStream("Units\\UpgradeSkin.txt");
-			if (upgradeSkin != null) {
-				profile.readTXT(upgradeSkin, true);
-			}
+			profile.readTXT(this.source, with(UPGRADE_TEXT_FILES, "Units\\UpgradeSkin.txt"));
 
 			readTable(upgradeData, "Units\\UpgradeData.slk");
 			profile.joinTwins(upgradeData);

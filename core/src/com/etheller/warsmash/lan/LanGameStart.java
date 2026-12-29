@@ -2,6 +2,7 @@ package com.etheller.warsmash.lan;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 import com.etheller.warsmash.BuildInfo;
@@ -348,6 +349,11 @@ public final class LanGameStart {
 		@Override
 		public void onPlayerState(final int participant, final int controlScheme) {
 			play().onControlScheme(participant, controlScheme);
+		}
+
+		@Override
+		public void onDelays(final Map<Integer, Integer> delays) {
+			play().onDelays(delays);
 		}
 
 		@Override

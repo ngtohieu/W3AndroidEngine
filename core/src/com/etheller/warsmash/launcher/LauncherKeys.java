@@ -5,6 +5,8 @@ public final class LauncherKeys {
 	public static final String PREFERENCES = "launcher";
 	public static final String KEY_EDITION = "edition";
 	public static final String EDITION_ROC = "roc";
+	/** Whether the Forsaken Kingdom skin shows its own menu scene over the chosen edition; true until changed. */
+	public static final String KEY_FORSAKEN_SCENE = "forsakenScene";
 	public static final String EDITION_TFT = "tft";
 	public static final String KEY_MUSIC = "music";
 	/** The skin the player chose; absent until they choose, and then the skin follows the game data. */
@@ -29,6 +31,10 @@ public final class LauncherKeys {
 	public static final String KEY_RENDER_SCALE = "renderScale";
 	public static final String KEY_CAMPAIGN = "campaign";
 	public static final String KEY_MISSION = "mission";
+	/** Set once the player has read that the game data's movies cannot be played. */
+	public static final String KEY_OLD_MOVIES_TOLD = "campaignOldMoviesTold";
+	/** Which campaign of a campaign file of two is shown; absent for the choice between them. */
+	public static final String KEY_CAMPAIGN_PART = "campaignPart";
 	/**
 	 * The custom campaign chosen while {@link #KEY_CAMPAIGN} names custom campaigns: its file, or its file name alone,
 	 * see {@link GameCatalog.Campaigns#customCampaign}.

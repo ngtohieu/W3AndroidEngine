@@ -175,6 +175,10 @@ public class SetupGroups {
 			}
 		});
 
+		if (needsDepthOrder(menu, translucentBatches, !model.particleEmitters2.isEmpty())) {
+			model.depthOrder = new TranslucentDepthOrder(model, sorted);
+		}
+
 		// Event objects have no priority planes, so they might as well always be
 		// first/last.
 		final List<Object> objects = new ArrayList<>();
@@ -196,5 +200,24 @@ public class SetupGroups {
 				currentGroup.objects.add(index);
 			}
 		}
+	}
+
+	/**
+	 * Measured on 1.29: see-through geosets are drawn by their depth, among themselves and among the emitters of their
+	 * model. One geoset alone has nothing to be ordered against; menu scenes keep the fixed order.
+	 */
+	static boolean needsDepthOrder(final boolean menu, final List<Batch> translucent, final boolean emitters) {
+		if (menu || translucent.isEmpty()) {
+			return false;
+		}
+		if (emitters) {
+			return true;
+		}
+		for (int i = 1, n = translucent.size(); i < n; i++) {
+			if (translucent.get(i).geoset != translucent.get(0).geoset) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

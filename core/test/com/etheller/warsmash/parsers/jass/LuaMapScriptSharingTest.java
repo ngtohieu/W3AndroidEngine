@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.SoftReference;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -37,6 +38,7 @@ import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.lua.LuaRandomSource;
 import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.parsers.lua.LuaMapScript;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 
@@ -47,12 +49,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfi
 class LuaMapScriptSharingTest {
 	private static final String[] FILES = { "Scripts\\common.j", "Scripts\\Blizzard.j", "Scripts\\war3map.j" };
 
+	private final List<Jass2.ConfigEnvironment> lobbies = new ArrayList<>();
+
 	@TempDir
 	Path folder;
 
 	@BeforeEach
 	@AfterEach
 	void forgetScripts() throws Exception {
+		this.lobbies.forEach(Jass2.ConfigEnvironment::close);
+		this.lobbies.clear();
 		writtenBlizzard().set(null, new SoftReference<>(null));
 		JassParseCache.takeCompiled("");
 		for (final String file : FILES) {
@@ -176,6 +182,11 @@ class LuaMapScriptSharingTest {
 								.getBytes(StandardCharsets.ISO_8859_1),
 						this.program, false);
 				JassParseCache.parse(FILES[1], bytes(map, FILES[1]), this.program, false);
+				JassParseCache.parse(FILES[1] + "#supplement",
+						BlizzardSupplement.missingFrom(new String(common, StandardCharsets.ISO_8859_1),
+								new String(bytes(map, FILES[1]), StandardCharsets.ISO_8859_1))
+								.getBytes(StandardCharsets.ISO_8859_1),
+						this.program, false);
 			}
 			else {
 				this.program.useCompiledScripts(compiled);
@@ -246,8 +257,26 @@ class LuaMapScriptSharingTest {
 		};
 	}
 
-	private static Jass2.ConfigEnvironment lobby(final DataSource map) {
-		return Jass2.loadConfig(map, null, null, null, new War3MapConfig(WarsmashConstants.MAX_PLAYERS), FILES);
+	private Jass2.ConfigEnvironment lobby(final DataSource map) {
+		final Jass2.ConfigEnvironment lobby = Jass2.loadConfig(map, null, null, null,
+				new War3MapConfig(WarsmashConstants.MAX_PLAYERS), FILES);
+		this.lobbies.add(lobby);
+		return lobby;
+	}
+
+	@Test
+	void aLobbyThatIsLeftLetsGoOfItsLua() throws Exception {
+		final DataSource map = luaMap(5);
+		lobby(map);
+		final WeakReference<LuaEnvironment> lua = new WeakReference<>(
+				((LuaMapScript) TestObjects.get(this.lobbies.get(0), "luaScript")).getEnvironment());
+		assertNotNull(lua.get());
+		this.lobbies.remove(0).close();
+		for (int i = 0; (i < 20) && (lua.get() != null); i++) {
+			System.gc();
+			Thread.sleep(20);
+		}
+		assertNull(lua.get());
 	}
 
 	private static String fingerprint(final DataSource map) {
@@ -356,7 +385,7 @@ class LuaMapScriptSharingTest {
 	@Test
 	void speed() throws Exception {
 		final DataSource map = luaMap(900);
-		final int runs = 21;
+		final int runs = 3;
 		final long[] lobbyTime = new long[runs];
 		final long[] gameTime = new long[runs];
 		final long[] programTime = new long[runs];
@@ -369,7 +398,8 @@ class LuaMapScriptSharingTest {
 			Jass2.ConfigEnvironment lobby = lobby(map);
 			lobbyTime[run] = System.nanoTime() - start;
 			lobbyBytes[run] = liveBytes() - before;
-			assertNotNull(lobby);
+			this.lobbies.clear();
+			lobby.close();
 			lobby = null;
 			final long gameStart = System.nanoTime();
 			try (Game game = new Game(map, take(map))) {

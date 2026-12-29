@@ -645,6 +645,7 @@ final class ArenaMinions {
 			final float reach = ArenaFollowSlots.gap(hero.getUnitType().getCollisionSize(),
 					unit.getUnitType().getCollisionSize(), followScale) + ArenaFollowSlots.PICKUP;
 			if (distanceBetween(hero, unit) > reach) {
+				letPast(minion, hero, step);
 				return;
 			}
 			TouchInputRouter.debug("arena minion " + unit.getHandleId() + ": hero is by it, follows again");
@@ -718,17 +719,8 @@ final class ArenaMinions {
 		final float followScale = this.current.followScale();
 		final float gap = ArenaFollowSlots.gap(heroCollision, collision, followScale);
 		final float distance = (float) Math.hypot(unit.getX() - hero.getX(), unit.getY() - hero.getY());
-		final CBehavior heroBehavior = hero.getCurrentBehavior();
-		final boolean heroWalks = (heroBehavior != null)
-				&& (heroBehavior.getBehaviorCategory() == CBehaviorCategory.MOVEMENT);
-		float facing = (float) Math.toRadians(hero.getFacing());
-		if (heroBehavior instanceof CBehaviorMove) {
-			// The body turns slowly after the order; the lane is where the hero is going, not where it still looks.
-			final AbilityTarget goal = ((CBehaviorMove) heroBehavior).getTarget();
-			if ((goal != null) && (Math.hypot(goal.getX() - hero.getX(), goal.getY() - hero.getY()) > 1)) {
-				facing = (float) Math.atan2(goal.getY() - hero.getY(), goal.getX() - hero.getX());
-			}
-		}
+		final boolean heroWalks = walks(hero);
+		final float facing = heading(hero);
 		final ArenaMinionRules.State state = minion.state;
 		final boolean urgent = (state.returningSince >= 0) || (step < state.retreatUntil);
 		final boolean near = distance <= (gap + (minion.recalled ? ArenaFollowSlots.LEASH * followScale * 0.5f : ArenaFollowSlots.PICKUP));
@@ -743,14 +735,55 @@ final class ArenaMinions {
 		}
 		ArenaFollowSlots.slot(hero.getX(), hero.getY(), facing, heroWalks, unit.getX(), unit.getY(), gap, ordinal,
 				followScale, this.slotTemp);
-		final CBehavior behavior = unit.getCurrentBehavior();
-		final boolean walking = (behavior != null) && (behavior.getBehaviorCategory() == CBehaviorCategory.MOVEMENT);
+		final boolean walking = walks(unit);
 		if (ArenaFollowSlots.keepsOrder(minion.hasSlot,
 				(float) Math.hypot(this.slotTemp[0] - minion.slotX, this.slotTemp[1] - minion.slotY), inLane, walking,
 				step - minion.slotStep,
 				(float) Math.hypot(this.slotTemp[0] - unit.getX(), this.slotTemp[1] - unit.getY()))) {
 			return;
 		}
+		minion.slotStep = step;
+		minion.hasSlot = true;
+		minion.slotX = this.slotTemp[0];
+		minion.slotY = this.slotTemp[1];
+		queue(unit, OrderIds.move, 0, minion.slotX, minion.slotY, true);
+	}
+
+	private static boolean walks(final CUnit unit) {
+		final CBehavior behavior = unit.getCurrentBehavior();
+		return (behavior != null) && (behavior.getBehaviorCategory() == CBehaviorCategory.MOVEMENT);
+	}
+
+	/** Where the hero looks, or, when it walks, is going, in radians. */
+	private static float heading(final CUnit hero) {
+		final CBehavior behavior = hero.getCurrentBehavior();
+		if (behavior instanceof CBehaviorMove) {
+			// The body turns slowly after the order; the lane is where the hero is going, not where it still looks.
+			final AbilityTarget goal = ((CBehaviorMove) behavior).getTarget();
+			if ((goal != null) && (Math.hypot(goal.getX() - hero.getX(), goal.getY() - hero.getY()) > 1)) {
+				return (float) Math.atan2(goal.getY() - hero.getY(), goal.getX() - hero.getX());
+			}
+		}
+		return (float) Math.toRadians(hero.getFacing());
+	}
+
+	/** A minion standing idle where the player placed it steps out of the way of the hero, and stays there. */
+	private void letPast(final Minion minion, final CUnit hero, final int step) {
+		final CUnit unit = minion.unit;
+		final CBehavior behavior = unit.getCurrentBehavior();
+		if (!walks(hero) || ((behavior != null) && (behavior != unit.getStopBehavior()))
+				|| (minion.hasSlot && ((step - minion.slotStep) < ArenaFollowSlots.REORDER_STEPS))) {
+			return;
+		}
+		final float facing = heading(hero);
+		final float heroCollision = hero.getUnitType().getCollisionSize();
+		final float collision = unit.getUnitType().getCollisionSize();
+		if (!ArenaFollowSlots.inLane(hero.getX(), hero.getY(), facing, unit.getX(), unit.getY(), heroCollision,
+				collision)) {
+			return;
+		}
+		ArenaFollowSlots.besideLane(hero.getX(), hero.getY(), facing, unit.getX(), unit.getY(), heroCollision, collision,
+				this.slotTemp);
 		minion.slotStep = step;
 		minion.hasSlot = true;
 		minion.slotX = this.slotTemp[0];

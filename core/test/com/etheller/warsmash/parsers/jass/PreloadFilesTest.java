@@ -18,11 +18,20 @@ import com.badlogic.gdx.Files;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.launcher.StorageRoot;
+import com.etheller.warsmash.testing.OwnTime;
 import com.etheller.warsmash.util.ProgramLockTest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 
 /** Which names a map may give PreloadGenEnd and Preloader: only paths inside the folder of the save codes. */
 class PreloadFilesTest {
+	@Test
+	void onlyPreloadEndingsAreRun() {
+		assertTrue(PreloadFiles.isPreloadName("Save\\hero.TXT"));
+		assertTrue(PreloadFiles.isPreloadName("list.pld"));
+		assertFalse(PreloadFiles.isPreloadName("war3map.j"));
+		assertFalse(PreloadFiles.isPreloadName("hero.txt.ai"));
+	}
+
 	@Test
 	void backslashesAndSlashesAreTheSame() {
 		assertEquals("save/a.txt", PreloadFiles.path("save\\a.txt"));
@@ -90,11 +99,11 @@ class PreloadFilesTest {
 			final Process other = ProgramLockTest.start(ProgramLockTest.class, "hold", file.getPath());
 			try {
 				assertEquals("held", ProgramLockTest.firstLine(other));
-				final long start = System.nanoTime();
+				final long waits = OwnTime.waits();
 				assertTrue(PreloadFiles.writeInBackground("Codes\\hero.txt", "level 2"));
 				assertArrayEquals("level 2".getBytes(), PreloadFiles.read("codes\\Hero.txt"));
 				assertTrue(PreloadFiles.exists("CustomMapData\\Codes\\hero.txt"));
-				assertTrue((System.nanoTime() - start) < 1_000_000_000L);
+				assertTrue((OwnTime.waits() - waits) < 10, "the map waited for the other program");
 				CSaveStorage.finishSmallWrites();
 				assertArrayEquals("level 2".getBytes(), PreloadFiles.read("Codes\\hero.txt"));
 			}

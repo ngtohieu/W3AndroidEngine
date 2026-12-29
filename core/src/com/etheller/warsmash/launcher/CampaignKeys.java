@@ -1,14 +1,15 @@
 package com.etheller.warsmash.launcher;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
 /**
  * The one name a mission of a campaign has in the match log and the progress: {@code edition:section:NN}, the edition
- * being {@code classic} or {@code reforged}, the section the catalog's name of the campaign (the chapter's id in the
- * achievements) and NN the mission's place in the catalog's list from 1, in two digits. A mission of a campaign the
+ * being {@code classic} or {@code reforged}, the section the combined list's name of the campaign (the chapter's id
+ * in the achievements) and NN the mission's place in the catalog's list from 1, in two digits. A mission of a campaign the
  * player added keeps {@code custom:<campaign file>:<map file>}, and a game that is no mission the map's file name.
  * Logs written before the key was made name a mission by its map's path or by the campaign's number; {@link
  * #canonical} turns those into the key.
@@ -91,12 +92,28 @@ public final class CampaignKeys {
 		return key != null ? key : stored;
 	}
 
+	/** The maps of the campaigns of The Frozen Throne: humanx01, orcx01_02. */
+	private static final Pattern EXPANSION_MAP = Pattern.compile("(human|orc|undead|nightelf)x\\d.*");
+
+	/**
+	 * The key of a mission the older data's list of The Frozen Throne named, which has the campaigns' names of Reign of
+	 * Chaos: the map tells the game. Any other key is taken as it is.
+	 */
+	static String ofGame(final String key, final String map) {
+		if (!isCanonical(key) || !EXPANSION_MAP.matcher(fileOf(normal(map))).matches()) {
+			return key;
+		}
+		final int number = key.lastIndexOf(':');
+		return key.substring(0, number).toLowerCase(Locale.ROOT).endsWith("ex") ? key
+				: key.substring(0, number) + "Ex" + key.substring(number);
+	}
+
 	/**
 	 * The indices, from 0, of the missions of a campaign's section that the given maps are, in the order of the maps;
 	 * null when the section is not in the catalog or a map is not one of its missions.
 	 */
 	public static int[] missionsOf(final CampaignCatalog catalog, final String section, final java.util.List<String> maps) {
-		final CampaignCatalog.Entry entry = catalog == null ? null : catalog.entryOfSection(section);
+		final CampaignCatalog.Entry entry = catalog == null ? null : catalog.entryOfProgressSection(section);
 		if ((entry == null) || entry.isCustom() || maps.isEmpty()) {
 			return null;
 		}
@@ -124,7 +141,7 @@ public final class CampaignKeys {
 	 * in the list too, also before a map. Null when the section is not in the catalog or has none in the edition.
 	 */
 	static int[] playedMissions(final CampaignCatalog catalog, final String section, final boolean reforged) {
-		final CampaignCatalog.Entry entry = catalog.entryOfSection(section);
+		final CampaignCatalog.Entry entry = catalog.entryOfProgressSection(section);
 		if ((entry == null) || entry.isCustom()) {
 			return null;
 		}
@@ -168,7 +185,7 @@ public final class CampaignKeys {
 					for (final boolean reforged : new boolean[] { false, true }) {
 						final String map = catalog.missionMapFilename(entry, i, reforged);
 						if ((map != null) && (byFile ? fileOf(normal(map)) : normal(map)).equals(wanted)) {
-							found.add(key(edition, entry.getSection(), i));
+							found.add(key(edition, entry.getProgressSection(), i));
 						}
 					}
 				}

@@ -25,6 +25,15 @@ public interface CBuff extends CAliasedLevelingAbility {
 
 	boolean isAura();
 
+	/** What scripts are told, where it differs from what dispels go by. */
+	default boolean isCountedAsMagic() {
+		return isMagic();
+	}
+
+	default boolean isAutoDispelled() {
+		return isDispellable();
+	}
+
 	String getVisibilityGroup();
 
 	CAbility getSourceAbility();

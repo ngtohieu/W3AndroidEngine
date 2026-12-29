@@ -30,7 +30,7 @@ public class ABActionChargeItem implements ABSingleAction {
 			it = this.item.callback(game, caster, localStore, castId);
 		}
 
-		final boolean lastUse = it.isSpent();
+		final boolean lastUse = it.goesWithItsUse(game);
 		final int chargesBefore = it.getCharges();
 		it.setCharges(Math.max(0, chargesBefore - 1));
 		if ((this.checkForPerish != null) && this.checkForPerish.callback(game, caster, localStore, castId)

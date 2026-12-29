@@ -34,7 +34,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CRec
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CTimedCircleFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
-/** Of two fog modifiers over the same ground the later one decides, whoever they belong to. */
+/** Of two script fog modifiers over the same ground the one made first decides, whoever they belong to. */
 class FogModifierOrderTest {
 	private static final int CELL = 5;
 	private static final Rectangle AREA = new Rectangle(256, 256, 1024, 1024);
@@ -81,6 +81,7 @@ class FogModifierOrderTest {
 			final boolean afterUnits) {
 		final CFogModifier modifier = new CRectFogModifier(state, AREA);
 		modifier.setSharedVision(shared);
+		modifier.setScripted();
 		player.addFogModifer(this.game, modifier, afterUnits);
 		return modifier;
 	}
@@ -92,32 +93,32 @@ class FogModifierOrderTest {
 	}
 
 	@Test
-	void theLaterOfOnesOwnModifiersDecides() {
+	void theEarlierOfOnesOwnModifiersDecides() {
 		for (final boolean afterUnits : new boolean[] { false, true }) {
 			final CFogModifier visible = add(this.owner, CFogState.VISIBLE, false, afterUnits);
 			final CFogModifier masked = add(this.owner, CFogState.MASKED, false, afterUnits);
 			this.game.updateFogOfWar();
-			assertEquals(CFogState.MASKED, seenBy(this.owner));
+			assertEquals(CFogState.VISIBLE, seenBy(this.owner));
 			this.owner.removeFogModifer(this.game, visible);
 			this.owner.addFogModifer(this.game, visible, afterUnits);
 			this.game.updateFogOfWar();
-			assertEquals(CFogState.VISIBLE, seenBy(this.owner));
+			assertEquals(CFogState.MASKED, seenBy(this.owner));
 			this.owner.removeFogModifer(this.game, visible);
 			this.owner.removeFogModifer(this.game, masked);
 		}
 	}
 
 	@Test
-	void anAllysLaterModifierWinsOverOnesOwn() {
+	void anEarlierModifierWinsOverAnAllysLaterOne() {
 		for (final boolean afterUnits : new boolean[] { false, true }) {
 			final CFogModifier own = add(this.owner, CFogState.VISIBLE, false, afterUnits);
 			final CFogModifier allied = add(this.ally, CFogState.MASKED, true, afterUnits);
 			this.game.updateFogOfWar();
-			assertEquals(CFogState.MASKED, seenBy(this.owner));
+			assertEquals(CFogState.VISIBLE, seenBy(this.owner));
 			this.owner.removeFogModifer(this.game, own);
 			this.owner.addFogModifer(this.game, own, afterUnits);
 			this.game.updateFogOfWar();
-			assertEquals(CFogState.VISIBLE, seenBy(this.owner));
+			assertEquals(CFogState.MASKED, seenBy(this.owner));
 			assertEquals(CFogState.MASKED, seenBy(this.ally));
 			this.owner.removeFogModifer(this.game, own);
 			this.ally.removeFogModifer(this.game, allied);

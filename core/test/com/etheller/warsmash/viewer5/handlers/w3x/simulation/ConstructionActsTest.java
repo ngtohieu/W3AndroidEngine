@@ -241,7 +241,7 @@ class ConstructionActsTest extends BuildingTestWorld {
 							|| event.equals("construct_cancel")
 							|| ((act == Act.CANCELLED) && event.equals("construct_start"));
 					if (ended || (act != Act.MOVED)) {
-						assertEquals(!ended, isClosed(SITE_X, SITE_Y), when + " ground");
+						assertEquals(!ended && (act != Act.HIDDEN), isClosed(SITE_X, SITE_Y), when + " ground");
 					}
 					assertEquals(ended, isGone(at(this.site)), when);
 					if (!isGone(at(this.site)) && at(this.site).isConstructing()) {

@@ -11,6 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequiremen
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.CAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.template.DataFieldLetter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderParser;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityTemplateBuilder;
@@ -75,9 +76,8 @@ public class CAbilityTypeDefinitionAbilityTemplateBuilder
 				effects.add(War3ID.fromFieldValue(effect));
 			}
 		}
-		String[] letters = { "A", "B", "C", "D", "E", "F", "G", "H", "I" };
-		for (String letter : letters) {
-			data.add(abilityEditorData.readSLKTag("Data" + letter + level));
+		for (final DataFieldLetter letter : DataFieldLetter.VALUES) {
+			data.add(abilityEditorData.readSLKTag("Data" + letter.name() + level));
 		}
 		final int manaCost = abilityEditorData.readSLKTagInt(MANA_COST+level);
 		final EnumSet<CTargetType> targetsAllowedAtLevel = CTargetType.parseTargetTypeSet(targetsAllowedAtLevelString);

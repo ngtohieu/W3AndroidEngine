@@ -559,6 +559,8 @@
 							"type": "getAttackedUnit"
 						}
 					}
+				},{
+					"type": "raiseHitBuffEvent"
 				}]
 			}]
 		}
@@ -1373,6 +1375,8 @@
 							"buff": {
 								"type": "getLastCreatedBuff"
 							}
+						},{
+							"type": "raiseHitBuffEvent"
 						}]
 					},{
 						"type": "createTimedTickingBuff",
@@ -1535,6 +1539,10 @@
 								"delaySeconds": {
 									"type": "rawFloat",
 									"value": 1
+								},
+								"initialTick": {
+									"type": "rawBoolean",
+									"value": "true"
 								},
 								"unique": {
 									"type": "getUnitHandleAsString",

@@ -252,6 +252,13 @@ public final class CustomGame {
 		return true;
 	}
 
+	/** Gives a slot the colour chosen for it, unless another occupied slot has it. */
+	public void chooseColor(final GameCatalog.MapDetails details, final int index, final int color) {
+		if (!occupied(index) || !takenColors(details, index)[color]) {
+			this.slotColors[index] = color;
+		}
+	}
+
 	/** Gives a slot a type, and its colour a free one when it is now played. */
 	public boolean setType(final GameCatalog.MapDetails details, final int index, final int type) {
 		this.slotTypes[index] = type;

@@ -10,7 +10,6 @@ import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.DataErrors;
-import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
@@ -295,18 +294,15 @@ public class CUpgradeData {
 						upgradeEffects.add(new CUpgradeEffectUltravision());
 						break;
 					default:
-						// Many upgrades of a map share an effect: only the first is a line, the rest a count in the report.
-						final int known = DataErrors.size();
-						DataErrors.record(DataErrors.UNKNOWN_ID, "upgrade effect " + effectIdString);
-						if (DataErrors.size() > known) {
-							Log.warn("No such UpgradeEffect: " + effectIdString);
-						}
+						DataErrors.report(DataErrors.UNKNOWN_ID, "upgrade effect " + effectIdString,
+								"No such UpgradeEffect: " + effectIdString);
 						break;
 					}
 				}
 				else {
 					if (!"_".equals(effectIdString) && !effectIdString.isEmpty()) {
-						Log.warn("Not 4 len: " + effectIdString);
+						DataErrors.report(DataErrors.BAD_ENTRY, "upgrade effect " + effectIdString,
+								"Not 4 len: " + effectIdString);
 					}
 				}
 			}

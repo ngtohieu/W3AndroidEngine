@@ -60,10 +60,11 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 	public void onTick(final CSimulation game, final CUnit unit) {
 		final int gameTurnTick = game.getGameTurnTick();
 		if (gameTurnTick >= this.nextCheckTick) {
-			// Measured on 1.29 (auras of the ability templates): after the source's death or removal the units around
-			// it keep the buff until the second check after it. A source that lost the aura, or a unit out of range or no
+			// Measured on 1.29 (auras of the ability templates): after the source's death, removal or polymorph the units
+			// around it keep the buff until the second check after it. A source that lost the aura, or a unit out of range or no
 			// longer of those the aura names (given away, an ally no more), no longer renews it at once.
-			if (this.auraSourceUnit.isDead() || this.auraSourceUnit.isRemovedFromGame()) {
+			if (this.auraSourceUnit.isDead() || this.auraSourceUnit.isRemovedFromGame()
+					|| ((unit != this.auraSourceUnit) && isHeldBackByPolymorph(game))) {
 				this.checksSinceSourceGone++;
 				if (this.checksSinceSourceGone >= 2) {
 					unit.remove(game, this);
@@ -81,6 +82,11 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 			}
 			this.nextCheckTick = gameTurnTick + AURA_BUFF_DECAY_TIME_TICKS;
 		}
+	}
+
+	private boolean isHeldBackByPolymorph(final CSimulation game) {
+		return !this.auraSourceUnit.bestowsAuras(game) && this.auraSourceUnit.bestowsAurasInItsOwnForm(game)
+				&& this.auraSourceUnit.getAbilities().contains(this.auraSourceAbility);
 	}
 
 	@Override

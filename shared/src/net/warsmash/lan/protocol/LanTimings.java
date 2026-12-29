@@ -6,6 +6,8 @@ public final class LanTimings {
 	public volatile int helloTimeoutMs = 5000;
 	public volatile int keepaliveMs = 1000;
 	public volatile int silenceMs = 5000;
+	/** How often the host looks whether the players' delays have changed enough to be told. */
+	public volatile int delaysMs = 3000;
 	public volatile int loadTimeoutMs = 180000;
 	public volatile int lagAfterMs = 2000;
 	public volatile int absentAfterMs = 60000;

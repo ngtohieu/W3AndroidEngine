@@ -13,7 +13,6 @@ public final class Extrapolator {
 	/** Kinds of {@link WorldObjectFrameState} of a frame. */
 	public static final int PROJECTILES = 0;
 	public static final int ITEMS = 1;
-	public static final int TREES = 2;
 
 	/** Matches a row of any creation serial (a lookup by handle alone). */
 	public static final int ANY_SERIAL = Integer.MIN_VALUE;
@@ -41,6 +40,12 @@ public final class Extrapolator {
 		public float fadeRemaining;
 		/** The position comes from extrapolation. */
 		public boolean extrapolated;
+		private boolean onItsWay;
+
+		/** Whether it is on its way from the frame before to another place in the one after. */
+		public boolean isOnItsWay() {
+			return this.onItsWay;
+		}
 	}
 
 	/** The result of {@link #sampleObject}. Owned by one render object. */
@@ -59,6 +64,14 @@ public final class Extrapolator {
 		public boolean extrapolated;
 	}
 
+	/** The result of {@link #sampleTree}. Owned by one render object. */
+	public static final class TreePose {
+		private int hintBefore = -1;
+		private int hintAfter = -1;
+		public DestructableFrameState state;
+		public int row;
+	}
+
 	/** As {@link #sampleUnit(PresentationClock, int, int, UnitPose)} for whichever unit has the handle. */
 	public static boolean sampleUnit(final PresentationClock clock, final int handle, final UnitPose pose) {
 		return sampleUnit(clock, handle, ANY_SERIAL, pose);
@@ -71,6 +84,7 @@ public final class Extrapolator {
 	 */
 	public static boolean sampleUnit(final PresentationClock clock, final int handle, final int serial,
 			final UnitPose pose) {
+		pose.onItsWay = false;
 		final SimFrame before = clock.frameBefore();
 		if (before == null) {
 			return false;
@@ -108,6 +122,7 @@ public final class Extrapolator {
 			final float t = clock.interpolation();
 			final float jumpX = a.x[rowAfter] - b.x[rowBefore];
 			final float jumpY = a.y[rowAfter] - b.y[rowBefore];
+			pose.onItsWay = (jumpX != 0) || (jumpY != 0);
 			final float tPosition = ((jumpX * jumpX) + (jumpY * jumpY)) > (TELEPORT_DISTANCE * TELEPORT_DISTANCE)
 					? (t < 0.5f ? 0f : 1f)
 					: t;
@@ -179,8 +194,31 @@ public final class Extrapolator {
 		pose.extrapolated = true;
 	}
 
+	/** The row of a destructable, which never moves, in the frame before the presentation time or else the one after. */
+	public static boolean sampleTree(final PresentationClock clock, final int handle, final int serial,
+			final TreePose pose) {
+		final SimFrame before = clock.frameBefore();
+		if (before == null) {
+			return false;
+		}
+		pose.hintBefore = before.trees.indexOf(handle, serial, pose.hintBefore);
+		if (pose.hintBefore >= 0) {
+			pose.state = before.trees;
+			pose.row = pose.hintBefore;
+			return true;
+		}
+		final SimFrame after = clock.frameAfter();
+		pose.hintAfter = after == null ? -1 : after.trees.indexOf(handle, serial, pose.hintAfter);
+		if (pose.hintAfter < 0) {
+			return false;
+		}
+		pose.state = after.trees;
+		pose.row = pose.hintAfter;
+		return true;
+	}
+
 	/**
-	 * As {@link #sampleUnit} for a projectile, item or tree row. The target of a missile that chases a unit is
+	 * As {@link #sampleUnit} for a projectile or item row. The target of a missile that chases a unit is
 	 * taken from that unit's row in the frame.
 	 */
 	public static boolean sampleObject(final PresentationClock clock, final int kind, final int handle,
@@ -253,7 +291,7 @@ public final class Extrapolator {
 
 	/** The object state of a kind in a frame. */
 	public static WorldObjectFrameState objects(final SimFrame frame, final int kind) {
-		return kind == PROJECTILES ? frame.projectiles : (kind == ITEMS ? frame.items : frame.trees);
+		return kind == PROJECTILES ? frame.projectiles : frame.items;
 	}
 
 	/** Row of the handle in the state, trying the hint first; -1 when absent. */

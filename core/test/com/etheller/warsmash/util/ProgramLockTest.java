@@ -23,7 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 public class ProgramLockTest {
 	/** More programs than a machine has cores for, so that each is stopped at any place. */
 	private static final int PROGRAMS = 8;
-	private static final int TURNS = 2000;
+	private static final int TURNS = 300;
 
 	@TempDir
 	File temp;

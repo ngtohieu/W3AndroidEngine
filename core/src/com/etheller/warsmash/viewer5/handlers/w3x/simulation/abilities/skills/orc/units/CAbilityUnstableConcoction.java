@@ -59,14 +59,14 @@ public class CAbilityUnstableConcoction extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
-		caster.setPaused(true);
+		caster.setPaused(true, simulation);
 		final float diveSpeed = caster.getSpeed() + this.moveSpeedBonus;
 		final CTimer dive = new CTimer() {
 			@Override
 			public void onFire(final CSimulation game) {
 				if (caster.isDead() || caster.isRemovedFromGame()) {
 					pause(game);
-					caster.setPaused(false);
+					caster.setPaused(false, simulation);
 					return;
 				}
 				final float dx = targetUnit.getX() - caster.getX();

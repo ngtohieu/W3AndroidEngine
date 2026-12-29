@@ -27,6 +27,24 @@ public interface CBehavior {
 		return false;
 	}
 
+	/** Whether the unit has begun to cast a spell whose effect is still to come. */
+	default boolean isInCastTime() {
+		return false;
+	}
+
+	/**
+	 * False in the step in which the cast was ordered, also when it already turns or has begun: a second order for
+	 * the spell in that step replaces the first.
+	 */
+	default boolean isTakenUp(final CSimulation game) {
+		return true;
+	}
+
+	/** Whether the unit is in range of the target of a spell and only turns to it before it begins to cast. */
+	default boolean isAboutToCast() {
+		return false;
+	}
+
 	/** Whether the unit took this order up by itself (autocast) rather than by an order it was given. */
 	default boolean isAutoOrder() {
 		return false;

@@ -7,6 +7,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffHit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetUnitVisitor;
@@ -22,6 +23,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import java.util.EnumSet;
 
 /**
@@ -66,6 +70,30 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
 		this.projectileSpeed = worldEditorAbility.getFieldAsFloat(AbilityFields.PROJECTILE_SPEED, 0);
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
+	}
+
+	/** Measured: ordered at a unit, it is an order at a target, not at a point as for other point spells. */
+	@Override
+	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
+			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
+		if (target.visit(AbilityTargetVisitor.UNIT) == null) {
+			receiver.orderIdNotAccepted();
+		}
+		else if (target.canBeTargetedBy(game, unit, getTargetsAllowed(), receiver)) {
+			if (!unit.isMovementDisabled() || unit.canReach(target, getCastRange())) {
+				receiver.targetOk(target);
+			}
+			else {
+				receiver.targetCheckFailed(CommandStringErrorKeys.TARGET_IS_OUTSIDE_RANGE);
+			}
+		}
+	}
+
+	@Override
+	public CBehavior begin(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
+			final boolean autoOrder, final CWidget target) {
+		return begin(game, caster, playerIndex, orderId, autoOrder,
+				new AbilityPointTarget(target.getX(), target.getY()));
 	}
 
 	private boolean hitsFriends() {
@@ -128,6 +156,9 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 						if (hazed && !unit.isDead()) {
 							ignite(game, caster, unit);
 						}
+						else {
+							CBuffHit.addTo(game, unit, CAbilityBreathOfFire.this.buffId);
+						}
 					}
 
 					@Override
@@ -153,6 +184,7 @@ public class CAbilityBreathOfFire extends CAbilityPointTargetSpellBase {
 				break;
 			}
 		}
+		CBuffHit.removeFrom(game, unit, this.buffId);
 		unit.add(game,
 				this.frost
 						? new CBuffBreathOfFire(game.getHandleIdAllocator().createId(), this.buffId,

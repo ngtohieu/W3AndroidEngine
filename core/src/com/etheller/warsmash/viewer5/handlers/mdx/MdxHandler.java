@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.tga.TgaHandler;
 
 public class MdxHandler extends ModelHandler {
 	public final Shaders shaders = new Shaders();
+	final SpareSkeletons spareSkeletons = new SpareSkeletons();
 
 	public static enum ShaderEnvironmentType {
 		MENU,

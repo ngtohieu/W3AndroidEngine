@@ -15,8 +15,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.RaceSkins;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
@@ -212,11 +212,11 @@ public final class CReplayHeader {
 	}
 
 	/** Puts the recorded game setup over the one the map's own setup made. */
-	public void applyTo(final War3MapConfig config, final CRaceManager raceManager) {
+	public void applyTo(final War3MapConfig config) {
 		config.setGameDifficulty(this.difficulty);
 		for (final Slot slot : this.slots) {
 			if ((slot.id >= 0) && (slot.id < config.getMaxPlayers())) {
-				slot.applyTo(config.getPlayer(slot.id), raceManager);
+				slot.applyTo(config.getPlayer(slot.id));
 			}
 		}
 	}
@@ -429,14 +429,13 @@ public final class CReplayHeader {
 					player.getStartLocationIndex(), player.getHandicap());
 		}
 
-		void applyTo(final CBasePlayer player, final CRaceManager raceManager) {
+		void applyTo(final CBasePlayer player) {
 			player.setName(this.name);
 			player.setController(this.controller);
 			player.setSlotState(this.slotState);
 			player.setAIDifficulty(this.aiDifficulty);
 			player.getRacePreferences().setBitFlags(this.racePreferences);
-			player.setRaceSkin(this.raceSkin == NO_VALUE ? null
-					: raceManager.getRacePreference(this.raceSkin));
+			player.setRaceSkin(this.raceSkin == NO_VALUE ? null : RaceSkins.skin(this.raceSkin));
 			player.setTeam(this.team);
 			player.setColor(this.color);
 			player.setStartLocationIndex(this.startLocationIndex);

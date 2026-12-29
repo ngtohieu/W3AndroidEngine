@@ -1428,6 +1428,10 @@
 				"alternateUnitId": {
 					"type": "getAbilityUnitId"
 				},
+				"normalUnitId": {
+					"type": "getAbilityDataAsID",
+					"dataField": "A"
+				},
 				"immediateLanding": {
 					"type": "i2b",
 					"value": {
@@ -1785,7 +1789,7 @@
 			}]
 		}]
 	},{
-		"ids": [{"id":"Aphx"}],
+		"ids": [{"id":"Aphx", "castId": "phoenixmorph"}],
 		"type": "HIDDEN",
 		"reuseActions": {
 			"storeBaseType": [{

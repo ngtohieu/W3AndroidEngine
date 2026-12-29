@@ -204,6 +204,16 @@ class MapImportCasesTest {
 		}, 5));
 	}
 
+	@Test
+	void anAppThatNoLongerGivesThePickedMapAwayFailsTheImport() throws IOException {
+		final File folder = new File(this.content, "Maps");
+		folder.mkdirs();
+		Files.write(new File(folder, "Arena.w3x").toPath(), map(1));
+		assertThrows(IOException.class, () -> CustomContent.sameMap(this.content, "Other.w3x", () -> {
+			throw new SecurityException("signed out");
+		}, -1));
+	}
+
 	/** The list knows the map by the path the import answers with. */
 	@Test
 	void theMapThatIsThereIsChosenInTheList() throws IOException {

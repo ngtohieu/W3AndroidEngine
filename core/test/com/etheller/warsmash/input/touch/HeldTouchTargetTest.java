@@ -42,11 +42,11 @@ class HeldTouchTargetTest {
 	 */
 	private static final Set<String> INTERFACE_ONLY = new HashSet<>(Arrays.asList("isOverClickableUi",
 			"isOverInventorySlot", "touchedButtonAt", "inventorySlotAt", "isCarryingItem", "cancelCarriedItem", "isOverInterface",
-			"isOverAutocastButton", "hasActiveCommand", "isPlacingBuilding", "screenToWorld", "worldToScreen",
+			"isOverAutocastButton", "isOverAmountField", "hasActiveCommand", "isPlacingBuilding", "screenToWorld", "worldToScreen",
 			"touchOverlaySlotAt", "cancelPointerDrag", "endTouchHover", "skipCinematic", "hasOrderableSelection",
 			"touchScrollBounds", "touchScroll", "touchRing", "touchStick", "touchCameraAwayFromHero", "touchArenaSlotAt",
-			"touchArenaHold", "pointKindAt", "selectionRoles", "isOwnOrderTargetAt", "touchCenterOnHero", "touchArenaHud",
-			"touchItemPickup"));
+			"touchArenaHold", "pointKindAt", "selectionRoles", "isOwnOrderTargetAt", "followTargetAt", "isWayGateAt", "touchCenterOnHero", "touchArenaHud",
+			"touchItemPickup", "touchMinimapBox", "touchShown"));
 	private static final int SLOT_X = 900;
 	private static final int OWN_TARGET_X = 300;
 
@@ -62,6 +62,19 @@ class HeldTouchTargetTest {
 		finally {
 			this.held = was;
 			SimThreadGuard.renderHoldsSimulation(was);
+		}
+	}
+
+	/** What the screen does not pass on is answered by the default of the interface, as if the game had nothing there. */
+	@Test
+	void theScreenOfTheGameAnswersEveryQuestion() throws ReflectiveOperationException {
+		final Class<?> screen = Class.forName("com.etheller.warsmash.WarsmashGdxMapScreen$GameTouchTarget", false,
+				HeldTouchTargetTest.class.getClassLoader());
+		for (final Method method : TouchTarget.class.getMethods()) {
+			if (!java.lang.reflect.Modifier.isStatic(method.getModifiers())) {
+				assertEquals(screen, screen.getMethod(method.getName(), method.getParameterTypes()).getDeclaringClass(),
+						method.getName());
+			}
 		}
 	}
 

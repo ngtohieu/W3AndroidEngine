@@ -261,7 +261,6 @@ final class LongScene {
 				.getThreadMXBean();
 		final long thread = Thread.currentThread().getId();
 		final File save = new File(folder, scene + ".w3z");
-		final Object checksumLines = TestObjects.get(TestObjects.allocate(SimulationChecksum.class), "GAME_LINES");
 		System.out.println("minutes heapKB reachable step_us step_B save_KB save_ms checksum_us checksum_B | world");
 		for (int look = 1; look <= looks; look++) {
 			while (world.game().getGameTurnTick() < ((look * LOOK_STEPS) - TIMED_STEPS)) {
@@ -289,7 +288,7 @@ final class LongScene {
 				SavingViewer.finishWriting();
 			}
 			final long heap = usedHeap();
-			final Reach reach = new Reach(world.game(), checksumLines);
+			final Reach reach = new Reach(world.game());
 			reach.gone = reach.goneUnits(world.game());
 			reach.write(new File(folder, scene + "-" + (look * 10) + ".txt"));
 			System.out.printf("%d %d %d %.0f %d %d %.1f %.0f %d | %s%n", look * 10, heap / 1024, reach.seen.size(),

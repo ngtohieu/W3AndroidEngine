@@ -212,7 +212,7 @@ public class OpenALAudio implements Audio {
 			try {
 				future.complete(task.call());
 			}
-			catch (final Exception | LinkageError e) {
+			catch (final Exception | LinkageError | OutOfMemoryError e) {
 				future.completeExceptionally(e);
 			}
 		});
@@ -249,7 +249,7 @@ public class OpenALAudio implements Audio {
 							this.prefetchedSizes.replace(path, (long) bytes.length);
 							return bytes;
 						}
-						catch (final IOException | RuntimeException e) {
+						catch (final IOException | RuntimeException | OutOfMemoryError e) {
 							this.prefetchedSizes.remove(path);
 							throw e;
 						}
@@ -307,7 +307,7 @@ public class OpenALAudio implements Audio {
 				this.prefetchedSizes.replace(path, (long) pcm.size());
 				return pcm;
 			}
-			catch (final IOException | RuntimeException e) {
+			catch (final IOException | RuntimeException | OutOfMemoryError e) {
 				this.prefetchedSizes.remove(path);
 				throw e;
 			}

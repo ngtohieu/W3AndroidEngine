@@ -1,10 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff;
 
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -15,6 +17,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core
 public class ABTimedTickingBuff extends ABTimedBuff {
 
 	private List<ABAction> onTickActions;
+	/** The step in which another buff of the cast has held up the ticks they share. */
+	@SavedTransient
+	private int postponedInTick;
 
 	public ABTimedTickingBuff(int handleId, War3ID alias, Map<String, Object> localStore, CAbility sourceAbility,
 			CUnit sourceUnit, float duration, boolean showTimedLifeBar, List<ABAction> onAddActions,
@@ -40,7 +45,7 @@ public class ABTimedTickingBuff extends ABTimedBuff {
 		if (onTickActions != null) {
 			final int skippedSteps = getSkippedSteps(game);
 			if (skippedSteps > 0) {
-				postponePeriodicTicks(skippedSteps);
+				postponePeriodicTicks(game, unit, skippedSteps);
 			}
 			localStore.put(ABLocalStoreKeys.BUFF, this);
 			ABActionGuard.runAll("buff tick", onTickActions, game, unit, localStore, castId);
@@ -72,21 +77,31 @@ public class ABTimedTickingBuff extends ABTimedBuff {
 
 	/**
 	 * Measured on 1.29: a paused unit takes no periodic damage and none is made up afterwards; the next period comes
-	 * as late as the pause was long.
+	 * as late as the pause was long. The buffs of one cast on the unit share their ticks, so the first of them to go on
+	 * holds them up for all.
 	 */
-	private void postponePeriodicTicks(final int skippedSteps) {
-		final String key = ABLocalStoreKeys.PERIODICNEXTTICK + castId;
-		final String uniquePrefix = key + "$";
-		final List<String> keys = new ArrayList<>();
-		for (final String storeKey : localStore.keySet()) {
-			if (storeKey.equals(key) || storeKey.startsWith(uniquePrefix)) {
-				keys.add(storeKey);
+	private void postponePeriodicTicks(final CSimulation game, final CUnit unit, final int skippedSteps) {
+		final int tick = game.getGameTurnTick();
+		if (this.postponedInTick == tick) {
+			return;
+		}
+		int steps = skippedSteps;
+		final Set<String> keys = new LinkedHashSet<>();
+		addPeriodicTickKeys(keys);
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability != this) && (ability instanceof ABTimedTickingBuff)) {
+				final ABTimedTickingBuff other = (ABTimedTickingBuff) ability;
+				if ((other.localStore == this.localStore) && (other.castId == this.castId)) {
+					steps = Math.max(steps, other.getSkippedSteps(game));
+					other.addPeriodicTickKeys(keys);
+					other.postponedInTick = tick;
+				}
 			}
 		}
-		for (final String storeKey : keys) {
-			final Object next = localStore.get(storeKey);
+		for (final String key : keys) {
+			final Object next = this.localStore.get(key);
 			if (next instanceof Number) {
-				localStore.put(storeKey, ((Number) next).doubleValue() + skippedSteps);
+				this.localStore.put(key, ((Number) next).doubleValue() + steps);
 			}
 		}
 	}

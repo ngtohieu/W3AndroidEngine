@@ -195,6 +195,42 @@ class ScriptedGroundTest {
 		}
 	}
 
+	/** Measured on 1.29 with GetUnitFlyHeight: a script reads the height last set, never one on the way to it. */
+	@Test
+	void everyNativeTellsTheHeightAUnitWasSetTo() throws IOException {
+		final ContinuedGame game = played(new ContinuedGame.Story() {
+			@Override
+			String units() {
+				return String.join("\n", "[x001]", OldSaveWorld.FIGHTER, "");
+			}
+
+			@Override
+			String script() {
+				return String.join("\n", "type unitrealfield extends handle",
+						"constant native ConvertUnitRealField takes integer i returns unitrealfield",
+						"native CreateUnit takes player id, integer unitid, real x, real y, real face returns unit",
+						"native SetUnitFlyHeight takes unit u, real height, real rate returns nothing",
+						"native GetUnitFlyHeight takes unit u returns real",
+						"native BlzGetUnitZ takes unit u returns real", "native BlzGetLocalUnitZ takes unit u returns real",
+						"native BlzGetUnitRealField takes unit u, unitrealfield f returns real",
+						"native CreateTimer takes nothing returns timer",
+						"native TimerStart takes timer t, real timeout, boolean periodic, code handlerFunc returns nothing",
+						"globals", "unit u", "real ground", "endglobals", //
+						"function Look takes nothing returns nothing",
+						"call Say(R2S(GetUnitFlyHeight(u)) + \" \" + R2S(BlzGetUnitZ(u) - ground) + \" \" + R2S(BlzGetLocalUnitZ(u))"
+								+ " + \" \" + R2S(BlzGetUnitRealField(u, ConvertUnitRealField('ufyh'))))",
+						"endfunction", "function main takes nothing returns nothing",
+						"set u = CreateUnit(Player(0), 'x001', 1000, 1000, 270)", "set ground = BlzGetUnitZ(u)",
+						"call SetUnitFlyHeight(u, 500, 50)", "call Look()",
+						"call TimerStart(CreateTimer(), 0.1, true, function Look)", "endfunction", "");
+			}
+		}, 40);
+		assertTrue(game.said.size() > 10);
+		for (final String said : game.said) {
+			assertTrue(said.endsWith("500.000 500.000 500.000 500.000"), said);
+		}
+	}
+
 	/** What the engine reads of the ground is that of the moment, whether or not a script of this computer read it before. */
 	@Test
 	void aReadOfOneComputerAloneChangesNothing() throws IOException {

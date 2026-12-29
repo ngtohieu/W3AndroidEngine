@@ -4,6 +4,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 
 import com.etheller.interpreter.ast.util.CHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
@@ -26,6 +27,9 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 	private final EnumSet<CAllianceType>[] alliances;
 	private final EnumMap<CPlayerState, Integer>[] taxRates;
 	private final EnumMap<CPlayerState, Integer> configPlayerStates;
+	/** Whether the name is the one the game gives a neutral player in the language of the interface. */
+	@SavedDefault("false")
+	private boolean namedByGame;
 	private boolean onScoreScreen;
 	/** Whether a script took the player off the score screen. */
 	private boolean offScoreScreen;
@@ -42,6 +46,7 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 	public CBasePlayer(final CBasePlayer other) {
 		this.id = other.id;
 		this.name = other.name;
+		this.namedByGame = other.namedByGame;
 		this.team = other.team;
 		this.startLocationIndex = other.startLocationIndex;
 		this.startLocationAssigned = other.startLocationAssigned;
@@ -57,6 +62,7 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 		this.raceSkin = other.raceSkin;
 		this.mapControl = other.mapControl;
 		this.unknownController = other.unknownController;
+		this.unknownColor = other.unknownColor;
 		this.mapComputer = other.mapComputer;
 		this.slotState = other.slotState;
 		this.aiDifficulty = other.aiDifficulty;
@@ -76,7 +82,7 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 		this.id = id;
 		this.color = id;
 		// A slot the map information does not list reads as "Player N" in the original.
-		this.name = "Player " + (id + 1);
+		this.name = numberedName();
 		this.alliances = new EnumSet[maxPlayers];
 		this.taxRates = new EnumMap[maxPlayers];
 		this.racePrefs = new CRacePreferences();
@@ -102,6 +108,23 @@ public abstract class CBasePlayer implements CPlayerJass, CHandle {
 	@Override
 	public void setName(final String name) {
 		this.name = name;
+		this.namedByGame = false;
+	}
+
+	/** The name the interface shows for a neutral player; scripts do not get it. */
+	public void setNameOfGame(final String name) {
+		this.name = name;
+		this.namedByGame = true;
+	}
+
+	/** Measured on 1.29: scripts get "Player 25" to "Player 28" for the four neutral players. */
+	@Override
+	public String getScriptName() {
+		return this.namedByGame ? numberedName() : this.name;
+	}
+
+	private String numberedName() {
+		return "Player " + (this.id + 1);
 	}
 
 	@Override

@@ -148,7 +148,48 @@
 							}
 						}],
 						"elseActions": [{
+								"type": "if",
+								"condition": {
+									"type": "not",
+									"condition": {
+										"type": "doesUnitHaveBuff",
+										"unit": {
+											"type": "getEnumUnit"
+										},
+										"id": {
+											"type": "getFirstBuffId"
+										}
+									}
+								},
+								"thenActions": [{
+									"type": "raiseSpellHitEvents",
+									"source": {
+										"type": "getCastingUnit"
+									},
+									"target": {
+										"type": "getEnumUnit"
+									}
+								}]
+							},{
 								"type": "createTimedBuff",
+								"areaIsOver": {
+									"type": "f=0",
+									"value": {
+										"type": "getStoredFloatByKey",
+										"key": {
+											"type": "rawString",
+											"value": "radius"
+										}
+									}
+								},
+								"positive": {
+									"type": "rawBoolean",
+									"value": "false"
+								},
+								"aura": {
+									"type": "rawBoolean",
+									"value": "true"
+								},
 								"buffId": {
 									"type": "getFirstBuffId"
 								},
@@ -2056,7 +2097,15 @@
 								}
 						}],
 						"elseActions": []
-					}],
+					},{
+					"type": "addHitBuff",
+					"unit": {
+						"type": "getProjectileHitUnit"
+					},
+					"buffId": {
+						"type": "getFirstBuffId"
+					}
+				}],
 				"onEnd": [{
 						"type": "deleteStoredValue",
 						"key": {

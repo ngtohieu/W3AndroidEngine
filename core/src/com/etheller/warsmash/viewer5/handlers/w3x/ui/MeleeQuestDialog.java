@@ -72,6 +72,7 @@ public class MeleeQuestDialog {
 	private CQuest selected;
 	/** Set by the script's thread, read by the interface's. */
 	private volatile boolean changed;
+	private volatile boolean hasQuests;
 	/** Until the dialog was opened once, the text its opening shows is broken into lines ahead. */
 	private boolean opened;
 	private final Consumer<Runnable> simulationHold;
@@ -126,7 +127,11 @@ public class MeleeQuestDialog {
 		final GlueTextButtonFrame acceptButton = (GlueTextButtonFrame) rootFrame.getFrameByName("QuestAcceptButton",
 				0);
 		acceptButton.setOnClick(() -> setVisible(false));
-		questLog.setChangeListener(() -> this.changed = true);
+		questLog.setChangeListener(() -> {
+			this.changed = true;
+			this.hasQuests = listsAny();
+		});
+		this.hasQuests = listsAny();
 		this.container.setVisible(false);
 	}
 
@@ -161,11 +166,51 @@ public class MeleeQuestDialog {
 		return isVisible() && ((AbstractRenderableFrame) this.dialog).getRenderBounds().contains(uiX, uiY);
 	}
 
+	/**
+	 * Turns the list under the point by rows; positive shows later ones.
+	 *
+	 * @return false when there is none or it is shown whole
+	 */
+	boolean scroll(final float uiX, final float uiY, final int rows) {
+		if (!contains(uiX, uiY)) {
+			return false;
+		}
+		if (this.mainList.scroll(uiX, uiY, rows) || this.optionalList.scroll(uiX, uiY, rows)) {
+			return true;
+		}
+		final int hidden = this.requirements.size() - REQUIREMENT_ROWS;
+		if ((hidden <= 0) || !isOver(this.requirementsContainer, this.requirementsScrollBar, uiX, uiY)) {
+			return false;
+		}
+		this.firstRequirement = Math.max(0, Math.min(hidden, this.firstRequirement + rows));
+		this.requirementsScrollBar.setRange(100, 100 - Math.round((this.firstRequirement * 100f) / hidden));
+		this.requirementsScrollBar.positionBounds(this.rootFrame, this.uiViewport);
+		showRequirementLines();
+		return true;
+	}
+
+	private static boolean isOver(final UIFrame list, final ScrollBarFrame scrollBar, final float uiX, final float uiY) {
+		return ((AbstractRenderableFrame) list).getRenderBounds().contains(uiX, uiY)
+				|| scrollBar.getRenderBounds().contains(uiX, uiY);
+	}
+
 	/** Lays the dialog out behind the loading screen, so that its first opening only has to show the quests. */
 	void prepare() {
+		final CQuest chosen = this.selected;
 		refresh();
-		this.selected = null;
+		this.selected = chosen;
 		this.shown = null;
+	}
+
+	/** The quest the player last looked at, which the next opening shows; null for the first. */
+	CQuest getSelected() {
+		return this.questLog.getQuests().contains(this.selected) ? this.selected : null;
+	}
+
+	void setSelected(final CQuest quest) {
+		this.selected = quest;
+		// A loaded game brings its quests without telling of them.
+		this.hasQuests = listsAny();
 	}
 
 	public void setVisible(final boolean visible) {
@@ -238,6 +283,20 @@ public class MeleeQuestDialog {
 			}
 		}
 		return quests;
+	}
+
+	private boolean listsAny() {
+		for (final CQuest quest : this.questLog.getQuests()) {
+			if (quest.isEnabled()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Whether the lists have a quest. */
+	public boolean hasQuests() {
+		return this.hasQuests;
 	}
 
 	/** The quest shown until the player picks one, or null. */
@@ -403,6 +462,18 @@ public class MeleeQuestDialog {
 			}
 			this.hiddenRows = hidden;
 			showItems();
+		}
+
+		private boolean scroll(final float uiX, final float uiY, final int rows) {
+			final int hidden = this.quests.size() - LIST_ROWS;
+			if ((hidden <= 0) || !isOver(this.listContainer, this.scrollBar, uiX, uiY)) {
+				return false;
+			}
+			this.firstRow = Math.max(0, Math.min(hidden, this.firstRow + rows));
+			this.scrollBar.setRange(100, 100 - Math.round((this.firstRow * 100f) / hidden));
+			showItems();
+			positionItems();
+			return true;
 		}
 
 		private void showItems() {

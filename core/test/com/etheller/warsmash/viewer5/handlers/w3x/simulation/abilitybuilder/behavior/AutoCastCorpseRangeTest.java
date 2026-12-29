@@ -34,6 +34,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.pars
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderParser;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 /** How far the abilities that raise a corpse look for one when they cast by themselves. */
 class AutoCastCorpseRangeTest {
@@ -46,6 +48,7 @@ class AutoCastCorpseRangeTest {
 	private CWorldCollision collision;
 	private CSimulation simulation;
 	private float castRange;
+	private CPlayer player;
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -59,6 +62,9 @@ class AutoCastCorpseRangeTest {
 		this.collision = new CWorldCollision(new Rectangle(0, 0, 4096, 4096), 64f);
 		this.simulation = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(this.simulation, "worldCollision", this.collision);
+		this.player = TestObjects.allocate(CPlayer.class);
+		TestObjects.set(this.player, "mapControl", CMapControl.USER);
+		TestObjects.set(this.simulation, "players", List.of(this.player));
 		this.castRange = 200;
 	}
 
@@ -104,6 +110,7 @@ class AutoCastCorpseRangeTest {
 	private CUnit corpseAt(final float x, final float y) {
 		final CUnit corpse = unit(x, y, 31, 500, 0);
 		TestObjects.set(TestObjects.get(corpse, "death"), "freshCorpse", true);
+		TestObjects.set(TestObjects.get(corpse, "death"), "corpse", true);
 		this.collision.addUnit(corpse);
 		return corpse;
 	}
@@ -179,6 +186,14 @@ class AutoCastCorpseRangeTest {
 	@Test
 	void vengeanceReachesItsAcquisitionRangeBetweenTheFootprints() {
 		assertReach("Avng", caster(32, 500), 540, 600);
+	}
+
+	@Test
+	void aComputersCasterLooksNoLessFarThanItsMinimum() {
+		TestObjects.set(this.player, "mapControl", CMapControl.COMPUTER);
+		assertReach("Avng", caster(32, 500), 640, 700);
+		assertReach("Arai", caster(16, 300), 660, 670);
+		assertReach("Arai", caster(16, 800), 860, 870);
 	}
 
 	@Test

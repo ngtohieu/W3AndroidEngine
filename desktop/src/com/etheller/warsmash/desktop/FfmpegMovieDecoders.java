@@ -24,7 +24,10 @@ import org.bytedeco.javacpp.PointerPointer;
 import com.etheller.warsmash.movie.MovieDecoders;
 import com.etheller.warsmash.movie.MoviePicture;
 
-/** The movie decoders of the desktop: FFmpeg's VP9 decoder for the picture, FFmpeg's Vorbis and FLAC for the sound. */
+/**
+ * The movie decoders of the desktop: FFmpeg's VP9 or MPEG-4 decoder for the picture, FFmpeg's own for the sound, which
+ * lies in a file beside the movie or, in the old games, inside it.
+ */
 public final class FfmpegMovieDecoders implements MovieDecoders {
 	private static boolean quiet;
 
@@ -49,11 +52,18 @@ public final class FfmpegMovieDecoders implements MovieDecoders {
 
 	@Override
 	public VideoDecoder openVideo(final String codec, final int width, final int height) throws IOException {
-		if (!"VP90".equalsIgnoreCase(codec)) {
+		final int id;
+		if ("VP90".equalsIgnoreCase(codec)) {
+			id = avcodec.AV_CODEC_ID_VP9;
+		}
+		else if ("BLZ0".equalsIgnoreCase(codec) || "DIVX".equalsIgnoreCase(codec) || "DX50".equalsIgnoreCase(codec)) {
+			id = avcodec.AV_CODEC_ID_MPEG4;
+		}
+		else {
 			return null;
 		}
 		quiet();
-		return new Vp9Decoder(width, height, this.threads);
+		return new PictureDecoder(id, width, height, this.threads);
 	}
 
 	@Override
@@ -70,17 +80,17 @@ public final class FfmpegMovieDecoders implements MovieDecoders {
 		return new IOException(what + ": " + message + " (" + code + ")");
 	}
 
-	private static final class Vp9Decoder implements VideoDecoder {
+	private static final class PictureDecoder implements VideoDecoder {
 		private final AVCodecContext context;
 		private final AVPacket packet;
 		private final AVFrame frame;
 		private SwsContext scaler;
 		private AVFrame converted;
 
-		Vp9Decoder(final int width, final int height, final int threads) throws IOException {
-			final AVCodec codec = avcodec.avcodec_find_decoder(avcodec.AV_CODEC_ID_VP9);
+		PictureDecoder(final int id, final int width, final int height, final int threads) throws IOException {
+			final AVCodec codec = avcodec.avcodec_find_decoder(id);
 			if (codec == null) {
-				throw new IOException("No VP9 decoder");
+				throw new IOException("No video decoder " + id);
 			}
 			this.context = avcodec.avcodec_alloc_context3(codec);
 			this.context.width(width);
@@ -90,7 +100,7 @@ public final class FfmpegMovieDecoders implements MovieDecoders {
 			final int opened = avcodec.avcodec_open2(this.context, codec, (PointerPointer<?>) null);
 			if (opened < 0) {
 				avcodec.avcodec_free_context(this.context);
-				throw error("Unable to open the VP9 decoder", opened);
+				throw error("Unable to open the video decoder", opened);
 			}
 			this.packet = avcodec.av_packet_alloc();
 			this.frame = avutil.av_frame_alloc();

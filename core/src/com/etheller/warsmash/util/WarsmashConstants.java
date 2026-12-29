@@ -38,14 +38,8 @@ public class WarsmashConstants {
 	public static final float BUILDING_CONSTRUCT_START_LIFE = 0.1f;
 	public static final int BUILD_QUEUE_SIZE = 7;
 	public static final int MAX_SELECTION_SIZE = 24;
-	// It looks like in Patch 1.22, "Particle" in video settings will change this
-	// factor:
-	// Low - unknown ?
-	// Medium - 1.0f
-	// High - 1.5f
-	public static float MODEL_DETAIL_PARTICLE_FACTOR = 1.5f;
-	// Fixed at the High factor: loaded models keep the alpha computed from it, so a lower setting just thins effects.
-	public static final float MODEL_DETAIL_PARTICLE_FACTOR_INVERSE = 1f / 1.5f;
+	// Set by the "Particles" video option. At High a model emits what its file says, with the file's alpha.
+	public static float MODEL_DETAIL_PARTICLE_FACTOR = 1f;
 	/** The most fire models a burning building shows, from the Fire Quality setting. */
 	public static int MODEL_DETAIL_FIRE_POINTS = Integer.MAX_VALUE;
 

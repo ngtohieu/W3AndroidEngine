@@ -1,5 +1,7 @@
 package com.etheller.warsmash.android;
 
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -20,6 +22,7 @@ import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
@@ -53,6 +56,9 @@ final class StreamedSound implements Sound {
 
 	private final PooledSounds owner;
 	private final String path;
+	// The copy is in the cache folder, which Android may empty while the game holds the sound; an open file can still
+	// be read after it is deleted.
+	private final FileInputStream held;
 	private final boolean dialogue;
 	private final float seconds;
 	private final Map<Long, Voice> plays = new LinkedHashMap<>();
@@ -61,8 +67,29 @@ final class StreamedSound implements Sound {
 	StreamedSound(final PooledSounds owner, final String path, final float seconds) {
 		this.owner = owner;
 		this.path = path;
+		this.held = open(path);
 		this.dialogue = seconds >= DIALOGUE_MIN_SECONDS;
 		this.seconds = seconds;
+	}
+
+	private static FileInputStream open(final String path) {
+		try {
+			return new FileInputStream(path);
+		}
+		catch (final FileNotFoundException e) {
+			Log.w(TAG, "Unable to open " + path, e);
+			return null;
+		}
+	}
+
+	/** The held file opened anew, with a read position of its own for each voice. */
+	private FileInputStream reopen() throws IOException {
+		if (this.held == null) {
+			return new FileInputStream(this.path);
+		}
+		try (ParcelFileDescriptor copy = ParcelFileDescriptor.dup(this.held.getFD())) {
+			return new FileInputStream("/proc/self/fd/" + copy.getFd());
+		}
 	}
 
 	float seconds() {
@@ -278,6 +305,14 @@ final class StreamedSound implements Sound {
 			this.disposed = true;
 		}
 		stop();
+		if (this.held != null) {
+			try {
+				this.held.close();
+			}
+			catch (final IOException e) {
+				Log.w(TAG, "Unable to close " + this.path, e);
+			}
+		}
 	}
 
 	@Override
@@ -533,7 +568,9 @@ final class StreamedSound implements Sound {
 			MediaCodec codec = null;
 			try {
 				extractor = new MediaExtractor();
-				extractor.setDataSource(this.sound.path);
+				try (FileInputStream file = this.sound.reopen()) {
+					extractor.setDataSource(file.getFD());
+				}
 				MediaFormat format = null;
 				for (int i = 0; i < extractor.getTrackCount(); i++) {
 					final MediaFormat trackFormat = extractor.getTrackFormat(i);

@@ -26,6 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.MeleeUIAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -69,6 +70,14 @@ public final class CAbilitySellItems extends AbstractCAbility {
 		return this.makeItems;
 	}
 
+	/** A button that cannot be used for another reason still shows how long until the stock is back. */
+	private static void showRestock(final CSimulation game, final SellStockState state,
+			final AbilityActivationReceiver receiver) {
+		if ((state.getStock() <= 0) && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
+			receiver.cooldownNotYetReady(state.getCooldownRemaining(game.getGameTurnTick()), state.getCooldownMax());
+		}
+	}
+
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
@@ -94,11 +103,13 @@ public final class CAbilitySellItems extends AbstractCAbility {
 						}
 					}
 					if (!requirementsMet) {
+						showRestock(game, itemSellState, receiver);
 						return; // call made by missingRequirement above
 					}
 				}
 				if (!CAbilityNeutralBuilding.hasPatron(unit, playerIndex)) {
 					receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
+					showRestock(game, itemSellState, receiver);
 				}
 				else if (itemSellState.getStock() > 0) {
 					if (buyerInventoryFull(game, unit, playerIndex, itemType)) {
@@ -161,7 +172,7 @@ public final class CAbilitySellItems extends AbstractCAbility {
 				return false;
 			}
 		}
-		return true;
+		return inventory.getFreeBackpackPlace(buyer) < 0;
 	}
 
 	@Override

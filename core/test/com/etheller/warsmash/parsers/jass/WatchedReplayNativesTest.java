@@ -103,6 +103,8 @@ class WatchedReplayNativesTest {
 	private static NativeTestWorld world(final Object session) throws Exception {
 		final NativeTestWorld world = new NativeTestWorld(true);
 		TestObjects.set(world.viewer, "gameExit", new CGameExit());
+		TestObjects.set(world.viewer, "exitAfterCinematic",
+				TestObjects.allocate(Class.forName("com.etheller.warsmash.viewer5.handlers.w3x.ExitHold")));
 		TestObjects.set(world.viewer, "pendingSaves", new ConcurrentLinkedQueue<>());
 		TestObjects.set(world.viewer, "loadedScripts", new ArrayList<>());
 		TestObjects.set(world.viewer, "replaySession", session);
@@ -144,6 +146,29 @@ class WatchedReplayNativesTest {
 
 	private static CReplay replayOf(final ByteArrayOutputStream bytes) throws IOException {
 		return CReplay.read(new ByteArrayInputStream(bytes.toByteArray()));
+	}
+
+	/** Measured on 1.29: a quote stays, a backslash is doubled, and then the line ends at 259 characters or a pair on it. */
+	@Test
+	void aPreloadLineIsCutAsItIsWritten() throws Exception {
+		final String[][] lines = { { "x".repeat(300), "x".repeat(259) }, { "a\"b\\c", "a\"b\\\\c" },
+				{ "\\".repeat(200), "\\".repeat(260) }, { "x" + "\\".repeat(200), "x" + "\\".repeat(258) },
+				{ "x".repeat(258) + "\\y", "x".repeat(258) + "\\\\" } };
+		StorageRoot.set(this.temp.resolve("player").toFile());
+		final NativeTestWorld world = world(null);
+		call(world, "PreloadGenStart");
+		for (final String[] line : lines) {
+			call(world, "Preload", line[0]);
+		}
+		call(world, "PreloadGenEnd", "cut.txt");
+		CSaveStorage.finishSmallWrites();
+		final List<String> written = new ArrayList<>();
+		for (final String line : filesOf("player").values().iterator().next().split("\r?\n")) {
+			if (line.startsWith("\tcall Preload( ")) {
+				written.add(line.substring("\tcall Preload( \"".length(), line.length() - "\" )".length()));
+			}
+		}
+		assertEquals(List.of(lines[0][1], lines[1][1], lines[2][1], lines[3][1], lines[4][1]), written);
 	}
 
 	@Test

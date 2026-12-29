@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -108,6 +109,15 @@ public class CAbilityMove extends AbstractCAbility {
 		case OrderIds.AImove:
 		case OrderIds.patrol:
 			receiver.targetOk(target);
+			break;
+		case OrderIds._locustwander:
+			// Only the locusts' own ability gives it.
+			if (autoOrder) {
+				receiver.targetOk(target);
+			}
+			else {
+				receiver.orderIdNotAccepted();
+			}
 			break;
 		case OrderIds.attack:
 			// Measured on 1.29: a unit without an attack (transport ship) takes an attack-move and moves.
@@ -250,15 +260,33 @@ public class CAbilityMove extends AbstractCAbility {
 			return patrolBehavior;
 		}
 		else {
-			return caster.getMoveBehavior().reset(moveOrderId(orderId), point);
+			return caster.getMoveBehavior().reset(moveOrderId(orderId), insideMap(game, point));
 		}
 	}
 
+	private static final float MAP_EDGE_MARGIN = 128f;
+
+	/** The point a unit walks to for an order to this point: one at the edge of the map or beyond it is pulled in. */
+	public static AbilityPointTarget insideMap(final CSimulation game, final AbilityPointTarget point) {
+		final PathingGrid grid = game.getPathingGrid();
+		if (grid == null) {
+			return point;
+		}
+		final float west = grid.getWorldX(0) - 16f;
+		final float south = grid.getWorldY(0) - 16f;
+		final float x = Math.max(west + MAP_EDGE_MARGIN,
+				Math.min(point.x, (west + (grid.getWidth() * 32f)) - MAP_EDGE_MARGIN));
+		final float y = Math.max(south + MAP_EDGE_MARGIN,
+				Math.min(point.y, (south + (grid.getHeight() * 32f)) - MAP_EDGE_MARGIN));
+		return (x == point.x) && (y == point.y) ? point : new AbilityPointTarget(x, y);
+	}
+
 	/**
-	 * Measured on 1.29: the AI's own move (851988) walks as a move does, past enemies, and the unit reads that id.
+	 * Measured on 1.29: the AI's own move (851988) walks as a move does, past enemies, and the unit reads that id. So
+	 * does the flight of a locust (852557).
 	 */
 	private static int moveOrderId(final int orderId) {
-		return orderId == OrderIds.AImove ? OrderIds.AImove : OrderIds.move;
+		return (orderId == OrderIds.AImove) || (orderId == OrderIds._locustwander) ? orderId : OrderIds.move;
 	}
 
 	@Override

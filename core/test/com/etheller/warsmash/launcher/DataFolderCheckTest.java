@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -187,8 +189,8 @@ class DataFolderCheckTest {
 
 	@Test
 	void versionsBeforeTheFirstSupportedOneAreUnsupported() {
-		assertEquals(true, DataFolderCheck.isUnsupportedCascVersion("1.30.4.11274"));
-		assertEquals(true, DataFolderCheck.isUnsupportedCascVersion("version 1.30.4.11274"));
+		assertEquals(false, DataFolderCheck.isUnsupportedCascVersion("1.30.4.11274"));
+		assertEquals(false, DataFolderCheck.isUnsupportedCascVersion("version 1.30.4.11274"));
 		assertEquals(true, DataFolderCheck.isUnsupportedCascVersion("1.29.2.9231"));
 		assertEquals(false, DataFolderCheck.isUnsupportedCascVersion("1.31.1.12164"));
 		assertEquals(false, DataFolderCheck.isUnsupportedCascVersion("version 1.32.10.19151"));
@@ -197,14 +199,27 @@ class DataFolderCheckTest {
 		assertEquals(false, DataFolderCheck.isUnsupportedCascVersion(null));
 	}
 
+	/** The engine reads the Classic files of 1.30 from the folders its storage names like the old archives. */
 	@Test
-	void version130IsReportedAsUnsupportedByTheContentCheck() throws IOException {
+	void version130IsPlayedWhereItIs() throws IOException {
 		buildInfoRows("eu|1|Windows EU? enUS speech?:Windows EU? enUS text?|1.30.4.11274");
-		assertEquals(true, DataFolderCheck.isUnsupportedCasc(this.folder));
+		assertEquals(false, DataFolderCheck.isUnsupportedCasc(this.folder));
+		assertEquals(Arrays.asList(), DataContentCheck.check(DataFolderCheck.Kind.CASC, this.folder));
+		buildInfoRows("eu|1|Windows EU? enUS speech?:Windows EU? enUS text?|1.29.2.9231");
 		assertEquals(Arrays.asList(DataContentCheck.Problem.UNSUPPORTED_VERSION),
 				DataContentCheck.check(DataFolderCheck.Kind.CASC, this.folder));
-		buildInfoRows("cn|1|Windows CN? zhCN text?|1.31.1.12164");
-		assertEquals(Arrays.asList(), DataContentCheck.check(DataFolderCheck.Kind.CASC, this.folder));
+	}
+
+	/** 1.30 has its melee maps beside the storage, not in it. */
+	@Test
+	void theFolderOfA130InstallWithMapsIsASourceToo() throws IOException {
+		assertEquals(true, new File(this.folder, "Maps").mkdirs());
+		buildInfoRows("eu|1|Windows EU? enUS text?|1.30.4.11274");
+		final String section = DataFolderCheck.dataSourcesSection(DataFolderCheck.Kind.CASC, this.folder);
+		assertEquals(true, section.contains("Count=2\n"));
+		assertEquals(true, section.contains("Type01=Folder\nPath01=\"" + this.folder.getAbsolutePath() + "\""));
+		buildInfoRows("eu|1|Windows EU? enUS text?|1.31.1.12164");
+		assertEquals(true, DataFolderCheck.dataSourcesSection(DataFolderCheck.Kind.CASC, this.folder).contains("Count=1\n"));
 	}
 
 	private void installLayout(final boolean config) throws IOException {
@@ -228,6 +243,67 @@ class DataFolderCheckTest {
 		installLayout(true);
 		assertEquals(null, DataFolderCheck.missingCascFile(this.folder));
 		assertEquals(DataFolderCheck.Kind.CASC, DataFolderCheck.detect(this.folder));
+	}
+
+	/** An index whose entries point at the archives of these numbers, the last one an entry that names no data. */
+	private void index(final String name, final int... archives) throws IOException {
+		final int entry = 9 + 5 + 4;
+		final ByteBuffer file = ByteBuffer.allocate(32 + 8 + (archives.length * entry)).order(ByteOrder.LITTLE_ENDIAN);
+		file.putInt(16).putInt(0).putShort((short) 7).put((byte) 0).put((byte) 0).put((byte) 4).put((byte) 5).put((byte) 9)
+				.put((byte) 30).putLong(1L << 40);
+		file.position(32);
+		file.putInt(archives.length * entry).putInt(0);
+		for (int i = 0; i < archives.length; i++) {
+			file.put(new byte[] { (byte) i, 0, 0, 0, 0, 0, 0, 0, 0 });
+			final long offset = ((long) archives[i] << 30) + 1000;
+			for (int shift = 32; shift >= 0; shift -= 8) {
+				file.put((byte) (offset >>> shift));
+			}
+			file.putInt(i == (archives.length - 1) ? 0 : 500);
+		}
+		Files.write(new File(this.folder, "Data/data/" + name + ".idx").toPath(), file.array());
+	}
+
+	private void archive(final String name) throws IOException {
+		Files.write(new File(this.folder, "Data/data/" + name).toPath(), new byte[] { 1 });
+	}
+
+	@Test
+	void anInstallWithoutAllItsArchivesIsToldIncomplete() throws Exception {
+		installLayout(true);
+		index("0000000001", 0, 7, 9);
+		index("000000000a", 0, 1, 2, 12, 9);
+		index("0f00000001", 3, 4, 9);
+		for (final String name : new String[] { "data.001", "data.002", "data.003", "data.004", "data.012" }) {
+			archive(name);
+		}
+		assertEquals(Arrays.asList(), DataFolderCheck.missingArchives(this.folder));
+
+		Files.delete(new File(this.folder, "Data/data/data.012").toPath());
+		Files.delete(new File(this.folder, "Data/data/data.002").toPath());
+		assertEquals(DataFolderCheck.Kind.CASC, DataFolderCheck.detect(this.folder));
+		assertEquals(Arrays.asList("data.002", "data.012"), DataFolderCheck.missingArchives(this.folder));
+		assertIncomplete("data.002, data.012", "1.31.1.12164");
+
+		for (final String name : new String[] { "data.000", "data.001" }) {
+			Files.delete(new File(this.folder, "Data/data/" + name).toPath());
+		}
+		assertEquals(DataFolderCheck.Kind.NONE, DataFolderCheck.detect(this.folder));
+		assertIncomplete("data.000, data.001, data.002, …", "1.31.1.12164");
+	}
+
+	private void assertIncomplete(final String archives, final String version) throws Exception {
+		final GameSetup.Found found = new PackerSetup().inspect(this.folder);
+		assertEquals(true, found.blocked());
+		assertEquals(version, found.gameVersion);
+		assertEquals(Arrays.asList("setup_problem_incomplete " + archives), GameSetupText.blockedLines(found.problems,
+				(name, arguments) -> name + " " + arguments[0]));
+	}
+
+	@Test
+	void aFolderThatIsNoInstallLacksNoArchives() throws IOException {
+		assertEquals(Arrays.asList(), DataFolderCheck.missingArchives(this.folder));
+		assertEquals(false, DataFolderCheck.lacksFirstArchive(this.folder));
 	}
 
 	@Test

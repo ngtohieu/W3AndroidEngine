@@ -10,6 +10,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -21,6 +22,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
 
 /** A burrow with a crew, whatever becomes of it: who is out again, and how fast it shoots with whom it has left. */
 class BurrowLifeTest extends SimulationTestWorld {
@@ -75,7 +78,10 @@ class BurrowLifeTest extends SimulationTestWorld {
 		return hold.contains(peon);
 	}
 
-	/** Each of the weapons shoots as fast as its type says, times the crew; without a crew it does not shoot. */
+	/**
+	 * Measured on 1.29: one to four Peons in a burrow whose weapon has 4 s shoot every 2, 1.33, 1 and 0.8 s, so each adds
+	 * its whole speed once more; without a crew it does not shoot.
+	 */
 	private void assertRates(final String when) {
 		final CAbilityCargoHold hold = this.burrow.getCargoData();
 		assertEquals(hold.isEmpty(), this.burrow.isDisableAttacks(), when);
@@ -86,9 +92,28 @@ class BurrowLifeTest extends SimulationTestWorld {
 		final List<CUnitAttack> ofType = this.burrow.getUnitType().getAttacks();
 		assertEquals(ofType.size(), own.size(), when);
 		for (int i = 0; i < own.size(); i++) {
-			assertEquals(ofType.get(i).getCooldownTimeBase() / hold.getCargoCount(), own.get(i).getCooldownTimeBase(), 1e-5f,
+			assertEquals(ofType.get(i).getCooldownTime() / (hold.getCargoCount() + 1), own.get(i).getCooldownTime(), 1e-5f,
 					when + " weapon " + i + " with " + hold.getCargoCount());
 		}
+	}
+
+	/** Another bonus is added to that of the crew. */
+	@Test
+	void aBonusOfTheAttackSpeedIsAddedToTheCrews() throws IOException {
+		makeGame();
+		this.burrow = create(BURROW, OWNER, 2048, 2048);
+		for (int i = 0; i < 2; i++) {
+			this.crew.add(create(PEON, OWNER, 2048 - 200, 2048 + (40 * i)));
+		}
+		this.burrow.addNonStackingStatBuff(this.game,
+				new NonStackingStatBuff(NonStackingStatBuffType.ATKSPD, "test", 0.4f));
+		run(1);
+		final float base = this.burrow.getUnitType().getAttacks().get(0).getCooldownTime();
+		final CUnitAttack attack = this.burrow.getUnitSpecificAttacks().get(0);
+		assertTrue(board(this.crew.get(0)));
+		assertEquals(base / 2.4f, attack.getCooldownTime(), 1e-5f);
+		assertTrue(board(this.crew.get(1)));
+		assertEquals(base / 3.4f, attack.getCooldownTime(), 1e-5f);
 	}
 
 	private void happen(final Event event) {
@@ -171,7 +196,7 @@ class BurrowLifeTest extends SimulationTestWorld {
 			else if ((this.burrow != null) && !this.burrow.isDead() && !this.burrow.isRemovedFromGame()) {
 				assertFalse(this.burrow.isDisableAttacks(), when);
 				final CUnitAttack attack = this.burrow.getUnitSpecificAttacks().get(0);
-				assertEquals(this.burrow.getUnitType().getAttacks().get(0).getCooldownTimeBase(), attack.getCooldownTimeBase(),
+				assertEquals(this.burrow.getUnitType().getAttacks().get(0).getCooldownTime(), attack.getCooldownTime(),
 						1e-5f, when);
 			}
 			this.crew.removeIf((peon) -> peon == null);

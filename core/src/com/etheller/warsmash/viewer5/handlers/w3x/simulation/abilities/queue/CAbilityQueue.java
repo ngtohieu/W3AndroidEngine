@@ -238,8 +238,9 @@ public final class CAbilityQueue extends AbstractCAbility {
 			final boolean autoOrder) {
 		if (orderId == OrderIds.cancel) {
 			caster.cancelLastBuildQueueItem(game);
+			return null;
 		}
-		else if (!caster.isDead() && !caster.isRemovalPending() && isStillUsable(game, caster, playerIndex, orderId)) {
+		if (!caster.isDead() && !caster.isRemovalPending() && isStillUsable(game, caster, playerIndex, orderId)) {
 			final War3ID rawcode = new War3ID(orderId);
 			if (this.unitsTrained.contains(rawcode)) {
 				caster.queueTrainingUnit(game, rawcode);
@@ -248,7 +249,8 @@ public final class CAbilityQueue extends AbstractCAbility {
 				caster.queueResearch(game, rawcode);
 			}
 		}
-		return null;
+		// Measured on 1.29: the order leaves none behind, and ends the one the building was on.
+		return caster.endOrderAtOnce();
 	}
 
 	/** A script of the order's events may have taken away what the order needs. */

@@ -40,6 +40,9 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 	private boolean pausedByFocus;
 	private boolean playingBeforeFocusLoss;
 	private boolean playOnce;
+	// While thematic music plays: it does, and the music it cut in on, null if there was none
+	private boolean thematic;
+	private SavedMusicPlace interrupted;
 	// Asking a player whether it plays is a call into the media framework that now and then takes milliseconds;
 	// a playing track is checked twice a second, not every frame.
 	private static final long PLAYING_CHECK_NANOS = 500_000_000L;
@@ -86,6 +89,8 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 			}
 			if ((this.currentPaths == null) || (this.currentPaths.length == 0)
 					|| (this.failedStarts >= Math.max(2, this.currentPaths.length))) {
+				// No track of it plays, so none will end and give the other music back.
+				endThematicMusic();
 				return;
 			}
 			if (this.currentMusic != null) {
@@ -101,7 +106,12 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 				}
 			}
 			if (this.playOnce && this.currentMusicStarted) {
-				playDefaultMusic();
+				if (this.thematic) {
+					endThematicMusic();
+				}
+				else {
+					playDefaultMusic();
+				}
 				return;
 			}
 			if (System.nanoTime() - this.nextStartNanos < 0) {
@@ -201,8 +211,37 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 	}
 
 	@Override
+	public void playThematicMusic(final String musicField, final int fromMSecs) {
+		// One thematic track over another leaves the same music to go back to
+		final SavedMusicPlace before = this.thematic ? this.interrupted : getPlace();
+		playMusicEx(musicField, false, 0, fromMSecs, -1);
+		this.playOnce = true;
+		this.thematic = true;
+		this.interrupted = before;
+	}
+
+	@Override
+	public void endThematicMusic() {
+		if (!this.thematic) {
+			return;
+		}
+		final SavedMusicPlace before = this.interrupted;
+		this.thematic = false;
+		this.playOnce = false;
+		if (before != null) {
+			goOnFrom(before);
+		}
+		else {
+			stopMusic();
+			playDefaultMusic();
+		}
+	}
+
+	@Override
 	public Music playMusicEx(String musicField, boolean random, int index, int fromMSecs, int fadeInMSecs) {
 		this.playOnce = false;
+		this.thematic = false;
+		this.interrupted = null;
 		stopMusic();
 		if (musicField == null) {
 			return null;
@@ -285,6 +324,9 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 
 	@Override
 	public SavedMusicPlace getPlace() {
+		if (this.thematic) {
+			return this.interrupted;
+		}
 		if ((this.currentMusic == null) || this.playOnce) {
 			return null;
 		}

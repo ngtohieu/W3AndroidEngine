@@ -126,6 +126,7 @@ final class NativeCaller {
 				if ((index == -1) || (++learnt > NativeArguments.MOST_ARGUMENTS)) {
 					return exc;
 				}
+				arguments.asked[index] = matcher.group(2);
 				arguments.objects[index] = objectOf(Class.forName(matcher.group(2)), arguments.unit);
 			}
 		}

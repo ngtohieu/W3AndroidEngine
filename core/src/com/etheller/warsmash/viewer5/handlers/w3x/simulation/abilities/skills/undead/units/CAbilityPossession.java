@@ -138,7 +138,10 @@ public class CAbilityPossession extends CAbilityTargetSpellBase implements Saved
 			this.lightning = null;
 		}
 		if (this.casterBuff != null) {
-			caster.remove(game, this.casterBuff);
+			// A caster removed in the events of its cast never got it.
+			if (caster.getAbilities().contains(this.casterBuff)) {
+				caster.remove(game, this.casterBuff);
+			}
 			this.casterBuff = null;
 		}
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
@@ -168,6 +171,8 @@ public class CAbilityPossession extends CAbilityTargetSpellBase implements Saved
 					@Override
 					public void onHit(final CSimulation game, final CProjectile projectile,
 							final AbilityTarget target) {
+						// Measured on 1.29: the caster dies, and scripts are told so; it does not just go.
+						projectile.getSource().kill(game);
 						final CUnit possessed = target.visit(AbilityTargetUnitVisitor.INSTANCE);
 						if ((possessed == null) || possessed.isRemovedFromGame()
 								|| game.isRemovalPending(possessed)) {
@@ -179,10 +184,10 @@ public class CAbilityPossession extends CAbilityTargetSpellBase implements Saved
 						if (!possessed.isDead() && !possessed.isHidden()) {
 							possessed.changeOwner(game, newOwner, true);
 							possessed.markTakenBySpell(game);
+							possessed.fireStopOrderEvents(game);
 						}
 					}
 				});
 		caster.setHidden(true);
-		game.removeUnit(caster);
 	}
 }

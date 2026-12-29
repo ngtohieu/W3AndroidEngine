@@ -11,6 +11,9 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.launcher.LauncherText;
+import com.etheller.warsmash.launcher.MapIssue;
+import com.etheller.warsmash.launcher.SavedMaps;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -43,6 +46,9 @@ public final class SavedGameDialog {
 
 		/** Whether the save can be loaded from here: in a game, a save of its map is also held against its scripts. */
 		SavedGame.Loadability loadability(FileHandle file);
+
+		/** Where the maps of the saves are looked for; the list closes it. */
+		SavedMaps savedMaps();
 
 		void closed();
 
@@ -102,7 +108,8 @@ public final class SavedGameDialog {
 	private boolean showing;
 	private boolean selectionLoadable;
 	private StringFrame reasonText;
-	private final Map<String, SavedGame.Loadability> loadability = new HashMap<>();
+	/** Why each save of the list cannot be loaded, in words for the player; not in it is one that can. */
+	private final Map<String, String> loadProblems = new HashMap<>();
 	private float keyboardLift;
 	/** How much lower the list is than its file has it, which brings what stands under it up by as much. */
 	private float listCut;
@@ -155,9 +162,9 @@ public final class SavedGameDialog {
 			if ((item != null) && this.saveOnly.isVisible()) {
 				this.nameBox.setText(item, rootFrame, uiViewport);
 			}
-			final SavedGame.Loadability state = item == null ? null : this.loadability.get(item);
-			this.selectionLoadable = this.loadOnly.isVisible() && (state == SavedGame.Loadability.LOADABLE);
-			showReason(this.loadOnly.isVisible() && (state != null) ? reasonOf(state) : "");
+			final String problem = (item != null) && this.loadOnly.isVisible() ? this.loadProblems.get(item) : null;
+			this.selectionLoadable = (item != null) && this.loadOnly.isVisible() && (problem == null);
+			showReason(problem == null ? "" : problem);
 			updateButtons();
 		});
 		fileListFrame.add(this.fileList);
@@ -283,24 +290,37 @@ public final class SavedGameDialog {
 	}
 
 	private void showFiles(final boolean forLoading) {
-		this.loadability.clear();
+		final List<String> names = CSaveStorage.savedGameNames();
+		this.loadProblems.clear();
+		if (forLoading) {
+			findLoadProblems(names);
+		}
 		final List<AbstractListItemProperty> items = new ArrayList<>();
-		for (final String name : CSaveStorage.savedGameNames()) {
-			Color color = null;
-			if (forLoading) {
-				final SavedGame.Loadability state = this.host.loadability(CSaveStorage.savedGame(name));
-				this.loadability.put(name, state);
-				if (state != SavedGame.Loadability.LOADABLE) {
-					color = Color.GRAY;
-				}
-			}
-			items.add(new ListItemStringProperty(name, color));
+		for (final String name : names) {
+			items.add(new ListItemStringProperty(name, this.loadProblems.containsKey(name) ? Color.GRAY : null));
 		}
 		this.fileList.setSelectedIndex(-1);
 		this.fileList.setItems(items, this.rootFrame, this.uiViewport);
 		this.rootFrame.setText(this.reasonText, "");
 		showContainer(this.saveLoadContainer);
 		this.saveAndLoad.setVisible(true);
+	}
+
+	private void findLoadProblems(final List<String> names) {
+		try (SavedMaps maps = this.host.savedMaps()) {
+			for (final String name : names) {
+				final FileHandle file = CSaveStorage.savedGame(name);
+				final SavedGame.Loadability state = this.host.loadability(file);
+				if (state != SavedGame.Loadability.LOADABLE) {
+					this.loadProblems.put(name, reasonOf(state));
+					continue;
+				}
+				final MapIssue issue = SavedGame.mapIssue(file, maps);
+				if (issue != MapIssue.NONE) {
+					this.loadProblems.put(name, "|CFFFF0000" + LauncherText.inGame(issue.message));
+				}
+			}
+		}
 	}
 
 	private void showContainer(final UIFrame container) {
@@ -531,6 +551,7 @@ public final class SavedGameDialog {
 		this.listCut = cut;
 	}
 
+	/** Placed from the window's top, which stays: the container without a place of its own moves when the window gets lower. */
 	private final class Placed {
 		private final AbstractRenderableFrame frame;
 		private final boolean shrinks;
@@ -543,7 +564,7 @@ public final class SavedGameDialog {
 			this.frame = frame;
 			this.shrinks = shrinks;
 			final Rectangle at = frame.getRenderBounds();
-			final Rectangle window = ((AbstractRenderableFrame) SavedGameDialog.this.saveLoadContainer).getRenderBounds();
+			final Rectangle window = SavedGameDialog.this.holder.getRenderBounds();
 			this.left = at.x - window.x;
 			this.down = (at.y + at.height) - (window.y + window.height);
 			this.width = at.width;
@@ -552,7 +573,7 @@ public final class SavedGameDialog {
 
 		private void place(final float cut) {
 			this.frame.clearFramePointAssignments();
-			this.frame.addSetPoint(new SetPoint(FramePoint.TOPLEFT, SavedGameDialog.this.saveLoadContainer,
+			this.frame.addSetPoint(new SetPoint(FramePoint.TOPLEFT, SavedGameDialog.this.holder,
 					FramePoint.TOPLEFT, this.left, this.down + (this.shrinks ? 0 : cut)));
 			this.frame.setWidth(this.width);
 			this.frame.setHeight(this.height - (this.shrinks ? cut : 0));

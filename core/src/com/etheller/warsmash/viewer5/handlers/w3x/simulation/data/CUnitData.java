@@ -56,6 +56,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityQueue;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityRally;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityReviveHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.sappers.CAbilityKaboom;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.upgrade.CAbilityUpgrade;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
@@ -88,7 +90,8 @@ public class CUnitData {
 	private static final String MOVEMENT_SPEED_BASE = "spd"; // replaced from 'umvs'
 	private static final String MOVEMENT_SPEED_MAX = "maxSpd";
 	private static final String MOVEMENT_SPEED_MIN = "minSpd";
-	private static final int HIGHEST_UNIT_SPEED = 522;
+	/** No unit moves faster than this, whatever its type or a spell says. */
+	public static final int HIGHEST_UNIT_SPEED = 522;
 	private static final String PROPULSION_WINDOW = "propWin"; // replaced from 'uprw'
 	private static final String TURN_RATE = "turnRate"; // replaced from 'umvr'
 	private static final String ORIENTATION_INTERPOLATION = "orientInterp"; // replaced from 'uori'
@@ -390,6 +393,36 @@ public class CUnitData {
 				getEnabledAttacks(unitSpecificAttacks, unitTypeInstance.getAttacksEnabled()));
 	}
 
+	/**
+	 * The autocast the type names is on. Measured on 1.29: the Kaboom of a unit of Neutral Hostile is on as it is made, that
+	 * of a player's unit is off.
+	 */
+	private static boolean isAutocastOnAsMade(final CSimulation simulation, final CUnit unit, final War3ID defaultAutocast,
+			final War3ID abilityId, final CAbility ability) {
+		return ability instanceof CAbilityKaboom ? simulation.isNeutralAggressive(unit.getPlayerIndex())
+				: abilityId.equals(defaultAutocast);
+	}
+
+	/**
+	 * The entry of the type's ability list that starts with its autocast on. The type names the base code of the spell
+	 * (Anhe) where the list holds a variant of it (Anh1).
+	 */
+	private War3ID findDefaultAutocast(final CUnitType type) {
+		final War3ID named = type.getDefaultAutocastAbility();
+		if (named != null) {
+			for (final War3ID listed : type.getAbilityList()) {
+				if (listed.equals(named)) {
+					return listed;
+				}
+				final CAbilityType<?> abilityType = this.abilityData.getAbilityType(listed);
+				if ((abilityType != null) && named.equals(abilityType.getCode())) {
+					return listed;
+				}
+			}
+		}
+		return null;
+	}
+
 	public void addDefaultAbilitiesToUnit(final CSimulation simulation, final HandleIdAllocator handleIdAllocator,
 			final CUnitType unitTypeInstance, final boolean resetMana, final int manaInitial, final int speed,
 			final CUnit unit) {
@@ -459,6 +492,7 @@ public class CUnitData {
 			// reset initial mana after the value is adjusted for hero data
 			unit.setMana(manaInitial);
 		}
+		final War3ID defaultAutocast = findDefaultAutocast(unitTypeInstance);
 		for (final War3ID ability : unitTypeInstance.getAbilityList()) {
 			final CLevelingAbility existingAbility = unit
 					.getAbility(GetAbilityByRawcodeVisitor.getInstance().reset(ability));
@@ -467,13 +501,13 @@ public class CUnitData {
 				if (createAbility != null) {
 					unit.add(simulation, createAbility);
 				}
-				if (ability.equals(unitTypeInstance.getDefaultAutocastAbility())
-						&& (createAbility instanceof CAutocastAbility)) {
+				if ((createAbility instanceof CAutocastAbility)
+						&& isAutocastOnAsMade(simulation, unit, defaultAutocast, ability, createAbility)) {
 					((CAutocastAbility) createAbility).setAutoCastOn(simulation, unit, true, true);
 				}
 			}
 			else {
-				if (ability.equals(unitTypeInstance.getDefaultAutocastAbility())
+				if (ability.equals(defaultAutocast)
 						&& (existingAbility instanceof CAutocastAbility)) {
 					((CAutocastAbility) existingAbility).setAutoCastOn(simulation, unit, true, true);
 				}
@@ -597,6 +631,7 @@ public class CUnitData {
 				}
 			}
 		}
+		final War3ID defaultAutocast = findDefaultAutocast(unitTypeInstance);
 		for (final War3ID ability : unitTypeInstance.getAbilityList()) {
 			final CLevelingAbility existingAbility = unit
 					.getAbility(GetAbilityByRawcodeVisitor.getInstance().reset(ability));
@@ -605,13 +640,13 @@ public class CUnitData {
 				if (createAbility != null) {
 					unit.add(simulation, createAbility);
 				}
-				if (ability.equals(unitTypeInstance.getDefaultAutocastAbility())
-						&& (createAbility instanceof CAutocastAbility)) {
+				if ((createAbility instanceof CAutocastAbility)
+						&& isAutocastOnAsMade(simulation, unit, defaultAutocast, ability, createAbility)) {
 					((CAutocastAbility) createAbility).setAutoCastOn(simulation, unit, true, true);
 				}
 			}
 			else {
-				if (ability.equals(unitTypeInstance.getDefaultAutocastAbility())
+				if (ability.equals(defaultAutocast)
 						&& (existingAbility instanceof CAutocastAbility)) {
 					((CAutocastAbility) existingAbility).setAutoCastOn(simulation, unit, true, true);
 				}
@@ -896,8 +931,9 @@ public class CUnitData {
 	public static List<War3ID> parseIDList(final List<String> structuresBuiltString) {
 		final List<War3ID> structuresBuilt = new ArrayList<>();
 		for (final String structuresBuiltStringItem : structuresBuiltString) {
-			if (structuresBuiltStringItem.length() == 4) {
-				structuresBuilt.add(War3ID.fromString(structuresBuiltStringItem));
+			final String id = War3ID.listEntry(structuresBuiltStringItem);
+			if (id.length() == 4) {
+				structuresBuilt.add(War3ID.fromString(id));
 			}
 		}
 		return structuresBuilt;
@@ -906,8 +942,9 @@ public class CUnitData {
 	public static Set<War3ID> parseIDSet(final List<String> structuresBuiltString) {
 		final Set<War3ID> structuresBuilt = new HashSet<>();
 		for (final String structuresBuiltStringItem : structuresBuiltString) {
-			if (structuresBuiltStringItem.length() == 4) {
-				structuresBuilt.add(War3ID.fromString(structuresBuiltStringItem));
+			final String id = War3ID.listEntry(structuresBuiltStringItem);
+			if (id.length() == 4) {
+				structuresBuilt.add(War3ID.fromString(id));
 			}
 		}
 		return structuresBuilt;
@@ -917,8 +954,8 @@ public class CUnitData {
 			final List<String> requirementsLevelsString) {
 		final List<CUnitTypeRequirement> requirements = new ArrayList<>();
 		for (int i = 0; i < requirementsString.size(); i++) {
-			final String item = requirementsString.get(i);
-			if (!item.isEmpty() && (item.length() == 4)) {
+			final String item = War3ID.listEntry(requirementsString.get(i));
+			if (item.length() == 4) {
 				int level;
 				if (i < requirementsLevelsString.size()) {
 					level = SafeParse.parseInt(requirementsLevelsString.get(i), 1);

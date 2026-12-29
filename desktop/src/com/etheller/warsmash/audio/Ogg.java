@@ -17,13 +17,22 @@
 package com.etheller.warsmash.audio;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.StreamUtils;
 
 /** @author Nathan Sweet */
 public class Ogg {
+	private static final int PAGE_HEADER = 27;
+	/** The smallest share of its samples a file is made to: 45 kbit a second for 44.1 kHz stereo. */
+	private static final long MOST_EXPANSION = 32;
+
 	static public class Music extends OpenALMusic {
 		private OggInputStream input;
 		private OggInputStream previousInput;
@@ -79,8 +88,9 @@ public class Ogg {
 		}
 		OggInputStream input = null;
 		try {
-			input = new OggInputStream(stream);
-			final OggPcm.Collector output = new OggPcm.Collector(Math.max(4096, (int) Math.min(input.getLength() * 8L, 1 << 24)));
+			final byte[] file = stream.readAllBytes();
+			input = new OggInputStream(new ByteArrayInputStream(file));
+			final OggPcm.Collector output = new OggPcm.Collector(expectedPcmBytes(file, input.getChannels()));
 			final byte[] buffer = new byte[2048];
 			while (!input.atEnd()) {
 				final int length = input.read(buffer);
@@ -91,9 +101,32 @@ public class Ogg {
 			}
 			return output.toPcm(input.getChannels(), input.getSampleRate());
 		}
+		catch (final IOException e) {
+			throw new GdxRuntimeException("Error reading audio data.", e);
+		}
 		finally {
 			StreamUtils.closeQuietly(input);
 		}
+	}
+
+	/**
+	 * The bytes the samples of a file take, as its last page says: room that has to grow holds a long sound three times
+	 * over while it is copied. A damaged file can claim gigabytes, so past what a file of this size can hold the usual
+	 * share of it is taken.
+	 */
+	static int expectedPcmBytes(final byte[] file, final int channels) {
+		final long usual = Math.max(4096, Math.min(file.length * 8L, 1 << 24));
+		for (int at = file.length - PAGE_HEADER; at >= 0; at--) {
+			if ((file[at] == 'O') && (file[at + 1] == 'g') && (file[at + 2] == 'g') && (file[at + 3] == 'S')) {
+				final long samples = ByteBuffer.wrap(file, at + 6, 8).order(ByteOrder.LITTLE_ENDIAN).getLong();
+				final long most = Math.min(file.length * MOST_EXPANSION, Integer.MAX_VALUE - 8);
+				if ((samples > 0) && (samples <= (most / (channels * 2L)))) {
+					return (int) (samples * channels * 2L);
+				}
+				break;
+			}
+		}
+		return (int) usual;
 	}
 
 	static public class Sound extends OpenALSound {

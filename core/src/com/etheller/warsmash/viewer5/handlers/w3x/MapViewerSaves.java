@@ -8,7 +8,9 @@ import com.badlogic.gdx.graphics.Color;
 import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderFogGhost;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFogGhost;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
@@ -105,6 +107,7 @@ final class MapViewerSaves {
 		state.fogHeightMax = fog.heightMax;
 		state.fogDrawOverSky = fog.drawOverSky;
 		state.waterColor = viewer.waterColor;
+		state.hdWater = viewer.hdWater;
 		state.allyColorFilterState = viewer.getAllyColorFilter().getState();
 		state.occlusion = viewer.viewSettings.occlusion;
 		state.worldFogBoundary = viewer.viewSettings.worldFogBoundary;
@@ -117,6 +120,10 @@ final class MapViewerSaves {
 		captureSound(viewer.soundMixer, state);
 		state.looks = captureLooks(viewer.doodads, viewer.widgets.destructables);
 		state.unitLooks = captureUnitLooks(viewer.units);
+		state.fogGhosts = new ArrayList<>();
+		for (final RenderFogGhost ghost : viewer.fogGhosts) {
+			state.fogGhosts.add(ghost.capture(viewer));
+		}
 		return state;
 	}
 
@@ -216,6 +223,9 @@ final class MapViewerSaves {
 		if (state.waterColor != null) {
 			viewer.setWaterBaseColor(state.waterColor);
 		}
+		if (state.hdWater != null) {
+			viewer.setHdWater(state.hdWater);
+		}
 		viewer.getAllyColorFilter().setState(state.allyColorFilterState);
 		viewer.viewSettings.occlusion = state.occlusion;
 		viewer.viewSettings.waterDeforms = state.waterDeforms;
@@ -236,6 +246,14 @@ final class MapViewerSaves {
 		}
 		if (state.unitLooks != null) {
 			restoreUnitLooks(viewer, state.unitLooks);
+		}
+		if (state.fogGhosts != null) {
+			for (final SavedFogGhost saved : state.fogGhosts) {
+				final RenderFogGhost ghost = RenderFogGhost.restore(viewer, saved);
+				if (ghost != null) {
+					viewer.fogGhosts.add(ghost);
+				}
+			}
 		}
 		if (viewer.interfaceStateKeeper != null) {
 			viewer.interfaceStateKeeper.restoreInterfaceState(state);

@@ -56,6 +56,11 @@ public class ABActionCreateUnit implements ABSingleAction {
 			return;
 		}
 		
+		// Measured on 1.29: a ward ordered onto a building stands beside it, not inside.
+		if (createdUnit.getClassifications().contains(CUnitClassification.WARD) && !createdUnit.isBuilding()) {
+			createdUnit.standBesideUnwalkableGround(game);
+		}
+
 		final CAbilityTornadoDamage tornadoDamage = createdUnit.getFirstAbilityOfType(CAbilityTornadoDamage.class);
 		if (tornadoDamage != null) {
 			tornadoDamage.setCaster(caster);

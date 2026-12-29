@@ -49,6 +49,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -226,6 +227,37 @@ class WayGateWalkTest {
 				processor.update(this.game);
 			}
 		}
+		final TwoStagePathing twoStage = (TwoStagePathing) TestObjects.get(this.game, "twoStagePathing");
+		if (twoStage != null) {
+			twoStage.update(this.game);
+		}
+	}
+
+	private void switchOnTwoStagePathing() {
+		TestObjects.set(this.game, "twoStagePathing",
+				new TwoStagePathing(this.grid, this.game.getWorldCollision(), PLAYERS));
+	}
+
+	@Test
+	void theTwoStageSearchLeadsThroughGates() throws IOException {
+		for (final float collision : new float[] { 16, 32 }) {
+			setUp(true);
+			switchOnTwoStagePathing();
+			openGate(0, 0, 0, FAR);
+			final CUnit footman = walker(0, 1500, 3000, collision);
+			order(footman, OrderIds.move, 1500, 5000);
+			walk(3000);
+			assertAt(footman, 1500, 5000);
+			assertTrue(footman.getMoveBehavior().getLongWay().getGoal() != null);
+		}
+		setUp(true);
+		switchOnTwoStagePathing();
+		openGate(0, 0, 1500, 2000);
+		openGate(1500, 2500, 0, FAR);
+		final CUnit footman = walker(0, 0, 500, 16);
+		order(footman, OrderIds.move, 0, FAR + 500);
+		assertTrue(walk(3000) < 200);
+		assertAt(footman, 0, FAR + 500);
 	}
 
 	private static void assertAt(final CUnit unit, final float x, final float y) {
@@ -341,6 +373,19 @@ class WayGateWalkTest {
 				}
 			}
 		}
+	}
+
+	@Test
+	void aUnitComesOutACellEastOfTheDestination() throws IOException {
+		setUp(false);
+		final CUnit gate = openGate(0, 0, 0, FAR);
+		final CUnit footman = walker(0, 0, 0, 16);
+		assertTrue(ability(gate).teleport(this.game, gate, footman));
+		assertAt(footman, 32, FAR, 0.01f);
+		final CUnit second = walker(0, 0, 0, 16);
+		assertTrue(ability(gate).teleport(this.game, gate, second));
+		assertAt(second, 32, FAR, 64);
+		assertTrue(second.distance(footman) > 0);
 	}
 
 	/** Only headway on foot sets the count back: a blocked unit could else go to and fro through a pair without end. */
@@ -744,6 +789,69 @@ class WayGateWalkTest {
 			for (int j = -cells; j < cells; j++) {
 				this.grid.setTerrainFlag(building.getX() + (i * CELL) + 1, building.getY() + (j * CELL) + 1,
 						PathingFlags.UNWALKABLE, true);
+			}
+		}
+	}
+
+	/** Sends two units through each other in the same step; which of the orders the unit has that turns aside. */
+	private String firstToTurnAside(final float apart, final boolean leftFirst) throws IOException {
+		setUp(false);
+		final CUnit left = walker(0, 0, 0, 16);
+		final CUnit right = walker(0, apart, 0, 16);
+		if (leftFirst) {
+			order(left, OrderIds.move, apart + 600, 0);
+		}
+		order(right, OrderIds.move, -600, 0);
+		if (!leftFirst) {
+			order(left, OrderIds.move, apart + 600, 0);
+		}
+		final float y = left.getY();
+		for (int i = 0; i < 100; i++) {
+			step();
+			if (Math.abs(left.getY() - y) > 8) {
+				return leftFirst ? "first" : "second";
+			}
+			if (Math.abs(right.getY() - y) > 8) {
+				return leftFirst ? "second" : "first";
+			}
+		}
+		return null;
+	}
+
+	@Test
+	void ofTwoSentThroughEachOtherTheOneOrderedSecondTurnsAside() throws IOException {
+		for (final float apart : new float[] { 800, 810, 1100 }) {
+			assertEquals("second", firstToTurnAside(apart, true), "apart " + apart);
+			assertEquals("second", firstToTurnAside(apart, false), "apart " + apart);
+		}
+	}
+
+	@Test
+	void aUnitSentIntoAClosedRingEndsOnItsEastOrNorth() throws IOException {
+		for (final float collision : new float[] { 16, 32 }) {
+			for (int side = 0; side < 4; side++) {
+				setUp(false);
+				final int goalX = (int) (X / CELL) + 40;
+				final int goalY = (int) (Y / CELL) + 40;
+				for (int x = -6; x < 6; x++) {
+					for (int y = -6; y < 6; y++) {
+						if ((x < -4) || (x > 3) || (y < -4) || (y > 3)) {
+							this.grid.setCellPathing(goalX + x, goalY + y, PathingFlags.UNWALKABLE);
+						}
+					}
+				}
+				final float x = (goalX * CELL) - X;
+				final float y = (goalY * CELL) - Y;
+				final CUnit unit = walker(0, x + (side == 0 ? -600 : side == 1 ? 600 : 0),
+						y + (side == 2 ? -600 : side == 3 ? 600 : 0), collision);
+				order(unit, OrderIds.move, x, y);
+				for (int i = 0; i < 200; i++) {
+					step();
+				}
+				final float toEast = unit.getX() - X - x;
+				final float toNorth = unit.getY() - Y - y;
+				assertTrue((Math.max(toEast, toNorth) > 190) && (Math.min(toEast, toNorth) > -32),
+						"size " + collision + " from side " + side + " ended " + toEast + ", " + toNorth);
 			}
 		}
 	}

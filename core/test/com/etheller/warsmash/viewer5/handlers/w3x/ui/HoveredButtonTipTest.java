@@ -56,9 +56,12 @@ class HoveredButtonTipTest {
 		gate.update(1, 1, 1, 1, 0);
 		TestObjects.set(this.ui, "panelSetGate", gate);
 		TestObjects.set(this.ui, "tooltipFrame", new SimpleFrame("tip", null));
+		TestObjects.set(this.ui, "goldIcon", hidden());
 		TestObjects.set(this.ui, "simpleBuildTimeIndicator", hidden());
 		TestObjects.set(this.ui, "simpleBuildingBuildTimeIndicator", hidden());
 		TestObjects.set(this.ui, "simpleProgressIndicator", hidden());
+		TestObjects.set(this.ui, "goldIcon", new SimpleFrame("gold", null));
+		this.ui.goldIcon.setVisible(false);
 		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
 		TestObjects.set(this.ui, "infoPanel", new MeleeUIInfoPanel(this.ui));
 		TestObjects.set(this.ui, "tooltips", new MeleeUITooltips(this.ui));

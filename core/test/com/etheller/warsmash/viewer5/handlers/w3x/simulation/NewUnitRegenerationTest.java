@@ -330,7 +330,7 @@ class NewUnitRegenerationTest {
 	@Test
 	void aPausedNewUnitGainsAsItsUpdatesGive() {
 		final double[][] gained = gained(0.51, test -> {
-			test.unit.setPaused(true);
+			test.unit.setPaused(true, this.game);
 			test.unit.stats.manaRegenIntelligenceBonus = MANA_PER_SECOND;
 			test.unit.stats.currentManaRegenPerTick *= 2;
 		}, 0.02, 0.24);

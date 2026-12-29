@@ -13,7 +13,7 @@ import java.util.Random;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
-import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
@@ -127,13 +127,7 @@ public class CItemData {
 		final Map<War3ID, CItemType> types = hidden ? this.hiddenItemTypes : this.itemIdToItemType;
 		CItemType itemTypeInstance = types.get(typeId);
 		if (itemTypeInstance == null) {
-			final List<String> abilityListStringItems = itemType.getFieldAsList(ABILITY_LIST);
-			final List<War3ID> abilityList = new ArrayList<>();
-			for (final String abilityListStringItem : abilityListStringItems) {
-				if (abilityListStringItem.length() == 4) {
-					abilityList.add(War3ID.fromString(abilityListStringItem));
-				}
-			}
+			final List<War3ID> abilityList = CUnitData.parseIDList(itemType.getFieldAsList(ABILITY_LIST));
 
 			final War3ID cooldownGroup;
 			final String cooldownGroupString = itemType.getFieldAsString(COOLDOWN_GROUP, 0);
@@ -243,13 +237,14 @@ public class CItemData {
 		final RandomItemSet randomItemSet = level == -1 ? this.randomChoicesOfEveryLevel
 				: this.levelToRandomChoices.get(level);
 		if (randomItemSet == null) {
-			Log.warn("chooseRandomItem: no item set: " + level);
+			DataErrors.report(DataErrors.UNKNOWN_ID, "random item of level " + level,
+					"chooseRandomItem: no item set: " + level);
 			return null;
 		}
 		final List<War3ID> itemsOfClass = itemClass == CItemTypeJass.UNKNOWN ? randomItemSet.unclassifiedItems
 				: randomItemSet.classificationToItems.get(itemClass);
 		if ((itemsOfClass == null) || itemsOfClass.isEmpty()) {
-			Log.warn(
+			DataErrors.report(DataErrors.UNKNOWN_ID, "random item of class " + itemClass + " and level " + level,
 					"chooseRandomItem: no items of class: " + itemsOfClass + " from " + itemClass + " " + level);
 			return null;
 		}

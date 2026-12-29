@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,6 +104,10 @@ public final class LanClient {
 		}
 
 		public void onPlayerState(final int participant, final int controlScheme) {
+		}
+
+		/** The delay in ms of each participant's link to the host in a running game, 0 where it is not known. */
+		public void onDelays(final Map<Integer, Integer> delays) {
 		}
 
 		public void onGameEnd(final int reason) {
@@ -633,7 +638,7 @@ public final class LanClient {
 						nextCandidate();
 						return;
 					}
-					if (mayReconnect()) {
+					if (mayReconnect() || leaveUnheard()) {
 						retryLater(reason);
 						return;
 					}
@@ -694,6 +699,12 @@ public final class LanClient {
 		return this.config.reconnectMs > 0 && (this.inGame || (this.welcomedOnce && migrationEnabled()))
 				&& this.token != null && !this.leaving && !this.userClosed && !this.ended
 				&& !this.rejectedWhileReconnecting && this.mapState != MAP_FAILED && this.lastAddress != null;
+	}
+
+	/** Whether the player left while the link was looked for and this try broke before the host could be told. */
+	private boolean leaveUnheard() {
+		return this.leaving && reconnecting() && !this.welcomed && !this.userClosed
+				&& !this.rejectedWhileReconnecting;
 	}
 
 	private boolean migrationEnabled() {
@@ -891,6 +902,9 @@ public final class LanClient {
 			keepAddresses(ls);
 			if (this.phase != LanProtocol.STATE_LOBBY) {
 				// nothing else of the lobby counts once the game has started
+				if (this.phase == LanProtocol.STATE_IN_GAME) {
+					delaysChanged(ls);
+				}
 				return;
 			}
 			this.lastLobby = ls;
@@ -1812,6 +1826,21 @@ public final class LanClient {
 		});
 	}
 
+	/** Whether the player left a running game while its next host is looked for: that one is still to hear it. */
+	private boolean leavesDuringTheSearch() {
+		return this.leaving && this.migrating && this.promotedHost == null && this.phase != LanProtocol.STATE_LOBBY
+				&& this.setup != null && !this.userClosed && !this.ended;
+	}
+
+	/** Who leaves does not take the game over: the others find nobody here and go on to the one after it. */
+	private void stopStandingBy() {
+		if (this.standby != null) {
+			this.standby.turnAway();
+			this.standby.close();
+			this.standby = null;
+		}
+	}
+
 	private void nextCandidate() {
 		if (!this.migrating) {
 			return;
@@ -1822,7 +1851,10 @@ public final class LanClient {
 			this.candidateTimer.cancel();
 			this.candidateTimer = null;
 		}
-		if (this.leaving || this.userClosed || this.ended) {
+		if (leavesDuringTheSearch()) {
+			stopStandingBy();
+		}
+		else if (this.leaving || this.userClosed || this.ended) {
 			// the player is gone from the game, or the game is over: nothing to look for
 			this.migrating = false;
 			stopListening();
@@ -2013,6 +2045,24 @@ public final class LanClient {
 			}
 		}
 		return ids;
+	}
+
+	private void delaysChanged(final LanMessages.LobbyState lobby) {
+		final Map<Integer, Integer> delays = new HashMap<Integer, Integer>();
+		for (final LanData.SlotInfo s : lobby.slots) {
+			if (s.kind == LanProtocol.SLOT_HUMAN) {
+				delays.put(s.participantId, s.pingMs);
+			}
+		}
+		for (final LanData.ObserverInfo o : lobby.observers) {
+			delays.put(o.participantId, o.pingMs);
+		}
+		fire(new Runnable() {
+			@Override
+			public void run() {
+				LanClient.this.listener.onDelays(delays);
+			}
+		});
 	}
 
 	private void keepAddresses(final LanMessages.LobbyState lobby) {
@@ -2618,7 +2668,10 @@ public final class LanClient {
 				LanClient.this.leaving = true;
 				LanClient.this.leaveReason = reason;
 				// While the link is looked for, the host hears it when there is one again: see WELCOME.
-				if (LanClient.this.conn != null && (LanClient.this.welcomed || !reconnecting())) {
+				if (leavesDuringTheSearch()) {
+					stopStandingBy();
+				}
+				else if (LanClient.this.conn != null && (LanClient.this.welcomed || !reconnecting())) {
 					LanClient.this.conn.send(new LanMessages.Leave(reason));
 					LanClient.this.conn.closeAfterFlush(LEFT_REASON);
 				}
@@ -2634,7 +2687,7 @@ public final class LanClient {
 		return query(new Callable<Boolean>() {
 			@Override
 			public Boolean call() {
-				if (!LanClient.this.leaving || !reconnecting()) {
+				if (!LanClient.this.leaving || !(reconnecting() || leavesDuringTheSearch())) {
 					return false;
 				}
 				LanClient.this.afterLeaving = told;

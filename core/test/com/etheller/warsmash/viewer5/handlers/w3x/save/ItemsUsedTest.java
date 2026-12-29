@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -19,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffStun;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
@@ -618,9 +621,87 @@ class ItemsUsedTest {
 					if (byHand == null) {
 						byHand = played;
 					}
-					else if (!byHand.equals(played) && !((state == State.PAUSED) && (way == Way.COMPUTER))) {
+					// Measured on 1.29: a script's use is refused by a paused unit.
+					else if (!byHand.equals(played)
+							&& !((state == State.PAUSED) && ((way == Way.COMPUTER) || (way == Way.SCRIPT)))) {
 						fault(use + " " + state + " " + way + ": " + played + ", by hand " + byHand);
 					}
+				}
+			}
+		}
+		noFaults();
+	}
+
+	@Test
+	void anItemUsedInAChannelEndsItAndLeavesTheHeroWithoutAnOrder() throws IOException {
+		for (final Use use : KINDS) {
+			for (final Way way : new Way[] { Way.HAND, Way.SCRIPT }) {
+				final Scene scene = new Scene(use, way) {
+					@Override
+					void before(final int step, final ContinuedGame game) {
+						if (step == 20) {
+							hero(game).setMana(100);
+							game.order(hero(game), "Xdrn", OrderIds.drain, game.unit("x001", 1, 0).getHandleId(), false);
+						}
+						else if (step == 50) {
+							assertTrue(hero(game).getCurrentBehavior().isChanneling());
+						}
+						super.before(step, game);
+					}
+				};
+				final ContinuedGame game = new ContinuedGame(scene);
+				game.playTo(51);
+				final CUnit unit = scene.hero(game);
+				assertEquals(OrderIds.drain, scene.orderBefore, use + " " + way);
+				game.playTo(130);
+				if (scene.count("SPELL_EFFECT") > 0) {
+					assertEquals(0, unit.getCurrentOrderId(), use + " " + way + " " + scene.heard);
+					assertFalse(unit.getCurrentBehavior().isChanneling(), use + " " + way);
+				}
+				else {
+					fault(use + " " + way + " not used");
+				}
+				game.close();
+			}
+		}
+		noFaults();
+	}
+
+	@Test
+	void anItemUsedInTheCastPointOfASpellEndsTheSpell() throws IOException {
+		for (final Use use : KINDS) {
+			for (final Way way : new Way[] { Way.HAND, Way.SCRIPT }) {
+				for (final boolean drain : new boolean[] { false, true }) {
+					final String what = use + " " + way + (drain ? " drain" : " finger");
+					final CBehavior[] cast = new CBehavior[1];
+					final Scene scene = new Scene(use, way) {
+						@Override
+						void before(final int step, final ContinuedGame game) {
+							if (step == 45) {
+								hero(game).setMana(100);
+								game.order(hero(game), drain ? "Xdrn" : "Xfin", drain ? OrderIds.drain : OrderIds.fingerofdeath,
+										game.unit("x001", 1, 0).getHandleId(), false);
+							}
+							else if (step == 50) {
+								cast[0] = hero(game).getCurrentBehavior();
+								assertTrue(cast[0].isInCastTime(), what);
+							}
+							else if ((step == 53) && (hero(game).getCurrentBehavior() == cast[0])) {
+								fault(what + " goes on");
+							}
+							super.before(step, game);
+						}
+					};
+					final ContinuedGame game = new ContinuedGame(scene);
+					game.playTo(130);
+					final CUnit unit = scene.hero(game);
+					if (scene.count("SPELL_EFFECT") != 1) {
+						fault(what + " " + scene.heard);
+					}
+					else if (unit.getCurrentOrderId() != 0) {
+						fault(what + " leaves the order " + unit.getCurrentOrderId());
+					}
+					game.close();
 				}
 			}
 		}
@@ -732,6 +813,45 @@ class ItemsUsedTest {
 				game.close();
 			}
 		}
+	}
+
+	/** Measured on 1.29: the channel an item ends has its end event before the events of the item. */
+	@Test
+	void anItemUsedDuringAChannelEndsItBeforeItsOwnEvents() throws IOException {
+		final StringBuilder wrong = new StringBuilder();
+		for (final Use use : Use.values()) {
+			if ((use.aim != Aim.NONE) || (use == Use.WAIT)) {
+				continue;
+			}
+			final Scene scene = new Scene(use, Way.SCRIPT) {
+				@Override
+				void before(final int step, final ContinuedGame game) {
+					if (step == 30) {
+						hero(game).setMana(100);
+						game.order(hero(game), "Xdrn", OrderIds.drain, game.unit("x001", 1, 0).getHandleId(), false);
+					}
+					super.before(step, game);
+				}
+			};
+			final ContinuedGame game = new ContinuedGame(scene);
+			game.playTo(49);
+			game.said.clear();
+			game.playTo(70);
+			final StringBuilder events = new StringBuilder();
+			for (final String line : game.said) {
+				final String[] words = line.split(" ");
+				if (words[1].contains("_SPELL_")) {
+					events.append(words[1].replaceAll(".*_SPELL_", "")).append(' ')
+							.append(new War3ID(Integer.parseInt(words[3]))).append(", ");
+				}
+			}
+			if (!events.toString().equals("ENDCAST Xdrn, CHANNEL AIuu, CAST AIuu, EFFECT AIuu, FINISH AIuu, ENDCAST AIuu, ")) {
+				wrong.append('\n').append(use).append(": ").append(events);
+			}
+			game.close();
+		}
+		assertEquals("", wrong.toString());
+		noFaults();
 	}
 
 	@Test

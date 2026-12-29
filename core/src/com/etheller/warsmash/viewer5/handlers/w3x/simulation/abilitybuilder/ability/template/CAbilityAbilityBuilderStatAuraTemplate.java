@@ -24,6 +24,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 
 public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbilityBuilderAuraTemplate {
 
+	/** The neutral regeneration auras; the data of the mana one names no buff. */
+	private static final War3ID LIFE_REGEN_AURA = War3ID.fromString("Aoar");
+	private static final War3ID MANA_REGEN_AURA = War3ID.fromString("Aarm");
+	private static final War3ID MANA_REGEN_BUFF = War3ID.fromString("Barm");
+
 	private War3ID buffId;
 	private CBuff buff;
 
@@ -56,6 +61,10 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 
 		if (!this.levelData.get(getLevel() - 1).getBuffs().isEmpty()) {
 			buffId = this.levelData.get(getLevel() - 1).getBuffs().get(0);
+			this.auraStackingKey = buffId.asStringValue();
+		}
+		else if (MANA_REGEN_AURA.equals(getCode())) {
+			buffId = MANA_REGEN_BUFF;
 			this.auraStackingKey = buffId.asStringValue();
 		}
 
@@ -364,12 +373,38 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 
 	@Override
 	protected boolean canJoin(final CUnit enumUnit) {
+		// Measured: these take a unit only while it lacks what they restore, and keep it once it is full.
+		if ((LIFE_REGEN_AURA.equals(getCode()) && (enumUnit.getLife() >= enumUnit.getMaximumLife()))
+				|| (MANA_REGEN_AURA.equals(getCode()) && (enumUnit.getMana() >= enumUnit.getMaximumMana()))) {
+			return false;
+		}
+		// Measured on 1.29: a mana aura (Brilliance Aura, its item and creep kinds) passes by a unit without mana.
+		if ((enumUnit.getMaximumMana() <= 0) && restoresOnlyMana()) {
+			return false;
+		}
 		// Measured: an aura for melee and ranged alike also reaches units without an attack (Shade, Devotion Aura).
 		if (targetMelee && targetRange) {
 			return true;
 		}
 		return (targetMelee && enumUnit.isUnitType(CUnitTypeJass.MELEE_ATTACKER))
 				|| (targetRange && enumUnit.isUnitType(CUnitTypeJass.RANGED_ATTACKER));
+	}
+
+	private boolean restoresOnlyMana() {
+		for (final StatBuffFromDataField statBuff : this.statBuffDataFields) {
+			if (statBuff.getBuff() == null) {
+				return false;
+			}
+			switch (statBuff.getBuff().getBuffType()) {
+			case MPGEN:
+			case MPGENPCT:
+			case MAXMPGENPCT:
+				break;
+			default:
+				return false;
+			}
+		}
+		return !this.statBuffDataFields.isEmpty();
 	}
 
 	@Override

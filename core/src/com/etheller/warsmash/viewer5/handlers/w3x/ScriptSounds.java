@@ -9,6 +9,7 @@ import java.util.function.Function;
 
 import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.SoundLoops;
@@ -81,7 +82,8 @@ final class ScriptSounds {
 		final UnitSound.ScriptFile script = this.files.apply(path);
 		final FileHandle handle = script.getHandle();
 		if (handle == null) {
-			Log.warn("Sound file not found: " + script.getResolvedPath());
+			DataErrors.report(DataErrors.MISSING_SOUND, script.getResolvedPath(),
+					"Sound file not found: " + script.getResolvedPath());
 			return null;
 		}
 		final SharedSounds.File file = SharedSounds.file(handle);

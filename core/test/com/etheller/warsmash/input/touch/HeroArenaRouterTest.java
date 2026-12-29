@@ -24,6 +24,7 @@ class HeroArenaRouterTest {
 	private final List<float[]> scrolls = new ArrayList<>();
 	private int barSlot = -1;
 	private boolean ringShown = true;
+	private float minimapTop = 10_000;
 	/** The console of the scheme covers the screen right of this x. */
 	private float hudLeft = Float.MAX_VALUE;
 	private boolean activeCommand;
@@ -45,6 +46,14 @@ class HeroArenaRouterTest {
 						out[1] = 500;
 						out[2] = 100;
 						return true;
+					case "touchMinimapBox": {
+						final float[] box = (float[]) args[0];
+						box[0] = 0;
+						box[1] = this.minimapTop;
+						box[2] = 250;
+						box[3] = 800;
+						return true;
+					}
 					case "touchArenaSlotAt":
 						return this.barSlot;
 					case "touchArenaHud": {
@@ -152,6 +161,43 @@ class HeroArenaRouterTest {
 		send(0, PointerEvent.Action.UP, 205, 505, 1100);
 		assertEquals(List.of("center"), this.calls);
 		assertTrue(this.scrolls.isEmpty());
+	}
+
+	@Test
+	void aSecondContactOnTheHeldStickReachesNothing() {
+		start(TouchLayout.HERO_ARENA);
+		send(0, PointerEvent.Action.DOWN, 230, 500, 1000);
+		send(1, PointerEvent.Action.DOWN, 150, 550, 1010);
+		send(1, PointerEvent.Action.MOVE, 150, 560, 1030);
+		send(1, PointerEvent.Action.UP, 150, 560, 1060);
+		send(0, PointerEvent.Action.UP, 230, 500, 1100);
+		assertEquals(List.of("center"), this.calls);
+		assertFalse(TouchInputRouter.ringHeld());
+		// the finger's number is free again
+		send(1, PointerEvent.Action.DOWN, 900, 300, 2000);
+		send(1, PointerEvent.Action.UP, 900, 300, 2050);
+		assertTrue(this.calls.contains("touchDown"), this.calls.toString());
+	}
+
+	@Test
+	void aStickThatLiesOverTheMinimapReachesFartherThere() {
+		start(TouchLayout.HERO_ARENA);
+		// the ring is at 200, 500 with a radius of 100; its margin ends at 625
+		this.minimapTop = 580;
+		send(0, PointerEvent.Action.DOWN, 200, 645, 1000);
+		assertTrue(TouchInputRouter.ringHeld());
+		send(0, PointerEvent.Action.MOVE, 200, 750, 1050);
+		send(0, PointerEvent.Action.UP, 200, 750, 1400);
+		assertFalse(this.calls.contains("touchDown"), this.calls.toString());
+		// farther out on the minimap is the minimap's
+		send(0, PointerEvent.Action.DOWN, 200, 660, 2000);
+		assertFalse(TouchInputRouter.ringHeld());
+		send(0, PointerEvent.Action.UP, 200, 660, 2050);
+		// a stick that does not lie over it claims no more than its margin
+		this.minimapTop = 610;
+		send(0, PointerEvent.Action.DOWN, 200, 645, 3000);
+		assertFalse(TouchInputRouter.ringHeld());
+		send(0, PointerEvent.Action.UP, 200, 645, 3050);
 	}
 
 	@Test

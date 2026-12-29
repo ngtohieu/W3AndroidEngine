@@ -92,7 +92,7 @@ final class SetupWindowView {
 		case STATUS:
 			return smallSize() * 1.4f;
 		default:
-			return Math.max(textSize() * 1.4f, this.g.linesHeight(line.text, width, textSize()) + 2);
+			return Math.max(textSize() * 1.4f, this.g.linesHeight(line.text, width, textSize()) + (textSize() * 0.35f));
 		}
 	}
 

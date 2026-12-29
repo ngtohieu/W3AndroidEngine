@@ -3,23 +3,19 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.n
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.GetAbilityByRawcodeVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPassiveSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CBuffImmolationCaster;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffSpellArt;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDamageFlags;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /**
@@ -27,12 +23,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
  * enemies by Data A every Duration seconds without any mana.
  */
 public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
-	private static final CDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
-
 	private float damagePerInterval;
 	private War3ID buffId;
 	private CBuffSpellArt buff;
 	private int nextPulseTick;
+	@SavedDefault("true")
+	private boolean pulsed;
 	private final boolean marksTargets;
 	/** The buff is off the unit while a script holds it paused. */
 	private boolean buffOff;
@@ -66,6 +62,7 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		addBuff(game, unit);
 		this.nextPulseTick = game.getGameTurnTick();
+		this.pulsed = false;
 	}
 
 	@Override
@@ -116,6 +113,8 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 		}
 		this.nextPulseTick = tick + Math.max(1,
 				CTimer.wholeSteps(getDuration()));
+		final boolean firstPulse = !this.pulsed;
+		this.pulsed = true;
 		final float area = getAreaOfEffect();
 		game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), area, (enumUnit) -> {
 			if ((enumUnit == source) || !source.canReach(enumUnit, area)
@@ -126,11 +125,7 @@ public class CAbilityPermanentImmolation extends CAbilityPassiveSpellBase {
 			if (this.marksTargets) {
 				markTarget(game, enumUnit);
 			}
-			if (!enumUnit.isPaused()) {
-				enumUnit.damage(game, source, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
-						CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerInterval);
-				game.createPersistentSpellEffectOnUnit(enumUnit, this.buffId, CEffectType.SPECIAL, 0).remove();
-			}
+			CBuffImmolationCaster.burn(game, source, enumUnit, firstPulse, this.damagePerInterval, this.buffId);
 			return false;
 		});
 	}

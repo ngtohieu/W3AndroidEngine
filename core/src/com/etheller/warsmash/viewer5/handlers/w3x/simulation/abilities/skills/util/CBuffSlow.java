@@ -56,4 +56,15 @@ public class CBuffSlow extends CBuffTimed {
 	public boolean isMagic() {
 		return true;
 	}
+
+	/** Measured on 1.29: the slow of Frost Nova is neither magic nor auto dispel to scripts. */
+	@Override
+	public boolean isCountedAsMagic() {
+		return false;
+	}
+
+	@Override
+	public boolean isAutoDispelled() {
+		return false;
+	}
 }

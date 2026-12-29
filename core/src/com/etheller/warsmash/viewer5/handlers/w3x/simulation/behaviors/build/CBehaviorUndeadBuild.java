@@ -11,7 +11,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 public class CBehaviorUndeadBuild extends AbstractCBehaviorBuild {
 
-	private static final int delayAnimationTicks = CTimer.wholeSteps(2.267f);
+	/** Measured (1.29): the Acolyte is free 1.0 s after its building appears. */
+	private static final int SUMMONING_STEPS = CTimer.wholeSteps(1.0f);
 	private boolean unitCreated = false;
 	private int doneTick = 0;
 
@@ -36,16 +37,19 @@ public class CBehaviorUndeadBuild extends AbstractCBehaviorBuild {
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (this.doneTick != 0) {
-			if (simulation.getGameTurnTick() > this.doneTick) {
+			if (simulation.getGameTurnTick() >= this.doneTick) {
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
 		}
 		else if (!this.unitCreated) {
+			if (waitsForLaterOrdered(simulation)) {
+				return this;
+			}
 			this.unitCreated = true;
 			if (startStructure(simulation) == null) {
 				return this.unit.pollNextOrderBehavior(simulation);
 			}
-			this.doneTick = simulation.getGameTurnTick() + delayAnimationTicks;
+			this.doneTick = simulation.getGameTurnTick() + SUMMONING_STEPS;
 		}
 		this.unit.getUnitAnimationListener().playAnimation(false, PrimaryTag.STAND, SequenceUtils.WORK, 1.0f, true);
 		return this;

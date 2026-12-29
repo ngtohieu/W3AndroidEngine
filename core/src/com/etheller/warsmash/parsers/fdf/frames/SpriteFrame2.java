@@ -146,10 +146,10 @@ public class SpriteFrame2 extends AbstractUIFrame {
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
 		super.innerPositionBounds(gameUI, viewport);
 
-		projectionTemp1.x = getFramePointX(FramePoint.LEFT);
-		projectionTemp1.y = getFramePointY(FramePoint.BOTTOM);
-		projectionTemp2.x = getFramePointX(FramePoint.RIGHT);
-		projectionTemp2.y = getFramePointY(FramePoint.TOP);
+		projectionTemp1.x = toHudX(this, getFramePointX(FramePoint.LEFT));
+		projectionTemp1.y = toHudY(this, getFramePointY(FramePoint.BOTTOM));
+		projectionTemp2.x = toHudX(this, getFramePointX(FramePoint.RIGHT));
+		projectionTemp2.y = toHudY(this, getFramePointY(FramePoint.TOP));
 		this.uiViewport.project(projectionTemp1);
 		this.uiViewport.project(projectionTemp2);
 

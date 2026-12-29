@@ -67,7 +67,8 @@ public class CBuffCyclone extends CBuffTimed {
 
 	private void releaseFx() {
 		if (this.whirlwind != null) {
-			this.whirlwind.remove();
+			// Measured on 1.29: the whirlwind is gone the moment the buff is, its five second death is not played.
+			this.whirlwind.removeAtOnce();
 			this.whirlwind = null;
 		}
 		if (this.sound != null) {

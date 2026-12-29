@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 import java.util.List;
 
@@ -20,14 +21,17 @@ import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.input.touch.TouchHudDivider;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.util.KeyMarks;
 import com.etheller.warsmash.util.LineBreaks;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
@@ -56,6 +60,9 @@ final class HeroArenaHud implements Disposable {
 	private static final String XP_FILL = "UI\\Feedback\\XPBar\\human-bigbar-fill.blp";
 	/** The gold plate the bars of a hero stand on over its head in the world; it frames the console bars the same. */
 	private static final String HERO_FRAME = "UI\\Feedback\\HeroFrame\\heroframe_background.blp";
+	private static final String LAST_HIT_ICON = "ReplaceableTextures\\CommandButtons\\BTNChestOfGold.blp";
+	private static final String HEROES_ON_ICON = "ReplaceableTextures\\CommandButtons\\BTNHeroPaladin.blp";
+	private static final String HEROES_OFF_ICON = "ReplaceableTextures\\CommandButtonsDisabled\\DISBTNHeroPaladin.blp";
 	/** The cursor sheet of the Human cursors, 8 by 4 cells: the target cursor marks the locked target and the aim. */
 	private static final String CURSOR = "UI\\Cursor\\HumanCursor.dds";
 	private static final int CURSOR_COLUMN = 1;
@@ -108,6 +115,9 @@ final class HeroArenaHud implements Disposable {
 	private static final float WINDOW_BOTTOM = 1f;
 	/** The ring picture's dark disc stops here; the icon is cut to that circle. */
 	private static final float RING_INNER = 0.63f;
+	/** The height of the seconds on a button that cools down, in radii of a round and in sides of a square one. */
+	private static final float ROUND_COOLDOWN_NUMBER = 0.7f;
+	private static final float SQUARE_COOLDOWN_NUMBER = 0.5f;
 	/** The learn plus's size in radii of its button; {@link ArenaLearnTap} says where it stands and what a tap on it is. */
 	private static final float PLUS_SIZE = 0.5f;
 	/** The numbers {@link #learnTap} knows the skill buttons by: the arcs', the Attribute Bonus button, the fan's. */
@@ -130,7 +140,7 @@ final class HeroArenaHud implements Disposable {
 
 	/** What a finger pressed on the console. */
 	enum Part {
-		NONE, ATTACK, DENY, ABILITY, ATTRIBUTE, ITEM, BUFF, PORTRAIT, WINDOW, GRID, ROW, MINION, FAN
+		NONE, ATTACK, DENY, LASTHIT, HEROES, ABILITY, ATTRIBUTE, ITEM, BUFF, PORTRAIT, WINDOW, GRID, ROW, MINION, FAN
 	}
 
 	/** One round button on the right: a spell of the hero, or a command of another unit. */
@@ -152,9 +162,14 @@ final class HeroArenaHud implements Disposable {
 		boolean usable;
 		boolean active;
 		boolean autoCast;
+		/** The order that turns the skill's autocast on, or off while it is on; 0 for a button without one. */
+		int autoCastOrderId;
 		boolean notEnoughMana;
 		long cooldownEndMillis;
 		float cooldownMax;
+		/** The card's button the slot was made from, which a cooldown is followed by while it is still there. */
+		CommandCardIcon source;
+		final CooldownNumber cooldownNumber = new CooldownNumber();
 		String tip;
 		String uberTip;
 		String learnTip;
@@ -175,9 +190,11 @@ final class HeroArenaHud implements Disposable {
 			this.usable = false;
 			this.active = false;
 			this.autoCast = false;
+			this.autoCastOrderId = 0;
 			this.notEnoughMana = false;
 			this.cooldownEndMillis = 0;
 			this.cooldownMax = 0;
+			this.source = null;
 			this.tip = null;
 			this.uberTip = null;
 			this.learnTip = null;
@@ -199,14 +216,32 @@ final class HeroArenaHud implements Disposable {
 			this.usable = other.usable;
 			this.active = other.active;
 			this.autoCast = other.autoCast;
+			this.autoCastOrderId = other.autoCastOrderId;
 			this.notEnoughMana = other.notEnoughMana;
 			this.cooldownEndMillis = other.cooldownEndMillis;
 			this.cooldownMax = other.cooldownMax;
+			this.source = other.source;
 			this.tip = other.tip;
 			this.uberTip = other.uberTip;
 			this.learnTip = other.learnTip;
 			this.learnUberTip = other.learnUberTip;
 			this.levelText = other.levelText;
+		}
+
+		/**
+		 * Every frame: what is left is the button's own, which follows the game. While an aim has the card's place it
+		 * runs on as fast as the game does.
+		 */
+		void followCooldown(final long before, final long now, final float gameSpeed) {
+			if ((this.source != null) && this.source.isVisible()
+					&& (this.source.getAbilityHandleId() == this.abilityHandleId)
+					&& (this.source.getOrderId() == this.orderId)) {
+				this.cooldownMax = this.source.getCooldownMax();
+				this.cooldownEndMillis = now + (long) (this.source.cooldownSecondsLeft(now) * 1000);
+			}
+			else if (this.cooldownEndMillis > before) {
+				this.cooldownEndMillis += (long) ((now - before) * (1 - gameSpeed));
+			}
 		}
 
 		float cooldownLeft(final long now) {
@@ -227,6 +262,11 @@ final class HeroArenaHud implements Disposable {
 	private final Slot attackSlot = new Slot();
 	/** The small Deny button beside Attack, shown with the hero's Attack button. */
 	private final Slot denySlot = new Slot();
+	/** The optional Last Hit and heroes-only buttons between Attack and the spells. */
+	private final Slot lastHitSlot = new Slot();
+	private final Slot heroesSlot = new Slot();
+	private Texture heroesOnIcon;
+	private Texture heroesOffIcon;
 	private final Slot attributeSlot = new Slot();
 	private final Slot[] slots = new Slot[ArenaHudLayout.ABILITY_SLOTS];
 	/** The buttons past the arcs, which the last arc button ("more") opens as a fan. */
@@ -365,6 +405,12 @@ final class HeroArenaHud implements Disposable {
 	private float downY;
 	private boolean carrying;
 	private boolean tipShown;
+	/** The held finger has dragged: its tip is not drawn again, whatever the drag does, until the finger is lifted. */
+	private boolean dragged;
+	/** The held finger switched the autocast of its skill, which is all it does until it is lifted. */
+	private boolean toggled;
+	/** The finger was held long on a skill with autocast and minions: lifted on its button it switches the autocast. */
+	private boolean togglesOnLift;
 	private long attackFlashMillis;
 	private boolean attackHeld;
 	private final ArenaShopWindow window;
@@ -419,6 +465,9 @@ final class HeroArenaHud implements Disposable {
 		discMap.dispose();
 		this.plus = plusTexture();
 		this.denySlot.texture = prohibitionTexture();
+		this.lastHitSlot.texture = texture(LAST_HIT_ICON);
+		this.heroesOnIcon = texture(HEROES_ON_ICON);
+		this.heroesOffIcon = texture(HEROES_OFF_ICON);
 		this.ring = texture(RING);
 		this.glow = texture(GLOW);
 		this.portraitFrame = texture(PORTRAIT_FRAME);
@@ -574,6 +623,7 @@ final class HeroArenaHud implements Disposable {
 		this.smallFont = null;
 		this.barFont = null;
 		this.tipFont = null;
+		Arrays.fill(this.numberFonts, null);
 	}
 
 	/**
@@ -594,6 +644,9 @@ final class HeroArenaHud implements Disposable {
 		final TouchHudLayout moved = TouchHudLayout.effective();
 		final Boolean forced = ArenaHudLayout.barsFrameOverride();
 		final boolean framed = this.raceNine[ArenaFrameRace.HUMAN] != null;
+		// The groups end where the bar above them starts, and are placed in every frame.
+		final ControlGroupBar groups = this.ui.groups.getControlGroupBar();
+		final float topLimit = groups == null ? Float.NaN : groups.shownTopLimit();
 		return comesFrom(0, viewport.getScreenWidth()) | comesFrom(1, viewport.getScreenHeight())
 				| comesFrom(2, viewport.getWorldWidth()) | comesFrom(3, viewport.getWorldHeight())
 				| comesFrom(4, viewport.getMinWorldWidth()) | comesFrom(5, viewport.getMinWorldHeight())
@@ -601,7 +654,17 @@ final class HeroArenaHud implements Disposable {
 				| comesFrom(8, this.ui.war3MapViewer.isPackageInterface() ? 1 : 0) | comesFrom(9, framed ? 1 : 0)
 				| comesFrom(10, (forced != null ? forced : framed) ? 1 : 0) | comesFrom(11, moved.skillGap())
 				| comesFrom(12, moved.offsetX(Element.ABILITIES)) | comesFrom(13, moved.offsetY(Element.ABILITIES))
-				| comesFrom(14, moved.scale(Element.ABILITIES)) | comesFrom(15, HudScreen.sideShare(viewport));
+				| comesFrom(14, moved.scale(Element.ABILITIES)) | comesFrom(15, HudScreen.sideShare(viewport))
+				| comesFrom(16, Float.isNaN(topLimit) ? -1 : topLimit)
+				| comesFrom(17, TouchInputRouter.groupButtonScale()) | comesFrom(18, outerShown() ? 1 : 0)
+				| isLaidOutWithAnother(moved);
+	}
+
+	/** The groups also go by the other buttons of the layout, and an installed one never changes. */
+	private boolean isLaidOutWithAnother(final TouchHudLayout moved) {
+		final boolean another = moved != this.laidOutWith;
+		this.laidOutWith = moved;
+		return another;
 	}
 
 	private boolean comesFrom(final int number, final float value) {
@@ -621,12 +684,25 @@ final class HeroArenaHud implements Disposable {
 		blockUsualDesign(this.usualDesign);
 		TouchHudLayout.effective().place(Element.ABILITIES, this.usualDesign, this.screen[7], this.screen[8],
 				this.screen[3], this.screen[4], this.placedDesign);
+		this.layout.divide(this.screen, this.usualDesign, this.divider);
+		final ControlGroupBar groups = this.ui.groups.getControlGroupBar();
+		if (groups != null) {
+			groups.divide(this.divider);
+			this.divider.fit(this.placedDesign);
+		}
 		toPixels(this.placedDesign, this.placedPixels);
 		// The group buttons are wider on the stretched design than on the others.
 		TouchHudGeometry.groupsFromBottom(this.screen[8], this.screen[3] + TouchHudGeometry.GROUP_GAP, this.screen[4],
 				TouchHudGeometry.groupColumnTop(this.screen[2]), this.groupColumn);
+		final float freeTop = ((this.screen[4] - this.screen[5]) * this.layout.height)
+				/ (this.screen[6] - this.screen[5]);
+		if (outerShown()) {
+			this.layout.stopAtOuterSpells(this.placedPixels, freeTop);
+		}
 		this.layout.placeBlock(this.placedPixels,
-				((this.groupColumn[0] - this.screen[0]) * this.layout.width) / (this.screen[1] - this.screen[0]));
+				((this.groupColumn[0] - this.screen[0]) * this.layout.width) / (this.screen[1] - this.screen[0]),
+				freeTop);
+		showItems();
 		if (this.fontDp != this.layout.dp) {
 			this.fontDp = this.layout.dp;
 			disposeFonts();
@@ -637,6 +713,10 @@ final class HeroArenaHud implements Disposable {
 		}
 	}
 
+	private void showItems() {
+		this.layout.showItems((this.model == null) || hasInventory(this.model));
+	}
+
 	/** The block's usual rectangle in the interface's design units, as the layout and its editor keep it. */
 	void blockUsualDesign(final float[] out) {
 		HudScreen.bounds(this.ui.uiViewport, this.ui.war3MapViewer.isPackageInterface(), this.screen);
@@ -645,8 +725,14 @@ final class HeroArenaHud implements Disposable {
 
 	/** The block's usual rectangle for the layout editor, which may open before the console was drawn once. */
 	void editorBlockUsual(final float[] out) {
+		this.laidOutWith = null;
 		layout();
 		blockUsualDesign(out);
+	}
+
+	/** Where the round buttons stop at the groups, for the layout editor; it follows the screen and the options. */
+	TouchHudDivider divider() {
+		return this.divider;
 	}
 
 	/** The left edge of the shown buttons on the right that reach above this height, in the interface's units, or NaN. */
@@ -685,12 +771,13 @@ final class HeroArenaHud implements Disposable {
 		out[3] = design[3] * perY;
 	}
 
-	/** The top of the block in design units over a stretch of x in design units, NaN where it is not under it. */
+	/**
+	 * The top of the block, and of the round buttons that stand out of it, in design units over a stretch of x in design
+	 * units; NaN where nothing is under it. It is the block as it usually stands: what the player does with it does not
+	 * move the group buttons, it stops at them instead.
+	 */
 	float blockTopDesign(final float fromX, final float toX) {
-		if ((toX < this.placedDesign[0]) || (fromX > (this.placedDesign[0] + this.placedDesign[2]))) {
-			return Float.NaN;
-		}
-		return this.placedDesign[1] + this.placedDesign[3];
+		return this.layout.usualTopDesign(this.screen, fromX, toX);
 	}
 
 	/** The right and the top of the minimap's frame in design units, which the idle worker button stands clear of. */
@@ -786,6 +873,12 @@ final class HeroArenaHud implements Disposable {
 		this.builtHeroLevel = heroLevel;
 		this.builtMenu = menu;
 		this.builtTargeting = targeting;
+		buildSlots(unit, hero, menu, now);
+		// the block stops earlier while the outer spells are shown
+		layout();
+	}
+
+	private void buildSlots(final ArenaHudModel unit, final boolean hero, final boolean menu, final long now) {
 		this.attackSlot.clear();
 		this.attributeSlot.clear();
 		for (final Slot slot : this.slots) {
@@ -814,7 +907,7 @@ final class HeroArenaHud implements Disposable {
 			buildHero(unit, now);
 		}
 		else {
-			buildCommands(now);
+			buildCommands(hero, now);
 		}
 	}
 
@@ -875,8 +968,8 @@ final class HeroArenaHud implements Disposable {
 				CommandCardIcon icon = unit.skillAbility[k] == 0 ? null : cardIcon(unit.skillAbility[k], 0);
 				if (icon != null) {
 					this.skillCardPlace.put(skill.getValue(), cardPlace(icon));
-					if (icon.getOrderId() != 0) {
-						this.skillCardOrder.put(skill.getValue(), icon.getOrderId());
+					if (icon.getShownOrderId() != 0) {
+						this.skillCardOrder.put(skill.getValue(), icon.getShownOrderId());
 					}
 				}
 				else {
@@ -887,7 +980,7 @@ final class HeroArenaHud implements Disposable {
 						icon = sameOrderIcon(unit, k);
 					}
 					if (icon == null) {
-						icon = sameArtIcon(unit, slot.texture);
+						icon = sameArtIcon(unit, slot.texture, onIcon != null ? onIcon : learnIcon);
 					}
 					if ((icon == null) && !attribute) {
 						icon = ownPlaceIcon(unit, onIcon);
@@ -915,7 +1008,7 @@ final class HeroArenaHud implements Disposable {
 			// A map that gives only its last level a name and a text leaves the learned levels blank: the skill's learn
 			// text then describes it.
 			if (slot.shown && ((slot.tip == null) || slot.tip.trim().isEmpty()) && (slot.learnTip != null)) {
-				slot.tip = slot.learnTip;
+				slot.tip = TooltipText.learnedTip(learnIcon.getToolTip(), slot.level);
 				slot.uberTip = slot.learnUberTip;
 			}
 		}
@@ -993,8 +1086,9 @@ final class HeroArenaHud implements Disposable {
 		for (int row = 0; row < MeleeUI.COMMAND_CARD_HEIGHT; row++) {
 			for (int column = 0; column < MeleeUI.COMMAND_CARD_WIDTH; column++) {
 				final CommandCardIcon icon = this.ui.commandCard[row][column];
-				if (icon.isVisible() && !icon.isMenuButton() && (icon.getTexture() != null)
-						&& (icon.getOrderId() == order) && !skippedCommand(order) && !this.skillIcons.contains(icon)
+				if (icon.isVisible() && !icon.isShownMenu() && (icon.getTexture() != null)
+						&& (icon.getShownOrderId() == order) && !skippedCommand(order)
+						&& !this.skillIcons.contains(icon)
 						&& !ownedBySkill(unit, icon.getAbilityHandleId())) {
 					return icon;
 				}
@@ -1004,15 +1098,16 @@ final class HeroArenaHud implements Disposable {
 	}
 
 	/** The last resort for a form no order ties to the skill: the unowned card button with the skill's art. */
-	private CommandCardIcon sameArtIcon(final ArenaHudModel unit, final Texture texture) {
+	private CommandCardIcon sameArtIcon(final ArenaHudModel unit, final Texture texture, final IconUI art) {
 		if (texture == null) {
 			return null;
 		}
 		for (int row = 0; row < MeleeUI.COMMAND_CARD_HEIGHT; row++) {
 			for (int column = 0; column < MeleeUI.COMMAND_CARD_WIDTH; column++) {
 				final CommandCardIcon icon = this.ui.commandCard[row][column];
-				if (icon.isVisible() && !icon.isMenuButton() && (icon.getTexture() == texture)
-						&& (icon.getOrderId() != 0) && !skippedCommand(icon.getOrderId())
+				if (icon.isVisible() && !icon.isShownMenu() && (icon.getShownOrderId() != 0)
+						&& (icon.getTexture() == (icon.getOrderId() == 0 ? art.getIconDisabled() : texture))
+						&& !skippedCommand(icon.getShownOrderId())
 						&& !this.skillIcons.contains(icon) && !ownedBySkill(unit, icon.getAbilityHandleId())) {
 					return icon;
 				}
@@ -1033,8 +1128,8 @@ final class HeroArenaHud implements Disposable {
 		}
 		final CommandCardIcon icon = this.ui.commandCard[skillIcon.getButtonPositionY()][skillIcon
 				.getButtonPositionX()];
-		return icon.isVisible() && !icon.isMenuButton() && (icon.getTexture() != null) && (icon.getOrderId() != 0)
-				&& !skippedCommand(icon.getOrderId()) && !this.skillIcons.contains(icon)
+		return icon.isVisible() && !icon.isShownMenu() && (icon.getTexture() != null) && (icon.getShownOrderId() != 0)
+				&& !skippedCommand(icon.getShownOrderId()) && !this.skillIcons.contains(icon)
 				&& !ownedBySkill(unit, icon.getAbilityHandleId()) ? icon : null;
 	}
 
@@ -1050,8 +1145,9 @@ final class HeroArenaHud implements Disposable {
 			for (int column = 0; column < MeleeUI.COMMAND_CARD_WIDTH; column++) {
 				final CommandCardIcon icon = this.ui.commandCard[row][column];
 				final int handle = icon.getAbilityHandleId();
-				if (icon.isVisible() && !icon.isMenuButton() && (icon.getTexture() != null)
-						&& unit.followsSkill(skillIndex, handle) && (icon.getOrderId() != 0) && !skippedCommand(icon.getOrderId())
+				if (icon.isVisible() && !icon.isShownMenu() && (icon.getTexture() != null)
+						&& unit.followsSkill(skillIndex, handle) && (icon.getShownOrderId() != 0)
+						&& !skippedCommand(icon.getShownOrderId())
 						&& !this.skillIcons.contains(icon) && !ownedBySkill(unit, handle)) {
 					return icon;
 				}
@@ -1070,7 +1166,7 @@ final class HeroArenaHud implements Disposable {
 			for (int column = 0; column < MeleeUI.COMMAND_CARD_WIDTH; column++) {
 				final CommandCardIcon icon = this.ui.commandCard[row][column];
 				if (!icon.isVisible() || !listed(icon) || (icon.getTexture() == null)
-						|| skippedCommand(icon.getOrderId()) || this.skillIcons.contains(icon)
+						|| skippedCommand(icon.getShownOrderId()) || this.skillIcons.contains(icon)
 						|| ownedBySkill(unit, icon.getAbilityHandleId())) {
 					continue;
 				}
@@ -1146,8 +1242,8 @@ final class HeroArenaHud implements Disposable {
 		}
 		final CommandCardIcon icon = this.ui.commandCard[place / MeleeUI.COMMAND_CARD_WIDTH][place
 				% MeleeUI.COMMAND_CARD_WIDTH];
-		if (!icon.isVisible() || icon.isMenuButton() || (icon.getTexture() == null) || (icon.getOrderId() == 0)
-				|| (icon.getOrderId() == OrderIds.cancel) || skippedCommand(icon.getOrderId())) {
+		if (!icon.isVisible() || icon.isShownMenu() || (icon.getTexture() == null) || (icon.getShownOrderId() == 0)
+				|| (icon.getShownOrderId() == OrderIds.cancel) || skippedCommand(icon.getShownOrderId())) {
 			return null;
 		}
 		for (int k = 0; k < unit.skillCount; k++) {
@@ -1159,7 +1255,7 @@ final class HeroArenaHud implements Disposable {
 	}
 
 	/** A unit that is no hero (a courier, a summon): its commands, without the ones the stick and the taps give. */
-	private void buildCommands(final long now) {
+	private void buildCommands(final boolean hero, final long now) {
 		int next = 0;
 		for (int row = 0; row < MeleeUI.COMMAND_CARD_HEIGHT; row++) {
 			for (int column = 0; column < MeleeUI.COMMAND_CARD_WIDTH; column++) {
@@ -1167,7 +1263,7 @@ final class HeroArenaHud implements Disposable {
 				if (!icon.isVisible() || (icon.getTexture() == null)) {
 					continue;
 				}
-				final int order = icon.getOrderId();
+				final int order = hero ? icon.getShownOrderId() : icon.getOrderId();
 				if (skippedCommand(order) || !listed(icon)) {
 					continue;
 				}
@@ -1206,7 +1302,9 @@ final class HeroArenaHud implements Disposable {
 		slot.menu = icon.isMenuButton();
 		slot.active = icon.isActive();
 		slot.autoCast = icon.isAutoCastActive();
+		slot.autoCastOrderId = icon.getAutoCastOrderId();
 		slot.notEnoughMana = icon.isNotEnoughMana();
+		slot.source = icon;
 		slot.cooldownMax = icon.getCooldownMax();
 		final float left = icon.cooldownLeft(now);
 		slot.cooldownEndMillis = now + (long) (left * slot.cooldownMax * 1000);
@@ -1611,9 +1709,28 @@ final class HeroArenaHud implements Disposable {
 	private int lastGold;
 	private long lastBuyerItems = 17;
 
+	private long followedMillis;
+
+	private void followCooldowns(final long now) {
+		final long before = this.followedMillis == 0 ? now : this.followedMillis;
+		this.followedMillis = now;
+		final War3MapViewer viewer = this.ui.war3MapViewer;
+		final float gameSpeed = viewer.isGamePaused() ? 0 : viewer.getTimeScale() * viewer.getReplaySpeed();
+		this.attackSlot.followCooldown(before, now, gameSpeed);
+		this.attributeSlot.followCooldown(before, now, gameSpeed);
+		for (final Slot slot : this.slots) {
+			slot.followCooldown(before, now, gameSpeed);
+		}
+		for (final Slot slot : this.fanSlots) {
+			slot.followCooldown(before, now, gameSpeed);
+		}
+	}
+
 	void render(final SpriteBatch batch, final ArenaHudModel unit, final long now) {
 		this.model = unit;
+		showItems();
 		build(unit, now);
+		followCooldowns(now);
 		if (this.window.isModal()) {
 			// On a phone the open shop takes the screen; the console waits under it.
 			renderWindow(batch, now);
@@ -1655,7 +1772,7 @@ final class HeroArenaHud implements Disposable {
 			renderWheel(batch);
 		}
 		renderWindow(batch, now);
-		if (this.tipShown) {
+		if (tipDrawn()) {
 			renderTip(batch);
 		}
 		batch.setColor(Color.WHITE);
@@ -1839,6 +1956,8 @@ final class HeroArenaHud implements Disposable {
 						this.color.set(0, 0, 0, 0.65f).toFloatBits());
 				batch.draw(this.white, this.fan, 0, this.fan.length);
 			}
+			cooldownNumber(batch, icon.getCooldownNumber(), icon.cooldownSecondsLeft(now), inner[0] + (inner[2] / 2),
+					inner[1] + (inner[3] / 2), inner[3] * SQUARE_COOLDOWN_NUMBER);
 			if (icon.isActive() || icon.isAutoCastActive()) {
 				outline(batch, inner, GOLD, dp(2));
 			}
@@ -1983,6 +2102,8 @@ final class HeroArenaHud implements Disposable {
 							this.color.set(0, 0, 0, 0.65f).toFloatBits());
 					batch.draw(this.white, this.fan, 0, this.fan.length);
 				}
+				cooldownNumber(batch, icon.getCooldownNumber(), icon.cooldownSecondsLeft(now), inner[0] + (inner[2] / 2),
+						inner[1] + (inner[3] / 2), inner[3] * SQUARE_COOLDOWN_NUMBER);
 				final int number = icon.getNumberOverlay();
 				if (number >= 0) {
 					numberBadge(batch, number, inner[0] + inner[2], inner[1], rect[3] * 0.42f);
@@ -2070,6 +2191,46 @@ final class HeroArenaHud implements Disposable {
 	private final float[] badge = new float[4];
 	private final float[] buffRect = new float[4];
 
+	/** The seconds a button cools down yet, in white with a shadow over its middle, with letters of the height. */
+	private void cooldownNumber(final SpriteBatch batch, final CooldownNumber number, final float secondsLeft,
+			final float x, final float y, final float height) {
+		if (!GameOptions.get().isCooldownNumbers()) {
+			return;
+		}
+		final String text = number.of(secondsLeft);
+		if (text == null) {
+			return;
+		}
+		// The button is wide enough for three digits.
+		final BitmapFont font = numberFont(text.length() > 3 ? (height * 3) / text.length() : height);
+		font.setColor(Color.BLACK);
+		final GlyphLayout shadow = number.shadow.of(font, text);
+		final float left = worldX(x) - (shadow.width / 2);
+		final float top = worldY(y) + (shadow.height / 2);
+		font.draw(batch, shadow, left + worldW(dp(1.5f)), top - worldH(dp(1.5f)));
+		font.setColor(Color.WHITE);
+		font.draw(batch, number.front.of(font, text), left, top);
+	}
+
+	private final BitmapFont[] numberFonts = new BitmapFont[4];
+	private final int[] numberFontSizes = new int[4];
+	private int numberFontNext;
+
+	/** The font of a height, kept for the few sizes the buttons have at one time. */
+	private BitmapFont numberFont(final float height) {
+		final int size = Math.max(1, Math.round(worldH(height)));
+		for (int i = 0; i < this.numberFonts.length; i++) {
+			if ((this.numberFonts[i] != null) && (this.numberFontSizes[i] == size)) {
+				return this.numberFonts[i];
+			}
+		}
+		final BitmapFont font = this.ui.rootFrame.generateFontPixels(size);
+		this.numberFonts[this.numberFontNext] = font;
+		this.numberFontSizes[this.numberFontNext] = size;
+		this.numberFontNext = (this.numberFontNext + 1) % this.numberFonts.length;
+		return font;
+	}
+
 	private int buffCount() {
 		int count = 0;
 		for (final BuffBarIcon icon : this.ui.buffBarIcons) {
@@ -2086,7 +2247,7 @@ final class HeroArenaHud implements Disposable {
 		final float gap = this.layout.buffGap;
 		final float rowWidth = (count * size) + ((count - 1) * gap);
 		this.buffRect[0] = (this.layout.buffMiddle - (rowWidth / 2)) + (index * (size + gap));
-		this.buffRect[1] = this.layout.buffBottom;
+		this.buffRect[1] = this.layout.shownBuffBottom;
 		this.buffRect[2] = size;
 		this.buffRect[3] = size;
 		return index < count;
@@ -2115,6 +2276,15 @@ final class HeroArenaHud implements Disposable {
 		}
 		if (denyShown()) {
 			renderRound(batch, this.denySlot, this.layout.deny, now, false);
+		}
+		if (lastHitShown()) {
+			renderRound(batch, this.lastHitSlot, this.layout.lastHit, now, false);
+		}
+		if (heroesShown()) {
+			// The gold rim and the picture in colour say that only heroes are picked.
+			this.heroesSlot.autoCast = this.ui.arenaExtras.heroesOnly(this.ui.arenaSettings());
+			this.heroesSlot.texture = this.heroesSlot.autoCast ? this.heroesOnIcon : this.heroesOffIcon;
+			renderRound(batch, this.heroesSlot, this.layout.heroes, now, false);
 		}
 		int last = -1;
 		for (int i = 0; i < this.slots.length; i++) {
@@ -2269,6 +2439,8 @@ final class HeroArenaHud implements Disposable {
 		final boolean pressedNow = (this.pointerId != -1) && (this.pressed != Part.NONE)
 				&& (((this.pressed == Part.ATTACK) && (slot == this.attackSlot))
 						|| ((this.pressed == Part.DENY) && (slot == this.denySlot))
+						|| ((this.pressed == Part.LASTHIT) && (slot == this.lastHitSlot))
+						|| ((this.pressed == Part.HEROES) && (slot == this.heroesSlot))
 						|| ((this.pressed == Part.ATTRIBUTE) && (slot == this.attributeSlot))
 						|| ((this.pressed == Part.ABILITY) && (this.pressedIndex >= 0)
 								&& (this.slots[this.pressedIndex] == slot))
@@ -2310,6 +2482,8 @@ final class HeroArenaHud implements Disposable {
 				if (cooldown > 0) {
 					fillPie(cx, cy, inner, rx / ry, cooldown, this.color.set(0, 0, 0, 0.65f).toFloatBits());
 					batch.draw(this.white, this.fan, 0, this.fan.length);
+					cooldownNumber(batch, slot.cooldownNumber, (slot.cooldownEndMillis - now) / 1000f, circle[0], circle[1],
+							circle[2] * ROUND_COOLDOWN_NUMBER);
 				}
 			}
 		}
@@ -2636,6 +2810,12 @@ final class HeroArenaHud implements Disposable {
 		if (denyShown() && ArenaHudLayout.insideCircle(this.layout.deny, x, y, slack)) {
 			return Part.DENY;
 		}
+		if (lastHitShown() && ArenaHudLayout.insideCircle(this.layout.lastHit, x, y, slack)) {
+			return Part.LASTHIT;
+		}
+		if (heroesShown() && ArenaHudLayout.insideCircle(this.layout.heroes, x, y, slack)) {
+			return Part.HEROES;
+		}
 		if (this.gridMode) {
 			for (int i = 0; i < this.layout.grid.length; i++) {
 				final CommandCardIcon icon = gridIcon(i);
@@ -2743,7 +2923,9 @@ final class HeroArenaHud implements Disposable {
 
 	private int hitIndex = -1;
 	/** What the places were made from: the screen, the interface's size, the player's own layout, see {@link #layout}. */
-	private final float[] laidOutFrom = new float[16];
+	private final float[] laidOutFrom = new float[19];
+	private TouchHudLayout laidOutWith;
+	private final TouchHudDivider divider = new TouchHudDivider();
 
 	/**
 	 * The button whose learn plus lies under the point, -1 for none.
@@ -2824,6 +3006,8 @@ final class HeroArenaHud implements Disposable {
 			if (this.pointerId != -1) {
 				return false;
 			}
+			this.toggled = false;
+			this.togglesOnLift = false;
 			if (this.window.isOpen() && this.window.down(x, y)) {
 				this.pointerId = pointer;
 				this.pressed = Part.WINDOW;
@@ -2855,6 +3039,7 @@ final class HeroArenaHud implements Disposable {
 			this.downY = y;
 			this.carrying = false;
 			this.tipShown = false;
+			this.dragged = false;
 			if (isSkillPart(part)) {
 				final Slot slot = skillSlot(part, this.hitIndex);
 				this.learnTap.down(skillButton(part, this.hitIndex), slot.learnable && (slot.skill != null), slot.usable,
@@ -2880,6 +3065,11 @@ final class HeroArenaHud implements Disposable {
 			}
 			if (this.pressed == Part.WINDOW) {
 				this.window.drag(x, y);
+				return true;
+			}
+			this.dragged |= Math.hypot(x - this.downX, y - this.downY) > dp(SLOP_DP);
+			if (this.toggled) {
+				// As on the classic card, the long press was all this finger does.
 				return true;
 			}
 			if (this.wheel.isArmed() && dragWheel(x, y)) {
@@ -3017,15 +3207,20 @@ final class HeroArenaHud implements Disposable {
 						target.onClick(com.badlogic.gdx.Input.Buttons.RIGHT);
 					}
 				}
-				else if (over == Part.NONE) {
+				else if ((over == Part.NONE) && !isSmallButtonPlace(x, y)) {
 					this.ui.arenaHudDropCarried(Math.round(screenX), Math.round(screenY));
 				}
-				return true;
-			}
-			if (wasTip) {
+				// The carry ends with the drag: an item that nothing took stays in its slot.
+				this.ui.commands.cancelCarriedItem();
 				return true;
 			}
 			final boolean stillOn = (partAt(x, y) == part) && (this.hitIndex == index);
+			if (this.togglesOnLift && stillOn && !this.dragged && !isPressLost(part)) {
+				toggleAutoCast(part, index);
+			}
+			if (wasTip || this.toggled) {
+				return true;
+			}
 			if (stillOn && !isPressLost(part)) {
 				tap(part, index);
 			}
@@ -3062,8 +3257,32 @@ final class HeroArenaHud implements Disposable {
 
 	/** Whether the Deny button stands beside the hero's Attack button: not for other units, nor while a spell is aimed. */
 	private boolean denyShown() {
+		return besideAttack(ArenaSetting.DENY_BUTTON);
+	}
+
+	private boolean lastHitShown() {
+		return besideAttack(ArenaSetting.LAST_HIT_BUTTON);
+	}
+
+	private boolean heroesShown() {
+		return besideAttack(ArenaSetting.HEROES_ONLY_BUTTON);
+	}
+
+	private boolean besideAttack(final ArenaSetting button) {
 		return this.hasHero && !this.gridMode && this.attackSlot.shown && !bigIsCommand()
-				&& (this.ui.activeCommand == null) && this.ui.arenaSettings().on(ArenaSetting.DENY_BUTTON);
+				&& (this.ui.activeCommand == null) && this.ui.arenaSettings().on(button);
+	}
+
+	/** The small buttons' places, which stay part of the console while a drag has the buttons hidden. */
+	private boolean isSmallButtonPlace(final float x, final float y) {
+		return isPlace(ArenaSetting.DENY_BUTTON, this.layout.deny, x, y)
+				|| isPlace(ArenaSetting.LAST_HIT_BUTTON, this.layout.lastHit, x, y)
+				|| isPlace(ArenaSetting.HEROES_ONLY_BUTTON, this.layout.heroes, x, y);
+	}
+
+	private boolean isPlace(final ArenaSetting button, final float[] circle, final float x, final float y) {
+		return this.hasHero && !this.gridMode && this.ui.arenaSettings().on(button)
+				&& ArenaHudLayout.insideCircle(circle, x, y, dp(4));
 	}
 
 	private boolean onAttack(final float x, final float y) {
@@ -3084,18 +3303,84 @@ final class HeroArenaHud implements Disposable {
 				this.cast.update();
 			}
 			else {
-				this.cast.end();
+				this.cast.stop();
 				this.wheel.cancel();
 				this.pressed = Part.NONE;
 			}
 			return;
 		}
-		if ((this.pointerId == -1) || this.tipShown || this.carrying || this.minionAim || (this.pressed == Part.WINDOW)
-				|| ((this.pressed == Part.ATTACK) && this.attackPress)) {
+		if ((this.pointerId == -1) || this.tipShown || this.toggled || this.carrying || this.minionAim
+				|| (this.pressed == Part.WINDOW) || ((this.pressed == Part.ATTACK) && this.attackPress)) {
+			return;
+		}
+		if (holdToggles()) {
+			if ((now - this.downMillis) < TouchInputRouter.longPressMs()) {
+				return;
+			}
+			if ((this.pressed == Part.ABILITY) && this.hasHero
+					&& (skillGroupOf(this.slots[this.pressedIndex].skill) >= 0)) {
+				// A drag that begins with a rest sends the skill's minions, so the finger tells only as it lifts.
+				this.togglesOnLift = true;
+			}
+			else {
+				held(() -> toggleAutoCast(this.pressed, this.pressedIndex));
+				this.toggled = true;
+			}
+			this.tipShown = tip(this.pressed, this.pressedIndex);
 			return;
 		}
 		if ((now - this.downMillis) >= this.ui.arenaSettings().buttonHoldMs()) {
 			this.tipShown = tip(this.pressed, this.pressedIndex);
+		}
+	}
+
+	/** Whether the finger resting on its button switches an autocast; one on the learn plus or that slid away does not. */
+	private boolean holdToggles() {
+		return !this.dragged && (autoCastOrder(this.pressed, this.pressedIndex) != 0) && !isPressLost(this.pressed)
+				&& (!isSkillPart(this.pressed) || (this.learnTap.pressed() == ArenaLearnTap.Intent.CAST));
+	}
+
+	/** The order that switches the autocast of the button's skill, 0 for a button without one. */
+	private int autoCastOrder(final Part part, final int index) {
+		if (part == Part.GRID) {
+			final CommandCardIcon icon = gridIcon(index);
+			return (icon != null) && icon.isVisible() ? icon.getAutoCastOrderId() : 0;
+		}
+		final Slot slot = commandSlot(part, index);
+		return slot == null ? 0 : slot.autoCastOrderId;
+	}
+
+	/** The slot of a round button that acts as a button of the card, null for the others. */
+	private Slot commandSlot(final Part part, final int index) {
+		if (part == Part.ATTACK) {
+			return (this.ui.activeCommand == null) && !inMenu() && bigIsCommand() ? this.attackSlot : null;
+		}
+		return isSkillPart(part) ? skillSlot(part, index) : null;
+	}
+
+	/** Does what a right click on the button of the card does. */
+	private boolean toggleAutoCast(final Part part, final int index) {
+		if (part == Part.GRID) {
+			gridIcon(index).onClick(com.badlogic.gdx.Input.Buttons.RIGHT);
+		}
+		else {
+			final Slot slot = commandSlot(part, index);
+			this.ui.commands.onClick(slot.abilityHandleId, slot.autoCastOrderId, true);
+		}
+		return true;
+	}
+
+	/** A right click of a mouse, in window pixels with y down: switches the autocast of the skill under it. */
+	void rightClick(final int screenX, final int screenY) {
+		final float x = localX(screenX);
+		final float y = localY(screenY);
+		if ((this.pointerId != -1) || this.window.covers(x, y)) {
+			return;
+		}
+		final Part part = partAt(x, y);
+		final int index = this.hitIndex;
+		if ((autoCastOrder(part, index) != 0) && !isPressLost(part)) {
+			toggleAutoCast(part, index);
 		}
 	}
 
@@ -3107,12 +3392,12 @@ final class HeroArenaHud implements Disposable {
 			final Slot slot = part == Part.ATTRIBUTE ? this.attributeSlot
 					: part == Part.FAN ? this.fanSlots[index] : this.slots[index];
 			final boolean learn = slot.learnable || (slot.level == 0);
-			this.tipTitle = learn && (slot.learnTip != null) ? slot.learnTip : slot.tip;
+			this.tipTitle = KeyMarks.shown(learn && (slot.learnTip != null) ? slot.learnTip : slot.tip);
 			this.tipBody = learn && (slot.learnUberTip != null) ? slot.learnUberTip : slot.uberTip;
 			return true;
 		}
 		case ATTACK:
-			this.tipTitle = this.attackSlot.tip;
+			this.tipTitle = KeyMarks.shown(this.attackSlot.tip);
 			this.tipBody = this.attackSlot.uberTip;
 			return this.tipTitle != null;
 		case DENY:
@@ -3120,6 +3405,16 @@ final class HeroArenaHud implements Disposable {
 			this.tipBody = this.ui.rootFrame.smashString("SMASH_ARENA_DENY_TIP",
 					"Attacks the closest allied unit near the hero that is under half its life, so the enemy does not get the gold. A tower under half its life too.");
 			return denyShown();
+		case LASTHIT:
+			this.tipTitle = this.ui.rootFrame.smashString("SMASH_ARENA_LASTHIT", "Last hit");
+			this.tipBody = this.ui.rootFrame.smashString("SMASH_ARENA_LASTHIT_TIP",
+					"Attacks the closest enemy unit near the hero that one hit kills. No heroes, no buildings.");
+			return lastHitShown();
+		case HEROES:
+			this.tipTitle = this.ui.rootFrame.smashString("SMASH_ARENA_HEROES", "Heroes only");
+			this.tipBody = this.ui.rootFrame.smashString("SMASH_ARENA_HEROES_TIP",
+					"While on, the Attack button and aimed spells pick only heroes.");
+			return heroesShown();
 		case MINION:
 			this.tipTitle = this.minionSlots[index].tip;
 			this.tipBody = null;
@@ -3166,6 +3461,16 @@ final class HeroArenaHud implements Disposable {
 		case DENY:
 			if (denyShown()) {
 				this.ui.arenaHudDeny();
+			}
+			break;
+		case LASTHIT:
+			if (lastHitShown()) {
+				this.ui.arenaHudLastHit();
+			}
+			break;
+		case HEROES:
+			if (heroesShown()) {
+				this.ui.arenaExtras.toggleHeroes();
 			}
 			break;
 		case ATTACK:
@@ -3308,12 +3613,24 @@ final class HeroArenaHud implements Disposable {
 		return false;
 	}
 
+	/** Whether the tip of the held button stands: a finger that holds still has it, one that drags does not. */
+	boolean tipDrawn() {
+		return this.tipShown && !this.dragged;
+	}
+
+	/** Whether a finger rests on the console. */
+	boolean holdsFinger() {
+		return this.pointerId != -1;
+	}
+
 	/** Lets go of a finger held on the console, as when the scheme is left. */
 	void cancelPointer() {
 		this.pointerId = -1;
 		this.pressed = Part.NONE;
 		this.pressedIndex = -1;
 		this.tipShown = false;
+		this.toggled = false;
+		this.togglesOnLift = false;
 		this.attackHeld = false;
 		this.carrying = false;
 		this.attackPress = false;
@@ -3368,6 +3685,7 @@ final class HeroArenaHud implements Disposable {
 			final float[] box = this.layout.inventory[index];
 			this.itemCircle[0] = box[0] + (box[2] / 2);
 			this.itemCircle[1] = box[1] + (box[3] / 2);
+			this.itemCircle[2] = Math.min(box[2], box[3]) / 2;
 			circle = this.itemCircle;
 		}
 		else {
@@ -3378,9 +3696,10 @@ final class HeroArenaHud implements Disposable {
 		this.wheel.screen(this.layout.side + margin, margin, viewport.getScreenWidth() - this.layout.side - margin,
 				viewport.getScreenHeight() - margin);
 		this.wheel.down(circle[0], circle[1], dp(this.layout.tablet ? WHEEL_TABLET_DP : WHEEL_DP), dp(SLOP_DP), x, y);
+		this.wheel.cancelZone(ArenaExtras.cancelZone(this.ui.arenaSettings(), circle[2]));
 	}
 
-	private final float[] itemCircle = new float[2];
+	private final float[] itemCircle = new float[3];
 
 	/**
 	 * The finger on a button with the wheel moved. Once it leaves the tap behind it presses the button as the tap
@@ -3452,7 +3771,17 @@ final class HeroArenaHud implements Disposable {
 
 	private void pointWheel(final float x, final float y) {
 		this.cast.point(this.wheel.pushX(), this.wheel.pushY(), dp(48),
-				ArenaHudLayout.insideCircle(this.layout.attack, x, y, 0));
+				ArenaHudLayout.insideCircle(this.layout.attack, x, y, 0) || this.wheel.isBack());
+	}
+
+	/** The way from the hero to where the aimed skill would be cast, false when there is none. */
+	boolean aimWay(final float[] way) {
+		if (!this.cast.leadsSomewhere()) {
+			return false;
+		}
+		way[0] = this.cast.groundX() - this.cast.heroX();
+		way[1] = this.cast.groundY() - this.cast.heroY();
+		return true;
 	}
 
 	/** Whether a finger aims a skill with the wheel: the marks on the ground are then the wheel's. */
@@ -3488,6 +3817,16 @@ final class HeroArenaHud implements Disposable {
 			batch.draw(skin.knob, worldX(kx - knob), worldY(ky - knob), worldW(2 * knob), worldH(2 * knob));
 		}
 		batch.setColor(Color.WHITE);
+		if (this.wheel.isBack() && (this.cancelIcon != null)) {
+			// The finger is back on the button: the game's Cancel picture over it says what letting go does.
+			final float wx = worldX(cx);
+			final float wy = worldY(cy);
+			final float rx = worldW(radius * 0.4f);
+			final float ry = worldH(radius * 0.4f);
+			ThumbRingView.fillFan(this.fan, wx, wy, ry, Color.WHITE.toFloatBits(), ICON_USED);
+			stretchFan(wx, wy, rx / ry);
+			batch.draw(this.cancelIcon, this.fan, 0, this.fan.length);
+		}
 	}
 
 	private void renderCastTarget(final SpriteBatch batch) {
@@ -3501,8 +3840,7 @@ final class HeroArenaHud implements Disposable {
 		final float cx = project(x, y, unit != null ? z + (unit.getSelectionScale() / 3) : z, 0);
 		final float cy = this.point.y;
 		final float half = dp(this.layout.tablet ? 30 : 24);
-		final float shade = this.cast.hits() ? 1f : 0.45f;
-		batch.setColor(this.color.set(shade, shade, shade, this.cast.hits() ? 1f : 0.7f));
+		batch.setColor(Color.WHITE);
 		batch.draw(this.cursor, cx - worldW(half), cy - worldH(half), worldW(2 * half), worldH(2 * half),
 				CURSOR_COLUMN / (float) CURSOR_COLUMNS, (CURSOR_ROW + 1) / (float) CURSOR_ROWS,
 				(CURSOR_COLUMN + 1) / (float) CURSOR_COLUMNS, CURSOR_ROW / (float) CURSOR_ROWS);
@@ -4005,6 +4343,20 @@ final class HeroArenaHud implements Disposable {
 			}
 			x = this.layout.attack[0];
 			y = this.layout.attack[1];
+			break;
+		case "lasthit":
+			if (!lastHitShown()) {
+				return false;
+			}
+			x = this.layout.lastHit[0];
+			y = this.layout.lastHit[1];
+			break;
+		case "heroes":
+			if (!heroesShown()) {
+				return false;
+			}
+			x = this.layout.heroes[0];
+			y = this.layout.heroes[1];
 			break;
 		case "deny":
 			if (!denyShown()) {

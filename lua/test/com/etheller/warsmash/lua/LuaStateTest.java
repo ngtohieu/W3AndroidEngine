@@ -279,6 +279,42 @@ class LuaStateTest {
 		}
 	}
 
+	private static final String WHOLE_LIMITS = "for i = 1, 6 do say(math.random(1, 1000)) say(math.random(-5, 5)) "
+			+ "say(math.random(2.0, 9.0)) say(math.random(40)) say(math.random(1, 2147483647)) end";
+
+	private static String randoms(final String script, final int[] draws) {
+		try (LuaState lua = new LuaState()) {
+			lua.setRandomSource(() -> (++draws[0]) * 0x9E3779B97F4A7C15L);
+			lua.run("local out = {} function say(x) out[#out + 1] = tostring(x) end " + script
+					+ " result = table.concat(out, ' ')", "=random");
+			return eval(lua, "result");
+		}
+	}
+
+	@Test
+	void wholeLimitsOfRandomGiveTheRowTheyAlwaysGave() {
+		final int[] draws = { 0 };
+		assertEquals("619 -3 8 19 193638480 709 -2 9 23 387276960 799 -1 2 27 580915439 889 0 2 30 774553919 "
+				+ "979 1 3 34 968192399 69 2 4 37 1161830878", randoms(WHOLE_LIMITS, draws));
+		assertEquals(30, draws[0]);
+	}
+
+	/** What the game returns for such limits is not measured; released maps pass them and must not stop on them. */
+	@Test
+	void limitsOfRandomThatAreNotWholeAreCut() {
+		final int[] draws = { 0 };
+		assertEquals("0 0 1 -1", randoms("say(math.random(0.0, 0.1)) say(math.random(0.05, 0.1)) say(math.random(1.9)) "
+				+ "say(math.random(-1.5, -1.5))", draws));
+		assertEquals(4, draws[0], "one number is drawn for each call, as for whole limits");
+		assertEquals(randoms("say(math.random(3, 90))", new int[1]), randoms("say(math.random(3.7, 90.2))", new int[1]));
+	}
+
+	@Test
+	void limitsOfRandomNoIntegerHoldsAreRefused() {
+		assertEquals("false false false", randoms("say((pcall(math.random, 1, 1e30))) "
+				+ "say((pcall(math.random, 'x'))) say((pcall(math.random, 5, 1)))", new int[1]));
+	}
+
 	@Test
 	void randomComesFromTheEngineWhenSet() {
 		try (LuaState lua = new LuaState()) {

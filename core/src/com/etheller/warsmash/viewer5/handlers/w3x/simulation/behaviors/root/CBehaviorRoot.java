@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.root;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CBuildingPlaceSearch;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -70,6 +71,10 @@ public class CBehaviorRoot extends CAbstractRangedBehavior {
 	}
 
 	private boolean isPlaceTaken(final CSimulation simulation) {
+		if (this.mine != null) {
+			return !CBuildingPlaceSearch.isFreeForRoot(simulation, this.unit, this.mine, this.target.getX(),
+					this.target.getY());
+		}
 		final CUnitType type = this.unit.getUnitType();
 		return AbstractCAbilityBuild.isBuildLocationObstructed(simulation, type, type.getBuildingPathingPixelMap(), false,
 				this.target.getX(), this.target.getY(), this.unit, null);

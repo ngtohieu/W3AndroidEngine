@@ -1,11 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.lightning;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.Buffer;
-import java.nio.ShortBuffer;
-import java.util.ArrayList;
-import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,28 +23,19 @@ import com.etheller.warsmash.viewer5.gl.ClientBuffer;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
-/** Lightnings are drawn without making anything new, and their triangles are given to the driver once. */
+/** Lightnings are bent lines by the table's measures, drawn as one strip without making anything new. */
 class LightningDrawingTest {
 	private Runnable restoreDriver;
-	private final List<short[]> triangles = new ArrayList<>();
-	private int drawnElements;
+	private int drawnVertices;
+	private int draws;
 
 	@BeforeEach
-	void recordTheTriangles() {
+	void countTheVertices() {
 		this.restoreDriver = new NoDrawing() {
 			@Override
-			public void glBufferData(final int target, final int size, final Buffer data, final int usage) {
-				if ((target == GL20.GL_ELEMENT_ARRAY_BUFFER) && (LightningDrawingTest.this.triangles.size() < 100)) {
-					final ShortBuffer indices = ((ShortBuffer) data).duplicate();
-					final short[] copy = new short[size / 2];
-					indices.get(copy);
-					LightningDrawingTest.this.triangles.add(copy);
-				}
-			}
-
-			@Override
-			public void glDrawElements(final int mode, final int count, final int type, final int indices) {
-				LightningDrawingTest.this.drawnElements = count;
+			public void glDrawArrays(final int mode, final int first, final int count) {
+				LightningDrawingTest.this.drawnVertices = count;
+				LightningDrawingTest.this.draws++;
 			}
 		}.install();
 	}
@@ -62,6 +50,7 @@ class LightningDrawingTest {
 		TestObjects.set(node, "worldLocation", new Vector3(x, 10, 50));
 		TestObjects.set(node, "worldMatrix", new Matrix4());
 		TestObjects.set(node, "model", model);
+		TestObjects.set(node, "jitterEnds", new float[6]);
 		node.color = new float[4];
 		node.source = source;
 		return node;
@@ -80,6 +69,9 @@ class LightningDrawingTest {
 		TestObjects.set(model, "viewer", viewer);
 		TestObjects.set(model, "handler", handler);
 		TestObjects.set(model, "width", 20f);
+		TestObjects.set(model, "avgSegLen", 100f);
+		TestObjects.set(model, "noiseScale", 0.05f);
+		TestObjects.set(model, "texCoordScale", 0.5f);
 		final WorldScene scene = TestObjects.allocate(WorldScene.class);
 		TestObjects.set(scene, "camera", new Camera());
 		return new LightningEffectBatch(scene, model, null);
@@ -108,30 +100,42 @@ class LightningDrawingTest {
 	void aFrameAllocatesNothing() {
 		final LightningEffectBatch batch = batch();
 		final LightningEffectNode[] sources = sources(batch, 40);
-		for (int i = 0; i < 100; i++) {
-			this.triangles.add(null);
-		}
-		final long bytes = AllocatedBytes.perRun(() -> draw(batch, sources, 40));
-		assertEquals(40 * 12, this.drawnElements);
-		assertEquals(0, bytes);
+		assertEquals(0, AllocatedBytes.perRun(() -> draw(batch, sources, 40)));
 	}
 
 	@Test
-	void theTrianglesGoToTheDriverOnlyWhenThereAreMoreLightningsThanBefore() {
+	void theBoltsGoIntoOneStrip() {
 		final LightningEffectBatch batch = batch();
-		final LightningEffectNode[] sources = sources(batch, 50);
+		final LightningEffectNode[] sources = sources(batch, 3);
 		draw(batch, sources, 3);
-		draw(batch, sources, 3);
-		draw(batch, sources, 1);
-		assertEquals(12, this.drawnElements);
-		assertEquals(1, this.triangles.size());
-		draw(batch, sources, 50);
-		assertEquals(50 * 12, this.drawnElements);
-		assertEquals(2, this.triangles.size());
-		final int[] shape = { 0, 2, 1, 2, 4, 1, 1, 4, 3, 4, 5, 3 };
-		final short[] last = this.triangles.get(1);
-		for (int i = 0; i < (50 * 12); i++) {
-			assertEquals(((i / 12) * 6) + shape[i % 12], last[i]);
+		// 300 long and a segment each 100: five segments, six points, and two vertices lead to each next bolt
+		assertEquals((3 * 6 * 2) + (2 * 2), this.drawnVertices);
+		assertEquals(1, this.draws);
+	}
+
+	@Test
+	void theInnerPointsAreOffTheLineByTheNoiseOfTheWholeLength() {
+		final LightningEffectBatch batch = batch();
+		final LightningEffectNode source = sources(batch, 1)[0];
+		final Vector3 from = new Vector3(0, 0, 0);
+		final Vector3 to = new Vector3(1600, 0, 0);
+		final int points = LightningShape.points(1600, 100);
+		assertEquals(19, points);
+		source.updateAnimations(1 / 60f);
+		float farthest = 0;
+		final float[] first = source.animate(from, to, points).clone();
+		for (int i = 0; i < first.length; i++) {
+			assertTrue(Math.abs(first[i]) <= 80);
+			farthest = Math.max(farthest, Math.abs(first[i]));
+			if ((i < 3) || (i >= (first.length - 3))) {
+				assertEquals(0, first[i]);
+			}
 		}
+		assertTrue(farthest > 40);
+		// without time passing the shape stays, then it moves a quarter of the way to new places
+		assertEquals(first[4], source.animate(from, to, points)[4]);
+		source.updateAnimations(1 / 60f);
+		assertTrue(Math.abs(source.animate(from, to, points)[4] - first[4]) <= 40);
+		assertEquals(0.25f, LightningShape.weight(1 / 60f), 0.0001f);
 	}
 }

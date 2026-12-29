@@ -740,6 +740,22 @@ public final class PerfStats {
 		}
 	}
 
+	private static final long SLOW_TIMER_NANOS = 30_000_000L;
+	private static final long SLOW_TIMER_REPORT_GAP_NANOS = 5_000_000_000L;
+	private static long nextSlowTimerReport = Long.MIN_VALUE;
+
+	/**
+	 * The start of the line that tells of a timer whose action held up its step, or null when it was quick or such a
+	 * line was written a short while ago.
+	 */
+	public static synchronized String slowTimerReport(final long nanos, final long now) {
+		if ((nanos <= SLOW_TIMER_NANOS) || (now < nextSlowTimerReport)) {
+			return null;
+		}
+		nextSlowTimerReport = now + SLOW_TIMER_REPORT_GAP_NANOS;
+		return "Slow timer action, " + (nanos / 1_000_000L) + " ms: ";
+	}
+
 	private static void report(final long now) {
 		final StringBuilder line = new StringBuilder();
 		final double seconds = (now - reportStart) / 1e9;

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -115,5 +116,67 @@ class LauncherBoardTest {
 		assertEquals(150, LauncherBoard.factLabelWidth(150, 330), 0.01f);
 		assertEquals(40, LauncherBoard.factLabelWidth(40, 330), 0.01f);
 		assertTrue(LauncherBoard.factLabelWidth(500, 330) < 300);
+	}
+
+	@Test
+	void aRowsHoverPlateStartsClearOfItsArrow() {
+		// The plate's bevelled end is under a fifth of the row's height; the arrow stands at the row's left edge.
+		for (final float rowH : new float[] { 60, 96, 140 }) {
+			assertTrue(LauncherBoard.rowReach(rowH) >= rowH * 0.2f);
+		}
+	}
+
+	@Test
+	void aWindowsProfilePortraitStandsAtTheRightEdgeAtEverySize() {
+		for (final int[] size : new int[][] { { 3440, 1369 }, { 1920, 1080 }, { 1280, 720 }, { 2560, 1080 } }) {
+			final LauncherBoard board = LauncherBoard.window(size[0], size[1], LauncherBoard.autoScale(size[1]));
+			final float right = board.chipPortraitX() + board.chipH;
+			assertEquals(board.chipRight(), right, 0.01f);
+			assertTrue(board.width - right <= 40, size[0] + "x" + size[1]);
+		}
+	}
+
+	@Test
+	void aWindowShowsASceneEnlargedOnlyAsFarAsItMustToCover() {
+		for (final int[] size : new int[][] { { 3440, 1369 }, { 1920, 1080 }, { 1280, 720 } }) {
+			final LauncherBoard board = LauncherBoard.window(size[0], size[1], LauncherBoard.autoScale(size[1]));
+			for (final String scene : new String[] { "roc_prologue", "roc_human", "tft_undead_sd" }) {
+				final ScenePlacement placed = ScenePlacement.onBoard(scene, board, 16f / 9f);
+				final float cover = Math.max(board.width - board.railW, (board.height * 16f) / 9f);
+				assertEquals(cover, placed.w, 0.5f, scene + " " + size[0]);
+				assertTrue((placed.x <= (board.railW + 0.01f)) && ((placed.x + placed.w) >= (board.width - 0.01f)));
+			}
+		}
+		// A tablet's own screen keeps its placement.
+		final LauncherBoard tablet = LauncherBoard.device(2960, 1848);
+		final ScenePlacement placed = ScenePlacement.onBoard("roc_prologue", tablet, 16f / 9f);
+		assertTrue(placed.w > (Math.max(tablet.width - tablet.railW, (tablet.height * 16f) / 9f) * 1.05f));
+	}
+
+	@Test
+	void onlyTheShadowedEditBoxArtLosesItsMargins() {
+		assertArrayEquals(new int[] { 12, 2, 12, 21 }, SkinArt.frameMargins(SkinArt.EDIT_BORDER, 800, 120));
+		assertArrayEquals(new int[4], SkinArt.frameMargins(SkinArt.EDIT_BORDER, 192, 64));
+		assertArrayEquals(new int[4], SkinArt.frameMargins(SkinArt.ROW_HIGHLIGHT, 800, 120));
+	}
+
+	@Test
+	void aLargerInterfaceLeavesThePagesTheirWidthInANarrowWindow() {
+		for (final int[] size : new int[][] { { 1280, 720 }, { 1280, 800 }, { 1280, 1024 }, { 1024, 700 }, { 1680, 1050 } }) {
+			for (int percent = 80; percent <= LauncherBoard.UI_TABLET_MAX; percent += 5) {
+				final LauncherBoard board = LauncherBoard.window(size[0], size[1], percent);
+				// What a 16:9 window has at the largest scale of this layout.
+				assertTrue(board.width >= 2839, size[0] + "x" + size[1] + " at " + percent + " %: " + board.width);
+			}
+		}
+	}
+
+	@Test
+	void theDifficultyBoxOfTheCustomCampaignsEndsAboveTheirImportButton() {
+		for (final int percent : new int[] { 100, 115, 125, 150 }) {
+			final LauncherBoard board = LauncherBoard.window(1280, 720, percent);
+			assertTrue(board.difficultyBottom(true) <= board.backY, percent + " %");
+			assertTrue(board.difficultyBottom(false) <= board.height, percent + " %");
+		}
 	}
 }

@@ -8,5 +8,6 @@ public interface CFogModifierJass extends CAllocatedHandle {
 
 	void destroy(CSimulation game);
 
-	void applyNow(CSimulation game);
+	/** Shows its state once, as a modifier does that was just made, started or not. */
+	void show(CSimulation game);
 }

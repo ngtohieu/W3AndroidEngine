@@ -64,6 +64,6 @@ public enum CUnitClassification {
 	}
 
 	public static CUnitClassification parseUnitClassification(final String unitEditorKey) {
-		return UNIT_EDITOR_KEY_TO_CLASSIFICATION.get(unitEditorKey.toLowerCase(Locale.ROOT));
+		return UNIT_EDITOR_KEY_TO_CLASSIFICATION.get(unitEditorKey.trim().toLowerCase(Locale.ROOT));
 	}
 }

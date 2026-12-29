@@ -66,6 +66,7 @@ public final class DataPackage implements Closeable {
 	private static final int BUFFER = 1 << 16;
 	/** What an import has beside the target: the package as it is unpacked. */
 	private static final String UNPACKING = ".import-unpacking";
+	private static final String NOTE = ".import-note";
 	/** The data a new package replaces, whose graphics sets and languages go into the new one. */
 	private static final String OLD = ".import-old";
 	/** The same in older builds; also a name players give, so what has it is never removed. */
@@ -149,6 +150,13 @@ public final class DataPackage implements Closeable {
 	public final String locale;
 	/** The version to show: the manifest's, or for a package that names none the one the game's version history ends at. */
 	public final String shownVersion;
+
+	/**
+	 * A summary line without the parts that came out empty, as the version of a package that names none does.
+	 */
+	public static String withoutEmptyParts(final String summary) {
+		return summary.replace(" ·  · ", " · ");
+	}
 
 	private String notesVersion() {
 		String best = "";
@@ -573,6 +581,85 @@ public final class DataPackage implements Closeable {
 		}
 	}
 
+	/**
+	 * Notes beside the target which package goes into it. The note outlives only a process that died before the import's
+	 * files were in place, so it is all that can tell the player afterwards: what was unpacked is removed silently. While
+	 * another import into the target runs, the note is that one's; this one is refused.
+	 */
+	public static void noteImport(final File target, final String name) {
+		final File parent = target.getAbsoluteFile().getParentFile();
+		if (parent == null) {
+			// Nothing is ever unpacked beside a drive.
+			return;
+		}
+		parent.mkdirs();
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			if (lock == null) {
+				return;
+			}
+			final File note = beside(target, NOTE);
+			try {
+				Files.write(note.toPath(), name.getBytes(StandardCharsets.UTF_8));
+			}
+			catch (final IOException e) {
+				// The import goes on; only the message after a killed process is lost.
+				note.delete();
+			}
+		}
+	}
+
+	private static final String KEY_LAST_TARGET = "lastImportTarget";
+
+	/**
+	 * As {@link #noteImport(File, String)}, for a launcher whose import can go anywhere: the store keeps where, so that
+	 * a later start can ask.
+	 */
+	public static void noteImport(final LauncherStore store, final File target, final String name) {
+		store.edit().putString(KEY_LAST_TARGET, target.getAbsolutePath()).apply();
+		noteImport(target, name);
+	}
+
+	/** {@link #interruptedImport(File)} of the target the store kept. */
+	public static String interruptedImport(final LauncherStore store) {
+		final String target = store.getString(KEY_LAST_TARGET, null);
+		return target == null ? null : interruptedImport(new File(target));
+	}
+
+	/** The import that {@link #noteImport} announced is over, however it ended. */
+	public static void forgetImport(final File target) {
+		if (target.getAbsoluteFile().getParentFile() == null) {
+			return;
+		}
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			if (lock != null) {
+				beside(target, NOTE).delete();
+			}
+		}
+	}
+
+	/** The name of a package whose import into the target was cut off, told once; null when there is none. */
+	public static String interruptedImport(final File target) {
+		if (target.getAbsoluteFile().getParentFile() == null) {
+			return null;
+		}
+		final File note = beside(target, NOTE);
+		if (!note.isFile()) {
+			return null;
+		}
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			if ((lock == null) || beside(target, MERGING).isFile()) {
+				// Under way, or a set whose files are all unpacked, which recover adds to its end.
+				return null;
+			}
+			final String name = new String(Files.readAllBytes(note.toPath()), StandardCharsets.UTF_8);
+			note.delete();
+			return name;
+		}
+		catch (final IOException e) {
+			return null;
+		}
+	}
+
 	/** Makes the folder whole after an import that was cut off, and names what is then left over beside it. */
 	private static List<File> finishStopped(final File target) {
 		final File old = beside(target, OLD);
@@ -672,6 +759,8 @@ public final class DataPackage implements Closeable {
 				}
 				throw new ImportException(Problem.IO, target.getName());
 			}
+			// Imported from here on: a process that dies while the old files are removed has nothing to tell.
+			forgetImport(target);
 			if (!keepSets || keepGraphicsSets(aside, target)) {
 				deleteTree(aside);
 			}
@@ -723,6 +812,7 @@ public final class DataPackage implements Closeable {
 				throw new ImportException(Problem.IO, list.getName(), e);
 			}
 			if (merge(staging, target, undo, added)) {
+				forgetImport(target);
 				list.delete();
 			}
 			else {
@@ -818,7 +908,11 @@ public final class DataPackage implements Closeable {
 		}
 		final File staging = beside(target, UNPACKING);
 		final File undo = beside(target, UNDO);
-		final boolean finished = merge(staging, target, undo, null) || undoMerge(staging, target, undo, paths);
+		final boolean merged = merge(staging, target, undo, null);
+		if (merged) {
+			forgetImport(target);
+		}
+		final boolean finished = merged || undoMerge(staging, target, undo, paths);
 		DataFolderCheck.forget(target);
 		FolderDataSource.dropIndex(target);
 		return finished && list.delete();

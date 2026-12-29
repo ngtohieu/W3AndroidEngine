@@ -8,8 +8,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -23,6 +25,47 @@ import org.junit.jupiter.api.Test;
 class TextureLoadQueueTest {
 	/** The heap of the JVM the tests happen to run in does not decide what they see. */
 	private static final BooleanSupplier ROOMY = () -> false;
+
+	@Test
+	void moreHelpersTakeTheWaitingTexturesWhileAskedFor() throws Exception {
+		final ExecutorService one = Executors.newFixedThreadPool(1);
+		final ExecutorService three = Executors.newFixedThreadPool(3);
+		try {
+			final TextureLoadQueue queue = new TextureLoadQueue(one, 1, 1000, ROOMY);
+			final CountDownLatch goOn = new CountDownLatch(1);
+			final AtomicInteger running = new AtomicInteger();
+			for (int i = 0; i < 5; i++) {
+				queue.add(() -> {
+					running.incrementAndGet();
+					try {
+						goOn.await();
+					}
+					catch (final InterruptedException e) {
+						throw new IllegalStateException(e);
+					}
+					return 1;
+				}, () -> {
+				});
+			}
+			queue.setHelpers(three, 4);
+			waitFor(() -> running.get() == 4);
+			goOn.countDown();
+			queue.close();
+		}
+		finally {
+			one.shutdownNow();
+			three.shutdownNow();
+		}
+	}
+
+	@Test
+	void theReturnUsesHalfTheCoresAndNeverFewerThanALoading() {
+		assertEquals(4, ModelViewer.restoreThreads(1, 8));
+		assertEquals(4, ModelViewer.restoreThreads(2, 16));
+		assertEquals(2, ModelViewer.restoreThreads(1, 4));
+		assertEquals(2, ModelViewer.restoreThreads(2, 2));
+		assertEquals(1, ModelViewer.restoreThreads(1, 1));
+	}
 
 	@Test
 	void whatIsHeldForATextureIsFreedOnceWhenTheGameGoes() throws Exception {
@@ -94,22 +137,39 @@ class TextureLoadQueueTest {
 			final TextureLoadQueue queue = new TextureLoadQueue(executor, 2, 250, ROOMY);
 			final AtomicInteger prepared = new AtomicInteger();
 			final List<Integer> finished = new ArrayList<>();
-			// Held until all are queued: else, when this thread is slow to add, one helper takes them one by one and the
-			// third fills the limit alone.
-			final CountDownLatch queued = new CountDownLatch(1);
+			// The first four are let go one by one, each once the one that its end may start has started.
+			final CountDownLatch[] started = new CountDownLatch[10];
+			final CountDownLatch[] goOn = new CountDownLatch[4];
 			for (int i = 0; i < 10; i++) {
 				final int n = i;
+				started[n] = new CountDownLatch(1);
+				if (n < goOn.length) {
+					goOn[n] = new CountDownLatch(1);
+				}
 				queue.add(() -> {
-					await(queued);
+					started[n].countDown();
+					if (n < goOn.length) {
+						await(goOn[n]);
+					}
 					prepared.incrementAndGet();
 					return 100;
 				}, () -> finished.add(n));
 			}
-			queued.countDown();
-			waitFor(() -> prepared.get() >= 4);
-			Thread.sleep(100);
 			// a texture starts while the finished ones hold less than 250: after 0, 100 and 200 bytes, none after 300
+			for (int i = 0; i < goOn.length; i++) {
+				assertTrue(started[i].await(10, TimeUnit.SECONDS), "texture " + i);
+				if (i > 0) {
+					goOn[i - 1].countDown();
+				}
+			}
+			goOn[goOn.length - 1].countDown();
+			// Both helpers are through with the four, then with what these have started.
+			passThroughBoth(executor);
+			passThroughBoth(executor);
 			assertEquals(4, prepared.get());
+			for (int i = goOn.length; i < 10; i++) {
+				assertEquals(1, started[i].getCount(), "texture " + i);
+			}
 			while (!queue.isEmpty()) {
 				queue.loadNext();
 			}
@@ -143,6 +203,7 @@ class TextureLoadQueueTest {
 					return 100;
 				}, finished::incrementAndGet);
 			}
+			waitFor(() -> running.get() == 1);
 			Thread.sleep(50);
 			assertEquals(1, running.get());
 			queued.countDown();
@@ -309,6 +370,15 @@ class TextureLoadQueueTest {
 		finally {
 			executor.shutdownNow();
 		}
+	}
+
+	/** Returns once both threads of the executor have run what it was given before this. */
+	private static void passThroughBoth(final ExecutorService executor) throws Exception {
+		final CyclicBarrier both = new CyclicBarrier(2);
+		final Future<?> first = executor.submit(() -> both.await(10, TimeUnit.SECONDS));
+		final Future<?> second = executor.submit(() -> both.await(10, TimeUnit.SECONDS));
+		first.get(20, TimeUnit.SECONDS);
+		second.get(20, TimeUnit.SECONDS);
 	}
 
 	private static void await(final CountDownLatch latch) {

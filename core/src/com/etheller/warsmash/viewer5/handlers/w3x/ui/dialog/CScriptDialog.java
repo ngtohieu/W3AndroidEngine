@@ -13,6 +13,7 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
@@ -44,8 +45,14 @@ public class CScriptDialog extends AllocatedHandle {
 
 	/** The buttons' height and the gaps above them, in the interface's 0.8 x 0.6 units. */
 	public static final float BUTTON_HEIGHT = 0.034f;
-	public static final float BUTTON_GAP = 0.004f;
-	public static final float FIRST_BUTTON_GAP = 0.015f;
+	public static final float BUTTON_GAP = 0.003f;
+	public static final float FIRST_BUTTON_GAP = 0.011f;
+	/** The room above and below the content, and what the first button of a box without a title has above it. */
+	private static final float MARGIN = 0.030f;
+	private static final float UNTITLED_BUTTON_TOP = 0.027f;
+	/** A box is this high at least, a higher one a whole number of tiles of its backdrop. */
+	private static final float MIN_HEIGHT = 0.096f;
+	private static final float TILE = 0.048f;
 	/** How far above the middle of the screen the middle of the box is. */
 	public static final float CENTER_LIFT = 0.056f;
 	private static final float SCREEN_HEIGHT = 0.6f;
@@ -73,10 +80,8 @@ public class CScriptDialog extends AllocatedHandle {
 	public void setTitle(final GameUI rootFrame, final String text) {
 		this.title = text;
 		if (this.scriptDialogTextFrame != null) {
-			if (this.titleLost) {
-				// Back to the height of its text.
-				this.scriptDialogTextFrame.setHeight(0);
-			}
+			// An empty text still stands one line high; any other has the height of its text.
+			this.scriptDialogTextFrame.setHeight((text == null) || text.isEmpty() ? LOST_TITLE_HEIGHT : 0);
 			// How many lines the screen has room for is known once the buttons are under it.
 			fitTitle(rootFrame, Float.MAX_VALUE);
 		}
@@ -161,13 +166,18 @@ public class CScriptDialog extends AllocatedHandle {
 
 	/** Places the buttons again after the title changed, and fits the box around them. */
 	public void layOut(final GameUI rootFrame, final Viewport uiViewport) {
-		if (this.buttons.isEmpty() || (this.scriptDialogFrame == null)) {
+		if (this.scriptDialogFrame == null) {
 			return;
+		}
+		if (!hasTitle()) {
+			this.scriptDialogTextFrame.setHeight(LOST_TITLE_HEIGHT);
+			this.scriptDialogTextFrame.positionBounds(rootFrame, uiViewport);
 		}
 		for (final CScriptDialogButton button : this.buttons) {
 			button.getButtonFrame().positionBounds(rootFrame, uiViewport);
 		}
-		fitHeight(rootFrame, uiViewport, this.buttons.get(this.buttons.size() - 1).getButtonFrame());
+		fitHeight(rootFrame, uiViewport, this.buttons.isEmpty() ? this.scriptDialogTextFrame
+				: this.buttons.get(this.buttons.size() - 1).getButtonFrame());
 	}
 
 	public void setVisible(final boolean flag) {
@@ -229,20 +239,25 @@ public class CScriptDialog extends AllocatedHandle {
 		scriptDialogButton.setupEvents(onPress);
 	}
 
+	private boolean hasTitle() {
+		return (this.title != null) && !this.title.isEmpty() && !this.titleLost;
+	}
+
 	private void fitTitle(final GameUI rootFrame, final float height) {
 		FrameTextFit.lines(rootFrame, this.scriptDialogTextFrame, this.title, this.scriptDialogTextFrame.getAssignedWidth(),
 				height);
 	}
 
 	private void fitHeight(final GameUI rootFrame, final Viewport uiViewport, final UIFrame lastButtonFrame) {
-		fitBox(rootFrame, uiViewport, this.scriptDialogFrame, this.scriptDialogTextFrame, lastButtonFrame);
-		final float over = this.scriptDialogFrame.getAssignedHeight() - GameUI.convertY(uiViewport, SCREEN_HEIGHT);
-		if ((over > 0) && (this.title != null) && !this.titleLost) {
-			fitTitle(rootFrame, this.scriptDialogTextFrame.getPredictedViewportHeight() - over);
+		fitBox(rootFrame, uiViewport, this.scriptDialogFrame, this.scriptDialogTextFrame, lastButtonFrame, hasTitle());
+		if (hasTitle() && (this.scriptDialogFrame.getAssignedHeight() > GameUI.convertY(uiViewport, SCREEN_HEIGHT))) {
+			final float room = TILE * (float) Math.floor(SCREEN_HEIGHT / TILE);
+			final float over = contentHeight(uiViewport, this.scriptDialogTextFrame, lastButtonFrame, true) - room;
+			fitTitle(rootFrame, this.scriptDialogTextFrame.getPredictedViewportHeight() - GameUI.convertY(uiViewport, over));
 			for (final CScriptDialogButton button : this.buttons) {
 				button.getButtonFrame().positionBounds(rootFrame, uiViewport);
 			}
-			fitBox(rootFrame, uiViewport, this.scriptDialogFrame, this.scriptDialogTextFrame, lastButtonFrame);
+			fitBox(rootFrame, uiViewport, this.scriptDialogFrame, this.scriptDialogTextFrame, lastButtonFrame, true);
 		}
 		// A box too tall to stand that high goes down as far as it has to for its top to be on the screen.
 		final float height = GameUI.unconvertY(uiViewport, this.scriptDialogFrame.getAssignedHeight());
@@ -252,16 +267,40 @@ public class CScriptDialog extends AllocatedHandle {
 	}
 
 	/**
-	 * The box is as tall as its content: from its top down to the last component, and the gap the title has above it
-	 * below that. Every dialog built from the script dialog's frames (a map's, the LAN waiting window) is fitted by
-	 * this one rule, so a box never ends inside its buttons.
+	 * The box is as tall as its content, from the title down to the last component, needs with the margins, rounded up
+	 * to whole tiles of its backdrop, and the content stands in its middle. Without a title the first button has a
+	 * fixed place under the top. Every dialog built from the script dialog's frames (a map's, the LAN waiting window)
+	 * is fitted by this one rule, so a box never ends inside its buttons.
 	 */
 	public static void fitBox(final GameUI rootFrame, final Viewport uiViewport, final SimpleFrame box,
-			final StringFrame title, final UIFrame lastComponent) {
-		final float top = box.getFramePointY(FramePoint.TOP);
-		final float titleInset = top - title.getFramePointY(FramePoint.TOP);
-		box.setHeight((top - lastComponent.getFramePointY(FramePoint.BOTTOM)) + titleInset);
+			final StringFrame title, final UIFrame lastComponent, final boolean titled) {
+		final float content = contentHeight(uiViewport, title, lastComponent, titled);
+		final float height = boxHeight(content);
+		final float inset = titled ? titleInset(content) : UNTITLED_BUTTON_TOP - FIRST_BUTTON_GAP - LOST_TITLE_HEIGHT;
+		final float x = title.getFramePointX(FramePoint.TOP) - box.getFramePointX(FramePoint.TOP);
+		box.setHeight(GameUI.convertY(uiViewport, height));
+		title.clearFramePointAssignments();
+		title.addSetPoint(new SetPoint(FramePoint.TOP, box, FramePoint.TOP, x, GameUI.convertY(uiViewport, -inset)));
 		box.positionBounds(rootFrame, uiViewport);
+	}
+
+	/** What the title and the components under it need with the margins, in the interface's units. */
+	private static float contentHeight(final Viewport uiViewport, final StringFrame title, final UIFrame lastComponent,
+			final boolean titled) {
+		final float unused = titled ? 0 : lastComponent == title ? LOST_TITLE_HEIGHT : LOST_TITLE_HEIGHT + FIRST_BUTTON_GAP;
+		return (GameUI.unconvertY(uiViewport,
+				title.getFramePointY(FramePoint.TOP) - lastComponent.getFramePointY(FramePoint.BOTTOM)) - unused)
+				+ (2 * MARGIN);
+	}
+
+	static float boxHeight(final float content) {
+		// the frames' places are rounded, and an exact number of tiles stays
+		return content < MIN_HEIGHT ? MIN_HEIGHT : TILE * (float) Math.ceil((content / TILE) - 0.001f);
+	}
+
+	/** How far under the top of the box its title starts. */
+	static float titleInset(final float content) {
+		return content < MIN_HEIGHT ? MARGIN : MARGIN + ((boxHeight(content) - content) / 2);
 	}
 
 	public GlobalScope getGlobalScope() {

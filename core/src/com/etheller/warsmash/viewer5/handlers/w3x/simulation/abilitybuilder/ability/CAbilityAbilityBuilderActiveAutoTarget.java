@@ -195,7 +195,8 @@ public class CAbilityAbilityBuilderActiveAutoTarget extends CAbilityAbilityBuild
 		if (orderId == getBaseOrderId()) {
 			final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 			if ((targetUnit == null)
-					|| (targetUnit.isDead() && !targetUnit.isHidden() && targetUnit.isUsableCorpse())) {
+					|| (targetUnit.isDead() && !targetUnit.isHidden() && !targetUnit.isRemovalPending()
+							&& targetUnit.isUsableCorpse())) {
 				return true;
 			}
 			receiver.orderIdNotAccepted();

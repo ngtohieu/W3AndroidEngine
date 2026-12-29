@@ -26,6 +26,7 @@ import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.util.JassStrings;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
@@ -44,6 +45,9 @@ import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.FramePointAssignment;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.MenuFrame;
+import com.etheller.warsmash.parsers.fdf.frames.PopupMenuFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -82,7 +86,17 @@ class SavedFramesTest {
 				"  SliderMinValue 0,", "  SliderMaxValue 100,", "}",
 				"Frame \"TEXTAREA\" \"OwnArea\" {", "  Width 0.2,", "  Height 0.1,",
 				"  FrameFont \"MasterFont\", 0.011, \"\",", "  TextAreaLineHeight 0.01,", "  TextAreaLineGap 0.0,",
-				"  TextAreaInset 0.005,", "  TextAreaMaxLines 100,", "}", ""));
+				"  TextAreaInset 0.005,", "  TextAreaMaxLines 100,", "}",
+				"Frame \"TEXTAREA\" \"OwnLog\" {", "  Width 0.2,", "  Height 0.1,",
+				"  FrameFont \"MasterFont\", 0.011, \"\",", "  TextAreaLineHeight 0.01,", "}",
+				"Frame \"POPUPMENU\" \"OwnPopup\" {", "  Width 0.1,", "  Height 0.03,", "  PopupButtonInset 0.01,",
+				"  PopupTitleFrame \"OwnPopupTitle\",", "  PopupArrowFrame \"OwnPopupArrow\",",
+				"  PopupMenuFrame \"OwnPopupMenu\",", "  Frame \"GLUETEXTBUTTON\" \"OwnPopupTitle\" {",
+				"    ButtonText \"OwnPopupText\",", "    Frame \"TEXT\" \"OwnPopupText\" {",
+				"      FrameFont \"MasterFont\", 0.011, \"\",", "      Text \"OwnPopupText\",", "    }", "  }",
+				"  Frame \"BUTTON\" \"OwnPopupArrow\" {", "    Width 0.01,", "    Height 0.01,", "  }",
+				"  Frame \"MENU\" \"OwnPopupMenu\" {", "    FrameFont \"MasterFont\", 0.011, \"\",",
+				"    MenuItemHeight 0.014,", "    MenuItem \"One\", -2,", "    MenuItem \"Two\", -2,", "  }", "}", ""));
 		return files;
 	}
 
@@ -95,6 +109,8 @@ class SavedFramesTest {
 		final SimpleFrame console = new SimpleFrame("Console", this.ui);
 		final SimpleFrame minimap = new SimpleFrame("Minimap", this.console);
 		final List<SimpleFrame> buttons = new ArrayList<>();
+		final SimpleFrame bar = new SimpleFrame("Bar", this.ui);
+		int timesShownAgain;
 
 		Game() {
 			this(null);
@@ -105,6 +121,7 @@ class SavedFramesTest {
 			this.program.getGlobalScope().registerHandleType("framehandle");
 			this.program.getGlobalScope().registerHandleType("originframetype");
 			this.ui.add(this.console);
+			this.ui.add(this.bar);
 			this.console.add(this.minimap);
 			for (int i = 0; i < 12; i++) {
 				// The game names them all the same.
@@ -126,10 +143,19 @@ class SavedFramesTest {
 						if (method.getName().equals("getNamedFrame")) {
 							return "Console".equals(arguments[0]) ? this.console : null;
 						}
+						if (method.getName().equals("originFramesShown")) {
+							assertFalse(this.state.isOriginFramesHidden());
+							this.timesShownAgain++;
+						}
 						return method.getReturnType() == boolean.class ? false : null;
 					});
 			FrameNatives.register(this.program, viewer, wide == null ? this.screen.viewport : wide,
 					interfaceOfGame);
+		}
+
+		/** As the interface tells its parts: a bar that lies beside the console here is its child for scripts. */
+		void numberParts() {
+			this.console.setScriptNumber(7, this.bar, this.ui);
 		}
 
 		JassValue call(final String name, final Object... arguments) {
@@ -380,6 +406,75 @@ class SavedFramesTest {
 	}
 
 	@Test
+	void theTextAddedToAnAreaWithoutALimitStays() throws IOException {
+		final Game game = new Game();
+		game.call("BlzLoadTOCFile", "war3mapImported\\Own.toc");
+		final UIFrame root = game.frame("BlzGetOriginFrame", origin(0), 0);
+		final UIFrame area = game.frame("BlzCreateFrame", "OwnLog", root, 0, 0);
+		game.call("BlzFrameAddText", area, "a text of many words that does not fit on a line of the area at all");
+		game.call("BlzFrameAddText", area, "added");
+		assertEquals("a text of many words that does not fit on a line of the area at all|nadded", game.text(area));
+
+		final Game loaded = game.loaded();
+		assertSameFrames(game, loaded);
+		assertEquals(game.text(area), loaded.text(loaded.same(game, area)));
+		loaded.call("BlzFrameAddText", loaded.same(game, area), "more");
+		assertEquals(game.text(area) + "|nmore", loaded.text(loaded.same(game, area)));
+	}
+
+	@Test
+	void whatIsChosenInADropDownMenuStays() throws IOException {
+		final Game game = new Game();
+		game.call("BlzLoadTOCFile", "war3mapImported\\Own.toc");
+		final UIFrame root = game.frame("BlzGetOriginFrame", origin(0), 0);
+		final PopupMenuFrame chosen = (PopupMenuFrame) game.frame("BlzCreateFrame", "OwnPopup", root, 0, 0);
+		chosen.onClick(0);
+		((MenuFrame) chosen.getPopupMenuFrame()).doClick(0, 1);
+		final UIFrame named = game.frame("BlzCreateFrameByType", "POPUPMENU", "Named", root, "OwnPopup", 0);
+		game.call("BlzFrameSetSize", named, 0.08, 0.03);
+		game.call("BlzFrameSetText", named, "a text of the script that is too long");
+
+		final Game loaded = game.loaded();
+		for (final UIFrame each : new UIFrame[] { chosen, named }) {
+			final PopupMenuFrame before = (PopupMenuFrame) each;
+			final PopupMenuFrame after = (PopupMenuFrame) loaded.same(game, each);
+			assertEquals(before.getRenderBounds(), after.getRenderBounds());
+			assertEquals(titleText(before).getRenderBounds(), titleText(after).getRenderBounds());
+			assertEquals(titleText(before).getDisplayText(), titleText(after).getDisplayText());
+			assertFalse(after.getPopupMenuFrame().isVisible());
+		}
+		assertEquals("Two", loaded.text(loaded.same(game, chosen)));
+		assertEquals(1, ((PopupMenuFrame) loaded.same(game, chosen)).getSelectedIndex());
+		assertEquals("a text of the script that is too long", loaded.text(loaded.same(game, named)));
+	}
+
+	@Test
+	void aDialogOfTheScriptStaysWhenTheScriptHidesTheGamesFrames() throws IOException {
+		final Game game = new Game();
+		final SimpleFrame dialog = new SimpleFrame("ScriptDialog", game.ui);
+		dialog.setVisible(true);
+		game.ui.add(dialog);
+		game.call("BlzHideOriginFrames", true);
+		assertTrue(dialog.isVisible());
+		assertFalse(game.console.isVisible());
+	}
+
+	@Test
+	void theInterfaceTakesItsPlaceAgainWhenTheScriptShowsTheGamesFrames() throws IOException {
+		final Game game = new Game();
+		game.call("BlzHideOriginFrames", true);
+		game.state.flushFrames();
+		assertEquals(0, game.timesShownAgain);
+		game.call("BlzHideOriginFrames", false);
+		game.state.flushFrames();
+		assertEquals(1, game.timesShownAgain);
+	}
+
+	private static StringFrame titleText(final PopupMenuFrame popup) {
+		return (StringFrame) ((GlueTextButtonFrame) popup.getPopupTitleFrame()).getButtonText();
+	}
+
+	@Test
 	void whatTheScriptDidToTheGamesOwnFramesIsDoneAgain() throws IOException {
 		final Game game = new Game();
 		final UIFrame root = game.frame("BlzGetOriginFrame", origin(0), 0);
@@ -481,7 +576,26 @@ class SavedFramesTest {
 		final Object saver = game.state.getFrameSaver();
 		final FrameJournal journal = ((FrameNatives) TestObjects.get(saver, "natives")).keep().journal;
 		return journal.tocs.size() + journal.made.size() + journal.settings.size() + journal.destroyed.size()
-				+ journal.routes.size();
+				+ journal.routes.size() + journal.partOf.size() + journal.firstChildren.size() + journal.firstParent.size();
+	}
+
+	@Test
+	void aPartReachedByItsNumberIsFoundAgainInALoadedGame() throws IOException {
+		final Game game = new Game();
+		game.numberParts();
+		final UIFrame root = game.frame("BlzGetOriginFrame", origin(0), 0);
+		final UIFrame bar = game.frame("BlzFrameGetChild", game.console, 7);
+		assertSame(game.bar, bar);
+		assertNull(game.frame("BlzFrameGetChild", game.console, 5), "no other frame in the place of one not known");
+		assertEquals(8 + 13, game.call("BlzFrameGetChildrenCount", game.console).visit(IntegerJassValueVisitor.getInstance()));
+		game.call("BlzFrameSetVisible", bar, false);
+		final Game loaded = game.loaded();
+		assertSame(loaded.bar, loaded.same(game, bar));
+		assertFalse(loaded.bar.isVisible());
+		game.call("BlzFrameSetParent", bar, game.minimap);
+		assertNull(game.frame("BlzFrameGetChild", game.console, 7));
+		game.call("BlzDestroyFrame", game.console);
+		assertSame(root, game.ui);
 	}
 
 	@Test
@@ -494,5 +608,222 @@ class SavedFramesTest {
 		final Game loaded = game.loaded();
 		assertNotNull(loaded.same(game, lost));
 		assertNull(loaded.same(game, lost).getParent());
+	}
+
+	private static Game withOwnFiles() {
+		final Game game = new Game();
+		game.call("BlzLoadTOCFile", "war3mapImported\\Own.toc");
+		return game;
+	}
+
+	@Test
+	void aPartFoundByItsNameAndDestroyedStaysAway() throws IOException {
+		final Game game = withOwnFiles();
+		game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+		game.call("BlzDestroyFrame", game.frame("BlzGetFrameByName", "OwnTitle", 0));
+		assertNull(game.frame("BlzGetFrameByName", "OwnTitle", 0));
+		final Game loaded = game.loaded();
+		assertNull(loaded.frame("BlzGetFrameByName", "OwnTitle", 0));
+		assertSameFrames(game, loaded);
+	}
+
+	@Test
+	void partsFoundByTheirNamesAreNotKeptAfterTheirWindows() {
+		final Game game = withOwnFiles();
+		int size = 0;
+		for (int i = 0; i < 100; i++) {
+			final UIFrame window = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+			game.call("BlzDestroyFrame", game.frame("BlzGetFrameByName", "OwnTitle", 0));
+			game.call("BlzDestroyFrame", window);
+			if (i == 0) {
+				size = kept(game);
+			}
+		}
+		assertEquals(size, kept(game));
+	}
+
+	@Test
+	void aFrameOfTheGameMovedAwayFromItsParentIsTheSameOne() throws IOException {
+		final Game game = new Game();
+		final UIFrame console = game.frame("BlzGetFrameByName", "Console", 0);
+		final UIFrame minimap = game.frame("BlzFrameGetChild", console, 0);
+		assertSame(game.minimap, minimap);
+		final UIFrame icon = game.frame("BlzFrameGetChild", game.frame("BlzFrameGetChild", console, 3), 0);
+		final UIFrame own = game.frame("BlzCreateFrameByType", "FRAME", "Own", game.ui, "", 0);
+		game.call("BlzFrameSetParent", minimap, game.ui);
+		game.call("BlzFrameSetParent", icon, own);
+		game.call("BlzFrameSetVisible", console, false);
+		final Game loaded = game.loaded();
+		assertSame(loaded.minimap, loaded.same(game, minimap));
+		assertSameFrames(game, loaded);
+	}
+
+	@Test
+	void aSiblingIsTheSameOneAfterOthersWereDestroyedMovedOrRaised() throws IOException {
+		final Game game = new Game();
+		final UIFrame console = game.frame("BlzGetFrameByName", "Console", 0);
+		final UIFrame fifth = game.frame("BlzFrameGetChild", console, 6);
+		assertSame(game.buttons.get(5), fifth);
+		game.call("BlzDestroyFrame", game.frame("BlzGetOriginFrame", origin(COMMAND_BUTTON), 2));
+		game.call("BlzFrameSetParent", game.frame("BlzGetOriginFrame", origin(COMMAND_BUTTON), 1), game.ui);
+		game.call("BlzFrameSetLevel", game.frame("BlzGetOriginFrame", origin(COMMAND_BUTTON), 3), 5);
+		game.call("BlzFrameSetVisible", fifth, false);
+		final Game loaded = game.loaded();
+		assertSame(loaded.buttons.get(5), loaded.same(game, fifth));
+		assertSameFrames(game, loaded);
+	}
+
+	@Test
+	void aFrameOfTheGameThatWasDestroyedStaysAway() throws IOException {
+		final Game game = new Game();
+		final UIFrame console = game.frame("BlzGetFrameByName", "Console", 0);
+		game.call("BlzDestroyFrame", game.frame("BlzFrameGetChild", game.frame("BlzFrameGetChild", console, 1), 0));
+		game.call("BlzDestroyFrame", game.frame("BlzFrameGetChild", console, 0));
+		assertSameFrames(game, game.loaded());
+	}
+
+	@Test
+	void aPartTakenOutOfAWindowOutlivesIt() throws IOException {
+		final Game game = withOwnFiles();
+		final UIFrame window = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+		final UIFrame title = game.frame("BlzFrameGetChild", window, 0);
+		game.call("BlzFrameSetParent", title, game.ui);
+		game.call("BlzDestroyFrame", window);
+		game.call("BlzFrameSetText", title, "Score");
+		final Game loaded = game.loaded();
+		assertEquals("Score", loaded.text(loaded.same(game, title)));
+		assertSameFrames(game, loaded);
+		// Moved again, after the window has gone.
+		game.call("BlzFrameSetParent", title, game.frame("BlzCreateFrameByType", "FRAME", "Own", game.ui, "", 0));
+		assertSameFrames(game, game.loaded());
+		game.call("BlzDestroyFrame", title);
+		final FrameJournal journal = ((FrameNatives) TestObjects.get(game.state.getFrameSaver(), "natives")).keep().journal;
+		assertEquals(0, journal.destroyed.size());
+		assertEquals(1, journal.made.size());
+	}
+
+	@Test
+	void whatWasPutInAWindowGoesWithItForGood() throws IOException {
+		final Game game = withOwnFiles();
+		final UIFrame console = game.frame("BlzGetFrameByName", "Console", 0);
+		final UIFrame window = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+		final UIFrame other = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 1);
+		final UIFrame button = game.frame("BlzFrameGetChild", console, 4);
+		final UIFrame icon = game.frame("BlzFrameGetChild", button, 0);
+		game.call("BlzFrameSetParent", button, window);
+		game.call("BlzFrameSetParent", icon, game.ui);
+		game.call("BlzFrameSetParent", game.frame("BlzFrameGetChild", other, 0), window);
+		final UIFrame made = game.frame("BlzCreateFrameByType", "FRAME", "Made", window, "", 0);
+		game.call("BlzFrameSetParent", made, game.ui);
+		game.call("BlzDestroyFrame", window);
+		game.call("BlzFrameSetParent", made, other);
+		final Game loaded = game.loaded();
+		assertNotNull(loaded.same(game, made));
+		assertNotNull(loaded.same(game, icon));
+		assertSameFrames(game, loaded);
+	}
+
+	@Test
+	void aWindowWithATakenOutPartIsForgottenWithTheLastPart() throws IOException {
+		final Game game = withOwnFiles();
+		int size = 0;
+		for (int i = 0; i < 50; i++) {
+			final UIFrame window = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+			final UIFrame title = game.frame("BlzFrameGetChild", window, 0);
+			final UIFrame close = game.frame("BlzFrameGetChild", window, 1);
+			final UIFrame own = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 1);
+			game.call("BlzFrameSetParent", title, game.ui);
+			game.call("BlzFrameSetParent", close, own);
+			game.call("BlzDestroyFrame", window);
+			assertSameFrames(game, game.loaded());
+			game.call("BlzDestroyFrame", title);
+			assertSameFrames(game, game.loaded());
+			game.call("BlzDestroyFrame", own);
+			if (i == 0) {
+				size = kept(game);
+			}
+		}
+		assertEquals(size, kept(game));
+	}
+
+	@Test
+	void aHiddenFrameOfTheGameInOneOfTheScriptStaysHiddenUntilItIsShown() throws IOException {
+		final Game game = new Game();
+		final UIFrame button = game.frame("BlzGetOriginFrame", origin(COMMAND_BUTTON), 5);
+		game.call("BlzFrameSetVisible", button, false);
+		game.call("BlzFrameSetParent", button, game.frame("BlzCreateFrameByType", "FRAME", "Own", game.ui, "", 0));
+		assertFalse(button.isVisible());
+		final Game loaded = game.loaded();
+		assertFalse(loaded.same(game, button).isVisible());
+		game.call("BlzFrameSetVisible", button, true);
+		assertTrue(button.isVisible());
+		assertTrue(game.loaded().same(game, button).isVisible());
+	}
+
+	@Test
+	void aHiddenPartOfAWindowPutIntoTheGamesOwnFramesStaysHiddenUntilItIsShown() throws IOException {
+		final Game game = new Game();
+		game.call("BlzLoadTOCFile", "war3mapImported\\Own.toc");
+		final UIFrame window = game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+		final UIFrame title = game.frame("BlzFrameGetChild", window, 0);
+		game.call("BlzFrameSetVisible", title, false);
+		game.call("BlzFrameSetParent", title, game.minimap);
+
+		final Game loaded = game.loaded();
+		assertSameFrames(game, loaded);
+		for (final Game each : new Game[] { game, loaded }) {
+			final UIFrame part = each == game ? title : each.same(game, title);
+			assertFalse(part.isVisible());
+			each.call("BlzFrameSetVisible", part, true);
+			assertTrue(part.isVisible());
+		}
+		assertSameFrames(game, loaded);
+	}
+
+	@Test
+	void aFrameMadeUnderATextIsInOneWindowAtATimeAndInNoneOnceDestroyed() throws IOException {
+		final Game game = new Game();
+		game.call("BlzLoadTOCFile", "war3mapImported\\Own.toc");
+		final AbstractUIFrame first = (AbstractUIFrame) game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 0);
+		final AbstractUIFrame second = (AbstractUIFrame) game.frame("BlzCreateFrame", "OwnWindow", game.ui, 0, 1);
+		final UIFrame title = game.frame("BlzFrameGetChild", first, 0);
+		final int parts = first.getChildFrames().size();
+		final UIFrame icon = game.frame("BlzCreateFrameByType", "BACKDROP", "Icon", title, "", 0);
+		assertTrue(first.getChildFrames().contains(icon));
+		game.call("BlzFrameSetParent", icon, second);
+		assertEquals(parts, first.getChildFrames().size());
+		assertSameFrames(game, game.loaded());
+		game.call("BlzDestroyFrame", icon);
+		for (int i = 0; i < 3; i++) {
+			game.call("BlzDestroyFrame", game.frame("BlzCreateFrameByType", "BACKDROP", "Icon", title, "", 0));
+		}
+		assertEquals(parts, first.getChildFrames().size());
+		assertEquals(parts, second.getChildFrames().size());
+		assertSameFrames(game, game.loaded());
+	}
+
+	@Test
+	void aCallThatChangedNothingIsNotTheLastOne() throws IOException {
+		final Game game = withOwnFiles();
+		final UIFrame icon = game.frame("BlzCreateFrameByType", "BACKDROP", "Icon", game.ui, "", 0);
+		game.call("BlzFrameSetTexture", icon, "Own\\A.blp", 0, true);
+		game.call("BlzFrameSetTexture", icon, null, 0, true);
+		game.call("BlzFrameSetScale", icon, 2.0);
+		game.call("BlzFrameSetScale", icon, 0.0);
+		final UIFrame text = game.frame("BlzCreateFrameByType", "TEXT", "Text", game.ui, "", 0);
+		game.call("BlzFrameSetFont", text, "Fonts\\Own.ttf", 0.02, 0);
+		game.call("BlzFrameSetFont", text, "Fonts\\Own.ttf", 0.0, 0);
+		assertSameFrames(game, game.loaded());
+	}
+
+	/** SubString cuts between the bytes of a letter, as a text that appears letter by letter does. */
+	@Test
+	void aTextCutInsideALetterIsKept() throws IOException {
+		final Game game = new Game();
+		final UIFrame text = game.frame("BlzCreateFrameByType", "TEXT", "Text", game.ui, "", 0);
+		final String cut = JassStrings.substring("a\u00e4", 0, 2);
+		game.call("BlzFrameSetText", text, cut);
+		final Game loaded = game.loaded();
+		assertEquals(cut, loaded.text(loaded.same(game, text)));
 	}
 }

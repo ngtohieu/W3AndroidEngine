@@ -13,6 +13,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
  */
 public final class SimFrameRing {
 	public static final int DEFAULT_CAPACITY = 16;
+	/** For how many frames one that is not needed keeps its arrays. */
+	private static final int KEPT_STEPS = 64;
 
 	private final SimFrame[] frames;
 	private final RenderEventPool pool;
@@ -51,7 +53,7 @@ public final class SimFrameRing {
 			return null;
 		}
 		final SimFrame frame = takeFrame(sequence);
-		frame.reset(pool);
+		frame.written = true;
 		frame.sequence = sequence;
 		writing = frame;
 		if (onBegin != null) {
@@ -61,24 +63,36 @@ public final class SimFrameRing {
 	}
 
 	/**
-	 * Writer. The frame released last takes the place of the one in the slot, whose turn comes later: a frame keeps the
-	 * arrays it has grown, so going round all slots grew the arrays of every one, while the reader holds a few. The one
-	 * that waits lets its arrays go: a slot the writer reaches only when the reader falls far behind.
+	 * Writer. Of the frames the reader does not hold the one used last goes into the slot: a frame keeps the arrays it
+	 * has grown, so going round all slots grew the arrays of every one, while the reader mostly holds a few. A frame
+	 * that has not been used for a while lets its arrays go; sooner, a picture slower than the steps, which needs
+	 * several between two of its own, had them grown anew in every step.
 	 */
 	private SimFrame takeFrame(final long sequence) {
 		final int slot = (int) (sequence % frames.length);
-		final long freed = released - 1;
-		if (freed >= 0) {
-			final int freedSlot = (int) (freed % frames.length);
-			final SimFrame frame = frames[freedSlot];
-			if (frame != frames[slot]) {
-				// Both are released; the events of the one that waits for its turn go back to the pool now.
-				frames[slot].trim(pool);
-				frames[freedSlot] = frames[slot];
-				frames[slot] = frame;
+		int best = slot;
+		// the slots from this one on to that of the oldest frame held are free
+		for (long free = sequence, end = released + frames.length; free < end; free++) {
+			final int index = (int) (free % frames.length);
+			final SimFrame frame = frames[index];
+			if (frame.written) {
+				// its events go back to the pool now
+				frame.reset(pool);
+				frame.written = false;
+				frame.grown = true;
+			}
+			if (frame.grown && ((sequence - frame.sequence) > KEPT_STEPS)) {
+				frame.trim(pool);
+				frame.grown = false;
+			}
+			if (frame.grown && (!frames[best].grown || (frame.sequence > frames[best].sequence))) {
+				best = index;
 			}
 		}
-		return frames[slot];
+		final SimFrame frame = frames[best];
+		frames[best] = frames[slot];
+		frames[slot] = frame;
+		return frame;
 	}
 
 	/** Writer: what is to go first into every frame begun from now on (events that found the ring full). */

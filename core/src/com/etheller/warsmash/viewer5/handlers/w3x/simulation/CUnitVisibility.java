@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
@@ -16,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
  * Who can see and target a unit, and what a unit sees.
@@ -158,7 +160,8 @@ final class CUnitVisibility {
 												if (anyHeroness || !targetsAllowed.contains(CTargetType.NONHERO)
 														|| (self.getHeroData() == null)) {
 													if (self.isDead()) {
-														if (self.isRaisable() && self.isDecays() && self.isUsableCorpse()) {
+														if (self.isRaisable() && self.isDecays() && self.isUsableCorpse()
+																&& !self.isRemovalPending()) {
 															if (targetsAllowed.contains(CTargetType.DEAD)) {
 																return true;
 															} else {
@@ -303,7 +306,40 @@ final class CUnitVisibility {
 				self.visibility.invisLevels);
 	}
 
+	// Every change of the radius runs evenly over this time, and changes made meanwhile add up.
+	private static final int SIGHT_GLIDE_TICKS = CTimer.wholeSteps(3f);
+
 	static float getCurrentSightRadius(final CUnit self, final CSimulation game) {
+		float radius = getSightTarget(self, game);
+		final List<CUnitVisibilityState.SightGlide> glides = self.visibility.sightGlides;
+		if (glides != null) {
+			final int tick = game.getGameTurnTick();
+			for (int i = 0, n = glides.size(); i < n; i++) {
+				final CUnitVisibilityState.SightGlide glide = glides.get(i);
+				if (glide.endTick > tick) {
+					radius -= (glide.change * (glide.endTick - tick)) / SIGHT_GLIDE_TICKS;
+				}
+			}
+		}
+		return radius;
+	}
+
+	/** Takes what was just added to the radius the unit is to have out of the radius it has now, to come in evenly. */
+	static void glideSight(final CUnit self, final CSimulation game, final float change) {
+		final int tick = game.getGameTurnTick();
+		// Not on the first step, which only finds out whether the game starts by day or by night.
+		if ((change == 0) || !self.visibility.sightGlidesOn || (tick <= 1)) {
+			return;
+		}
+		if (self.visibility.sightGlides == null) {
+			self.visibility.sightGlides = new ArrayList<>();
+		}
+		self.visibility.sightGlides.removeIf((glide) -> glide.endTick <= tick);
+		self.visibility.sightGlides.add(new CUnitVisibilityState.SightGlide(change, tick + SIGHT_GLIDE_TICKS));
+	}
+
+	/** The radius the unit is to have, which it has once its changes have run. */
+	static float getSightTarget(final CUnit self, final CSimulation game) {
 		if (game.isDay() || (self.visibility.ultravisionSources > 0)) {
 			return self.unitType.getSightRadiusDay() + self.visibility.sightBonus;
 		}

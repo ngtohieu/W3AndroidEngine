@@ -149,7 +149,8 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 			return false;
 		}
 		final int tick = simulation.getGameTurnTick();
-		this.channelEndTick = tick + ticks(getDurationForTarget(targetUnit));
+		this.channelEndTick = (int) Math.min(Integer.MAX_VALUE,
+				(long) tick + ticks(getDurationForTarget(targetUnit)));
 		this.nextDrainDelay = 0;
 		scheduleNextDrain(tick);
 		this.nextAttackNoticeTick = tick + ticks(SECONDS_BETWEEN_ATTACK_NOTICES);
@@ -240,9 +241,15 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 	@Override
 	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
-		if ((targetUnit == null) || targetUnit.isDead() || caster.isDead() || targetUnit.isRemovedFromGame()
-				|| targetUnit.isHidden()) {
+		if ((targetUnit == null) || caster.isDead()) {
 			return false;
+		}
+		if (targetUnit.isDead() || targetUnit.isRemovedFromGame()) {
+			return false;
+		}
+		if (targetUnit.isHidden()) {
+			// Measured on 1.29: the drain sees at its next pulse that its target is hidden.
+			return simulation.getGameTurnTick() < Math.min(this.nextDrainTick, this.channelEndTick);
 		}
 		final boolean friendly = isFriendly(simulation, caster, targetUnit);
 		if (this.targetSide == (friendly ? SIDE_HOSTILE : SIDE_FRIENDLY)) {
@@ -268,10 +275,16 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 		return tick < this.channelEndTick;
 	}
 
+	/** Measured on 1.29: no backswing follows a drain, whatever ended it. */
+	@Override
+	public boolean isCastOverWithChannel(final CSimulation game, final CUnit caster, final AbilityTarget target) {
+		return true;
+	}
+
 	private void scheduleNextDrain(final int tick) {
 		final float wait = this.interval - this.nextDrainDelay;
 		final int steps = ticks(wait);
-		this.nextDrainTick = tick + steps;
+		this.nextDrainTick = (int) Math.min(Integer.MAX_VALUE, (long) tick + steps);
 		this.nextDrainDelay = Math.max(0, (steps * WarsmashConstants.SIMULATION_STEP_TIME) - wait);
 	}
 

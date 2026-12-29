@@ -659,6 +659,55 @@ class ComputerPlayersEconomyTest {
 		assertEquals(0, itemOrders(match, side));
 	}
 
+	/** The creep the group was sent against falls first; the rest of the camp dies when the goal is long gone. */
+	private static CItem droppedByTheLastOfACamp(final Match match, final String type, final int carried) {
+		final Side side = match.sides[0];
+		run(match, 2);
+		side.ai.createCaptains();
+		final CUnit hero = match.unit("Hero", 0, 1500, 1300);
+		for (int i = 0; i < 8; i++) {
+			match.unit("ha01", 0, 1400 + (i * 50), 1400);
+		}
+		run(match, 5);
+		for (int i = 0; i < carried; i++) {
+			hero.getInventoryData().giveItem(match.game, hero,
+					match.game.createItem(War3ID.fromString("ring"), hero.getX(), hero.getY()), false);
+		}
+		CUnit weak = null;
+		CUnit strong = null;
+		for (final CUnit unit : match.game.getUnits()) {
+			if ((unit.getPlayerIndex() == CREEPS) && (Math.hypot(unit.getX() - 2300, unit.getY() - 5000) < 300)) {
+				weak = unit.getTypeId().equals(War3ID.fromString("crp1")) ? unit : weak;
+				strong = unit.getTypeId().equals(War3ID.fromString("crp2")) ? unit : strong;
+			}
+		}
+		side.ai.initAssault();
+		side.ai.addAssault(1, id("Hero"));
+		side.ai.addAssault(8, id("ha01"));
+		side.ai.attackMoveKill(weak);
+		for (int i = 0; (i < (60 * SECOND)) && !strong.isDead(); i++) {
+			match.game.update();
+		}
+		assertTrue(weak.isDead() && strong.isDead());
+		assertFalse(side.ai.attackCaptain.hasGoal());
+		final CItem item = match.game.createItem(War3ID.fromString(type), strong.getX(), strong.getY());
+		assertTrue(Math.hypot(hero.getX() - item.getX(), hero.getY() - item.getY()) < 200);
+		run(match, 2);
+		side.ai.captainGoHome();
+		run(match, 60);
+		assertTrue(side.ai.isCaptainHome(), "it is home again all the same");
+		assertTrue(Math.hypot(hero.getX() - side.ai.attackCaptain.getHomeX(),
+				hero.getY() - side.ai.attackCaptain.getHomeY()) < 600);
+		return item;
+	}
+
+	@Test
+	void aHeroTakesWhatTheLastCreepsOfACampDrop() throws Exception {
+		final Match match = new Match(0, false);
+		final CItem item = droppedByTheLastOfACamp(match, "ring", 0);
+		assertTrue(item.isHidden(), "taken along on the way home");
+	}
+
 	@Test
 	void aZeppelinThatTakesAWaveAboardIsNoDefender() throws Exception {
 		final Match match = new Match(0, false);

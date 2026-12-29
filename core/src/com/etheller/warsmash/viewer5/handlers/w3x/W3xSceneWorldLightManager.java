@@ -25,6 +25,12 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 			.parseFloat(System.getProperty("warsmash.hdTerrainNightFill", "0.3"));
 	private static final float DE_TERRAIN_NIGHT_FILL = 0.85f;
 	/**
+	 * The same two numbers for a DE light that has an ambient part of its own, whose ground is to come out a pale
+	 * lavender blue at night, about three quarters as bright as by day.
+	 */
+	private static final float DE_OWN_NIGHT_SATURATION = 0.12f;
+	private static final float DE_OWN_NIGHT_FILL = 0.36f;
+	/**
 	 * Some packages' night light (the summer tilesets') is nearly as strong as their day light, so a night map stayed
 	 * bright. In the HD package, at full night the light's strength (colour brightness times intensity) is lowered to at
 	 * most this.
@@ -134,6 +140,10 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 			dayNight.getLights().get(i).bind(offset, this.lightDataCopyHeap);
 			if (i == 0) {
 				adjustPackageLight(offset, terrain);
+				if (!terrain && this.viewer.isHdGraphics()) {
+					this.viewer.dynamicShadowManager.setReforgedLight(this.lightDataCopyHeap.get(offset + 11),
+							this.lightDataCopyHeap.get(offset + 15));
+				}
 			}
 			offset += 16;
 		}
@@ -144,46 +154,77 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 		if (!this.viewer.isPackageInterface()) {
 			return;
 		}
-		final FloatBuffer light = this.lightDataCopyHeap;
-		if ((light.get(base + 12) + light.get(base + 13) + light.get(base + 14))
-				* light.get(base + 15) > 0.01f) {
+		adjustNightLight(this.lightDataCopyHeap, base, this.viewer.isHdGraphics(), terrain,
+				this.viewer.dynamicShadowManager.getNight());
+	}
+
+	/**
+	 * Lifts the night of a package's day and night light, bound at the offset. The DE files give their light a weak
+	 * ambient part of their own, which does not lift the ground by far: there the ground gets help on top of it, only
+	 * while it is night. Their models, and a light as faint as a cave's, which is the same at any hour, are left as
+	 * the files have them.
+	 *
+	 * @param darkness 1 at night, 0 by day
+	 */
+	static void adjustNightLight(final FloatBuffer light, final int base, final boolean hd, final boolean terrain,
+			final float darkness) {
+		final float ownRed = light.get(base + 12) * light.get(base + 15);
+		final float ownGreen = light.get(base + 13) * light.get(base + 15);
+		final float ownBlue = light.get(base + 14) * light.get(base + 15);
+		final boolean own = (ownRed + ownGreen + ownBlue) > 0.01f;
+		if (own && (hd || !terrain || (darkness <= 0) || (light.get(base + 11) < 0.5f))) {
 			return;
 		}
 		final float red = light.get(base + 8);
 		final float green = light.get(base + 9);
 		final float blue = light.get(base + 10);
 		final float grey = (0.299f * red) + (0.587f * green) + (0.114f * blue);
-		final boolean hd = this.viewer.isHdGraphics();
 		if (hd) {
 			final float nightStrength = terrain ? HD_NIGHT_MAX_STRENGTH : HD_UNIT_NIGHT_STRENGTH;
-			final float maxStrength = 1f + ((nightStrength - 1f) * this.viewer.dynamicShadowManager.getNight());
+			final float maxStrength = 1f + ((nightStrength - 1f) * darkness);
 			if ((light.get(base + 11) * grey) > maxStrength) {
 				light.put(base + 11, maxStrength / grey);
 			}
 		}
 		final float strength = light.get(base + 11) * grey;
-		final float night = 1f - Math.min(1f, strength);
-		final float saturation = HD_NIGHT_SATURATION + ((1f - HD_NIGHT_SATURATION) * (1f - night));
+		final float night = own ? darkness : 1f - Math.min(1f, strength);
+		final float nightSaturation = own ? DE_OWN_NIGHT_SATURATION : HD_NIGHT_SATURATION;
+		final float saturation = nightSaturation + ((1f - nightSaturation) * (1f - night));
 		light.put(base + 8, grey + ((red - grey) * saturation));
 		light.put(base + 9, grey + ((green - grey) * saturation));
 		light.put(base + 10, grey + ((blue - grey) * saturation));
 		if (grey > 0.001f) {
 			final float scale = 1f / grey;
-			light.put(base + 12, light.get(base + 8) * scale);
-			light.put(base + 13, light.get(base + 9) * scale);
-			light.put(base + 14, light.get(base + 10) * scale);
+			float hueRed = light.get(base + 8) * scale;
+			float hueGreen = light.get(base + 9) * scale;
+			float hueBlue = light.get(base + 10) * scale;
+			final float fill;
 			if (terrain) {
-				light.put(base + 15, (hd ? HD_TERRAIN_NIGHT_FILL : DE_TERRAIN_NIGHT_FILL) * night);
+				final float deFill = own ? DE_OWN_NIGHT_FILL : DE_TERRAIN_NIGHT_FILL;
+				fill = (hd ? HD_TERRAIN_NIGHT_FILL : deFill) * night;
 			}
 			else {
-				light.put(base + 15, hd ? HD_UNIT_DAY_FILL * unitNightDim()
-						: HD_UNIT_DAY_FILL + ((HD_UNIT_NIGHT_FILL - HD_UNIT_DAY_FILL) * night));
+				fill = hd ? HD_UNIT_DAY_FILL * unitNightDim(darkness)
+						: HD_UNIT_DAY_FILL + ((HD_UNIT_NIGHT_FILL - HD_UNIT_DAY_FILL) * night);
 			}
+			if (own) {
+				hueRed = (hueRed * fill) + ownRed;
+				hueGreen = (hueGreen * fill) + ownGreen;
+				hueBlue = (hueBlue * fill) + ownBlue;
+			}
+			light.put(base + 12, hueRed);
+			light.put(base + 13, hueGreen);
+			light.put(base + 14, hueBlue);
+			light.put(base + 15, own ? 1f : fill);
 		}
 	}
 
+	private static float unitNightDim(final float darkness) {
+		return 1f + ((HD_UNIT_NIGHT_STRENGTH - 1f) * darkness);
+	}
+
 	private float unitNightDim() {
-		return 1f + ((HD_UNIT_NIGHT_STRENGTH - 1f) * this.viewer.dynamicShadowManager.getNight());
+		return unitNightDim(this.viewer.dynamicShadowManager.getNight());
 	}
 
 	@Override

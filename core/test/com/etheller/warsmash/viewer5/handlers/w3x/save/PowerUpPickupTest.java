@@ -44,14 +44,16 @@ class PowerUpPickupTest {
 		@Override
 		String items() {
 			return "[xp01]\nHP=75\nLevel=1\nabilList=AIxm\npowerup=1\nclass=PowerUp\n[xp02]\nHP=75\nLevel=1\n"
-					+ "abilList=AIab\npowerup=1\nclass=PowerUp\n";
+					+ "abilList=AIab\npowerup=1\nclass=PowerUp\n[xp03]\nHP=75\nLevel=1\nabilList=AIhe\npowerup=1\n"
+					+ "usable=1\nclass=PowerUp\n";
 		}
 
 		@Override
 		String abilities() {
 			return String.join("\n", "[AInv]", "code=AInv", "levels=1", "DataA1=6", "DataB1=1", "DataC1=1", "DataD1=1",
 					"DataE1=1", "[AIxm]", "code=AIxm", "levels=1", "DataA1=1", "DataB1=1", "DataC1=1", "[AIab]",
-					"code=AIab", "levels=1", "DataA1=3", "DataB1=2", "DataC1=1");
+					"code=AIab", "levels=1", "DataA1=3", "DataB1=2", "DataC1=1", "[AIhe]", "code=AIhe", "levels=1",
+					"DataA1=10", "Cool1=60");
 		}
 
 		@Override
@@ -97,6 +99,21 @@ class PowerUpPickupTest {
 			// The tome acts; the bonus an item gives while it is carried does not.
 			assertEquals(23, hero.getHeroData().getStrength().getCurrent(), type);
 			assertEquals(14, hero.getHeroData().getAgility().getCurrent(), type);
+		}
+	}
+
+	@Test
+	void aRuneActsThoughItsAbilityIsCoolingDown() throws IOException {
+		final ContinuedGame game = new ContinuedGame(this.story);
+		game.playTo(2);
+		final CUnit hero = game.place("Xh01", 0, 1000, 1000);
+		for (int i = 0; i < 2; i++) {
+			hero.setLife(game.game, 20);
+			final CItem item = game.game.createItem(War3ID.fromString("xp03"), 1000, 1000);
+			hero.beginCooldown(game.game, War3ID.fromString("AIhe"), 60);
+			game.call("UnitAddItem", hero, item);
+			assertTaken(hero, item);
+			assertEquals(30, hero.getLife(), 0.5f);
 		}
 	}
 

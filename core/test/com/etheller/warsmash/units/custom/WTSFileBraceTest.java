@@ -30,12 +30,12 @@ class WTSFileBraceTest {
 		final WTSFile wts = parse("STRING 1\r\n{\r\nSix\r\n }\r\n\r\nSTRING 2\r\n{\r\nAb}cd\r\n}\r\n\r\n"
 				+ "STRING 3\r\n{\r\nA{b\r\n}\r\n\r\nSTRING 4\r\n{Text\r\n}\r\n\r\nSTRING 5\r\n{\r\nEnd}\r\n\r\n"
 				+ "STRING 6\r\n{\r\nLine1\r\nLine2\r\n\r\n}\r\n\r\nSTRING 7\r\n{ lead\r\nTen\r\n}\r\n");
-		assertEquals("Six\n ", wts.get(1));
+		assertEquals("Six\r\n ", wts.get(1));
 		assertEquals("Ab", wts.get(2));
 		assertEquals("A{b", wts.get(3));
 		assertEquals("Text", wts.get(4));
 		assertEquals("End", wts.get(5));
-		assertEquals("Line1\nLine2\n", wts.get(6));
-		assertEquals(" lead\nTen", wts.get(7));
+		assertEquals("Line1\r\nLine2\r\n", wts.get(6));
+		assertEquals(" lead\r\nTen", wts.get(7));
 	}
 }

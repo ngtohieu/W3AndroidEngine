@@ -9,6 +9,7 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.ModelInstance;
+import com.etheller.warsmash.viewer5.UnmadeInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
@@ -22,18 +23,23 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
-public class RenderDoodad {
+public class RenderDoodad implements UnmadeInstance {
 	private static final int SAMPLE_RADIUS = 4;
-	public final ModelInstance instance;
+	/** Null for a lazy doodad that has not been near the view and that nobody asked for, see {@link #getInstance()}. */
+	protected ModelInstance instance;
+	protected final War3MapViewer map;
+	private final MdxModel model;
 	private final GameObject row;
-	private final float maxPitch;
-	private final float maxRoll;
+	/** Its own type where it only looks like the one of the row, or null. */
+	private String ownType;
 	protected float x;
 	protected float y;
 	protected float selectionScale;
 	// The map's own record of this doodad (war3map.doo), as the Blz doodad natives read it.
 	private final float z;
-	private final float[] scale;
+	private final float scaleX;
+	private final float scaleY;
+	private final float scaleZ;
 	private final float yaw;
 	private float pitch;
 	private float roll;
@@ -42,6 +48,8 @@ public class RenderDoodad {
 	private static final String DOODAD_COLOR_RED = "vertR"; // replaced from 'dvr1'
 	private static final String DOODAD_COLOR_GREEN = "vertG"; // replaced from 'dvg1'
 	private static final String DOODAD_COLOR_BLUE = "vertB"; // replaced from 'dvb1'
+
+	private static final String TEAM_COLOR = "teamColor";
 
 	private CFogState fogState;
 	/** Whether the doodad keeps animating and emitting while its place is not in sight (data field animInFog). */
@@ -113,7 +121,12 @@ public class RenderDoodad {
 	}
 
 	public String getTypeName() {
-		return this.row.getId();
+		return this.ownType == null ? this.row.getId() : this.ownType;
+	}
+
+	/** Scripts and saved games know it by its own type, whatever it looks like. */
+	public void setOwnType(final String ownType) {
+		this.ownType = ownType;
 	}
 
 	public float getX() {
@@ -129,15 +142,15 @@ public class RenderDoodad {
 	}
 
 	public float getScaleX() {
-		return this.scale[0];
+		return this.scaleX;
 	}
 
 	public float getScaleY() {
-		return this.scale[1];
+		return this.scaleY;
 	}
 
 	public float getScaleZ() {
-		return this.scale[2];
+		return this.scaleZ;
 	}
 
 	public float getYaw() {
@@ -157,7 +170,7 @@ public class RenderDoodad {
 	}
 
 	public int getTypeId() {
-		return War3ID.fromString(this.row.getId()).getValue();
+		return War3ID.fromString(getTypeName()).getValue();
 	}
 
 	/** What scripts have changed in the look, or null for nothing. */
@@ -166,11 +179,11 @@ public class RenderDoodad {
 			return null;
 		}
 		final SavedLook look = new SavedLook();
-		look.type = this.row.getId();
+		look.type = getTypeName();
 		look.color = this.scriptColor;
 		look.playerColor = this.scriptPlayerColor;
 		look.hidden = this.scriptHidden;
-		look.soundOff = ((MdxComplexInstance) this.instance).eventSoundsOff;
+		look.soundOff = hasSoundsOff();
 		if (this.scriptAnimated) {
 			captureAnimation(look);
 		}
@@ -179,7 +192,62 @@ public class RenderDoodad {
 
 	protected boolean hasScriptLook() {
 		return this.scriptAnimated || this.scriptHidden || (this.scriptColor != null) || (this.scriptPlayerColor != -1)
-				|| ((MdxComplexInstance) this.instance).eventSoundsOff;
+				|| hasSoundsOff();
+	}
+
+	private boolean hasSoundsOff() {
+		return (this.instance != null) && ((MdxComplexInstance) this.instance).eventSoundsOff;
+	}
+
+	/** The model instance, made now if the doodad has none yet. */
+	public ModelInstance getInstance() {
+		makeInstance();
+		return this.instance;
+	}
+
+	@Override
+	public void makeInstance() {
+		if (this.instance != null) {
+			return;
+		}
+		final MdxComplexInstance made = (MdxComplexInstance) this.model.addLazyInstance();
+		made.modelLoadedObserver = () -> {
+			made.sceneryShadow = castsSceneryShadow();
+			startStandSequence();
+		};
+		place(made);
+		made.uniformScale(this.selectionScale);
+		// The scene places it by its size in the world.
+		made.recalculateTransformation();
+		made.setScene(this.map.worldScene);
+		this.instance = made;
+		enableLazyClock();
+		if (this.scriptColor != null) {
+			made.setVertexColor(this.scriptColor[0], this.scriptColor[1], this.scriptColor[2], this.scriptColor[3]);
+		}
+		if (this.scriptPlayerColor != -1) {
+			made.setTeamColor(this.scriptPlayerColor);
+		}
+		if (this.hidden) {
+			made.hide();
+		}
+		if (this.fogFrozen) {
+			freeze(made, true);
+		}
+	}
+
+	@Override
+	public void modelBuilt() {
+		if (this.instance == null) {
+			this.map.worldScene.addUnmade(this, this.model.bounds, this.x, this.y, this.scaleX * this.selectionScale,
+					this.scaleY * this.selectionScale);
+		}
+	}
+
+	/** What is walked on is part of the ground, which has no shadow of its own shape. */
+	private boolean castsSceneryShadow() {
+		return !this.row.readSLKTagBoolean("walkable")
+				&& this.map.getDynamicShadowManager().castsSceneShadow(this.model, this.scaleZ);
 	}
 
 	protected void captureAnimation(final SavedLook look) {
@@ -202,7 +270,9 @@ public class RenderDoodad {
 			setPlayerColor(look.playerColor);
 		}
 		restoreAnimation(look);
-		((MdxComplexInstance) this.instance).eventSoundsOff = look.soundOff;
+		if (look.soundOff || (this.instance != null)) {
+			((MdxComplexInstance) getInstance()).eventSoundsOff = look.soundOff;
+		}
 		// A destructable is hidden by its own switch.
 		if (look.hidden && (look.destructable == null)) {
 			setScriptHidden(true);
@@ -211,7 +281,7 @@ public class RenderDoodad {
 
 	protected void restoreAnimation(final SavedLook look) {
 		if (look.sequence != null) {
-			this.instance.loadNow();
+			getInstance().loadNow();
 			if (showSequence(look)) {
 				this.scriptAnimated = true;
 				this.holdsScriptedEnd = look.held;
@@ -242,7 +312,9 @@ public class RenderDoodad {
 	/** SetDestructableVertexColor. */
 	public void setScriptColor(final float red, final float green, final float blue, final float alpha) {
 		this.scriptColor = new float[] { red, green, blue, alpha };
-		((MdxComplexInstance) this.instance).setVertexColor(red, green, blue, alpha);
+		if (this.instance != null) {
+			((MdxComplexInstance) this.instance).setVertexColor(red, green, blue, alpha);
+		}
 	}
 
 	public void setPlayerColor(final int ordinal) {
@@ -265,10 +337,10 @@ public class RenderDoodad {
 			setScriptHidden(false);
 			break;
 		case "soundon":
-			((MdxComplexInstance) this.instance).eventSoundsOff = false;
+			((MdxComplexInstance) getInstance()).eventSoundsOff = false;
 			break;
 		case "soundoff":
-			((MdxComplexInstance) this.instance).eventSoundsOff = true;
+			((MdxComplexInstance) getInstance()).eventSoundsOff = true;
 			break;
 		default:
 			playAnimation(animation, random);
@@ -283,7 +355,7 @@ public class RenderDoodad {
 
 	/** An animation by name; random picks one of the sequences that share the name (Stand, Stand - 2, ...). */
 	public void playAnimation(final String animation, final boolean random) {
-		this.instance.loadNow();
+		getInstance().loadNow();
 		if (!random || !(this.instance instanceof MdxComplexInstance)) {
 			playAnimation(animation);
 			return;
@@ -313,7 +385,7 @@ public class RenderDoodad {
 	}
 
 	public void playAnimation(final String animation) {
-		this.instance.loadNow();
+		getInstance().loadNow();
 		if (this.instance instanceof MdxComplexInstance) {
 			final MdxComplexInstance mdxInstance = (MdxComplexInstance) this.instance;
 			mdxInstance.settleClock(true);
@@ -337,21 +409,21 @@ public class RenderDoodad {
 	}
 
 	/**
-	 * A doodad whose instance is made empty and loaded where the camera first sees it, which is when its stand
-	 * animation starts too: a map with very many doodads would not fit the heap of a phone otherwise.
+	 * A doodad whose instance is made when it first comes near the view, and loaded where the camera first sees it,
+	 * which is when its stand animation starts too: a map with very many doodads would not fit the heap of a phone
+	 * otherwise.
 	 */
 	public static RenderDoodad createLazy(final War3MapViewer map, final MdxModel model, final GameObject row,
 			final float[] location3D, final float[] scale3D, final float facingRadians, final float maxPitch,
 			final float maxRoll, final float selectionScale, final int doodadVariation) {
 		final RenderDoodad doodad = new RenderDoodad(map, model, row, location3D, scale3D, facingRadians, maxPitch, maxRoll,
-				selectionScale, doodadVariation, false, true);
-		final float scaleZ = scale3D[2];
-		final boolean walkable = row.readSLKTagBoolean("walkable");
-		((MdxComplexInstance) doodad.instance).modelLoadedObserver = () -> {
-			((MdxComplexInstance) doodad.instance).sceneryShadow = !walkable
-					&& map.getDynamicShadowManager().castsSceneShadow(model, scaleZ);
-			doodad.startStandSequence();
-		};
+				selectionScale, doodadVariation, null);
+		if (model.isPending()) {
+			model.addUnmade(doodad);
+		}
+		else {
+			doodad.modelBuilt();
+		}
 		return doodad;
 	}
 
@@ -375,32 +447,29 @@ public class RenderDoodad {
 			final float[] location3D, final float[] scale3D, final float facingRadians, final float maxPitch,
 			final float maxRoll, final float selectionScale, final int doodadVariation, final boolean waitForModel,
 			final boolean lazy) {
-		this.maxPitch = maxPitch;
-		this.maxRoll = maxRoll;
+		this(map, model, row, location3D, scale3D, facingRadians, maxPitch, maxRoll, selectionScale, doodadVariation,
+				(MdxComplexInstance) (lazy ? model.addLazyInstance()
+						: waitForModel ? model.addWaitingInstance() : model.addInstance()));
+		final MdxComplexInstance mdxInstance = (MdxComplexInstance) this.instance;
+		if (!waitForModel && !mdxInstance.isWaiting()) {
+			mdxInstance.sceneryShadow = castsSceneryShadow();
+		}
+	}
+
+	/** @param instance null when it is made later, see {@link #makeInstance()} */
+	private RenderDoodad(final War3MapViewer map, final MdxModel model, final GameObject row, final float[] location3D,
+			final float[] scale3D, final float facingRadians, final float maxPitch, final float maxRoll,
+			final float selectionScale, final int doodadVariation, final MdxComplexInstance instance) {
+		this.map = map;
+		this.model = model;
 		this.z = location3D[2];
-		this.scale = scale3D.clone();
+		this.scaleX = scale3D[0];
+		this.scaleY = scale3D[1];
+		this.scaleZ = scale3D[2];
 		this.yaw = facingRadians;
 		this.variation = doodadVariation;
 		this.animatesInFog = !usesAnimInFog() || row.readSLKTagBoolean("animInFog");
 		this.shownInFog = !usesAnimInFog() || !"0".equals(row.readSLKTag("showInFog").trim());
-		final boolean isSimple = row.readSLKTagBoolean("lightweight");
-		ModelInstance instance;
-
-		if (isSimple && false) {
-			instance = model.addInstance(1);
-		}
-		else {
-			instance = lazy ? model.addLazyInstance()
-					: waitForModel ? model.addWaitingInstance() : model.addInstance();
-			((MdxComplexInstance) instance).setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
-		}
-
-		if (!waitForModel && !instance.isWaiting()) {
-			// What is walked on is part of the ground, which has no shadow of its own shape.
-			((MdxComplexInstance) instance).sceneryShadow = !row.readSLKTagBoolean("walkable")
-					&& map.getDynamicShadowManager().castsSceneShadow(model, scale3D[2]);
-		}
-		instance.move(location3D);
 		// TODO: the following pitch/roll system is a heuristic, and we probably want to
 		// revisit it later.
 		// Specifically, I was pretty convinced that whichever is applied first
@@ -411,10 +480,6 @@ public class RenderDoodad {
 		float pitch, roll;
 		this.x = location3D[0];
 		this.y = location3D[1];
-		applyColor(row, doodadVariation + 1, instance);
-		// The fog of war shade is the ground's, read where each part of the model stands, so that a doodad at the
-		// soft edge of the seen cells fades with the ground beside it.
-		((MdxComplexInstance) instance).groundFog = map.terrain;
 		final float pitchSampleForwardX = this.x + (SAMPLE_RADIUS * (float) Math.cos(facingRadians));
 		final float pitchSampleForwardY = this.y + (SAMPLE_RADIUS * (float) Math.sin(facingRadians));
 		final float pitchSampleBackwardX = this.x - (SAMPLE_RADIUS * (float) Math.cos(facingRadians));
@@ -434,16 +499,13 @@ public class RenderDoodad {
 				(float) Math.atan2(rollSampleGroundHeight2 - rollSampleGroundHeight1, SAMPLE_RADIUS * 2)));
 		this.pitch = pitch;
 		this.roll = roll;
-		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, facingRadians));
-		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Y, -pitch));
-		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_X, roll));
-//		instance.rotate(new Quaternion().setEulerAnglesRad(facingRadians, 0, 0));
-		instance.scale(scale3D);
 		this.selectionScale = selectionScale;
-		instance.setScene(map.worldScene);
-
-		this.instance = instance;
 		this.row = row;
+		if (instance != null) {
+			place(instance);
+			instance.setScene(map.worldScene);
+			this.instance = instance;
+		}
 
 		final CPlayerFogOfWar fogOfWar = map.getFogOfWar();
 		final PathingGrid pathingGrid = map.simulation.getPathingGrid();
@@ -451,6 +513,21 @@ public class RenderDoodad {
 		final int fogOfWarIndexY = pathingGrid.getFogOfWarIndexY(this.y);
 		this.fogState = fogOfWar.getFogState(map.simulation, fogOfWarIndexX, fogOfWarIndexY);
 		applyFogAnimation();
+	}
+
+	private void place(final MdxComplexInstance instance) {
+		instance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
+		instance.move(new float[] { this.x, this.y, this.z });
+		applyColor(this.row, this.variation + 1, instance);
+		applyTeamColor(this.row, instance);
+		// The fog of war shade is the ground's, read where each part of the model stands, so that a doodad at the
+		// soft edge of the seen cells fades with the ground beside it.
+		instance.groundFog = this.map.terrain;
+		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, this.yaw));
+		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Y, -this.pitch));
+		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_X, this.roll));
+//		instance.rotate(new Quaternion().setEulerAnglesRad(facingRadians, 0, 0));
+		instance.scale(new float[] { this.scaleX, this.scaleY, this.scaleZ });
 	}
 
 	/** Destructable data has neither animInFog nor showInFog; they show and keep animating wherever they stand. */
@@ -467,7 +544,10 @@ public class RenderDoodad {
 		final boolean hide = this.scriptHidden || (!this.shownInFog && outOfSight);
 		if (hide != this.hidden) {
 			this.hidden = hide;
-			if (hide) {
+			if (this.instance == null) {
+				// it is hidden when it is made
+			}
+			else if (hide) {
 				this.instance.hide();
 			}
 			else {
@@ -477,10 +557,15 @@ public class RenderDoodad {
 		final boolean freeze = !this.animatesInFog && outOfSight;
 		if (freeze != this.fogFrozen) {
 			this.fogFrozen = freeze;
-			final MdxComplexInstance mdxInstance = (MdxComplexInstance) this.instance;
-			mdxInstance.setAnimationSpeed(freeze ? 0f : 1f);
-			mdxInstance.emittersSuppressed = freeze;
+			if (this.instance != null) {
+				freeze((MdxComplexInstance) this.instance, freeze);
+			}
 		}
+	}
+
+	private static void freeze(final MdxComplexInstance instance, final boolean freeze) {
+		instance.setAnimationSpeed(freeze ? 0f : 1f);
+		instance.emittersSuppressed = freeze;
 	}
 
 	public void applyColor(final GameObject row, final int doodadVariation, final ModelInstance instance) {
@@ -492,6 +577,16 @@ public class RenderDoodad {
 		final int vertG = colorChannel(row, DOODAD_COLOR_GREEN, variationString, doodadVariation);
 		final int vertB = colorChannel(row, DOODAD_COLOR_BLUE, variationString, doodadVariation);
 		((MdxComplexInstance) instance).setVertexColor(new float[] { vertR / 255f, vertG / 255f, vertB / 255f });
+	}
+
+	/** The data of 3.0 names the team colour a doodad's model shows; older data has no such column. */
+	public static void applyTeamColor(final GameObject row, final MdxComplexInstance instance) {
+		if (!row.getField(TEAM_COLOR).isEmpty()) {
+			final int teamColor = row.getFieldValue(TEAM_COLOR);
+			if (teamColor >= 0) {
+				instance.setTeamColorOnceLoaded(teamColor);
+			}
+		}
 	}
 
 	/**
@@ -535,6 +630,6 @@ public class RenderDoodad {
 	}
 
 	public float[] getVertexColor() {
-		return ((MdxComplexInstance) this.instance).vertexColor;
+		return ((MdxComplexInstance) getInstance()).vertexColor;
 	}
 }

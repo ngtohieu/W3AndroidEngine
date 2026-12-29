@@ -57,10 +57,23 @@
 				"modification": [{
 					"type": "if",
 					"condition": {
-						"type": "successfullyChargeResources",
-						"mana": {
-							"type": "getAbilityManaCost"
-						}
+						"type": "or",
+						"conditions": [{
+								"type": "getStoredBooleanByKey",
+								"key": {
+									"type": "rawString",
+									"value": "arrowIsPaid"
+								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
+								}
+							},{
+								"type": "successfullyChargeResources",
+								"mana": {
+									"type": "getAbilityManaCost"
+								}
+						}]
 					},
 					"thenActions": [{
 							"type": "attackModifierApplyArt"
@@ -132,6 +145,20 @@
 				},
 				"effectType": "TARGET"
 			},{
+				"type": "storeValueLocally",
+				"key": {
+					"type": "rawString",
+					"value": "arrowIsPaid"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
+				"valueToStore": {
+					"type": "rawBoolean",
+					"value": "true"
+				}
+			},{
 				"type": "fireModifiedAttack",
 				"target": {
 					"type": "getAbilityTargetedUnit"
@@ -144,6 +171,16 @@
 					"condition": {
 						"type": "isDisabled"
 					}
+				}
+			},{
+				"type": "deleteStoredKey",
+				"key": {
+					"type": "rawString",
+					"value": "arrowIsPaid"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
 				}
 		}],
 		"onLevelChange": [{
@@ -559,6 +596,8 @@
 						"buff": {
 							"type": "getLastCreatedBuff"
 						}
+				},{
+					"type": "raiseHitBuffEvent"
 				}]
 			}]
 		}
@@ -1036,6 +1075,8 @@
 						"buff": {
 							"type": "getLastCreatedBuff"
 						}
+					},{
+						"type": "raiseHitBuffEvent"
 					}]
 				},{
 					"type": "createTimedTickingBuff",
@@ -1117,6 +1158,10 @@
 							"delaySeconds": {
 								"type": "rawFloat",
 								"value": 1
+							},
+							"initialTick": {
+								"type": "rawBoolean",
+								"value": "true"
 							},
 							"unique": {
 								"type": "getUnitHandleAsString",

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
@@ -51,6 +52,7 @@ import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ClickConsumingTextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ControlFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
+import com.etheller.warsmash.parsers.fdf.frames.FieldSpace;
 import com.etheller.warsmash.parsers.fdf.frames.FilterModeTextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
@@ -80,6 +82,7 @@ import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.StreamBytes;
 import com.etheller.warsmash.util.StringBundle;
+import com.etheller.warsmash.util.UiLinearAlpha;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.AbstractMdxModelViewer;
@@ -111,6 +114,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	private final Element skin;
 	private DataTable localizedHotkeys;
 	private final Viewport viewport;
+	private FieldSpace fieldSpace;
 	private final Scene uiScene;
 	private final AbstractMdxModelViewer modelViewer;
 	private final int racialCommandIndex;
@@ -137,6 +141,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	private int nameRegistrations;
 	private Map<String, UIFrame> nameLog;
 	private UIFrame addUnder;
+	private UIFrame frontFrame;
+	private UIFrame plainTop;
 	private int renderedFrom;
 	private int renderedTo = Integer.MAX_VALUE;
 	private int createContext;
@@ -218,6 +224,59 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		this.wideRootInset = wideRootInset;
 	}
 
+	/** Where the frames of a map's script stand while the game's own interface is larger. */
+	public FieldSpace getFieldSpace() {
+		if (this.fieldSpace == null) {
+			this.fieldSpace = new FieldSpace(this.viewport);
+		}
+		return this.fieldSpace;
+	}
+
+	/** The root's points as they are at the usual interface size, for the frames of the field. */
+	public float getFieldPointX(final FramePoint framePoint) {
+		final float zoom = this.fieldSpace == null ? 1 : this.fieldSpace.zoom();
+		if (zoom == 1) {
+			return getFramePointX(framePoint);
+		}
+		final float design = ((ExtendViewport) this.viewport).getMinWorldWidth();
+		final float width = this.wideRoot
+				? Math.max(design, (this.viewport.getWorldWidth() - (2 * this.wideRootInset)) * zoom)
+				: design;
+		switch (framePoint) {
+		case TOPLEFT:
+		case LEFT:
+		case BOTTOMLEFT:
+			return (design - width) / 2;
+		case TOPRIGHT:
+		case RIGHT:
+		case BOTTOMRIGHT:
+			return (design + width) / 2;
+		default:
+			return design / 2;
+		}
+	}
+
+	public float getFieldPointY(final FramePoint framePoint) {
+		final float zoom = this.fieldSpace == null ? 1 : this.fieldSpace.zoom();
+		if (zoom == 1) {
+			return getFramePointY(framePoint);
+		}
+		final float height = Math.min(((ExtendViewport) this.viewport).getMinWorldHeight(),
+				this.viewport.getWorldHeight() * zoom);
+		switch (framePoint) {
+		case TOPLEFT:
+		case TOP:
+		case TOPRIGHT:
+			return height;
+		case BOTTOMLEFT:
+		case BOTTOM:
+		case BOTTOMRIGHT:
+			return 0;
+		default:
+			return height / 2;
+		}
+	}
+
 	public void updateRootBounds() {
 		if (this.viewport instanceof ExtendViewport) {
 			final float minWorldWidth = ((ExtendViewport) this.viewport).getMinWorldWidth();
@@ -253,6 +312,11 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	}
 
 	public static GameSkin loadSkin(final DataSource dataSource, final String skin) {
+		return loadSkin(dataSource, skin, skin);
+	}
+
+	/** @param otherwise the section to use when the data has no such skin (the Forsaken one came with version 3.0) */
+	public static GameSkin loadSkin(final DataSource dataSource, final String skin, final String otherwise) {
 		final DataTable skinsTable = new DataTable(StringBundle.EMPTY);
 		try (InputStream stream = dataSource.getResourceAsStream("UI\\war3skins.txt")) {
 			skinsTable.readTXT(stream, true);
@@ -278,7 +342,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			}
 		}
 		final Element defaultSkin = skinsTable.get("Default");
-		final Element userSkin = skinsTable.get(skin);
+		final Element userSkin = skinsTable.get(skin) == null ? skinsTable.get(otherwise) : skinsTable.get(skin);
 		final Element customSkin = skinsTable.get("CustomSkin");
 		for (final String key : defaultSkin.keySet()) {
 			if (!userSkin.hasField(key)) {
@@ -287,11 +351,68 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		}
 		useLanguageEntries(userSkin);
 		if (customSkin != null) {
-			for (final String key : customSkin.keySet()) {
-				userSkin.setField(key, customSkin.getField(key));
-			}
+			useCustomEntries(userSkin, customSkin, dataSource);
 		}
 		return new GameSkin(userSkin, skinsTable);
+	}
+
+	/**
+	 * A life bar of the map's that names a file which is nowhere keeps the game's fill: with none the bars over the
+	 * units are black boxes.
+	 */
+	static void useCustomEntries(final Element userSkin, final Element customSkin, final DataSource dataSource) {
+		for (final String key : customSkin.keySet()) {
+			final String value = customSkin.getField(key);
+			if (key.equalsIgnoreCase("SimpleHpBarConsole") && userSkin.hasField(key) && !hasTexture(dataSource, value)) {
+				continue;
+			}
+			userSkin.setField(key, value);
+		}
+	}
+
+	/**
+	 * A map takes the console away by making its pictures empty ones, in its skin or by a file of the same name. The
+	 * pieces a wider screen adds beyond an end of the console go with that end. To be called before the console is made.
+	 */
+	public void dropConsoleSidesOfEmptyEnds() {
+		dropConsoleSidesOfEmptyEnds(this.skin, this.gameVersion, path -> isFullyTransparent(this.dataSource, path));
+	}
+
+	static void dropConsoleSidesOfEmptyEnds(final Element skin, final int gameVersion, final Predicate<String> empty) {
+		dropConsoleSide(skin, gameVersion, empty, "ConsoleTexture01", "ConsoleTexture05", "ConsoleTexture05Overlay");
+		dropConsoleSide(skin, gameVersion, empty, "ConsoleTexture04", "ConsoleTexture06", "ConsoleTexture06Overlay");
+	}
+
+	private static void dropConsoleSide(final Element skin, final int gameVersion, final Predicate<String> empty,
+			final String end, final String... sides) {
+		final String picture = trySkinField(skin, end, gameVersion);
+		if (picture.equals(end) || !empty.test(picture)) {
+			return;
+		}
+		for (final String side : sides) {
+			// A piece the data lack stays lacking: without the first of them the console is stretched over the screen.
+			if (!trySkinField(skin, side, gameVersion).equals(side)) {
+				skin.setField(side, picture);
+			}
+		}
+	}
+
+	private static boolean isFullyTransparent(final DataSource dataSource, final String path) {
+		try {
+			return ImageUtils.isFullyTransparent(dataSource, AssetPathFallback.withExtension(path, ".blp"));
+		}
+		catch (final IOException | RuntimeException e) {
+			return false;
+		}
+	}
+
+	private static boolean hasTexture(final DataSource dataSource, final String path) {
+		if (dataSource.has(path)) {
+			return true;
+		}
+		final int dot = path.lastIndexOf('.');
+		final String name = dot > path.lastIndexOf('\\') ? path.substring(0, dot) : path;
+		return dataSource.has(name + ".blp") || dataSource.has(name + ".dds") || dataSource.has(name + ".tga");
 	}
 
 	public static GameSkin loadSkin(final DataSource dataSource, final int skinIndex) {
@@ -332,9 +453,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		}
 		useLanguageEntries(userSkin);
 		if (customSkin != null) {
-			for (final String key : customSkin.keySet()) {
-				userSkin.setField(key, customSkin.getField(key));
-			}
+			useCustomEntries(userSkin, customSkin, dataSource);
 		}
 		return new GameSkin(userSkin, skinsTable);
 	}
@@ -492,7 +611,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 	/** The engine's own string for the game's language only ("KEY_ESES"), or null when SmashStrings has none for it. */
 	public String smashLanguageString(final String key) {
-		final String name = key + "_" + GameLanguage.inGame().toUpperCase(Locale.ROOT);
+		final String name = key + "_" + GameLanguage.ofOwnWords().toUpperCase(Locale.ROOT);
 		final String text = this.templates.getDecoratedString(name);
 		return (text.equals(name) || text.isEmpty()) ? null : text;
 	}
@@ -502,7 +621,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	 * the plain "KEY", else the English text, so that no language shows a key or nothing.
 	 */
 	public String smashString(final String key, final String english) {
-		for (final String name : new String[] { key + "_" + GameLanguage.inGame().toUpperCase(Locale.ROOT), key }) {
+		for (final String name : new String[] { key + "_" + GameLanguage.ofOwnWords().toUpperCase(Locale.ROOT), key }) {
 			final String text = this.templates.getDecoratedString(name);
 			if (!text.equals(name) && !text.isEmpty()) {
 				return text;
@@ -638,9 +757,10 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 
 	/** The frame whose children list has this frame, or null when none has it. */
 	public AbstractUIFrame holderOf(final UIFrame frame) {
-		final UIFrame parent = frame.getParent();
-		if ((parent instanceof AbstractUIFrame) && ((AbstractUIFrame) parent).getChildFrames().contains(frame)) {
-			return (AbstractUIFrame) parent;
+		for (UIFrame owner = frame.getParent(); owner != null; owner = owner.getParent()) {
+			if ((owner instanceof AbstractUIFrame) && ((AbstractUIFrame) owner).getChildFrames().contains(frame)) {
+				return (AbstractUIFrame) owner;
+			}
 		}
 		return getChildFrames().contains(frame) ? this : null;
 	}
@@ -750,8 +870,80 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		return stringFrame;
 	}
 
+	/**
+	 * The dialog of the game on the screen: while it is visible it stays over the other children of its level, those
+	 * added after it too; only what is over the plain ones ({@link #setPlainTop}) and a frame of a higher level are over
+	 * it.
+	 */
+	public void setFrontFrame(final UIFrame frame) {
+		this.frontFrame = frame;
+		super.placeByLevel(frame);
+	}
+
+	/**
+	 * Where the front frame is among the children, else -1: when it is not visible, or when a frame of a higher level,
+	 * which may have models, is over it. What the interface itself keeps over the plain frames has none.
+	 */
+	public int getFrontIndex() {
+		if ((this.frontFrame == null) || !this.frontFrame.isVisible()) {
+			return -1;
+		}
+		final List<UIFrame> children = getChildFrames();
+		final int plainEnd = plainEnd();
+		int index = children.size() - 1;
+		while ((index >= 0) && (children.get(index) != this.frontFrame)) {
+			if (children.get(index).isVisible() && ((index < plainEnd) || (levelOf(children.get(index)) > 0))) {
+				return -1;
+			}
+			index--;
+		}
+		return index;
+	}
+
+	/**
+	 * From now on this child ends the frames of the lowest level: those a map's script or the game adds or places by
+	 * level go under it, whenever they are made, and only a higher level goes over what is above it.
+	 */
+	public void setPlainTop(final UIFrame child) {
+		this.plainTop = child;
+	}
+
+	private int plainEnd() {
+		final int end = this.plainTop == null ? -1 : getChildFrames().lastIndexOf(this.plainTop);
+		return end < 0 ? getChildFrames().size() : end;
+	}
+
+	@Override
+	protected int levelIndex(final int level) {
+		final int index = super.levelIndex(level);
+		return level > 0 ? index : Math.min(index, plainEnd());
+	}
+
+	/** Puts a child of the interface's own over all others of the lowest level, those above the plain ones too. */
+	public void placeOverPlain(final UIFrame childFrame) {
+		if (getChildFrames().remove(childFrame)) {
+			getChildFrames().add(super.levelIndex(0), childFrame);
+			notifyWatcher();
+		}
+	}
+
+	private void keepFront(final UIFrame placed) {
+		if ((this.frontFrame != null) && (placed != this.frontFrame) && this.frontFrame.isVisible()) {
+			super.placeByLevel(this.frontFrame);
+		}
+	}
+
+	@Override
+	public void placeByLevel(final UIFrame childFrame) {
+		super.placeByLevel(childFrame);
+		keepFront(childFrame);
+	}
+
 	@Override
 	public void remove(UIFrame childFrame) {
+		if (childFrame == this.frontFrame) {
+			this.frontFrame = null;
+		}
 		// The name may be a later frame's by now.
 		forgetName(childFrame);
 		super.remove(childFrame);
@@ -1238,7 +1430,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 						final UIFrame inflatedChild = inflate(childDefinition, glueButtonFrame, frameDefinition,
 								inDecorateFileNames || childDefinition.has("DecorateFileNames"));
 						inflatedChild.setSetAllPoints(true);
-						glueButtonFrame.setButtonText(inflatedChild);
+						glueButtonFrame.setButtonText(buttonLabel(inflatedChild));
 					}
 				}
 				final String controlStyleString = frameDefinition.getString("ControlStyle");
@@ -1298,6 +1490,13 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 								inDecorateFileNames || childDefinition.has("DecorateFileNames"));
 						inflatedChild.addSetPoint(new SetPoint(FramePoint.LEFT, glueButtonFrame, FramePoint.LEFT,
 								convertX(viewport2, popupButtonInset), 0));
+						if (inflatedChild instanceof GlueTextButtonFrame) {
+							// The title is one of the list's choices, a player's name for one, and no name of the button.
+							final UIFrame title = ((GlueTextButtonFrame) inflatedChild).getButtonText();
+							if (title instanceof StringFrame) {
+								((StringFrame) title).setButtonLabel(false);
+							}
+						}
 						glueButtonFrame.setButtonText(inflatedChild);
 					}
 					else if (childDefinition.getName().equals(popupArrowFrameKey)) {
@@ -1377,9 +1576,9 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 						frameDefinition, decorateFileNamesOnThisFrame);
 				final UIFrame useHighlight = inflateButtonPart(useHighlightDefinition, simpleButtonFrame, frameDefinition,
 						decorateFileNamesOnThisFrame);
-				simpleButtonFrame.setButtonText(normalText);
-				simpleButtonFrame.setDisabledText(disabledText);
-				simpleButtonFrame.setHighlightText(highlightText);
+				simpleButtonFrame.setButtonText(buttonLabel(normalText));
+				simpleButtonFrame.setDisabledText(buttonLabel(disabledText));
+				simpleButtonFrame.setHighlightText(buttonLabel(highlightText));
 				simpleButtonFrame.setControlBackdrop(normalTexture);
 				simpleButtonFrame.setControlDisabledBackdrop(disabledTexture);
 				simpleButtonFrame.setControlMouseOverHighlight(useHighlight);
@@ -1406,8 +1605,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 					pushedHighlightText.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, simpleButtonFrame,
 							FramePoint.BOTTOMRIGHT, GameUI.convertX(viewport2, pushedTextOffset.getX()),
 							GameUI.convertY(viewport2, pushedTextOffset.getY())));
-					simpleButtonFrame.setPushedText(pushedNormalText);
-					simpleButtonFrame.setPushedHighlightText(pushedHighlightText);
+					simpleButtonFrame.setPushedText(buttonLabel(pushedNormalText));
+					simpleButtonFrame.setPushedHighlightText(buttonLabel(pushedHighlightText));
 				}
 				else {
 					simpleButtonFrame.setPushedText(normalText);
@@ -1602,7 +1801,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 						final UIFrame inflatedChild = inflate(childDefinition, glueButtonFrame, frameDefinition,
 								inDecorateFileNames || childDefinition.has("DecorateFileNames"));
 						inflatedChild.setSetAllPoints(true);
-						glueButtonFrame.setButtonText(inflatedChild);
+						glueButtonFrame.setButtonText(buttonLabel(inflatedChild));
 					}
 				}
 				final String controlStyleString = frameDefinition.getString("ControlStyle");
@@ -2305,6 +2504,30 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		return loadTexture(ReplaceableIds.getTeamTexturePath(this.dataSource, 1, colorIndex));
 	}
 
+	/** The red, green and blue of a team colour, the mean of its texture; white when the data has none. */
+	public float[] teamColor(final int colorIndex) {
+		final float[] color = { 1, 1, 1 };
+		try {
+			final ImageUtils.RgbaImage image = ImageUtils.getAnyExtensionRgbaImage(this.dataSource,
+					ReplaceableIds.getTeamTexturePath(this.dataSource, 1, colorIndex), "texture", false, 8);
+			final java.nio.ByteBuffer pixels = image.getPixels();
+			final int count = Math.min(image.getWidth() * image.getHeight(), pixels.limit() / 4);
+			final long[] sum = new long[3];
+			for (int i = 0; i < (count * 4); i += 4) {
+				for (int c = 0; c < 3; c++) {
+					sum[c] += pixels.get(i + c) & 0xFF;
+				}
+			}
+			for (int c = 0; (c < 3) && (count > 0); c++) {
+				color[c] = sum[c] / (255f * count);
+			}
+		}
+		catch (final java.io.IOException | RuntimeException ignored) {
+			// white stays
+		}
+		return color;
+	}
+
 	public Texture loadTexture(final String path) {
 		return loadTexture(path, true);
 	}
@@ -2369,7 +2592,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		if (this.fileToTexture.containsKey(fileKey(file))) {
 			return false;
 		}
-		ImageUtils.prefetchTexture(this.dataSource, file);
+		ImageUtils.prefetchTexture(this.dataSource, file, UiLinearAlpha.isFor(this.dataSource));
 		return ImageUtils.isPrefetched(this.dataSource, file);
 	}
 
@@ -2411,7 +2634,8 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 				return texture;
 			}
 			try {
-				texture = ImageUtils.getAnyExtensionTexture(this.dataSource, path);
+				texture = ImageUtils.getAnyExtensionTexture(this.dataSource, path,
+						UiLinearAlpha.isFor(this.dataSource));
 				this.pathToTexture.put(path, texture);
 				this.pathToTexture.put(originalPath, texture);
 				if (texture == null) {
@@ -2432,6 +2656,13 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		return texture;
 	}
 
+	private static UIFrame buttonLabel(final UIFrame text) {
+		if (text instanceof StringFrame) {
+			((StringFrame) text).setButtonLabel(true);
+		}
+		return text;
+	}
+
 	/**
 	 * Has the texture read and decoded on a helper thread, so that {@link #loadTexture} only has to upload it.
 	 *
@@ -2445,7 +2676,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		if (this.fileToTexture.containsKey(fileKey(blpPath))) {
 			return false;
 		}
-		ImageUtils.prefetchTexture(this.dataSource, blpPath);
+		ImageUtils.prefetchTexture(this.dataSource, blpPath, UiLinearAlpha.isFor(this.dataSource));
 		return isTexturePrefetching(path) || isTexturePrefetched(path);
 	}
 
@@ -2486,8 +2717,15 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		}
 		final List<UIFrame> children = getChildFrames();
 		final int end = Math.min(this.renderedTo, children.size());
+		final FieldSpace field = (this.fieldSpace != null) && this.fieldSpace.isSplit() ? this.fieldSpace : null;
+		if (field != null) {
+			field.begin(batch);
+		}
 		for (int i = this.renderedFrom; i < end; i++) {
 			children.get(i).render(batch, baseFont, glyphLayout);
+		}
+		if (field != null) {
+			field.end(batch);
 		}
 	}
 
@@ -2509,6 +2747,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		else {
 			super.add(childFrame);
 		}
+		keepFront(childFrame);
 		registerName(childFrame.getName(), childFrame);
 		checkInternalMappingSize();
 	}

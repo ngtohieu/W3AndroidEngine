@@ -43,6 +43,10 @@ class LanConnectionPingTest {
 			try (Socket socket = new Socket()) {
 				socket.setReceiveBufferSize(4096);
 				socket.connect(new InetSocketAddress("127.0.0.1", server.port()));
+				// The system takes the connection before the loop does.
+				while (accepted.get() == null) {
+					Thread.sleep(1);
+				}
 				final byte[] ping = LanConnection.encode(new LanMessages.Ping(1));
 				final byte[] many = new byte[ping.length * 10000];
 				for (int i = 0; i < many.length; i++) {

@@ -1,12 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.brewmaster;
 
 import com.etheller.warsmash.util.War3ID;
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CSpellDamageFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 
@@ -16,6 +16,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 public class CBuffBreathOfFire extends CBuffTimed {
 	private static final CSpellDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
 	private static final float BURN_INTERVAL = 1.0f;
+
+	static {
+		// A unit answers the hit of the breath that set it on fire, not the burning.
+		DAMAGE_FLAGS.setUnanswered(true);
+	}
 
 	private final CUnit source;
 	private final float damagePerSecond;
@@ -68,7 +73,7 @@ public class CBuffBreathOfFire extends CBuffTimed {
 	}
 
 	private static int ticks(final float seconds) {
-		return StrictMath.round(seconds / WarsmashConstants.SIMULATION_STEP_TIME);
+		return CTimer.wholeSteps(seconds);
 	}
 
 	@Override

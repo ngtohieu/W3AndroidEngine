@@ -31,6 +31,7 @@ import android.util.Log;
 
 import com.etheller.warsmash.launcher.CustomCampaigns;
 import com.etheller.warsmash.launcher.CustomContent;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.StorageTree;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
@@ -256,6 +257,7 @@ final class CustomContentActions {
 				this.activity.reloadContent();
 			}
 		}
+		this.activity.mapFilter.clear();
 		this.activity.preferences.edit().putString(KEY_MAP, map).remove(KEY_MAP_FOLDER).apply();
 		if (!gone) {
 			this.activity.customPage.forget();
@@ -286,7 +288,7 @@ final class CustomContentActions {
 			}
 			catch (final CustomContent.ImportException e) {
 				message = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
-						: getString(importMessage(e.problem), name);
+						: LauncherText.get(e.problem.mapText, name);
 				Log.w(TAG, "The map was not imported: " + name, e);
 			}
 			catch (final IOException | RuntimeException e) {
@@ -334,7 +336,7 @@ final class CustomContentActions {
 			}
 			catch (final CustomContent.ImportException e) {
 				message = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
-						: getString(campaignImportMessage(e.problem), name);
+						: LauncherText.get(e.problem.campaignText, name);
 				Log.w(TAG, "The campaign was not imported: " + name, e);
 			}
 			catch (final IOException | RuntimeException e) {
@@ -363,34 +365,6 @@ final class CustomContentActions {
 				}
 			});
 		}, "CampaignImport").start();
-	}
-
-	private static int campaignImportMessage(final CustomContent.Problem problem) {
-		switch (problem) {
-		case UNREADABLE:
-			return R.string.campaign_import_unreadable;
-		case NO_INFORMATION:
-			return R.string.campaign_import_no_missions;
-		case NO_FOLDER:
-			return R.string.game_import_no_folder;
-		default:
-			return R.string.game_import_failed;
-		}
-	}
-
-	private static int importMessage(final CustomContent.Problem problem) {
-		switch (problem) {
-		case NOT_A_MAP_NAME:
-			return R.string.game_import_not_map;
-		case UNREADABLE:
-			return R.string.game_import_unreadable;
-		case NO_INFORMATION:
-			return R.string.game_import_no_information;
-		case NO_FOLDER:
-			return R.string.game_import_no_folder;
-		default:
-			return R.string.game_import_failed;
-		}
 	}
 
 	private String noSpaceText(final String name, final CustomContent.ImportException e) {

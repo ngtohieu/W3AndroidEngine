@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
@@ -104,7 +105,7 @@ class ReportNotesTest {
 				answer.set(result);
 				answered.countDown();
 			});
-			assertTrue(answered.await(10, TimeUnit.SECONDS));
+			assertTrue(answered.await(Waiting.LIMIT_SECONDS, TimeUnit.SECONDS));
 			try (ZipFile zip = new ZipFile(answer.get().file);
 					InputStream info = zip.getInputStream(zip.getEntry(ProblemReport.INFO))) {
 				assertNotNull(zip.getEntry("map/Own.w3x"), "the map is attached");

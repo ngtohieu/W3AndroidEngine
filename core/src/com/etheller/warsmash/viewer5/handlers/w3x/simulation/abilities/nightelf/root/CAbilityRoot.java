@@ -168,7 +168,35 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 	@Override
 	public CBehavior begin(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder, final CWidget target) {
+		return entangleWhileUprooted(orderId).beginRootByMine(game, caster, this, orderId, target);
+	}
+
+	/**
+	 * Measured on 1.29: a tree that walks takes the order for a gold mine as a rooted one does, though it has the ability
+	 * for it only when it is rooted. Null for any other order.
+	 */
+	private CAbilityEntangleGoldMine entangleWhileUprooted(final int orderId) {
+		if (this.rooted || ((orderId != OrderIds.entangle) && (orderId != OrderIds.entangleinstant))) {
+			return null;
+		}
+		for (final CAbility ability : this.rootedAbilities) {
+			if ((ability instanceof CAbilityEntangleGoldMine) && !ability.isSwitchedOff()) {
+				return (CAbilityEntangleGoldMine) ability;
+			}
+		}
 		return null;
+	}
+
+	@Override
+	public void checkCanTarget(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
+			final boolean autoOrder, final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
+		final CAbilityEntangleGoldMine entangle = entangleWhileUprooted(orderId);
+		if (entangle != null) {
+			entangle.checkCanTarget(game, unit, playerIndex, orderId, autoOrder, target, receiver);
+		}
+		else {
+			super.checkCanTarget(game, unit, playerIndex, orderId, autoOrder, target, receiver);
+		}
 	}
 
 	@Override
@@ -185,10 +213,11 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 		return this.rooted && !isDisabled() && !unit.isBuildQueueActive();
 	}
 
-	/** The rooted unit tears itself out, takes root at the place and takes the mine from there, all in one order. */
-	CBehavior beginRootByMine(final AbilityPointTarget place, final CUnit mine,
+	/** The unit tears itself out if it is rooted, takes root at the place and takes the mine from there, all in one order. */
+	CBehavior beginRootByMine(final CSimulation game, final AbilityPointTarget place, final CUnit mine,
 			final CAbilityEntangleGoldMine entangle) {
-		return this.behaviorUproot.reset(this.behaviorRoot, place, mine, entangle);
+		return this.rooted ? this.behaviorUproot.reset(this.behaviorRoot, place, mine, entangle)
+				: this.behaviorRoot.reset(game, place, mine, entangle);
 	}
 
 	@Override
@@ -231,7 +260,11 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 	@Override
 	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
-		if (unit.isBuildQueueActive()) {
+		final CAbilityEntangleGoldMine entangle = entangleWhileUprooted(orderId);
+		if (entangle != null) {
+			entangle.checkCanUse(game, unit, playerIndex, orderId, false, receiver);
+		}
+		else if (unit.isBuildQueueActive()) {
 			receiver.disabled();
 		}
 		else {

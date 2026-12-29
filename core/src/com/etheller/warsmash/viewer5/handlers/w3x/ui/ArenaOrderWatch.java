@@ -22,30 +22,21 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 		void otherOrder(int unitHandleId, int abilityHandleId, int orderId);
 	}
 
-	private static final Orders NO_ORDERS = new Orders() {
-		@Override
-		public void targetOrder(final int unitHandleId, final int abilityHandleId, final int orderId,
-				final int targetHandleId) {
-		}
-
-		@Override
-		public void otherOrder(final int unitHandleId, final int abilityHandleId, final int orderId) {
-		}
-	};
-
 	private final CPlayerUnitOrderListener delegate;
 	private final IntConsumer acted;
 	private final Orders orders;
+	private final Runnable action;
 
-	/** @param acted told the handle of each unit given an order or selected */
-	ArenaOrderWatch(final CPlayerUnitOrderListener delegate, final IntConsumer acted) {
-		this(delegate, acted, NO_ORDERS);
-	}
-
-	ArenaOrderWatch(final CPlayerUnitOrderListener delegate, final IntConsumer acted, final Orders orders) {
+	/**
+	 * @param acted told the handle of each unit given an order or selected
+	 * @param action run before each order and each change of the selection
+	 */
+	ArenaOrderWatch(final CPlayerUnitOrderListener delegate, final IntConsumer acted, final Orders orders,
+			final Runnable action) {
 		this.delegate = delegate;
 		this.acted = acted;
 		this.orders = orders;
+		this.action = action;
 	}
 
 	/** With the touch debug log on, each order the player gives is written to the log, for device tests. */
@@ -61,6 +52,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 	public void issueTargetOrder(final int unitHandleId, final int abilityHandleId, final int orderId,
 			final int targetHandleId, final boolean queue) {
 		log("target", unitHandleId, abilityHandleId, orderId, " target=" + targetHandleId, queue);
+		this.action.run();
 		this.delegate.issueTargetOrder(unitHandleId, abilityHandleId, orderId, targetHandleId, queue);
 		this.acted.accept(unitHandleId);
 		this.orders.targetOrder(unitHandleId, abilityHandleId, orderId, targetHandleId);
@@ -70,6 +62,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 	public void issuePointOrder(final int unitHandleId, final int abilityHandleId, final int orderId, final float x,
 			final float y, final boolean queue) {
 		log("point", unitHandleId, abilityHandleId, orderId, " at=" + Math.round(x) + "," + Math.round(y), queue);
+		this.action.run();
 		this.delegate.issuePointOrder(unitHandleId, abilityHandleId, orderId, x, y, queue);
 		this.acted.accept(unitHandleId);
 		this.orders.otherOrder(unitHandleId, abilityHandleId, orderId);
@@ -78,6 +71,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 	@Override
 	public void issueGroupPointOrder(final int[] unitHandleIds, final int[] abilityHandleIds, final int orderId,
 			final float[] xs, final float[] ys, final boolean queue) {
+		this.action.run();
 		this.delegate.issueGroupPointOrder(unitHandleIds, abilityHandleIds, orderId, xs, ys, queue);
 		for (int i = 0; i < unitHandleIds.length; i++) {
 			this.acted.accept(unitHandleIds[i]);
@@ -88,6 +82,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 	@Override
 	public void issueDropItemAtPointOrder(final int unitHandleId, final int abilityHandleId, final int orderId,
 			final int targetHandleId, final float x, final float y, final boolean queue) {
+		this.action.run();
 		this.delegate.issueDropItemAtPointOrder(unitHandleId, abilityHandleId, orderId, targetHandleId, x, y, queue);
 		this.acted.accept(unitHandleId);
 		this.orders.otherOrder(unitHandleId, abilityHandleId, orderId);
@@ -96,6 +91,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 	@Override
 	public void issueDropItemAtTargetOrder(final int unitHandleId, final int abilityHandleId, final int orderId,
 			final int targetItemHandleId, final int targetHeroHandleId, final boolean queue) {
+		this.action.run();
 		this.delegate.issueDropItemAtTargetOrder(unitHandleId, abilityHandleId, orderId, targetItemHandleId,
 				targetHeroHandleId, queue);
 		this.acted.accept(unitHandleId);
@@ -106,6 +102,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 	public void issueImmediateOrder(final int unitHandleId, final int abilityHandleId, final int orderId,
 			final boolean queue) {
 		log("immediate", unitHandleId, abilityHandleId, orderId, "", queue);
+		this.action.run();
 		this.delegate.issueImmediateOrder(unitHandleId, abilityHandleId, orderId, queue);
 		this.acted.accept(unitHandleId);
 		this.orders.otherOrder(unitHandleId, abilityHandleId, orderId);
@@ -113,6 +110,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 
 	@Override
 	public void unitCancelTrainingItem(final int unitHandleId, final int cancelIndex) {
+		this.action.run();
 		this.delegate.unitCancelTrainingItem(unitHandleId, cancelIndex);
 	}
 
@@ -123,6 +121,7 @@ final class ArenaOrderWatch implements CPlayerUnitOrderListener {
 
 	@Override
 	public void selectUnits(final int[] deselectedUnitHandleIds, final int[] selectedUnitHandleIds) {
+		this.action.run();
 		this.delegate.selectUnits(deselectedUnitHandleIds, selectedUnitHandleIds);
 		for (final int unitHandleId : selectedUnitHandleIds) {
 			this.acted.accept(unitHandleId);

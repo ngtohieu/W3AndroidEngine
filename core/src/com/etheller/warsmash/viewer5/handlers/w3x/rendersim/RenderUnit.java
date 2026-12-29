@@ -31,6 +31,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.Comma
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.Extrapolator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -48,6 +49,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 public class RenderUnit implements RenderWidget {
 	public static final Color ETHEREAL = new Color(0.75f, 1, 0.5f, 0.5f);
 	public static final Color DEFAULT = new Color(1, 1, 1, 1);
+	private static final Vector3 viewTest = new Vector3();
+	/** More than the models, their shadows and what the camera scrolls in a frame. */
+	private static final float FAR_OUT_OF_VIEW = 1024;
+	/** A power of two. */
+	private static final int FRAMES_BETWEEN_PLACINGS = 16;
+	/** No farther behind the unit, or marks it left (by a blink) could lie in view while the unit is far out of it. */
+	private static final float MARKS_BEHIND = 256;
 	public static final Quaternion tempQuat = new Quaternion();
 	private static final float[] heapZ = new float[3];
 	// Where the unit shows after the presentation clock ran past the newest frame is corrected over a few frames.
@@ -84,6 +92,7 @@ public class RenderUnit implements RenderWidget {
 	private float facing;
 
 	private boolean swimming;
+	private boolean placedOnGround;
 	private boolean working;
 	private boolean invisible;
 	private boolean illusionTint;
@@ -107,11 +116,16 @@ public class RenderUnit implements RenderWidget {
 	private boolean decalsRemovedWhileHidden;
 	private SplatMover hiddenUberSplat;
 	private boolean buildingShadowHidden;
+	/** The building changed or moved in the fog: its image has kept its marks, and it gets others once it is seen. */
+	private boolean decalsLeftToFogGhost;
 	// The model was replaced while the unit was out of sight: its new instance starts shown, but the shadow and
 	// selection circle are still hidden.
 	private boolean swappedWhileHidden;
+	/** The model before a change of type, shown in the place of the new one until that is loaded; null otherwise. */
+	private MdxComplexInstance formerLook;
 	private boolean shownToLocalPlayer;
 	private RenderFogGhost fogGhost;
+	private boolean rememberedFromStart;
 	private UnitFire fire;
 	private int shownTeamColor;
 	private float selectionHeight;
@@ -142,6 +156,37 @@ public class RenderUnit implements RenderWidget {
 	private float correctionY;
 
 	/**
+	 * How far the unit has gone since its shadow and circles were laid down: far out of view they follow it now and then
+	 * (see {@link #isPlacedOnGround}). One that came later was laid where the unit was by then.
+	 */
+	private float marksBehindX;
+	private float marksBehindY;
+	private float shadowAheadX;
+	private float shadowAheadY;
+	private float circleAheadX;
+	private float circleAheadY;
+	private float previewAheadX;
+	private float previewAheadY;
+
+	/**
+	 * Out of view and doing nothing: until something of the unit changes, an update would leave everything as it is
+	 * and is left out. The rest are the values of the frames the last update was made from.
+	 */
+	private boolean atRest;
+	private boolean restHidden;
+	private boolean restObserverView;
+	private int restRow;
+	private float restZ;
+	private float restDrawnZ;
+	private int restFlags;
+	private int restOwner;
+	private byte restMovementType;
+	private byte restInvisLevels;
+	/** The frames it was last found to rest in. */
+	private long restBefore;
+	private long restAfter;
+
+	/**
 	 * The facing (degrees), fly height and building flag are the simulation's, copied when it made the event: the peer
 	 * may be built on the render thread while the simulation goes on, so the unit itself is only a key.
 	 */
@@ -163,6 +208,8 @@ public class RenderUnit implements RenderWidget {
 			final float animationRunSpeed) {
 		final UnitAnimationListenerImpl previous = this.unitAnimationListenerImpl;
 		this.unitAnimationListenerImpl = new UnitAnimationListenerImpl(instance, animationWalkSpeed, animationRunSpeed);
+		this.unitAnimationListenerImpl.setActivityObserver(this::wake);
+		wake();
 		if (previous != null) {
 			this.unitAnimationListenerImpl.setScriptTimeScale(previous.getScriptTimeScale());
 		}
@@ -177,6 +224,12 @@ public class RenderUnit implements RenderWidget {
 			final CUnit simulationUnit, final RenderUnitType typeData, boolean updatePortrait,
 			final BuildingShadow buildingShadow, final float selectionCircleScaleFactor, final float animationWalkSpeed,
 			final float animationRunSpeed, final float scalingValue) {
+		if (!this.shownToLocalPlayer) {
+			leaveDecalsToFogGhost();
+		}
+		// The ground marks move by steps from where the unit is drawn, so they take the jump of a new form too. The
+		// shadow is a new one that was laid down there.
+		moveGroundMarks(map, x - this.location[0], y - this.location[1], false);
 		if (updatePortrait) {
 			this.portraitType = typeData;
 		}
@@ -186,11 +239,14 @@ public class RenderUnit implements RenderWidget {
 			this.buildingShadowInstance.remove();
 		}
 		this.buildingShadowInstance = buildingShadow;
-		if (this.instance != null) {
+		final boolean swapped = this.instance != null;
+		if (swapped) {
 			this.swappedWhileHidden = this.instance.hidden();
-			this.instance.detach();
 		}
 		final MdxComplexInstance instance = (MdxComplexInstance) typeData.getModel().addWaitingInstance();
+		if (swapped) {
+			replaceLook(this.instance, instance);
+		}
 
 		this.location[0] = x;
 		this.location[1] = y;
@@ -206,6 +262,7 @@ public class RenderUnit implements RenderWidget {
 		instance.setTeamColor(this.playerIndex);
 		instance.setScene(map.worldScene);
 		makeAnimationListener(instance, animationWalkSpeed, animationRunSpeed);
+		this.unitAnimationListenerImpl.setMap(map);
 		map.setSimulationAnimationListener(simulationUnit, this.unitAnimationListenerImpl);
 
 		if (typeData != null) {
@@ -245,6 +302,74 @@ public class RenderUnit implements RenderWidget {
 		}
 		this.soundset = typeData.getSoundset();
 		this.building = building;
+		if (swapped && !this.shownToLocalPlayer) {
+			showBuildingDecals(map, isFogGhostOnDecals());
+		}
+	}
+
+	private void replaceLook(final MdxComplexInstance former, final MdxComplexInstance instance) {
+		if (instance.isWaiting() && !former.isWaiting()) {
+			dropFormerLook();
+			this.formerLook = former;
+			return;
+		}
+		former.detach();
+		if (!instance.isWaiting()) {
+			dropFormerLook();
+		}
+	}
+
+	private void dropFormerLook() {
+		if (this.formerLook != null) {
+			this.formerLook.detach();
+			this.formerLook = null;
+		}
+	}
+
+	void updateFormerLook() {
+		if (!this.instance.isWaiting() || !this.instance.model.isPending() || this.dead) {
+			dropFormerLook();
+			return;
+		}
+		if (this.instance.hidden()) {
+			this.formerLook.hide();
+			return;
+		}
+		this.formerLook.show();
+		this.formerLook.moveTo(this.location);
+		this.formerLook.setLocalRotation(this.instance.localRotation);
+		this.formerLook.setVertexColor(this.instance.vertexColor);
+	}
+
+	private void moveGroundMarks(final War3MapViewer map, final float dx, final float dy,
+			final boolean withShadow) {
+		this.marksBehindX += dx;
+		this.marksBehindY += dy;
+		final float behindX = this.marksBehindX;
+		final float behindY = this.marksBehindY;
+		if (withShadow && (this.shadow != null)) {
+			this.shadow.move(behindX - this.shadowAheadX, behindY - this.shadowAheadY, map.terrain.centerOffset);
+		}
+		if (this.selectionCircle != null) {
+			this.selectionCircle.move(behindX - this.circleAheadX, behindY - this.circleAheadY,
+					map.terrain.centerOffset);
+		}
+		if (this.selectionPreviewHighlight != null) {
+			this.selectionPreviewHighlight.move(behindX - this.previewAheadX, behindY - this.previewAheadY,
+					map.terrain.centerOffset);
+		}
+		this.marksBehindX = 0;
+		this.marksBehindY = 0;
+		this.shadowAheadX = 0;
+		this.shadowAheadY = 0;
+		this.circleAheadX = 0;
+		this.circleAheadY = 0;
+		this.previewAheadX = 0;
+		this.previewAheadY = 0;
+	}
+
+	private boolean hasGroundMarks() {
+		return (this.shadow != null) || (this.selectionCircle != null) || (this.selectionPreviewHighlight != null);
 	}
 
 	private void updateFireOfType(final War3MapViewer map) {
@@ -316,6 +441,107 @@ public class RenderUnit implements RenderWidget {
 
 	@Override
 	public void updateAnimations(final War3MapViewer map) {
+		if (!this.atRest || !staysAtRest(map)) {
+			update(map);
+			this.atRest = comesToRest(map);
+		}
+		if (this.formerLook != null) {
+			updateFormerLook();
+		}
+	}
+
+	private void wake() {
+		this.atRest = false;
+	}
+
+	/** Whether another update from the same rows of the frames would change nothing, after one that was just made. */
+	private boolean comesToRest(final War3MapViewer map) {
+		if (!this.frameMode || !this.havePose || this.poseDead || (this.fire != null) || this.pose.extrapolated
+				|| this.pose.isOnItsWay()) {
+			return false;
+		}
+		final boolean hidden = this.instance.hidden();
+		if (hidden) {
+			if (this.building || (this.fogGhost != null) || (this.uberSplat != null)
+					|| (this.buildingShadowInstance != null)) {
+				// what is left of it on the ground, and its image in the fog, go on without it
+				return false;
+			}
+		}
+		else if (((map.frame - this.instance.cullFrame) <= 1) || this.fadeActive || this.extrapolatedBefore
+				|| (this.poseX != this.location[0]) || (this.poseY != this.location[1]) || this.turn.isTurning()
+				|| !this.unitAnimationListenerImpl.isAtRest() || InputLatencyProbe.ENABLED) {
+			return false;
+		}
+		final UnitFrameState state = this.pose.state;
+		final int row = this.pose.row;
+		// between two rows that differ it is still on its way
+		if ((this.poseX != state.x[row]) || (this.poseY != state.y[row]) || (this.poseFacing != state.facing[row])
+				|| ((state.flags[row] & UnitFrameState.CONSTRUCTING) != 0)) {
+			return false;
+		}
+		this.restHidden = hidden;
+		this.restObserverView = map.isObserverView();
+		this.restRow = row;
+		this.restZ = this.pose.z;
+		this.restDrawnZ = this.location[2];
+		this.restFlags = state.flags[row];
+		this.restOwner = state.owner[row];
+		this.restMovementType = state.movementType[row];
+		this.restInvisLevels = state.invisLevels[row];
+		this.restBefore = -1;
+		return true;
+	}
+
+	private boolean staysAtRest(final War3MapViewer map) {
+		final PresentationClock clock = map.getPresentation();
+		if ((clock == null) || (this.restObserverView != map.isObserverView())
+				|| (this.instance.hidden() != this.restHidden)) {
+			return false;
+		}
+		if (!this.restHidden && (this.instance.sequenceEnded || ((map.frame - this.instance.cullFrame) <= 1)
+				|| isPlacingFrame(map)
+				|| map.worldScene.camera.testSphere(viewTest.set(this.poseX, this.poseY, this.restDrawnZ),
+						FAR_OUT_OF_VIEW))) {
+			return false;
+		}
+		if (map.getAllyColorFilter().worldColorOfRelation(this.frameTeamRelation,
+				this.playerIndex) != this.shownTeamColor) {
+			return false;
+		}
+		final SimFrame before = clock.frameBefore();
+		final SimFrame after = clock.frameAfter();
+		if ((before == null) || ((after == null) && (clock.extrapolatedMillis() > 0))) {
+			return false;
+		}
+		// a step is on screen for some frames
+		final long afterSequence = after == null ? -1 : after.sequence;
+		if ((before.sequence == this.restBefore) && (afterSequence == this.restAfter)) {
+			return true;
+		}
+		if (!isRestingIn(before.units) || ((after != null) && !isRestingIn(after.units))) {
+			return false;
+		}
+		this.restBefore = before.sequence;
+		this.restAfter = afterSequence;
+		return true;
+	}
+
+	private boolean isRestingIn(final UnitFrameState state) {
+		final int row = Extrapolator.rowOf(state, this.handleId, this.serial, this.restRow);
+		if (row < 0) {
+			return false;
+		}
+		this.restRow = row;
+		return (state.x[row] == this.poseX) && (state.y[row] == this.poseY) && (state.z[row] == this.restZ)
+				&& (state.facing[row] == this.poseFacing) && (state.flags[row] == this.restFlags)
+				&& (state.owner[row] == this.restOwner) && (state.movementType[row] == this.restMovementType)
+				&& (state.invisLevels[row] == this.restInvisLevels)
+				&& (state.teamPlayer[row] == this.frameTeamPlayer) && (state.relation[row] == this.frameTeamRelation)
+				&& (state.landmark[row] == this.frameLandmark);
+	}
+
+	private void update(final War3MapViewer map) {
 		final PresentationClock clock = map.getPresentation();
 		final boolean fromFrame = clock != null;
 		final UnitFrameState frameState;
@@ -328,6 +554,7 @@ public class RenderUnit implements RenderWidget {
 			if (!this.havePose) {
 				// no frame has the unit yet, it shows once one has
 				this.instance.hide();
+				showBuildingDecals(map, isFogGhostOnDecals());
 				return;
 			}
 			frameState = this.pose.state;
@@ -372,9 +599,11 @@ public class RenderUnit implements RenderWidget {
 		final boolean removed = fromFrame ? (frameFlags & UnitFrameState.HIDDEN) != 0 : this.simulationUnit.isHidden();
 		if (removed != this.decalsRemovedWhileHidden) {
 			// A hidden building (a gold mine under a Haunted Gold Mine or Entangled Gold Mine) takes its ground
-			// texture and building shadow with it; fog alone keeps them, as for any remembered building.
+			// texture and building shadow with it; fog alone keeps them, as for any remembered building, and hidden
+			// in the fog it leaves them to its image.
 			this.decalsRemovedWhileHidden = removed;
 			if (removed) {
+				leaveDecalsToFogGhost();
 				removeBuildingDecalSplats(map);
 			}
 			else if (this.building && !simulationDead()) {
@@ -385,6 +614,12 @@ public class RenderUnit implements RenderWidget {
 			// taken off the map, as into a transport: no fire is heard where it was
 			this.fire.putOut();
 			this.fire.checkNow();
+		}
+		if (!this.rememberedFromStart && (fromFrame ? (frameFlags & UnitFrameState.SEEN_AT_START) != 0
+				: this.simulationUnit.wasSeenAtStart(map.getLocalPlayerIndex()))) {
+			// As if it had been in sight: out of sight it leaves its image.
+			this.rememberedFromStart = true;
+			this.shownToLocalPlayer = true;
 		}
 		if (removed || !isShownToLocalPlayer(map, fromFrame, frameFlags)) {
 			if (this.shownToLocalPlayer) {
@@ -397,7 +632,7 @@ public class RenderUnit implements RenderWidget {
 					this.fogGhost = map.addFogGhost(this);
 				}
 			}
-			showBuildingDecals(map, (this.fogGhost != null) && this.fogGhost.isShown());
+			showBuildingDecals(map, isFogGhostOnDecals());
 			if (!wasHidden) {
 				if (this.selectionCircle != null) {
 					this.selectionCircle.hide();
@@ -414,6 +649,11 @@ public class RenderUnit implements RenderWidget {
 		} else {
 			this.shownToLocalPlayer = true;
 			this.instance.show();
+			if ((this.fogGhost != null)
+					&& ((this.location[0] != simulationX()) || (this.location[1] != simulationY()))) {
+				// Seen in another place while the one it left is still in the fog.
+				leaveDecalsToFogGhost();
+			}
 			showBuildingDecals(map, true);
 			if (wasHidden) {
 				if (this.selectionCircle != null) {
@@ -472,52 +712,57 @@ public class RenderUnit implements RenderWidget {
 		}
 		final float dx = this.location[0] - prevX;
 		final float dy = this.location[1] - prevY;
-		final float groundHeight;
+		final boolean onGround = isPlacedOnGround(map);
 		// Turning off pathing or collision, or holding a unit in place, does not change how it is carried: a ship
 		// keeps floating and a flier keeps flying.
 		final MovementType movementType = fromFrame ? this.movementTypes[frameState.movementType[frameRow]]
 				: this.simulationUnit.getUnitType().getMovementType();
 		final boolean flying = (movementType == MovementType.FLY)
 				&& ((fromFrame ? this.pose.z : this.simulationUnit.getFlyHeight()) > 0);
-		final short terrainPathing = map.terrain.pathingGrid.getPathing(this.location[0], this.location[1]);
-		boolean swimming = (movementType == MovementType.AMPHIBIOUS)
-				&& PathingGrid.isPathingFlag(terrainPathing, PathingGrid.PathingType.SWIMMABLE)
-				&& !PathingGrid.isPathingFlag(terrainPathing, PathingGrid.PathingType.WALKABLE);
+		boolean swimming = this.swimming;
 		final boolean invisible = ((fromFrame ? frameState.invisLevels[frameRow] : this.simulationUnit.getInvisLevels())
 				& 1) > 0;
 		final boolean working = fromFrame ? (frameFlags & UnitFrameState.BUSY) != 0
 				: this.simulationUnit.getBuildQueueTypes()[0] != null;
-		final float groundHeightTerrain = map.terrain.getGroundHeight(this.location[0], this.location[1]);
-		float groundHeightTerrainAndWater;
-		MdxComplexInstance currentWalkableUnder;
-		final boolean standingOnWater = (swimming) || (movementType == MovementType.FLOAT)
-				|| (movementType == MovementType.FLY) || (movementType == MovementType.HOVER);
-		if (standingOnWater) {
-			groundHeightTerrainAndWater = Math.max(groundHeightTerrain,
-					map.terrain.getWaterHeight(this.location[0], this.location[1]));
-		} else {
-			// land units will have their feet pass under the surface of the water
-			groundHeightTerrainAndWater = groundHeightTerrain;
-		}
-		if (flying) {
-			groundHeight = map.terrain.getFlyerHeight(this.location[0], this.location[1]);
-			currentWalkableUnder = null;
-		} else if (movementType == MovementType.FLOAT) {
-			// boats cant go on bridges
-			groundHeight = groundHeightTerrainAndWater;
-			currentWalkableUnder = null;
-		} else {
-			currentWalkableUnder = map.getHighestWalkableUnder(this.location[0], this.location[1]);
-			War3MapViewer.gdxRayHeap.set(this.location[0], this.location[1], 4096, 0, 0, -8192);
-			if ((currentWalkableUnder != null)
-					&& currentWalkableUnder.intersectRayWithCollision(War3MapViewer.gdxRayHeap,
-							War3MapViewer.intersectionHeap, true, true)
-					&& (War3MapViewer.intersectionHeap.z > groundHeightTerrainAndWater)) {
-				groundHeight = War3MapViewer.intersectionHeap.z;
-				swimming = false; // Naga Royal Guard should slither across a bridge, not swim in rock
+		float groundHeight = 0;
+		boolean standingOnWater = false;
+		MdxComplexInstance currentWalkableUnder = null;
+		if (onGround) {
+			final short terrainPathing = map.terrain.pathingGrid.getPathing(this.location[0], this.location[1]);
+			swimming = (movementType == MovementType.AMPHIBIOUS)
+					&& PathingGrid.isPathingFlag(terrainPathing, PathingGrid.PathingType.SWIMMABLE)
+					&& !PathingGrid.isPathingFlag(terrainPathing, PathingGrid.PathingType.WALKABLE);
+			final float groundHeightTerrain = map.terrain.getGroundHeight(this.location[0], this.location[1]);
+			float groundHeightTerrainAndWater;
+			standingOnWater = (swimming) || (movementType == MovementType.FLOAT)
+					|| (movementType == MovementType.FLY) || (movementType == MovementType.HOVER);
+			if (standingOnWater) {
+				groundHeightTerrainAndWater = Math.max(groundHeightTerrain,
+						map.terrain.getWaterHeight(this.location[0], this.location[1]));
 			} else {
+				// land units will have their feet pass under the surface of the water
+				groundHeightTerrainAndWater = groundHeightTerrain;
+			}
+			if (flying) {
+				groundHeight = map.terrain.getFlyerHeight(this.location[0], this.location[1]);
+				currentWalkableUnder = null;
+			} else if (movementType == MovementType.FLOAT) {
+				// boats cant go on bridges
 				groundHeight = groundHeightTerrainAndWater;
 				currentWalkableUnder = null;
+			} else {
+				currentWalkableUnder = map.getHighestWalkableUnder(this.location[0], this.location[1]);
+				War3MapViewer.gdxRayHeap.set(this.location[0], this.location[1], 4096, 0, 0, -8192);
+				if ((currentWalkableUnder != null)
+						&& currentWalkableUnder.intersectRayWithCollision(War3MapViewer.gdxRayHeap,
+								War3MapViewer.intersectionHeap, true, true)
+						&& (War3MapViewer.intersectionHeap.z > groundHeightTerrainAndWater)) {
+					groundHeight = War3MapViewer.intersectionHeap.z;
+					swimming = false; // Naga Royal Guard should slither across a bridge, not swim in rock
+				} else {
+					groundHeight = groundHeightTerrainAndWater;
+					currentWalkableUnder = null;
+				}
 			}
 		}
 		boolean changedAnimationProperties = false;
@@ -566,7 +811,7 @@ public class RenderUnit implements RenderWidget {
 		if (colorNeedsUpdate) {
 			updateColor(map);
 		}
-		final boolean dead = fromFrame ? (frameFlags & UnitFrameState.DEAD) != 0 : this.simulationUnit.isDead();
+		final boolean dead = fromFrame ? (frameFlags & UnitFrameState.DEAD) != 0 : this.simulationUnit.isDead() && !this.simulationUnit.isMadeWithoutLife();
 		final boolean corpse = fromFrame ? (frameFlags & UnitFrameState.CORPSE) != 0 : this.simulationUnit.isCorpse();
 		final boolean boneCorpse = fromFrame ? (frameFlags & UnitFrameState.BONE_CORPSE) != 0
 				: this.simulationUnit.isBoneCorpse();
@@ -583,7 +828,10 @@ public class RenderUnit implements RenderWidget {
 		if (dead) {
 			if (!this.dead) {
 				this.unitAnimationListenerImpl.playAnimation(true, PrimaryTag.DEATH, SequenceUtils.EMPTY, 1.0f, true);
-				removeSplats(map);
+				removeSplats(map, true);
+			}
+			if ((this.uberSplat != null) && (corpse || (this.dead && this.instance.sequenceEnded))) {
+				destroyUberSplat(map);
 			}
 		} else if (building != this.building) {
 			if (building) {
@@ -628,15 +876,17 @@ public class RenderUnit implements RenderWidget {
 		final float selectionCircleHeight = this.selectionHeight + groundHeight;
 		this.facing = this.turn.turn(this.orientationInterpolation,
 				fromFrame ? this.pose.facing : this.simulationUnit.getFacing(), deltaTime);
-		this.location[2] = (fromFrame ? this.pose.z : this.simulationUnit.getFlyHeight())
-				+ (flying ? groundHeight : getStandingHeight(map, movementType, building, groundHeight));
+		if (onGround) {
+			this.location[2] = (fromFrame ? this.pose.z : this.simulationUnit.getFlyHeight())
+					+ (flying ? groundHeight : getStandingHeight(map, movementType, building, groundHeight));
+		}
 		this.instance.moveTo(this.location);
 		this.instance.setLocalRotation(tempQuat.setFromAxis(RenderMathUtils.VEC3_UNIT_Z, this.facing));
 		if (InputLatencyProbe.ENABLED) {
 			InputLatencyProbe.placed(this.handleId, this.location[0], this.location[1], this.facing);
 		}
 
-		if ((this.typeData.getMaxPitch() != 0) || (this.typeData.getMaxRoll() != 0)) {
+		if (onGround && ((this.typeData.getMaxPitch() != 0) || (this.typeData.getMaxRoll() != 0))) {
 			tiltToGround(map, groundHeight, currentWalkableUnder, flying, standingOnWater);
 		}
 
@@ -647,19 +897,24 @@ public class RenderUnit implements RenderWidget {
 		if (this.building && ((dx != 0) || (dy != 0))) {
 			moveBuildingDecals(map, this.location[0], this.location[1], dx, dy);
 		}
-		if (this.shadow != null) {
-			this.shadow.move(dx, dy, map.terrain.centerOffset);
+		if (onGround || !hasGroundMarks()
+				|| ((Math.abs(this.marksBehindX + dx) + Math.abs(this.marksBehindY + dy)) > MARKS_BEHIND)) {
+			moveGroundMarks(map, dx, dy, true);
+		}
+		else {
+			this.marksBehindX += dx;
+			this.marksBehindY += dy;
+		}
+		if (onGround && (this.shadow != null)) {
 			this.shadow.setHeightAbsolute(currentWalkableUnder != null, groundHeight + map.imageWalkableZOffset);
 		}
-		if (this.selectionCircle != null) {
-			this.selectionCircle.move(dx, dy, map.terrain.centerOffset);
+		if (onGround && (this.selectionCircle != null)) {
 			this.selectionCircle.setHeightAbsolute(
 					(currentWalkableUnder != null)
 							|| ((movementType == MovementType.FLY) || (movementType == MovementType.HOVER)),
 					selectionCircleHeight + map.imageWalkableZOffset);
 		}
-		if (this.selectionPreviewHighlight != null) {
-			this.selectionPreviewHighlight.move(dx, dy, map.terrain.centerOffset);
+		if (onGround && (this.selectionPreviewHighlight != null)) {
 			this.selectionPreviewHighlight.setHeightAbsolute(
 					(currentWalkableUnder != null)
 							|| ((movementType == MovementType.FLY) || (movementType == MovementType.HOVER)),
@@ -679,6 +934,26 @@ public class RenderUnit implements RenderWidget {
 			this.instance.setFrameByRatio(
 					this.simulationUnit.getConstructionProgress() / constructedType.getBuildTime());
 		}
+	}
+
+	/**
+	 * Whether the unit is put on the ground, a bridge or the water in this frame, and tilted, with its shadow and
+	 * circles at that height. Far out of view nobody sees that and it costs more than all the rest of the update,
+	 * so it is done now and then there, for the heights not to be far off where the camera jumps to.
+	 */
+	private boolean isPlacedOnGround(final War3MapViewer map) {
+		final boolean justSeen = (map.frame - this.instance.cullFrame) <= 1;
+		if (this.placedOnGround && !justSeen
+				&& !isPlacingFrame(map)
+				&& !map.worldScene.camera.testSphere(viewTest.set(this.location), FAR_OUT_OF_VIEW)) {
+			return false;
+		}
+		this.placedOnGround = true;
+		return true;
+	}
+
+	private boolean isPlacingFrame(final War3MapViewer map) {
+		return ((map.frame + this.handleId) & (FRAMES_BETWEEN_PLACINGS - 1)) == 0;
 	}
 
 	/** Places the unit where the frames around the presentation time put it. */
@@ -714,6 +989,11 @@ public class RenderUnit implements RenderWidget {
 		this.location[1] = y;
 	}
 
+	/** The unit's row in the units of a frame, -1 when it is not among them; the one it was placed from is asked first. */
+	public int rowIn(final UnitFrameState units) {
+		return Extrapolator.rowOf(units, this.handleId, this.serial, this.atRest ? this.restRow : this.pose.row);
+	}
+
 	private float simulationX() {
 		return this.frameMode ? (this.havePose ? this.poseX : this.location[0]) : this.simulationUnit.getX();
 	}
@@ -740,15 +1020,21 @@ public class RenderUnit implements RenderWidget {
 	}
 
 	private boolean simulationDead() {
-		return this.frameMode ? this.poseDead : this.simulationUnit.isDead();
+		return this.frameMode ? this.poseDead : this.simulationUnit.isDead() && !this.simulationUnit.isMadeWithoutLife();
 	}
 
-	private void removeSplats(final War3MapViewer map) {
+	/**
+	 * @param dying the ground texture of a building stays under its death animation
+	 */
+	private void removeSplats(final War3MapViewer map, final boolean dying) {
 		if (this.shadow != null) {
 			this.shadow.destroy(Gdx.gl30, map.terrain.centerOffset);
 			this.shadow = null;
 		}
-		removeBuildingDecalSplats(map);
+		removeBuildingShadow();
+		if (!dying) {
+			destroyUberSplat(map);
+		}
 		if (this.selectionCircle != null) {
 			this.selectionCircle.destroy(Gdx.gl30, map.terrain.centerOffset);
 			this.selectionCircle = null;
@@ -760,10 +1046,18 @@ public class RenderUnit implements RenderWidget {
 	}
 
 	public void removeBuildingDecalSplats(final War3MapViewer map) {
+		removeBuildingShadow();
+		destroyUberSplat(map);
+	}
+
+	private void removeBuildingShadow() {
 		if (this.buildingShadowInstance != null) {
 			this.buildingShadowInstance.remove();
 			this.buildingShadowInstance = null;
 		}
+	}
+
+	private void destroyUberSplat(final War3MapViewer map) {
 		if (this.uberSplat != null) {
 			this.uberSplat.destroy(Gdx.gl30, map.terrain.centerOffset);
 			this.uberSplat = null;
@@ -771,8 +1065,10 @@ public class RenderUnit implements RenderWidget {
 	}
 
 	public void createBuildingDecalSplats(final War3MapViewer map) {
-		final float unitX = simulationX();
-		final float unitY = simulationY();
+		createBuildingDecalSplats(map, simulationX(), simulationY());
+	}
+
+	private void createBuildingDecalSplats(final War3MapViewer map, final float unitX, final float unitY) {
 		if (this.buildingShadowInstance == null) {
 			final String buildingShadow = this.typeData.getBuildingShadow();
 			if (buildingShadow != null) {
@@ -940,22 +1236,18 @@ public class RenderUnit implements RenderWidget {
 	}
 
 	public void repositioned(final War3MapViewer map) {
+		wake();
 		final float prevX = this.location[0];
 		final float prevY = this.location[1];
 		final float simulationX = simulationX();
 		final float simulationY = simulationY();
 		final float dx = simulationX - prevX;
 		final float dy = simulationY - prevY;
-		if (this.shadow != null) {
-			this.shadow.move(dx, dy, map.terrain.centerOffset);
-		}
-		if (this.selectionCircle != null) {
-			this.selectionCircle.move(dx, dy, map.terrain.centerOffset);
-		}
-		if (this.selectionPreviewHighlight != null) {
-			this.selectionPreviewHighlight.move(dx, dy, map.terrain.centerOffset);
-		}
+		moveGroundMarks(map, dx, dy, true);
 		if (this.building && ((dx != 0) || (dy != 0))) {
+			if (!this.shownToLocalPlayer) {
+				leaveDecalsToFogGhost();
+			}
 			moveBuildingDecals(map, simulationX, simulationY, dx, dy);
 		}
 		this.location[0] = simulationX;
@@ -997,6 +1289,13 @@ public class RenderUnit implements RenderWidget {
 		return this.location[2];
 	}
 
+	/** A new shadow that was laid where the unit is now. */
+	public void assignShadow(final SplatMover shadow) {
+		this.shadow = shadow;
+		this.shadowAheadX = this.marksBehindX;
+		this.shadowAheadY = this.marksBehindY;
+	}
+
 	@Override
 	public void unassignSelectionCircle() {
 		this.selectionCircle = null;
@@ -1005,6 +1304,8 @@ public class RenderUnit implements RenderWidget {
 	@Override
 	public void assignSelectionCircle(final SplatMover t) {
 		this.selectionCircle = t;
+		this.circleAheadX = this.marksBehindX;
+		this.circleAheadY = this.marksBehindY;
 	}
 
 	@Override
@@ -1015,6 +1316,8 @@ public class RenderUnit implements RenderWidget {
 	@Override
 	public void assignSelectionPreviewHighlight(final SplatMover t) {
 		this.selectionPreviewHighlight = t;
+		this.previewAheadX = this.marksBehindX;
+		this.previewAheadY = this.marksBehindY;
 	}
 
 	@Override
@@ -1029,16 +1332,33 @@ public class RenderUnit implements RenderWidget {
 	}
 
 	public void onRemove(final War3MapViewer map) {
+		dropFormerLook();
 		if (this.fire != null) {
 			this.fire.putOut();
 		}
 		if (this.fogGhost != null) {
+			leaveDecalsToFogGhost();
+			this.fogGhost.unitRemoved();
+			this.fogGhost = null;
+		}
+		removeSplats(map, false);
+	}
+
+	/** What becomes of a building in the fog does not show by the marks on the ground: its image keeps them. */
+	private void leaveDecalsToFogGhost() {
+		if ((this.fogGhost != null) && !this.fogGhost.hasOwnDecals()) {
 			this.fogGhost.takeBuildingDecals(this.buildingShadowInstance, this.uberSplat);
 			this.buildingShadowInstance = null;
 			this.uberSplat = null;
-			this.fogGhost = null;
+			this.hiddenUberSplat = null;
+			this.buildingShadowHidden = false;
+			this.decalsLeftToFogGhost = !this.decalsRemovedWhileHidden;
 		}
-		removeSplats(map);
+	}
+
+	/** Whether the marks on the ground are still those of the building as it was last seen, and are drawn. */
+	private boolean isFogGhostOnDecals() {
+		return hasShownFogGhost() && !this.fogGhost.hasOwnDecals();
 	}
 
 	/** A ghost that is drawn, not one under the black mask. */
@@ -1056,6 +1376,12 @@ public class RenderUnit implements RenderWidget {
 				this.uberSplat.show(map.terrain.centerOffset);
 			}
 			this.hiddenUberSplat = null;
+			if (this.decalsLeftToFogGhost) {
+				this.decalsLeftToFogGhost = false;
+				if (this.building && !simulationDead()) {
+					createBuildingDecalSplats(map, this.location[0], this.location[1]);
+				}
+			}
 			if (this.buildingShadowHidden) {
 				this.buildingShadowHidden = false;
 				final String buildingShadow = this.typeData.getBuildingShadow();
@@ -1081,14 +1407,33 @@ public class RenderUnit implements RenderWidget {
 
 	void fogGhostMaskChanged(final War3MapViewer map) {
 		if (!this.shownToLocalPlayer) {
-			showBuildingDecals(map, (this.fogGhost != null) && this.fogGhost.isShown());
+			showBuildingDecals(map, isFogGhostOnDecals());
 		}
+	}
+
+	boolean hasBuildingDecals() {
+		return !this.decalsRemovedWhileHidden;
+	}
+
+	/** In a loaded game: takes the ghost as its own when it still stands there as what was seen. */
+	boolean remembersFogGhost(final RenderFogGhost ghost) {
+		if (!this.building || (this.typeData != ghost.getTypeData()) || (this.location[0] != ghost.getX())
+				|| (this.location[1] != ghost.getY())) {
+			return false;
+		}
+		this.fogGhost = ghost;
+		return true;
 	}
 
 	void fogGhostRemoved(final RenderFogGhost ghost) {
 		if (this.fogGhost == ghost) {
 			this.fogGhost = null;
 		}
+	}
+
+	/** Whether the picture shows the unit, which out of sight of the local player it does not. */
+	public boolean isShownToLocalPlayer() {
+		return this.shownToLocalPlayer;
 	}
 
 	/**
@@ -1128,7 +1473,13 @@ public class RenderUnit implements RenderWidget {
 		return this.simulationUnit.getUnitType() == selectedUnit.getSimulationUnit().getUnitType();
 	}
 
+	/** The team colour the model is drawn with: the unit's own, or the ally colour filter's. */
+	public int getShownTeamColor() {
+		return this.shownTeamColor;
+	}
+
 	public void setPlayerColor(final int ordinal) {
+		wake();
 		this.playerIndex = ordinal;
 		this.shownTeamColor = ordinal;
 		getInstance().setTeamColor(ordinal);
@@ -1139,6 +1490,7 @@ public class RenderUnit implements RenderWidget {
 	}
 
 	public void setFacing(final float facing) {
+		wake();
 		this.facing = facing;
 		this.turn.set(facing);
 	}

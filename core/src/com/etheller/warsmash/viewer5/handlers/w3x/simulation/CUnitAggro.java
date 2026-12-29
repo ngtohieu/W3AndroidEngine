@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.hu
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CAbilityPossession;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackListener;
@@ -43,6 +44,8 @@ final class CUnitAggro {
 	private static final float COMPUTER_CALL_FOR_HELP_INTERVAL = 0.5f;
 
 	private static final War3ID LIGHTNING_PURGE = War3ID.fromString("AIlp");
+	/** Measured on 1.29: the item's Purge raises it once more, this long after it took effect. */
+	private static final float ITEM_PURGE_LATE_EVENT = 3f;
 
 	private CUnitAggro() {
 	}
@@ -53,6 +56,7 @@ final class CUnitAggro {
 	 * fighting beyond GuardDistance gives up about GuardReturnTime + 1.5 s after crossing it, unless it was hit within
 	 * the last GuardReturnTime while not beyond MaxGuardDistance; it then walks to the spot itself, ignoring attacks.
 	 * MaxGuardDistance ends the chase of a creep that is beyond it whoever hits it, but not the chase of any other unit.
+	 * Within it a creep stays at a town hall it beats, though the hall never hits back; any other structure it gives up.
 	 * Guards that never fought (woken, moved) stay where they are. One that gave up goes for the same target again once
 	 * it is back and sees it.
 	 */
@@ -95,7 +99,11 @@ final class CUnitAggro {
 		if (fighting) {
 			self.aggro.guardEngaged = true;
 			final double fromHome = distanceFromGuardSpot(self);
-			if (self.aggro.guardAwayTick < 0) {
+			if (self.aggro.guarding && (fromHome <= constants.getMaxGuardDistance())
+					&& isBeatingTownHall(self, game, behavior)) {
+				self.aggro.guardAwayTick = -1;
+			}
+			else if (self.aggro.guardAwayTick < 0) {
 				if (fromHome > constants.getGuardDistance()) {
 					self.aggro.guardAwayTick = tick;
 				}
@@ -105,6 +113,10 @@ final class CUnitAggro {
 					&& ((self.aggro.guarding && (fromHome > constants.getMaxGuardDistance()))
 							|| ((tick - self.aggro.lastHurtTick) >= CUnit.secondsToTicks(constants.getGuardReturnTime())))) {
 				walkToGuardSpot(self, game, CUnit.GUARD_RETURN_GIVE_UP, self.aggro.guardX, self.aggro.guardY);
+				return;
+			}
+			if (behavior == self.moveBehavior) {
+				CUnitAcquisition.leaveFarTargetForNearOne(self, game);
 			}
 			return;
 		}
@@ -112,10 +124,23 @@ final class CUnitAggro {
 		if (!self.aggro.guardEngaged || !isIdleForAttack(self)) {
 			return;
 		}
+		if (CUnitAcquisition.waitsForUnreachable(self, game)) {
+			CUnitAcquisition.noticeOpenedGround(self, game);
+			return;
+		}
 		self.aggro.guardEngaged = false;
 		if ((distanceFromGuardSpot(self) > CUnit.GUARD_LOST_STOP) && !CUnitAcquisition.takeTargetInReach(self, game)) {
 			walkToGuardSpot(self, game, CUnit.GUARD_RETURN_LOST, self.aggro.guardX, self.aggro.guardY);
 		}
+	}
+
+	private static boolean isBeatingTownHall(final CUnit self, final CSimulation game, final CBehavior behavior) {
+		if (!(behavior instanceof CBehaviorAttack)) {
+			return false;
+		}
+		final CUnit target = ((CBehaviorAttack) behavior).getTarget().visit(AbilityTargetVisitor.UNIT);
+		return (target != null) && target.isUnitType(CUnitTypeJass.TOWNHALL)
+				&& ((CBehaviorAttack) behavior).isWithinRange(game);
 	}
 
 	private static boolean isGroundOpen(final CUnit self, final CSimulation game, final float x, final float y) {
@@ -147,8 +172,11 @@ final class CUnitAggro {
 			if ((self.orders.currentBehavior == self.orders.defaultBehavior) && (self.orders.defaultBehavior != null)
 					&& (self.orders.defaultBehavior != self.holdPositionBehavior)) {
 				self.aggro.postSet = true;
-				self.aggro.guardX = self.getX();
-				self.aggro.guardY = self.getY();
+				if (!isOffItsPost(self)) {
+					self.aggro.postLeft = false;
+					self.aggro.guardX = self.getX();
+					self.aggro.guardY = self.getY();
+				}
 				self.aggro.guardEngaged = false;
 				self.aggro.guardAwayTick = -1;
 			}
@@ -157,6 +185,28 @@ final class CUnitAggro {
 		if (self.aggro.postSet || (self.aggro.guardReturn != CUnit.GUARD_RETURN_NONE)) {
 			updateGuard(self, game);
 		}
+	}
+
+	private static boolean isOffItsPost(final CUnit self) {
+		return self.aggro.postLeft && (self.aggro.postLeftX == self.getX()) && (self.aggro.postLeftY == self.getY());
+	}
+
+	/** Whether the unit stands idle on its post, or where SetUnitX or SetUnitY took it from there. */
+	static boolean standsForItsPost(final CUnit self) {
+		return self.aggro.postSet && !self.aggro.guarding && !self.aggro.postFight
+				&& (self.aggro.guardReturn == CUnit.GUARD_RETURN_NONE)
+				&& (self.orders.currentBehavior == self.orders.defaultBehavior) && (isOffItsPost(self)
+						|| ((self.aggro.guardX == self.getX()) && (self.aggro.guardY == self.getY())));
+	}
+
+	/**
+	 * Measured on 1.29: an idle unit moved by SetUnitX or SetUnitY goes back to its old place after its next fight; one
+	 * moved by SetUnitPosition or an order stays at the new one.
+	 */
+	static void leavePost(final CUnit self) {
+		self.aggro.postLeft = true;
+		self.aggro.postLeftX = self.getX();
+		self.aggro.postLeftY = self.getY();
 	}
 
 	/**
@@ -265,6 +315,8 @@ final class CUnitAggro {
 
 	static final float CRITTER_FLEE_DISTANCE = 500f;
 
+	static final float HERO_FLEE_DISTANCE = 1200f;
+
 	/**
 	 * Measured on 1.29: a computer hero without an AI script answers about one hit in ten with Flame Strike or Shadow
 	 * Strike on the unit that struck him, in the very tick of the hit; the hits before it change nothing.
@@ -356,6 +408,11 @@ final class CUnitAggro {
 				&& CUnitAcquisition.takeTargetInReach(self, simulation)) {
 			return;
 		}
+		// As on 1.29: the hit of an enemy it has just found no way to does not turn the unit.
+		if (wasHit && !help && !critter && CUnitAcquisition.isKnownUnreachable(self, simulation, source)
+				&& !CUnitAcquisition.canAttackFromHere(self, simulation, source)) {
+			return;
+		}
 		if (help) {
 			source = nearestHelpTarget(self, simulation, source);
 		}
@@ -399,8 +456,8 @@ final class CUnitAggro {
 				return;
 			}
 			// Measured on 1.29: the run is a real order (order events fire) to a point 300 (a critter's 500) straight
-			// away from the source whatever the unit's speed; like any move it ends a little short of the point.
-			// A computer player's unit runs as far as takes it out of its attacker's reach.
+			// away from the source whatever the unit's speed, a hero's too; like any move it ends a little short of the
+			// point. A computer player's unit runs as far as takes it out of its attacker's reach.
 			final boolean computer = !critter && CUnitFlight.isComputerControlled(simulation, self);
 			final AbilityPointTarget fleePoint = CUnitFlight.pointAwayFrom(self, source, critter ? CRITTER_FLEE_DISTANCE
 					: computer ? CUnitFlight.computerDistance(simulation, self, source) : FLEE_DISTANCE);
@@ -524,6 +581,11 @@ final class CUnitAggro {
 			for (int i = 0; i < hitEvents; i++) {
 				CUnitDamage.fireSpellHitEvent(self, simulation, caster);
 			}
+			if (isItemPurge(ability)) {
+				final CTimer lateEvent = new LatePurgeEvent(self, caster);
+				lateEvent.setTimeoutTime(ITEM_PURGE_LATE_EVENT);
+				lateEvent.start(simulation);
+			}
 		}
 		onTargetedBySpell(self, simulation, caster);
 	}
@@ -540,6 +602,27 @@ final class CUnitAggro {
 		final GameObject data = simulation.getAbilityData().getEditorData(ability.getAlias().asStringValue());
 		return (data != null) && (data.getField("Missileart").isEmpty() || (ability instanceof CAbilityPossession))
 				&& !"chainlightning".equalsIgnoreCase(data.getField("Order"));
+	}
+
+	private static boolean isItemPurge(final CAbility ability) {
+		return LIGHTNING_PURGE.equals(ability.getAlias()) || LIGHTNING_PURGE.equals(ability.getCode());
+	}
+
+	private static final class LatePurgeEvent extends CTimer {
+		private final CUnit target;
+		private final CUnit caster;
+
+		private LatePurgeEvent(final CUnit target, final CUnit caster) {
+			this.target = target;
+			this.caster = caster;
+		}
+
+		@Override
+		public void onFire(final CSimulation simulation) {
+			if (!this.target.isDead()) {
+				CUnitDamage.fireSpellHitEvent(this.target, simulation, this.caster);
+			}
+		}
 	}
 
 	/** Measured on 1.29: Purge raises the event twice. */
@@ -801,7 +884,7 @@ final class CUnitAggro {
 	}
 
 	/**
-	 * A purchase at a shop draws the idle Neutral Hostile units within the range of the shop, counted to their own edge,
+	 * A purchase at a shop draws the idle Neutral Hostile units within the range, counted from the edge of the shop to theirs,
 	 * onto the nearer of the bought unit and the buyer's unit.
 	 */
 	static void alertCreepsToPurchase(final CSimulation simulation, final float shopX, final float shopY,
@@ -814,7 +897,7 @@ final class CUnitAggro {
 		simulation.getWorldCollision().enumUnitsInRect(CUnit.callForHelpRect, (creep) -> {
 			if ((creep != target) && (creep != buyer) && simulation.isNeutralAggressive(creep.playerIndex) && !creep.isBuilding()
 					&& !creep.isDead() && !creep.isHidden()
-					&& ((creep.distance(shopX, shopY) - creep.unitType.getCollisionSize()) <= range)) {
+					&& (creep.distance(shopX, shopY) <= range)) {
 				creeps.add(creep);
 			}
 			return false;

@@ -48,11 +48,16 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 	}
 
 	public static boolean isAwakenable(final CUnit hero, final int playerIndex) {
-		if ((hero == null) || (hero.getPlayerIndex() != playerIndex) || !hero.isDead() || hero.isRemovalPending()) {
+		if ((hero == null) || (hero.getPlayerIndex() != playerIndex) || hero.isRemovalPending()) {
 			return false;
 		}
 		final CAbilityHero heroData = hero.getHeroData();
-		return (heroData != null) && heroData.isAwaitingRevive() && !heroData.isReviving();
+		if (heroData == null) {
+			return false;
+		}
+		// Measured on 1.29: from a trigger of the gold the price takes, the hero can be awakened once more.
+		return heroData.isAwakenBeingPaid()
+				|| (hero.isDead() && heroData.isAwaitingRevive() && !heroData.isReviving());
 	}
 
 	private void checkCanAwaken(final CSimulation game, final CUnit tavern, final int playerIndex, final CUnit hero,
@@ -157,11 +162,16 @@ public class CAbilityAwakenHero extends AbstractGenericAliasedAbility {
 		final int lumberCost = getLumberCost(game, hero);
 		final CGameplayConstants gameplayConstants = game.getGameplayConstants();
 		final CUnitType heroType = hero.getUnitType();
-		hero.reviveHeroAt(game, tavern, gameplayConstants.getHeroAwakenLifeFactor(),
-				gameplayConstants.getHeroAwakenManaFactor(), gameplayConstants.getHeroAwakenManaStart());
-		// The hero is back before the price is taken: a script that awakens it again when the gold changes is refused.
-		// What a script spent during the revival is not owed.
+		final CAbilityHero heroData = hero.getHeroData();
+		final boolean second = heroData.isAwakenBeingPaid();
+		if (!second) {
+			hero.reviveHeroAt(game, tavern, gameplayConstants.getHeroAwakenLifeFactor(),
+					gameplayConstants.getHeroAwakenManaFactor(), gameplayConstants.getHeroAwakenManaStart());
+		}
+		// The hero is back before the price is taken. What a script spent during the revival is not owed.
+		heroData.setAwakenBeingPaid(!second);
 		player.setGold(Math.max(0, player.getGold() - goldCost));
+		heroData.setAwakenBeingPaid(second);
 		player.setLumber(Math.max(0, player.getLumber() - lumberCost));
 		if (hero.isDead() || hero.isRemovalPending()) {
 			// A script ended it again while the price was taken.

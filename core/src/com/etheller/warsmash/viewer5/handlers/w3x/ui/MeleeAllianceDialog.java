@@ -2,14 +2,21 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntUnaryOperator;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.launcher.LauncherText;
+import com.etheller.warsmash.launcher.lan.LanDelayMark;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.BackdropFrame;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
@@ -17,13 +24,17 @@ import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
+import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
+
+import net.warsmash.lan.protocol.LanDelay;
 
 /**
  * The Allies dialog (F11) of the original game: one row for each other player in the game, with its Ally, Vision and
@@ -38,6 +49,8 @@ public class MeleeAllianceDialog {
 	/** Steps after which an accepted change that still does not show was refused: longer than a command is on its way. */
 	private static final int SENT_TICKS = 60;
 	private static final float NAME_GAP = 0.004f;
+	private static final float DELAY_MARK_HEIGHT = 0.009f;
+	private static final float DELAY_FONT_SIZE = 0.009f;
 	private static final long AVAILABLE_RECHECK_NANOS = 250_000_000L;
 
 	private final GameUI rootFrame;
@@ -67,6 +80,9 @@ public class MeleeAllianceDialog {
 		return true;
 	};
 	private java.util.function.BooleanSupplier simulationThreaded = () -> false;
+	/** In a LAN game the delay of the player in a slot, 0 while it is not known; null in any other game. */
+	private IntUnaryOperator delays;
+	private final Texture[] delayMarks = new Texture[LanDelay.GOOD + 1];
 	private boolean availableShown;
 	private long availableCheckedAt;
 
@@ -161,6 +177,47 @@ public class MeleeAllianceDialog {
 			final java.util.function.BooleanSupplier threaded) {
 		this.simulationHold = hold;
 		this.simulationThreaded = threaded;
+	}
+
+	/** In a LAN game each player's delay stands at the end of its name. */
+	public void setDelays(final IntUnaryOperator delays) {
+		this.delays = delays;
+		for (final Row row : this.rows) {
+			row.addDelay();
+		}
+	}
+
+	/** Every frame of the game's interface: the delays go on being measured while the window is open. */
+	void updateDelays() {
+		if ((this.delays == null) || !isVisible()) {
+			return;
+		}
+		for (final Row row : this.listed) {
+			if (row.delayShown != this.delays.applyAsInt(row.other.getId())) {
+				row.showDelay();
+				row.showName();
+				row.slot.positionBounds(this.rootFrame, this.uiViewport);
+			}
+		}
+	}
+
+	private Texture delayMark(final int ms) {
+		final int step = LanDelay.step(ms);
+		if (this.delayMarks[step] == null) {
+			final int height = 30;
+			final int width = Math.round(height * LanDelayMark.ASPECT);
+			final Pixmap pixmap = new Pixmap(width, height, Pixmap.Format.RGBA8888);
+			for (int bar = 0; bar < LanDelayMark.BARS; bar++) {
+				final int argb = LanDelayMark.color(bar, ms);
+				final int tall = Math.round(height * LanDelayMark.height(bar));
+				pixmap.setColor((argb << 8) | (argb >>> 24));
+				pixmap.fillRectangle(Math.round(width * LanDelayMark.left(bar)), height - tall,
+						Math.round(width * LanDelayMark.BAR_WIDTH), tall);
+			}
+			this.delayMarks[step] = SessionResources.track(new Texture(pixmap));
+			pixmap.dispose();
+		}
+		return this.delayMarks[step];
 	}
 
 	private boolean computeAvailable() {
@@ -300,6 +357,20 @@ public class MeleeAllianceDialog {
 		return handled[0];
 	}
 
+	/** Whether a row's gold or lumber field is at the point; of the frames alone, so it needs no hold. */
+	public boolean isOverTradeField(final float uiX, final float uiY) {
+		if (!isVisible()) {
+			return false;
+		}
+		for (final Row row : this.rows) {
+			if (row.slot.isVisible() && (row.goldField.getRenderBounds().contains(uiX, uiY)
+					|| row.lumberField.getRenderBounds().contains(uiX, uiY))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private boolean tradeClickHeld(final float uiX, final float uiY, final boolean decrease,
 			final boolean largeStep) {
 		final int step = largeStep ? this.simulation.getGameplayConstants().getTradingIncLarge()
@@ -381,6 +452,9 @@ public class MeleeAllianceDialog {
 		private final StringFrame goldText;
 		private final StringFrame lumberText;
 		private final StringFrame nameLabel;
+		private StringFrame delayText;
+		private TextureFrame delayMark;
+		private int delayShown;
 		private boolean allyShown;
 		private boolean visionShown;
 		private boolean unitsShown;
@@ -411,11 +485,46 @@ public class MeleeAllianceDialog {
 			updateTradeTexts();
 		}
 
-		/** The name ends before the box beside it. */
+		/** The name ends before the box beside it, or before the delay that stands there. */
 		private void showName() {
+			final float gap = GameUI.convertX(MeleeAllianceDialog.this.uiViewport, NAME_GAP);
+			final float delay = this.delayShown == 0 ? 0
+					: this.delayMark.getAssignedWidth() + this.delayText.getPredictedViewportWidth() + (2 * gap);
 			FrameTextFit.line(MeleeAllianceDialog.this.rootFrame, this.nameLabel, this.other.getName(),
-					this.ally.getFramePointX(FramePoint.LEFT) - this.nameLabel.getFramePointX(FramePoint.LEFT)
-							- GameUI.convertX(MeleeAllianceDialog.this.uiViewport, NAME_GAP));
+					this.ally.getFramePointX(FramePoint.LEFT) - this.nameLabel.getFramePointX(FramePoint.LEFT) - delay
+							- gap);
+		}
+
+		private void addDelay() {
+			final GameUI root = MeleeAllianceDialog.this.rootFrame;
+			final Viewport viewport = MeleeAllianceDialog.this.uiViewport;
+			final int player = this.other.getId();
+			final float gap = GameUI.convertX(viewport, NAME_GAP);
+			this.delayMark = root.createTextureFrame("SmashAllianceDelayMark" + player, this.slot, false, null);
+			this.delayMark.setWidth(GameUI.convertX(viewport, DELAY_MARK_HEIGHT * LanDelayMark.ASPECT));
+			this.delayMark.setHeight(GameUI.convertY(viewport, DELAY_MARK_HEIGHT));
+			this.delayMark.addSetPoint(new SetPoint(FramePoint.RIGHT, this.ally, FramePoint.LEFT, -gap, 0));
+			this.delayText = root.createStringFrame("SmashAllianceDelay" + player, this.slot, Color.WHITE,
+					TextJustify.RIGHT, TextJustify.MIDDLE, DELAY_FONT_SIZE);
+			this.delayText.addSetPoint(new SetPoint(FramePoint.RIGHT, this.delayMark, FramePoint.LEFT, -gap, 0));
+			for (final UIFrame frame : new UIFrame[] { this.delayMark, this.delayText }) {
+				root.remove(frame);
+				((AbstractUIFrame) this.slot).add(frame);
+				frame.setVisible(false);
+			}
+		}
+
+		private void showDelay() {
+			if (MeleeAllianceDialog.this.delays == null) {
+				return;
+			}
+			this.delayShown = MeleeAllianceDialog.this.delays.applyAsInt(this.other.getId());
+			this.delayMark.setVisible(this.delayShown > 0);
+			this.delayText.setVisible(this.delayShown > 0);
+			if (this.delayShown > 0) {
+				this.delayMark.setTexture(delayMark(this.delayShown));
+				MeleeAllianceDialog.this.rootFrame.setText(this.delayText, LauncherText.inGame("lan_delay", this.delayShown));
+			}
 		}
 
 		private void moveTo(final int rowIndex) {
@@ -442,6 +551,7 @@ public class MeleeAllianceDialog {
 		}
 
 		private void refresh() {
+			showDelay();
 			// A script renames players, and a loaded game's names are read after the dialog is built.
 			showName();
 			this.gold = 0;

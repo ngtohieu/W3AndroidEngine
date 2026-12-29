@@ -118,7 +118,7 @@ final class PenMouse {
 	}
 
 	private static boolean isRightClickPlace(final TouchTarget target, final int x, final int y) {
-		return target.isOverAutocastButton(x, y) || target.isOverInventorySlot(x, y)
+		return target.isOverAutocastButton(x, y) || target.isOverAmountField(x, y) || target.isOverInventorySlot(x, y)
 				|| (!target.isOverClickableUi(x, y) && (target.pointKindAt(x, y) != PointKind.INTERFACE));
 	}
 

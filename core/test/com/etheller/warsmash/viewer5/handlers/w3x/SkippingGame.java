@@ -25,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrameRing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrameWriter;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadRunner;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -196,6 +197,8 @@ final class SkippingGame {
 	void close() {
 		if (this.thread != null) {
 			this.thread.shutdown();
+			// the next test may play its game on another thread
+			SimThreadGuard.reset();
 		}
 	}
 

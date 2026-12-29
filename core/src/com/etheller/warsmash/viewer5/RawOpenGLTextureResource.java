@@ -1,6 +1,10 @@
 package com.etheller.warsmash.viewer5;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Locale;
@@ -13,7 +17,9 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.UploadStaging;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
+import com.etheller.warsmash.viewer5.handlers.blp.BlpDecoder;
 import com.etheller.warsmash.viewer5.handlers.blp.CompressedMips;
+import com.etheller.warsmash.viewer5.handlers.blp.DdsDecoder;
 import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
 
 /**
@@ -79,6 +85,15 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		gl.glBindTexture(this.target, this.handle);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, this.minFilter);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, this.magFilter);
+	}
+
+	@Override
+	public void loadData(final InputStream src, final Object options) {
+		if (src == null) {
+			// a texture without levels is read as black: whoever draws it takes what is neutral there instead
+			setFallback(true);
+		}
+		super.loadData(src, options);
 	}
 
 	@Override
@@ -336,6 +351,10 @@ public abstract class RawOpenGLTextureResource extends Texture {
 			}
 		}
 		this.handleShared = true;
+		if (this.evicted) {
+			// let go before anything held the handle: who binds it itself never says that it draws the texture
+			markDrawn();
+		}
 		return this.handle;
 	}
 
@@ -423,6 +442,44 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		if (this.viewer.keepsTextureStandIns() && (Math.max(imageWidth, imageHeight) > STUB_SIZE)) {
 			keepSampledStub(imageWidth, imageHeight, buffer, sRGBFix);
 		}
+	}
+
+	/** The most of a file its size is read from: the header of a BLP1, the longest there is. */
+	private static final int SIZE_HEADER_BYTES = 156;
+
+	/**
+	 * Where nothing is drawn (see {@link ModelViewer#setTextureSizesOnly}) takes the size the texture would have from
+	 * the start of its file, and leaves the picture alone.
+	 *
+	 * @return the file as it was given when its picture is needed, null when the texture is done with
+	 */
+	protected final InputStream readSizeOnly(final InputStream src) throws IOException {
+		if (!this.viewer.isTextureSizesOnly() || keepsPixels()) {
+			return src;
+		}
+		final byte[] header = new byte[SIZE_HEADER_BYTES];
+		int length = 0;
+		try {
+			for (int read; (length < header.length)
+					&& ((read = src.read(header, length, header.length - length)) >= 0);) {
+				length += read;
+			}
+		}
+		catch (final IOException e) {
+			src.close();
+			throw e;
+		}
+		final ByteBuffer start = ByteBuffer.wrap(header, 0, length);
+		final int[] size = DdsDecoder.isDds(start) ? DdsDecoder.sizeOf(start, this.viewer.getTextureSizeRule())
+				: BlpDecoder.isBlp(start) ? BlpDecoder.sizeOf(start, this.viewer.getTextureSizeRule()) : null;
+		if (size == null) {
+			return new SequenceInputStream(new ByteArrayInputStream(header, 0, length), src);
+		}
+		src.close();
+		this.width = size[0];
+		this.height = size[1];
+		countUpload(0);
+		return null;
 	}
 
 	/** A small picture of a texture that brings no smaller levels: one pixel of every so many. */

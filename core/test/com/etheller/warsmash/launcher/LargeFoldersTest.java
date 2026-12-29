@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.TreeSet;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
@@ -233,15 +235,30 @@ class LargeFoldersTest {
 		}
 	}
 
-	/** Deletes files, the last ones first, while they are listed; the list then holds no file as a damaged one. */
+	/**
+	 * Deletes files, the last ones first, while they are listed; the list then holds no file as a damaged one. Windows
+	 * refuses to delete a file that is being read.
+	 */
 	private static Thread deleting(final List<File> files) {
 		final Thread thread = new Thread(() -> {
-			for (int i = files.size() - 1; i >= 0; i--) {
-				files.get(i).delete();
+			try {
+				for (int i = files.size() - 1; i >= 0; i--) {
+					final File file = files.get(i);
+					Waiting.until(() -> file.delete() || !file.exists());
+				}
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
 			}
 		});
 		thread.start();
 		return thread;
+	}
+
+	/** Windows goes on listing a deleted file until the last program that has it open closes it. */
+	private static void assertGone(final List<File> files) throws InterruptedException {
+		final File folder = files.get(0).getParentFile();
+		assertTrue(Waiting.until(() -> folder.list().length == 0), () -> Arrays.toString(folder.list()));
 	}
 
 	@Test
@@ -268,12 +285,14 @@ class LargeFoldersTest {
 			assertFalse(entry.damaged, entry.name);
 		}
 		deleting.join();
+		assertGone(replays);
 		assertEquals(0, replays().size());
 		deleting = deleting(saves);
 		for (final GameCatalog.SaveEntry entry : saves()) {
 			assertEquals(SavedGame.Loadability.LOADABLE, entry.loadability, entry.name);
 		}
 		deleting.join();
+		assertGone(saves);
 		assertEquals(0, saves().size());
 	}
 

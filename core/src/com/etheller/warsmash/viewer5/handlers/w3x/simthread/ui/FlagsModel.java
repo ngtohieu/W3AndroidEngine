@@ -161,7 +161,8 @@ public final class FlagsModel {
 
 		@Override
 		public Void accept(final CDestructable target) {
-			put(KIND_DESTRUCTABLE, target.getX(), target.getY(), 0);
+			// Measured on 1.29: the flag on a tree drops to the ground when the tree is cut down.
+			put(target.isDead() ? KIND_POINT : KIND_DESTRUCTABLE, target.getX(), target.getY(), 0);
 			return null;
 		}
 

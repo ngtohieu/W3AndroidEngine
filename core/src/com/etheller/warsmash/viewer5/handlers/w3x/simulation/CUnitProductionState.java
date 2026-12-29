@@ -32,6 +32,11 @@ final class CUnitProductionState {
 	final War3ID[] buildQueue = new War3ID[WarsmashConstants.BUILD_QUEUE_SIZE];
 	final CUnit.QueueItemType[] buildQueueTypes = new CUnit.QueueItemType[WarsmashConstants.BUILD_QUEUE_SIZE];
 	final boolean[] buildQueueHeroToken = new boolean[WarsmashConstants.BUILD_QUEUE_SIZE];
+	/**
+	 * For each research of the queue one more than the level its price was that of, else 0; null before the first
+	 * research. In games saved before this was kept a cancelled one pays back the price of the present level.
+	 */
+	int[] buildQueueLevelPaid;
 	boolean queuedUnitFoodPaid = false;
 	/** While the finish events of the front item run: its count is settled and its food is that of the finished unit. */
 	boolean queueFrontFinished;

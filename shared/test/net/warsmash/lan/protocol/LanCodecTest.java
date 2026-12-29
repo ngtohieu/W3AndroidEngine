@@ -215,7 +215,10 @@ class LanCodecTest {
 		g.tcpPort = 6113;
 		g.speed = 2;
 		final LanCodec.Datagram[] ds = { new LanCodec.Search(1), new LanCodec.GameAnnounce(g),
-				new LanCodec.GameGone(77) };
+				new LanCodec.GameGone(77), new LanCodec.PictureRequest(-5, 23),
+				new LanCodec.PicturePart(-5, 0x1234ABCD, -7, 23, 24,
+						SampleMessages.bytes(LanProtocol.PICTURE_PART_BYTES, 2)),
+				new LanCodec.PicturePart(-5, 0x1234ABCD, 0, 0, 0, new byte[0]) };
 		for (final LanCodec.Datagram d : ds) {
 			final byte[] b = LanCodec.encodeDatagram(d);
 			assertTrue(b.length <= LanProtocol.MAX_DATAGRAM);

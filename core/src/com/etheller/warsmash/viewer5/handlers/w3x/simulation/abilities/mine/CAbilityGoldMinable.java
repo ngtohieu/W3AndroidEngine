@@ -24,4 +24,12 @@ public interface CAbilityGoldMinable {
 	void setGold(int amount);
 
 	boolean isBaseMine();
+
+	/**
+	 * Whether the ability is one of these, by the classes there are: asking for the interface goes through all
+	 * interfaces of every other ability, and all units are asked in every frame.
+	 */
+	static boolean isGoldMinable(final Object ability) {
+		return (ability instanceof CAbilityGoldMine) || (ability instanceof CAbilityOverlayedMinableMine);
+	}
 }

@@ -19,6 +19,10 @@ public class CBehaviorStop implements CBehavior {
 
 	@Override
 	public CBehavior update(final CSimulation game) {
+		if (this.unit.isRemovalPending()) {
+			// Taken away by a script in this step: it begins nothing more.
+			return this;
+		}
 		// One whose order was ended goes on with the next, which a fight of its own would hold back.
 		if (this.unit.getOrderQueue().isEmpty() && this.unit.autoAcquireIdleTargets(game, false)) {
 			return this.unit.getCurrentBehavior();

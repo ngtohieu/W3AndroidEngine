@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CIllusionRules;
@@ -11,6 +12,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.structural.ABActionDeleteStoredValue;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABAction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
@@ -50,6 +52,9 @@ public class ABTimedBuff extends ABGenericTimedBuff {
 	/** Started when the unit got the buff, such as the one that lets it fade; its actions are for that unit. */
 	private CTimer startedTimer = null;
 
+	/** Whether the area is over whose buff this is; null for one that is not of an area. */
+	private ABBooleanCallback areaIsOver = null;
+
 	/** What its removal took out of the store of the ability: a stolen buff goes on with it on another unit. */
 	private Map<String, Object> takenValues = null;
 
@@ -79,6 +84,21 @@ public class ABTimedBuff extends ABGenericTimedBuff {
 	@Override
 	public boolean isReplacedBy(final ABGenericTimedBuff newer) {
 		return (this.getAlias() != newer.getAlias()) && (isFromChangedAbility() || newer.isFromChangedAbility());
+	}
+
+	public void setAreaIsOver(final ABBooleanCallback areaIsOver) {
+		this.areaIsOver = areaIsOver;
+	}
+
+	/**
+	 * The time left of a buff stands still while a script pauses its unit. Measured on 1.29: the buff of an area (Flame
+	 * Strike, Earthquake) is gone all the same when the area is over.
+	 */
+	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		if ((this.areaIsOver != null) && this.areaIsOver.callback(game, unit, this.localStore, this.castId)) {
+			unit.remove(game, this);
+		}
 	}
 
 	public void setArtType(CEffectType artType) {
@@ -247,6 +267,12 @@ public class ABTimedBuff extends ABGenericTimedBuff {
 		}
 	}
 
+	void addPeriodicTickKeys(final Set<String> keys) {
+		if (this.periodicTickKeys != null) {
+			keys.addAll(this.periodicTickKeys);
+		}
+	}
+
 	/**
 	 * A next tick left behind would be long past when the unit gets the buff again, and every period since then would be
 	 * made up at once. Stacked buffs of one ability share their ticks: they go on with the ones that stay.
@@ -301,6 +327,22 @@ public class ABTimedBuff extends ABGenericTimedBuff {
 
 	public void setStatBuffs(List<NonStackingStatBuff> statBuffs) {
 		this.statBuffs = statBuffs;
+	}
+
+	/** Of the unit that has the buff. */
+	public void scaleStatBuffs(final CSimulation game, final CUnit unit, final float factor) {
+		if (this.statBuffs == null) {
+			return;
+		}
+		for (final NonStackingStatBuff buff : this.statBuffs) {
+			buff.setValue(buff.getValue() * factor);
+			if (buff.getBuffType().isHeroStat()) {
+				unit.computeDerivedHeroFields(game, buff.getBuffType());
+			}
+			else {
+				unit.computeDerivedFields(buff.getBuffType());
+			}
+		}
 	}
 
 }

@@ -95,6 +95,32 @@ class SavedMessagesTest {
 		return texts;
 	}
 
+	private static List<String> log(final Screen screen) {
+		return Arrays.asList(screen.ui.messageLog.capture());
+	}
+
+	@Test
+	void theLogKeepsWhatIsNoLongerOnTheScreen() {
+		final Screen screen = new Screen();
+		screen.messages.displayTimedText(0.1f, 0.2f, 5, "gone");
+		screen.messages.updateMessages(TimeUtils.millis() + 60000);
+		screen.messages.displayTimedText(0.1f, 0.2f, 0, "|cffff0000two|nlines");
+		assertEquals(Arrays.asList("gone", "|cffff0000two|r", "|cffff0000lines|r"), log(screen));
+		assertEquals(log(screen), log(screen.loaded().loaded()));
+	}
+
+	@Test
+	void theLogOfAnOlderSaveHasTheShownTexts() {
+		final SavedInterfaceState state = new SavedInterfaceState();
+		final Screen screen = new Screen();
+		screen.messages.displayTimedText(0.1f, 0.2f, 0, "stays");
+		screen.messages.captureMessages(state);
+		state.messageLog = null;
+		final Screen loaded = new Screen();
+		loaded.messages.restoreMessages(state);
+		assertEquals(Arrays.asList("stays"), log(loaded));
+	}
+
 	@Test
 	void theyGoWhenTheirRestIsOver() {
 		final Screen screen = new Screen();

@@ -73,6 +73,7 @@ class TouchHudPictureTest {
 									screen[4]);
 							game.setUsual(Element.STICK, stick[0], stick[1], stick[2], stick[3]);
 							game.setUsual(Element.ABILITIES, block[0], block[1], block[2], block[3]);
+							game.setDivider(console.divider());
 							final TouchHudPicture picture = new TouchHudPicture(size[0] / (float) size[1], percent / 100f,
 									data.reforged);
 							final TouchHudEditor editor = picture.editor(layout);

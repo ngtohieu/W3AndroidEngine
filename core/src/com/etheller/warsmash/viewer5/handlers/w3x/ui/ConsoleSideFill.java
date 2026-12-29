@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +58,7 @@ final class ConsoleSideFill extends AbstractUIFrame {
 	private final ExtendViewport viewport;
 	private final Piece left;
 	private final Piece right;
+	private boolean bottomFilled = true;
 	/** The overlay of the right piece (the leaves and the border of the openings), whose tops count as the art's too. */
 	private final Piece rightOverlay;
 
@@ -77,8 +79,14 @@ final class ConsoleSideFill extends AbstractUIFrame {
 		int height;
 		List<Course> bottom;
 		List<Course> top;
+		/** The columns [from, to) of the top bar with any art; a skin's bar may end before the edge of its picture. */
+		int topFrom;
+		int topTo;
 		/** For each column the first picture row at or under the band the art is drawn from that is opaque; the height if none. */
 		int[] firstOpaque;
+		/** The first and last column with anything opaque in the band of the bottom bar; first > last if none. */
+		int firstColumn;
+		int lastColumn;
 	}
 
 	/** Where the console's own right piece begins, in the interface's design units. */
@@ -122,23 +130,51 @@ final class ConsoleSideFill extends AbstractUIFrame {
 		piece.width = width;
 		piece.height = height;
 		piece.firstOpaque = firstOpaque(image, Math.round(height * BOTTOM_TOP_V));
+		piece.firstColumn = width;
+		piece.lastColumn = -1;
+		for (int x = 0; x < width; x++) {
+			if (piece.firstOpaque[x] < height) {
+				piece.firstColumn = Math.min(piece.firstColumn, x);
+				piece.lastColumn = x;
+			}
+		}
 		if (!repeat) {
 			piece.bottom = Collections.emptyList();
 			piece.top = Collections.emptyList();
 			return piece;
 		}
+		final int topRows = Math.max(1, Math.round(height * TOP_BOTTOM_V));
+		final int[] art = artColumns(image.getPixels(), width, topRows);
 		final long key = fingerprint(image, leftEdge);
 		List<List<Course>> found = ANALYSED.get(key);
 		if (found == null) {
 			final byte[][] columns = readColumns(image);
 			found = new ArrayList<>(2);
 			found.add(courses(columns, Math.round(height * BOTTOM_TOP_V), height, leftEdge));
-			found.add(courses(columns, 0, Math.max(1, Math.round(height * TOP_BOTTOM_V)), leftEdge));
+			found.add(coursesWithin(columns, 0, topRows, leftEdge, art[0], art[1]));
 			ANALYSED.put(key, found);
 		}
 		piece.bottom = found.get(0);
 		piece.top = found.get(1);
+		piece.topFrom = art[0];
+		piece.topTo = art[1];
 		return piece;
+	}
+
+	/** Where the art of the console's own bottom bar ends on the left, in the design's units (0 is its 4:3 edge). */
+	float artLeft() {
+		return this.left == null ? 0 : ConsoleOpenings.leftEdge(this.left.firstColumn, this.left.width, PIECE_WIDTH);
+	}
+
+	/** The same on the right (0.8 is the right edge of the 4:3 console). */
+	float artRight() {
+		return this.right == null ? DESIGN_RIGHT
+				: ConsoleOpenings.rightEdge(this.right.lastColumn, this.right.width, DESIGN_RIGHT, PIECE_WIDTH);
+	}
+
+	/** Without it the bottom bar ends with its own art and nothing is repeated beside it. */
+	void setBottomFilled(final boolean bottomFilled) {
+		this.bottomFilled = bottomFilled;
 	}
 
 	private static int[] firstOpaque(final RgbaImage image, final int fromRow) {
@@ -228,6 +264,35 @@ final class ConsoleSideFill extends AbstractUIFrame {
 			}
 		}
 		return columns;
+	}
+
+	/** The columns [from, to) of the first rows between the outermost ones with anything opaque; all when none has. */
+	static int[] artColumns(final ByteBuffer pixels, final int width, final int rows) {
+		final int base = pixels.position();
+		int from = width;
+		int to = 0;
+		for (int x = 0; x < width; x++) {
+			for (int y = 0; y < rows; y++) {
+				if ((pixels.get(base + (((y * width) + x) * 4) + 3) & 0xFF) >= OPAQUE) {
+					from = Math.min(from, x);
+					to = x + 1;
+					break;
+				}
+			}
+		}
+		return from < to ? new int[] { from, to } : new int[] { 0, width };
+	}
+
+	/** The courses of the part [from, to) of the columns, given in the columns of the whole picture. */
+	static List<Course> coursesWithin(final byte[][] columns, final int rowFrom, final int rowTo,
+			final boolean leftEdge, final int from, final int to) {
+		final List<Course> result = courses(Arrays.copyOfRange(columns, from, to), rowFrom, rowTo, leftEdge);
+		for (final Course course : result) {
+			course.start += from;
+			course.end += from;
+			course.first += from;
+		}
+		return result;
 	}
 
 	/** The courses of a band of rows, cut at the dark joints between them, each with the length it repeats by. */
@@ -365,17 +430,27 @@ final class ConsoleSideFill extends AbstractUIFrame {
 		final float shownTop = Math.min(GameUI.convertY(this.viewport, 0.6f), this.viewport.getWorldHeight());
 		final float bottomHeight = GameUI.convertY(this.viewport, BOTTOM_HEIGHT);
 		final float topHeight = GameUI.convertY(this.viewport, TOP_HEIGHT);
-		if ((this.left != null) && (screenLeft < leftEdge)) {
-			fill(batch, this.left, true, screenLeft, leftEdge, 0, bottomHeight, BOTTOM_TOP_V, 1, this.left.bottom,
-					pieceWidth);
-			fill(batch, this.left, true, screenLeft, leftEdge, shownTop - topHeight, topHeight, 0, TOP_BOTTOM_V,
-					this.left.top, pieceWidth);
+		if (this.left != null) {
+			if (this.bottomFilled && (screenLeft < leftEdge)) {
+				fill(batch, this.left, true, screenLeft, leftEdge, 0, bottomHeight, BOTTOM_TOP_V, 1,
+						this.left.bottom, pieceWidth);
+			}
+			final float topLeft = leftEdge + ((pieceWidth * this.left.topFrom) / this.left.width);
+			if (screenLeft < topLeft) {
+				fill(batch, this.left, true, screenLeft, topLeft, shownTop - topHeight, topHeight, 0, TOP_BOTTOM_V,
+						this.left.top, pieceWidth);
+			}
 		}
-		if ((this.right != null) && (screenRight > rightEdge)) {
-			fill(batch, this.right, false, rightEdge, screenRight, 0, bottomHeight, BOTTOM_TOP_V, 1,
-					this.right.bottom, pieceWidth);
-			fill(batch, this.right, false, rightEdge, screenRight, shownTop - topHeight, topHeight, 0, TOP_BOTTOM_V,
-					this.right.top, pieceWidth);
+		if (this.right != null) {
+			if (this.bottomFilled && (screenRight > rightEdge)) {
+				fill(batch, this.right, false, rightEdge, screenRight, 0, bottomHeight, BOTTOM_TOP_V, 1,
+						this.right.bottom, pieceWidth);
+			}
+			final float topRight = designWidth + ((pieceWidth * this.right.topTo) / this.right.width);
+			if (screenRight > topRight) {
+				fill(batch, this.right, false, topRight, screenRight, shownTop - topHeight, topHeight, 0, TOP_BOTTOM_V,
+						this.right.top, pieceWidth);
+			}
 		}
 	}
 

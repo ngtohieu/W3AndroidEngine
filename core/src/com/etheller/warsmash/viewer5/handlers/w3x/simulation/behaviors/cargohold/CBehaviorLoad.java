@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohol
 
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -32,6 +34,8 @@ public class CBehaviorLoad implements CRangedBehavior {
 	private static final int RANGE_CHECK_TICKS = 10;
 	// The ship heads a little past the point where it stops, so that it does not slow down before it.
 	private static final float APPROACH_OVERSHOOT = 32f;
+	// How often the two look for a way to each other again when both stand still out of range.
+	private static final int MOST_TRIES = 5;
 
 	private final CUnit unit;
 	private final CAbilityLoad ability;
@@ -43,6 +47,8 @@ public class CBehaviorLoad implements CRangedBehavior {
 	private double targetToShore;
 	private boolean sailingToTarget;
 	private int startTick;
+	@SavedDefault("0")
+	private int tries;
 
 	public CBehaviorLoad(final CUnit unit, final CAbilityLoad ability) {
 		this.unit = unit;
@@ -54,6 +60,7 @@ public class CBehaviorLoad implements CRangedBehavior {
 		this.target = (CUnit) target;
 		this.meetingPoint = null;
 		this.sailingToTarget = false;
+		this.tries = 0;
 		this.startTick = game.getGameTurnTick();
 		if (isWithinCargoRange()) {
 			return this;
@@ -67,6 +74,10 @@ public class CBehaviorLoad implements CRangedBehavior {
 	}
 
 	private CBehavior plan(final CSimulation game) {
+		return plan(game, false);
+	}
+
+	private CBehavior plan(final CSimulation game, final boolean comesNearer) {
 		final float castRange = this.unit.getCargoData().getCastRange();
 		// Measured on 1.29: the footman heads for the ground near water the ship can sail to that is nearest the
 		// ship, looking around itself only; from 8000 away the ship then sails round the map to it.
@@ -79,11 +90,14 @@ public class CBehaviorLoad implements CRangedBehavior {
 		if (sailsToTarget) {
 			// Measured on 1.29: a footman standing in the shallows does not move; the ship sails to it and takes it
 			// aboard at the first look, every half second, that finds it within range.
-			this.meetingPoint = new AbilityPointTarget(shore[0], shore[1]);
+			final float[] nearest = CargoReach.nearestReachable(game, this.unit, shore[0], shore[1]);
+			this.meetingPoint = new AbilityPointTarget(nearest[0], nearest[1]);
+			if (isAtMeetingPoint()) {
+				return this;
+			}
 			return this.unit.getMoveBehavior().reset(this.meetingPoint, this, false);
 		}
-		if ((this.unit.distance(shore[0], shore[1])
-				- this.target.getUnitType().getCollisionSize()) <= castRange) {
+		if (!comesNearer && isInReachFrom(shore, castRange)) {
 			// Measured on 1.29: a ship the footman can walk into range of stays where it is.
 			this.meetingPoint = new AbilityPointTarget(this.unit.getX(), this.unit.getY());
 			return this;
@@ -122,12 +136,21 @@ public class CBehaviorLoad implements CRangedBehavior {
 		if (this.sailingToTarget) {
 			return this.unit.distance(this.meetingPoint.x, this.meetingPoint.y) <= 0;
 		}
-		if (StrictMath.hypot(this.unit.getX() - this.shoreX, this.unit.getY() - this.shoreY) <= this.unit
-				.getCargoData().getCastRange()) {
+		if (isAtShore()) {
 			return true;
 		}
 		// Within its own collision size of the point.
 		return this.unit.distance(this.meetingPoint.x, this.meetingPoint.y) <= 0;
+	}
+
+	private boolean isAtShore() {
+		return StrictMath.hypot(this.unit.getX() - this.shoreX, this.unit.getY() - this.shoreY) <= this.unit
+				.getCargoData().getCastRange();
+	}
+
+	/** Whether the target is within range of the ship once it stands on the shore. */
+	private boolean isInReachFrom(final float[] shore, final float castRange) {
+		return (this.unit.distance(shore[0], shore[1]) - this.target.getUnitType().getCollisionSize()) <= castRange;
 	}
 
 	private boolean isWithinCargoRange() {
@@ -163,6 +186,24 @@ public class CBehaviorLoad implements CRangedBehavior {
 		}
 		if (targetMovedOn() || ((this.meetingPoint != null) && !isAtMeetingPoint())) {
 			return plan(simulation);
+		}
+		if (isRangeCheckTick(simulation) && (this.unit.getMovementType() == MovementType.FLOAT)
+				&& CBehaviorBoard.standsAtWalkEnd(this.target, this.unit)) {
+			if (this.tries == MOST_TRIES) {
+				final CBehavior next = this.unit.pollNextOrderBehavior(simulation);
+				CBehaviorBoard.unpair(simulation, this.target, this.unit);
+				return next;
+			}
+			this.tries++;
+			final float[] shore = CargoReach.nearestShore(simulation, this.target, this.unit,
+					this.unit.getCargoData().getCastRange());
+			if ((shore[0] != this.shoreX) || (shore[1] != this.shoreY)) {
+				return plan(simulation);
+			}
+			if (!isAtShore() && isInReachFrom(shore, this.unit.getCargoData().getCastRange())) {
+				// It stopped a little short of the shore, among others as a rule, and is not in range from there.
+				return plan(simulation, true);
+			}
 		}
 		this.unit.getUnitAnimationListener().playAnimation(false, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, false);
 		return this;

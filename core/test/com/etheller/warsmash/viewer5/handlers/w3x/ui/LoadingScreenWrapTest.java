@@ -45,6 +45,11 @@ class LoadingScreenWrapTest {
 	}
 
 	@Test
+	void aLineBreakOfAMapsTextTakesNoRoom() throws ReflectiveOperationException {
+		assertEquals(Arrays.asList("ab cd", "", "efgh"), lines("ab cd\r\n\r\nefgh", 5));
+	}
+
+	@Test
 	void aClosingMarkIsNotLeftAloneByACut() throws ReflectiveOperationException {
 		assertEquals(Arrays.asList("abcd", "e. xx"), lines("abcde. xx", 5));
 		assertEquals(Arrays.asList("ab cde", "f"), lines("ab cde f", 6));

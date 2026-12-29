@@ -2,9 +2,14 @@ package com.etheller.warsmash.launcher;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 
+import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.parsers.w3x.War3Map;
 
 /**
  * Finds the file of a map that is named by a path of the device storage rather than by a path of the game data: the
@@ -56,7 +61,30 @@ public final class MapFiles {
 
 	/** Whether the path names a file of the device rather than of the game data. */
 	public static boolean isAbsolute(final String path) {
-		return (path != null) && (path.startsWith("/") || path.startsWith("file:/"));
+		return (path != null) && (path.startsWith("/") || path.startsWith("file:/") || new File(path).isAbsolute());
+	}
+
+	/** Whether the path is one of a file system, this device's or another's (a drive letter), not of the game data. */
+	public static boolean isPlaceOnADevice(final String path) {
+		return isAbsolute(path) || ((path != null) && path.matches("[A-Za-z]:[\\\\/].*"));
+	}
+
+	/** The maps of the game data, archives and folders, with the file name of this path; in the order of their paths. */
+	public static Collection<String> sameNamed(final DataSource data, final String path) {
+		final String folded = path.replace('/', '\\');
+		final String name = folded.substring(folded.lastIndexOf('\\') + 1);
+		final Set<String> found = new TreeSet<>();
+		if (name.isEmpty()) {
+			return found;
+		}
+		found.addAll(data.getListfile(DataSource.PathFilter.endingWith(name)));
+		found.addAll(War3Map.unpackedMaps(data));
+		found.removeIf(map -> {
+			final int start = map.length() - name.length();
+			return (start < 0) || !map.regionMatches(true, start, name, 0, name.length())
+					|| ((start > 0) && !DataSource.isSeparator(map.charAt(start - 1)));
+		});
+		return found;
 	}
 
 	/** The map file the path names, or null when none of the names the storage goes by has one. */

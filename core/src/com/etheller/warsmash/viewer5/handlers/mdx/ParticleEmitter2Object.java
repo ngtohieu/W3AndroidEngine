@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.handlers.EmitterObject;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
@@ -8,6 +7,9 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2.HeadOrTail;
 
 public class ParticleEmitter2Object extends GenericObject implements EmitterObject {
+	/** Not a flag of model files: set by code for tails that are as wide seen along their way as from the side. */
+	public static final int TAIL_KEEPS_WIDTH = 0x40000000;
+	public final boolean tailKeepsWidth;
 	public float width;
 	public float length;
 	public float speed;
@@ -15,6 +17,8 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 	public float gravity;
 	public float emissionRate;
 	public long squirt;
+	/** A squirt whose rate steps from key to key, which all the measured rules are about. */
+	boolean steppedSquirt;
 	public float lifeSpan;
 	public float variation;
 	public float tailLength;
@@ -38,6 +42,7 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 
 	public ParticleEmitter2Object(final MdxModel model, final MdlxParticleEmitter2 emitter, final int index) {
 		super(model, emitter, index);
+		this.tailKeepsWidth = (emitter.getFlags() & TAIL_KEEPS_WIDTH) != 0;
 		this.width = emitter.getWidth();
 		this.length = emitter.getLength();
 		this.speed = emitter.getSpeed();
@@ -45,6 +50,8 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 		this.gravity = emitter.getGravity();
 		this.emissionRate = emitter.getEmissionRate();
 		this.squirt = emitter.getSquirt();
+		final Sd<?> rateTimeline = findTimeline(AnimationMap.KP2E.getWar3id());
+		this.steppedSquirt = (this.squirt != 0) && (rateTimeline != null) && (rateTimeline.interpolationType == 0);
 		this.lifeSpan = emitter.getLifeSpan();
 		this.variation = emitter.getVariation();
 		this.tailLength = emitter.getTailLength();
@@ -88,7 +95,7 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 			final float[] color = colors[i];
 
 			this.colors[i] = new float[] { color[0], color[1], color[2],
-					(alpha[i] / 255f) * WarsmashConstants.MODEL_DETAIL_PARTICLE_FACTOR_INVERSE };
+					alpha[i] / 255f };
 		}
 
 		this.scaling = emitter.getSegmentScaling();
@@ -139,6 +146,11 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 
 	@Override
 	public int getVisibility(final float[] out, final int sequence, final int frame, final int counter) {
+		// Measured on 1.29: a squirt goes off while its visibility track hides the emitter too.
+		if (this.steppedSquirt) {
+			out[0] = 1;
+			return -1;
+		}
 		return this.getScalarValue(out, AnimationMap.KP2V.getWar3id(), sequence, frame, counter, 1);
 	}
 

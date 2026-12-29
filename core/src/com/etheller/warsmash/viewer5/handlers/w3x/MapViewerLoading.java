@@ -53,11 +53,14 @@ final class MapViewerLoading {
 
 		viewer.unitAckSoundsTable = new DataTable(worldEditStrings);
 		viewer.unitAckSoundsTable.readSLK(viewer.dataSource, "UI\\SoundInfo\\UnitAckSounds.slk");
-		DialogueLabels.resolve(viewer.dataSource, viewer.unitAckSoundsTable, worldEditStrings);
 		viewer.unitCombatSoundsTable = new DataTable(worldEditStrings);
 		viewer.unitCombatSoundsTable.readSLK(viewer.dataSource, "UI\\SoundInfo\\UnitCombatSounds.slk");
 		viewer.animSoundsTable = new DataTable(worldEditStrings);
 		viewer.animSoundsTable.readSLK(viewer.dataSource, "UI\\SoundInfo\\AnimSounds.slk");
+		for (final DataTable sounds : new DataTable[] { viewer.unitAckSoundsTable, viewer.unitCombatSoundsTable,
+				viewer.animSoundsTable }) {
+			viewer.getDialogueLabels().resolve(sounds, viewer.isHdGraphics());
+		}
 		viewer.miscData = readMiscData(viewer.dataSource, worldEditStrings);
 		viewer.simulationMiscData = viewer.dataSource.graphicsIndependent() == viewer.dataSource ? viewer.miscData
 				: readMiscData(viewer.dataSource.graphicsIndependent(), worldEditStrings);

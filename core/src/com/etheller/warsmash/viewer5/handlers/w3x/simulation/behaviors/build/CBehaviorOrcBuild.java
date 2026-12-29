@@ -27,6 +27,9 @@ public class CBehaviorOrcBuild extends AbstractCBehaviorBuild {
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (this.constructedStructure == null) {
+			if (waitsForLaterOrdered(simulation)) {
+				return this;
+			}
 			this.constructedStructure = startStructure(simulation);
 			if (this.constructedStructure == null) {
 				return this.unit.pollNextOrderBehavior(simulation);

@@ -8,28 +8,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.zip.CRC32;
-import java.util.zip.GZIPOutputStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.WarsmashGdxMapScreen;
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.GameCatalog;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
+import com.etheller.warsmash.launcher.SharedDataSource;
 import com.etheller.warsmash.testing.TestArchive;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
@@ -45,13 +47,21 @@ class SavedGameListTest {
 	void open() throws IOException {
 		final File data = new File(this.temp, "data");
 		write(new File(data, "Maps/Here.w3x"), new byte[] { 1 });
+		open(configuration(data), new FolderDataSource(data.toPath()));
+	}
+
+	private DataTable configuration(final File data) throws IOException {
 		final DataTable ini = new DataTable(StringBundle.EMPTY);
 		ini.readTXT(new ByteArrayInputStream(("[DataSources]\nCount=1\nType00=Folder\nPath00=" + data.getPath()
 				+ "\n[CustomContent]\nFolder=" + new File(this.temp, "content").getPath() + "\n")
 						.getBytes(StandardCharsets.UTF_8)),
 				true);
+		return ini;
+	}
+
+	private void open(final DataTable ini, final DataSource data) {
 		this.catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), new File(this.temp, "Save"), () -> this.profile,
-				new File(this.temp, "maps.txt"), Runnable::run, new FolderDataSource(data.toPath()));
+				new File(this.temp, "maps.txt"), Runnable::run, data);
 	}
 
 	@AfterEach
@@ -78,35 +88,8 @@ class SavedGameListTest {
 		}
 		header.positions.scopes.add(scope);
 		header.positions.globalTypes.add(new LinkedHashMap<>());
-		final ByteArrayOutputStream table = new ByteArrayOutputStream();
-		try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(table))) {
-			out.writeInt(1);
-			out.writeInt(1);
-			out.writeUTF("java.util.ArrayList");
-			out.writeInt(0);
-		}
-		final ByteArrayOutputStream objects = new ByteArrayOutputStream();
-		try (GZIPOutputStream out = new GZIPOutputStream(objects)) {
-			out.write(new byte[100]);
-		}
 		final File file = new File(this.temp, "Save/" + name + ".w3z");
-		file.getParentFile().mkdirs();
-		try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file))) {
-			final ByteArrayOutputStream headerBytes = new ByteArrayOutputStream();
-			header.write(new DataOutputStream(headerBytes));
-			headerBytes.writeTo(out);
-			out.writeInt(table.size());
-			table.writeTo(out);
-			out.writeInt(objects.size());
-			objects.writeTo(out);
-			final ByteArrayOutputStream frames = new ByteArrayOutputStream();
-			new GZIPOutputStream(frames).close();
-			out.writeInt(frames.size());
-			frames.writeTo(out);
-			final CRC32 headerSum = new CRC32();
-			headerSum.update(headerBytes.toByteArray());
-			out.writeInt((int) headerSum.getValue());
-		}
+		SaveFile.write(file, header);
 		file.setLastModified(time);
 		return file;
 	}
@@ -138,6 +121,57 @@ class SavedGameListTest {
 		files.put("war3campaign.w3f", info.toByteArray());
 		files.put("One.w3x", new byte[] { 1 });
 		return TestArchive.archive(files);
+	}
+
+	/** The data on Android, and shared with the game as on the desktop. */
+	@Test
+	void aSaveGoesOnOnceItsMapIsBack() throws Exception {
+		for (final boolean shared : new boolean[] { false, true }) {
+			final File content = new File(this.temp, "content");
+			final File map = new File(content, "Maps/Custom/Back.w3x");
+			content.mkdirs();
+			this.catalog.close();
+			final DataTable ini = configuration(new File(this.temp, "data"));
+			CustomContent.apply(ini);
+			final DataSource data = WarsmashGdxMapScreen.parseDataSources(ini);
+			open(ini, shared ? new SharedDataSource(data) : data);
+			save("Player/back", "Maps\\Custom\\Back.w3x", null, 1_000_000, 0);
+			assertFalse(named(list(), "back").loadable());
+			write(map, new byte[] { 1 });
+			assertTrue(named(list(), "back").loadable(), "shared: " + shared);
+			assertTrue(map.delete());
+		}
+	}
+
+	/** A file of the player's own is named, a map of the game itself is told as such. */
+	@Test
+	void theReasonNamesTheFileThatIsGone() throws Exception {
+		final File tale = new File(this.temp, "content/Campaigns/Tale.w3n");
+		write(tale, campaign());
+		save("Player/data", "Maps\\FrozenThrone\\(2)Gone.w3x", null, 1_000_000, 0);
+		save("Player/human", "Maps\\Campaign\\Human99.w3m", null, 1_000_000, 0);
+		save("Player/custom", "Maps\\Custom\\Mine.w3x", null, 1_000_000, 0);
+		save("Player/numbered", "maps/melee/sub/(4)Mine too.w3x", null, 1_000_000, 0);
+		save("Player/received", "Maps/Download/(4)Received.w3x", null, 1_000_000, 0);
+		save("Player/loose", "Maps\\Loose.w3x", null, 1_000_000, 0);
+		save("Player/mine", new File(this.temp, "elsewhere/My map.w3x").getPath(), null, 1_000_000, 0);
+		save("Player/windows", "D:\\Maps\\Theirs.w3m", null, 1_000_000, 0);
+		save("Player/mission", "Two.w3x", tale.getPath(), 1_000_000, 0);
+		save("Player/campaign", "One.w3x", "/before/Other.w3n", 1_000_000, 0);
+		write(new File(this.temp, "Save/Player/cut.w3z"), new byte[20]);
+		final List<GameCatalog.SaveEntry> saves = list();
+		final LauncherText.Source words = (name, values) -> name + Arrays.toString(values);
+		assertEquals("map_issue_missing[]", named(saves, "data").reasonText(words));
+		assertEquals("map_issue_missing[]", named(saves, "human").reasonText(words));
+		assertEquals("game_save_map_missing[Mine.w3x]", named(saves, "custom").reasonText(words));
+		assertEquals("game_save_map_missing[(4)Mine too.w3x]", named(saves, "numbered").reasonText(words));
+		assertEquals("game_save_map_missing[(4)Received.w3x]", named(saves, "received").reasonText(words));
+		assertEquals("game_save_map_missing[Loose.w3x]", named(saves, "loose").reasonText(words));
+		assertEquals("game_save_map_missing[My map.w3x]", named(saves, "mine").reasonText(words));
+		assertEquals("game_save_map_missing[Theirs.w3m]", named(saves, "windows").reasonText(words));
+		assertEquals("map_issue_missing[]", named(saves, "mission").reasonText(words));
+		assertEquals("game_save_map_missing[Other.w3n]", named(saves, "campaign").reasonText(words));
+		assertEquals("game_save_damaged[]", named(saves, "cut").reasonText(words));
 	}
 
 	@Test

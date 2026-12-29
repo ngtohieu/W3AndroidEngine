@@ -195,10 +195,11 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 		}
 	}
 
-	/** Whether the shop does not look for a better buyer: the player picked this one, or it can carry items. */
+	/** Whether the shop does not look for a better buyer: the player picked this one, or it is one of the best. */
 	private boolean isKept(final CSimulation game, final int playerIndex) {
 		final CUnit selected = this.selectedPlayerUnit[playerIndex];
-		return ((this.playersWhoPicked & (1 << playerIndex)) != 0) || canCarryItems(game, selected);
+		return ((this.playersWhoPicked & (1 << playerIndex)) != 0) || selected.isHero()
+				|| canCarryItems(game, selected);
 	}
 
 	private boolean canSelectUnit(final CSimulation game, final CUnit shop, final CUnit unit) {

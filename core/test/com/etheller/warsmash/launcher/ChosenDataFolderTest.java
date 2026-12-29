@@ -47,6 +47,14 @@ class ChosenDataFolderTest {
 	}
 
 	@Test
+	void theDataInTheChosenFolderComesBeforeTheGameAroundIt() throws IOException {
+		data("game");
+		final File newer = data("game/extracted/new/data");
+		assertEquals(newer, DataFolderCheck.locate(new File(this.temp, "game/extracted/new")));
+		assertEquals(newer, DataFolderCheck.locate(new File(this.temp, "game/extracted")));
+	}
+
+	@Test
 	void anEmptyOrMissingFolderHoldsNoData() {
 		new File(this.temp, "a/b/empty").mkdirs();
 		assertNull(DataFolderCheck.locate(new File(this.temp, "a/b/empty")));

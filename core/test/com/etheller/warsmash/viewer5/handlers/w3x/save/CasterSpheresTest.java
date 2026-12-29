@@ -232,6 +232,19 @@ class CasterSpheresTest {
 	}
 
 	@Test
+	void spheresTakenAwayDuringACastSendNoSphere() {
+		place("0.5");
+		cast(this.target);
+		this.world.step(1);
+		this.caster.remove(this.world.game, this.caster.getAbilityByRawcode(SPHERES));
+		// The bolt launches its own missile later, at the cast point.
+		for (int step = 0; step < LAUNCH_STEPS; step++) {
+			this.world.step(1);
+			assertEquals(0, missiles().size(), "step " + step);
+		}
+	}
+
+	@Test
 	void aCastWithoutACastPointAndOneAtTheCasterItselfSendTheSphereSomewhere() {
 		for (final String castPoint : new String[] { "0", "0.5" }) {
 			for (final boolean self : new boolean[] { false, true }) {

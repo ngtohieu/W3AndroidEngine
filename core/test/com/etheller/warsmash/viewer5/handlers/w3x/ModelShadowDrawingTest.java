@@ -1,25 +1,30 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.testing.AllocatedBytes;
 import com.etheller.warsmash.testing.NoDrawing;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.WorldScene;
@@ -39,6 +44,9 @@ class ModelShadowDrawingTest {
 	private Terrain terrain;
 	private WebGL webGL;
 	private DynamicShadowManager shadows;
+	private int depthFunc;
+	private boolean depthTest;
+	private int overlayDepthFunc;
 
 	@BeforeEach
 	void aSceneOfCasters() throws ReflectiveOperationException {
@@ -48,7 +56,29 @@ class ModelShadowDrawingTest {
 		this.currentOptions.setAccessible(true);
 		this.previousOptions = this.currentOptions.get(null);
 		this.currentOptions.set(null, options.newInstance());
-		this.restoreDriver = new NoDrawing().install();
+		this.restoreDriver = new NoDrawing() {
+			@Override
+			public void glDepthFunc(final int func) {
+				ModelShadowDrawingTest.this.depthFunc = func;
+			}
+
+			@Override
+			public void glEnable(final int cap) {
+				ModelShadowDrawingTest.this.depthTest |= cap == GL20.GL_DEPTH_TEST;
+			}
+
+			@Override
+			public void glDisable(final int cap) {
+				ModelShadowDrawingTest.this.depthTest &= cap != GL20.GL_DEPTH_TEST;
+			}
+
+			@Override
+			public void glDrawArrays(final int mode, final int first, final int count) {
+				ModelShadowDrawingTest.this.overlayDepthFunc = ModelShadowDrawingTest.this.depthTest
+						? ModelShadowDrawingTest.this.depthFunc
+						: GL20.GL_ALWAYS;
+			}
+		}.install();
 		this.scene = TestObjects.allocate(WorldScene.class);
 		final Camera camera = new Camera();
 		camera.viewport(new Rectangle(0, 0, 800, 600));
@@ -99,7 +129,81 @@ class ModelShadowDrawingTest {
 	}
 
 	@Test
+	void theShadowsLieOnlyWhereGroundIsDrawn() {
+		draw();
+		this.shadows.compositeUnitShadows(this.webGL);
+		assertEquals(GL20.GL_GREATER, this.overlayDepthFunc, "the far plane is behind the ground and not behind the sky");
+		assertEquals(GL20.GL_LEQUAL, this.depthFunc);
+		assertTrue(this.depthTest);
+	}
+
+	@Test
 	void aFrameAllocatesNothing() {
+		assertEquals(0, AllocatedBytes.perRun(this::draw));
+	}
+
+	/** Gives the casters a size, and the light the shadows are as long as their casters are high and lie along x. */
+	private void sizes() {
+		for (final ModelInstance instance : this.scene.instances) {
+			TestObjects.set(instance, "worldScale", new Vector3(1, 1, 1));
+			final Bounds bounds = new Bounds();
+			bounds.fromExtents(new float[] { -60, -60, 0 }, new float[] { 60, 60, 200 }, 0);
+			TestObjects.set(((MdxComplexInstance) instance).model, "bounds", bounds);
+		}
+		this.shadows.setSunLight(new Vector3(-1, 0, 1).nor(), 0.5f);
+	}
+
+	@SuppressWarnings("unchecked")
+	private Set<MdxComplexInstance> drawnScenery() {
+		draw();
+		return new HashSet<>((List<MdxComplexInstance>) TestObjects.get(this.shadows, "drawnScenery"));
+	}
+
+	/** A dense wood in the middle of the view and a row of single trees at its edge, one tree more than may cast. */
+	private List<MdxComplexInstance> woodAndSingleTrees() {
+		final List<MdxComplexInstance> single = new ArrayList<>();
+		final List<ModelInstance> trees = new ArrayList<>(this.scene.instances.subList(0, 101));
+		this.scene.instances.clear();
+		this.scene.instances.addAll(trees);
+		for (int i = 0; i < trees.size(); i++) {
+			final MdxComplexInstance tree = (MdxComplexInstance) trees.get(i);
+			tree.groundShadow = false;
+			tree.sceneryShadow = true;
+			if (i < 5) {
+				tree.worldLocation.set(-2000, (i * 700) - 1400, 0);
+				single.add(tree);
+			}
+			else {
+				tree.worldLocation.set((((i - 5) % 12) * 80) - 440, (((i - 5) / 12) * 80) - 280, 0);
+			}
+		}
+		return single;
+	}
+
+	@Test
+	void theReforgedGraphicsLeaveOutTheTreesWhoseShadowsFallOnTrees() {
+		final List<MdxComplexInstance> single = woodAndSingleTrees();
+		sizes();
+		assertFalse(drawnScenery().containsAll(single), "the nearest to the middle come first");
+		this.shadows.setReforgedLight(1.3f, 0.2f);
+		final Set<MdxComplexInstance> drawn = drawnScenery();
+		assertEquals(96, drawn.size());
+		assertTrue(drawn.containsAll(single));
+	}
+
+	@Test
+	void withRoomForAllNoneIsLeftOut() {
+		woodAndSingleTrees();
+		this.scene.instances.subList(96, 101).clear();
+		sizes();
+		this.shadows.setReforgedLight(1.3f, 0.2f);
+		assertEquals(96, drawnScenery().size());
+	}
+
+	@Test
+	void theChoiceOfTreesAllocatesNothing() {
+		sizes();
+		this.shadows.setReforgedLight(1.3f, 0.2f);
 		assertEquals(0, AllocatedBytes.perRun(this::draw));
 	}
 

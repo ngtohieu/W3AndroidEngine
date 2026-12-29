@@ -43,6 +43,9 @@ final class LuaHandles {
 	private final Map<HandleJassType, HandleJassValue> destroyed = new IdentityHashMap<>();
 	/** The number a destroyed object had, by its handle id; an entry goes stale when the id is given to another object. */
 	private final Map<Integer, Released> releasedByHandleId = new HashMap<>();
+	private static final int FIRST_CLEANING = 1024;
+	/** How many entries the map above has when the ones of no use are looked for again. */
+	private int nextCleaning = FIRST_CLEANING;
 	private int live;
 	private boolean reuseIds;
 
@@ -193,6 +196,12 @@ final class LuaHandles {
 		this.releasedIds[id - 1] = handleId;
 		if (handleId > 0) {
 			this.releasedByHandleId.put(handleId, new Released(id, javaValue));
+			if (this.releasedByHandleId.size() >= this.nextCleaning) {
+				// An object that nothing holds any more cannot be given to the script again. Which ones these are by now
+				// is up to the garbage collector, but nothing can ask for them.
+				this.releasedByHandleId.values().removeIf(Released::isGoneForGood);
+				this.nextCleaning = Math.max(FIRST_CLEANING, this.releasedByHandleId.size() * 2);
+			}
 		}
 		this.live--;
 		return true;
@@ -257,6 +266,10 @@ final class LuaHandles {
 		Released(final int number, final Object object) {
 			this.number = number;
 			this.object = object == null ? null : new WeakReference<>(object);
+		}
+
+		boolean isGoneForGood() {
+			return (this.object != null) && (this.object.get() == null);
 		}
 
 		boolean names(final Object candidate) {

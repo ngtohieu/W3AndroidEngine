@@ -577,6 +577,15 @@ public final class BufferingRenderController implements SimulationRenderControll
 	}
 
 	@Override
+	public void spawnBountyEffect(final float x, final float y, final int playerIndex) {
+		final RenderEvent event = begin(RenderCallCodes.BOUNTY_EFFECT);
+		event.a = playerIndex;
+		event.f0 = x;
+		event.f1 = y;
+		emit();
+	}
+
+	@Override
 	public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 		final RenderEvent event = begin(RenderCallCodes.EFFECT_ON_UNIT);
 		event.a = handle(unit);

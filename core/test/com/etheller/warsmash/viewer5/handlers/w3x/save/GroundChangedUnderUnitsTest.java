@@ -53,6 +53,10 @@ class GroundChangedUnderUnitsTest {
 		}
 	}
 
+	/** A building a script makes goes beside the units on its place, but not beside a hidden one. */
+	private static final String OVER_UNITS = "call ShowUnit(u, false)\nset b[n] = CreateUnit(Player(15), 'x0b1', x, y, 0)"
+			+ "\ncall ShowUnit(u, true)";
+
 	private enum Change {
 		TREE_MADE(null, "set d[n] = CreateDestructable('xt01', x, y, 0, 1, 0)", "call RemoveDestructable(d[n])"),
 		TREE_MADE_AND_KILLED(null, "set d[n] = CreateDestructable('xt01', x, y, 0, 1, 0)", "call KillDestructable(d[n])"),
@@ -65,8 +69,8 @@ class GroundChangedUnderUnitsTest {
 				"call DestructableRestoreLife(t, 50, false)\ncall SetDestructableInvulnerable(t, true)",
 				"call KillDestructable(t)"),
 		BRIDGE(Standing.BRIDGES, "call KillDestructable(t)", "call DestructableRestoreLife(t, 50, false)"),
-		BUILDING(null, "set b[n] = CreateUnit(Player(15), 'x0b1', x, y, 0)", "call KillUnit(b[n])"),
-		BUILDING_REMOVED(null, "set b[n] = CreateUnit(Player(15), 'x0b1', x, y, 0)", "call RemoveUnit(b[n])"),
+		BUILDING(null, OVER_UNITS, "call KillUnit(b[n])"),
+		BUILDING_REMOVED(null, OVER_UNITS, "call RemoveUnit(b[n])"),
 		TERRAIN(null, "call Square(x, y, false)", "call Square(px[n], py[n], true)");
 
 		/** What stands where the units are when the ground closes; null when the script makes it there and then. */
@@ -118,7 +122,8 @@ class GroundChangedUnderUnitsTest {
 					"native SetDestructableInvulnerable takes destructable d, boolean b returns nothing",
 					"native EnumDestructablesInRect takes rect r, boolexpr f, code a returns nothing",
 					"native GetEnumDestructable takes nothing returns destructable",
-					"native GetUnitY takes unit u returns real", //
+					"native GetUnitY takes unit u returns real",
+					"native ShowUnit takes unit u, boolean show returns nothing", //
 					"globals", "destructable array d", "unit array b", "integer n = 0", "group g = null", "real array px",
 					"real array py", "endglobals", "function Square takes real x, real y, boolean flag returns nothing",
 					"local integer i = 0", "loop", "exitwhen i == 16",
@@ -251,7 +256,7 @@ class GroundChangedUnderUnitsTest {
 				game.order(unit, "AHbz", OrderIds.blizzard, x + 300, y, false);
 				break;
 			case PAUSED:
-				unit.setPaused(true);
+				unit.setPaused(true, game.game);
 				break;
 			case DEAD:
 				unit.kill(game.game);

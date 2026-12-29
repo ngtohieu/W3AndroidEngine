@@ -30,4 +30,19 @@ public interface CDamageFlags {
 
 	void setPassLimitedMagicImmune(boolean limitedMagicImmune);
 
+	/** Damage that goes on after what was answered: the unit hit neither runs from it nor strikes back. */
+	boolean isUnanswered();
+
+	void setUnanswered(boolean unanswered);
+
+	/** Friends are called although the hit draws no answer from the unit hit. */
+	boolean isHelpCalledUnanswered();
+
+	void setHelpCalledUnanswered(boolean helpCalled);
+
+	/** The damage of an ability, which the bonuses of its caster raise; not what an effect gives back or passes on. */
+	boolean isSpell();
+
+	void setSpell(boolean spell);
+
 }

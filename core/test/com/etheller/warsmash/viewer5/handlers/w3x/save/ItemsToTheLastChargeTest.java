@@ -360,7 +360,11 @@ class ItemsToTheLastChargeTest {
 		}
 
 		private static int id(final String event) {
-			return JassGameEventsWar3.valueOf("EVENT_PLAYER_UNIT_" + event + "_ITEM").getEventId();
+			return event(event).getEventId();
+		}
+
+		private static JassGameEventsWar3 event(final String event) {
+			return JassGameEventsWar3.valueOf("EVENT_PLAYER_UNIT_" + event + "_ITEM");
 		}
 
 		String chunk() {
@@ -489,7 +493,7 @@ class ItemsToTheLastChargeTest {
 		final List<String> jass = read(false);
 		assertEquals(String.join("\n", jass), String.join("\n", read(true)));
 		for (final String event : ITEM_EVENTS) {
-			assertTrue(jass.stream().anyMatch(what -> what.contains("heard " + Read.id(event) + " ")), event + " " + jass);
+			assertTrue(jass.stream().anyMatch(what -> what.contains("heard " + Read.event(event).getHandleId() + " ")), event + " " + jass);
 		}
 	}
 

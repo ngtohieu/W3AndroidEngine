@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
+import com.etheller.warsmash.testing.OwnTime;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 
 class CRegionManagerTest {
@@ -173,13 +174,13 @@ class CRegionManagerTest {
 		final int size = 1024;
 		final CRegionManager manager = manager(size);
 		final CRegion region = region(manager, new Rectangle(0, 0, (size * 32f) - 1, (size * 32f) - 1));
-		org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(3), () -> {
-			for (int y = 0; y < 6; y++) {
-				for (int x = 0; x < size; x++) {
-					region.clearCell(center(x), center(y), manager);
-				}
+		final long start = OwnTime.nanos();
+		for (int y = 0; y < 6; y++) {
+			for (int x = 0; x < size; x++) {
+				region.clearCell(center(x), center(y), manager);
 			}
-		});
+		}
+		org.junit.jupiter.api.Assertions.assertTrue((OwnTime.nanos() - start) < 3_000_000_000L);
 		org.junit.jupiter.api.Assertions.assertFalse(region.contains(center(0), center(5), manager));
 		org.junit.jupiter.api.Assertions.assertTrue(region.contains(center(0), center(6), manager));
 	}

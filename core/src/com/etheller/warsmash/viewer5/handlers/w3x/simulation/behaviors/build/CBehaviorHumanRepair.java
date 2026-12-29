@@ -6,6 +6,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityHumanRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
 /**
  * Repair that also helps build: the Peasant that started a building builds it at the normal rate for free, every
@@ -13,6 +15,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
  */
 public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 	private boolean built;
+	/** The worker has just started the building, and the spell events of its start are yet to come. */
+	private boolean startsOwnBuilding;
+	/** Those have come, and the ones of the end are yet to come. */
+	private boolean ownBuildingTold;
 
 	public CBehaviorHumanRepair(final CUnit unit, final CAbilityHumanRepair ability) {
 		super(unit, ability);
@@ -87,13 +93,59 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 		if (this.built) {
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
+		if (this.startsOwnBuilding) {
+			this.startsOwnBuilding = false;
+			this.ownBuildingTold = true;
+			if (isTakenFromStart(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL)
+					|| isTakenFromStart(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST)
+					|| isTakenFromStart(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT)) {
+				return this.unit.getCurrentBehavior();
+			}
+		}
 		return super.update(simulation, withinFacingWindow);
 	}
 
 	@Override
 	public CBehavior reset(final CSimulation game, final CWidget target, final boolean autoOrder) {
+		this.startsOwnBuilding = false;
+		endOwnBuilding(game, false);
 		this.built = false;
 		return super.reset(game, target, autoOrder);
+	}
+
+	/** Measured: the work on a building of its own is a cast of the repair ability, with all five spell events. */
+	@Override
+	public void workAtOnce() {
+		this.startsOwnBuilding = true;
+		super.workAtOnce();
+	}
+
+	/** Whether a script took the worker off its building in that event. */
+	private boolean isTakenFromStart(final CSimulation simulation, final JassGameEventsWar3 event) {
+		this.unit.fireSpellEvents(simulation, event, getAbility(), this.target);
+		return !this.ownBuildingTold || (this.unit.getCurrentBehavior() != this) || this.unit.isDead();
+	}
+
+	private void endOwnBuilding(final CSimulation simulation, final boolean finished) {
+		if (this.ownBuildingTold) {
+			this.ownBuildingTold = false;
+			if (finished) {
+				this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, getAbility(),
+						this.target);
+			}
+			this.unit.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, getAbility(),
+					this.target);
+		}
+	}
+
+	@Override
+	public void end(final CSimulation game, final boolean interrupted) {
+		this.startsOwnBuilding = false;
+		final CUnit building = this.target.visit(AbilityTargetVisitor.UNIT);
+		final boolean finished = !interrupted && (building != null) && !building.isDead()
+				&& (this.built || !building.isConstructing());
+		super.end(game, interrupted);
+		endOwnBuilding(game, finished);
 	}
 
 	@Override

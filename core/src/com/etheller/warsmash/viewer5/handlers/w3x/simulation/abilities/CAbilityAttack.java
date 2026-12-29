@@ -63,7 +63,9 @@ public class CAbilityAttack extends AbstractCAbility {
 				return;
 			}
 		}
-		if ((orderId == OrderIds.smart) || (orderId == OrderIds.attack)) {
+		// Only the locusts' own ability gives the order to attack once.
+		if ((orderId == OrderIds.smart) || (orderId == OrderIds.attack)
+				|| (autoOrder && (orderId == OrderIds.attackonce))) {
 			if (game.isScriptOrder() && (unit.getMoveBehavior() == null) && (target instanceof CDestructable)
 					&& ((CDestructable) target).isInvulnerable() && !((CDestructable) target).isDead()) {
 				receiver.targetCheckFailed(CommandStringErrorKeys.THAT_TARGET_IS_INVULNERABLE);
@@ -277,7 +279,8 @@ public class CAbilityAttack extends AbstractCAbility {
 					behavior = caster.getAttackBehavior();
 					break;
 				}
-				behavior = caster.getAttackBehavior().reset(game, OrderIds.attack, attack, target, false,
+				behavior = caster.getAttackBehavior().reset(game,
+						orderId == OrderIds.attackonce ? orderId : OrderIds.attack, attack, target, false,
 						CBehaviorAttackListener.DO_NOTHING);
 				behavior = caster.getAttackBehavior().delayFirstSwing(game, behavior);
 				break;
@@ -308,7 +311,7 @@ public class CAbilityAttack extends AbstractCAbility {
 				return caster.pollNextOrderBehavior(game);
 			}
 			caster.setDefaultBehavior(caster.getAttackMoveBehavior());
-			return caster.getAttackMoveBehavior().reset(game, point);
+			return caster.getAttackMoveBehavior().reset(game, CAbilityMove.insideMap(game, point));
 		case OrderIds.attackground:
 			CBehavior behavior = null;
 			for (final CUnitAttack attack : caster.getCurrentAttacks()) {

@@ -417,6 +417,8 @@ class TownDefenseTest {
 		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, HOME);
 		unit(owner, HOME + x, HOME, 1000, level, false);
 		AIDefense.updateDefense(this.ai);
+		this.ai.ticks += 60;
+		AIDefense.updateDefense(this.ai);
 		for (final TownUnit unit : attackers) {
 			assertEquals(attackGroup, !unit.orders.isEmpty());
 		}
@@ -432,6 +434,52 @@ class TownDefenseTest {
 		assertEquals(Collections.emptyList(), defenderSeeing(ENEMY, 850, 2, false));
 		setUpAgain();
 		assertEquals(Collections.emptyList(), defenderSeeing(NEUTRAL_HOSTILE, 640, 3, false), "an idle creep");
+	}
+
+	/** Steps from the enemy's coming into view, so many steps after the last look, until the defender sets out. */
+	private int answerAfter(final float away, final int before) {
+		setUpAgain();
+		final TownUnit hall = unit(COMPUTER, HOME, HOME, 1000, 0, true, CUnitClassification.TOWNHALL);
+		this.ai.towns.get(0).setHall(hall);
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		steps(before);
+		unit(ENEMY, HOME + away, HOME, 1000, 2, false);
+		int steps = 0;
+		while (defender.orders.isEmpty()) {
+			assertTrue(steps < 200);
+			steps(1);
+			steps++;
+		}
+		return steps;
+	}
+
+	@Test
+	void anEnemyInTheTownIsAnsweredWithinHalfASecondAndOneAtTheLimitOfSightAfterThreeToFiveSeconds() {
+		for (int before = 1; before <= 20; before++) {
+			for (final float away : new float[] { 394, 600, 800 }) {
+				final int steps = answerAfter(away, before);
+				assertTrue(steps <= 10, away + " away: " + steps + " steps");
+			}
+			final int steps = answerAfter(815, before);
+			assertTrue((steps >= 60) && (steps <= 100), steps + " steps");
+		}
+	}
+
+	@Test
+	void anEnemyThatComesNearerOrDrawsBackIsNotWaitedForAgain() {
+		final TownUnit hall = unit(COMPUTER, HOME, HOME, 1000, 0, true, CUnitClassification.TOWNHALL);
+		this.ai.towns.get(0).setHall(hall);
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		final TownUnit enemy = unit(ENEMY, HOME + 820, HOME, 1000, 2, false);
+		steps(20);
+		assertTrue(this.ai.isTownThreatened());
+		assertEquals(Collections.emptyList(), defender.orders);
+		place(enemy, HOME + 480);
+		steps(20);
+		assertEquals(Arrays.asList("attack 2240,2000"), defender.orders);
+		place(enemy, HOME + 820);
+		steps(20);
+		assertEquals(Arrays.asList("attack 2240,2000", "attack 2410,2000"), defender.orders);
 	}
 
 	@Test
@@ -536,12 +584,12 @@ class TownDefenseTest {
 	}
 
 	@Test
-	void theAttackHomeIsAFixedWayFromTheMine() {
+	void theAttackHomeIsAFixedWayBeyondTheHall() {
 		TestObjects.set(this.game.getPlayer(COMPUTER), "startLocation", new float[] { 1000, 1000 });
 		final TownUnit hall = building(4000, 1000);
 		for (final float mineDistance : new float[] { 500, 775, 1500 }) {
 			assertHomes(hall, unit(15, 4000 - mineDistance, HOME, 1000, 0, true), 4000 - (mineDistance / 2),
-					mineDistance > 1075 ? 4000 + (mineDistance / 2) : 4000 - mineDistance + 1075);
+					4300);
 		}
 		assertHomes(hall, null, 4000, 4000);
 		assertHomes(null, unit(15, 3000, HOME, 1000, 0, true), 3000, 3000);
@@ -628,7 +676,7 @@ class TownDefenseTest {
 	private List<TownUnit> marching(final int size) {
 		final List<TownUnit> group = group(this.ai, this.ai.attackCaptain, size, HOME);
 		this.ai.attackMoveXY(7000, (int) HOME - 300);
-		steps(10);
+		steps(20);
 		for (final TownUnit unit : group) {
 			assertEquals(OrderIds.AImove, unit.order.getOrderId());
 			unit.orders.clear();
@@ -646,15 +694,29 @@ class TownDefenseTest {
 	}
 
 	@Test
+	void theCaptainsLookAtTheirGroupsOnceASecond() {
+		final List<TownUnit> group = marching(2);
+		fight(group.get(1), enemy(2100, 2), false);
+		fight(group.get(0), enemy(900, 2), false);
+		place(group.get(0), group.get(1).getX() - 1040);
+		steps(20);
+		place(group.get(0), group.get(1).getX() - 1060);
+		steps(19);
+		assertEquals(Collections.emptyList(), group.get(0).orders);
+		steps(1);
+		assertEquals(Collections.singletonList("move 2040,1700"), group.get(0).orders);
+	}
+
+	@Test
 	void aMemberDrawnOffIsCalledBackToTheFight() {
 		final List<TownUnit> group = marching(2);
 		fight(group.get(1), enemy(2100, 2), false);
 		fight(group.get(0), enemy(900, 2), false);
 		place(group.get(0), group.get(1).getX() - 1040);
-		steps(10);
+		steps(20);
 		assertEquals(Collections.emptyList(), group.get(0).orders);
 		place(group.get(0), group.get(1).getX() - 1060);
-		steps(10);
+		steps(20);
 		assertEquals(Collections.singletonList("move 2040,1700"), group.get(0).orders);
 		assertEquals(OrderIds.move, group.get(0).order.getOrderId());
 		assertEquals(Collections.emptyList(), group.get(1).orders);
@@ -677,13 +739,13 @@ class TownDefenseTest {
 	void aMemberCalledBackTakesTheGroupsOrderAgainOnceItIsIn() {
 		final List<TownUnit> group = marching(12);
 		place(group.get(0), 700);
-		steps(10);
+		steps(20);
 		assertEquals(OrderIds.move, group.get(0).order.getOrderId());
 		place(group.get(0), 1100);
-		steps(10);
+		steps(20);
 		assertEquals(OrderIds.move, group.get(0).order.getOrderId());
 		place(group.get(0), 1300);
-		steps(10);
+		steps(20);
 		assertEquals(OrderIds.AImove, group.get(0).order.getOrderId());
 	}
 
@@ -691,14 +753,14 @@ class TownDefenseTest {
 	void oneOfTwelveLeftBehindIsCalledTwoBringTheWholeGroupBackIntoFormation() {
 		final List<TownUnit> group = marching(12);
 		place(group.get(0), 700);
-		steps(10);
+		steps(20);
 		assertEquals(OrderIds.move, group.get(0).order.getOrderId());
 		for (final TownUnit unit : group.subList(1, 12)) {
 			assertEquals(Collections.emptyList(), unit.orders);
 		}
 		group.get(0).orders.clear();
 		place(group.get(1), 700);
-		steps(10);
+		steps(20);
 		for (final TownUnit unit : group) {
 			assertEquals(1, unit.orders.size());
 			assertEquals(OrderIds.AImove, unit.order.getOrderId());
@@ -718,10 +780,10 @@ class TownDefenseTest {
 		final List<TownUnit> group = marching(2);
 		assertFalse(inCombat());
 		fight(group.get(1), enemy(2740, 2), true);
-		steps(10);
+		steps(20);
 		assertTrue(inCombat());
 		group.get(1).arrive();
-		steps(10);
+		steps(20);
 		assertTrue(inCombat());
 	}
 
@@ -738,7 +800,7 @@ class TownDefenseTest {
 		final List<TownUnit> group = marching(2);
 		final TownUnit enemy = enemy(2100, 2);
 		fight(group.get(0), enemy, false);
-		steps(10);
+		steps(20);
 		assertTrue(inCombat());
 		TestObjects.set(enemy, "life", 0f);
 		assertFalse(inCombat());
@@ -751,7 +813,7 @@ class TownDefenseTest {
 		final TownUnit next = enemy(2140, 2);
 		fight(group.get(0), first, false);
 		fight(group.get(1), next, false);
-		steps(10);
+		steps(20);
 		TestObjects.set(first, "life", 0f);
 		assertTrue(inCombat());
 		TestObjects.set(next, "life", 0f);
@@ -763,16 +825,16 @@ class TownDefenseTest {
 		final List<TownUnit> group = marching(2);
 		final TownUnit enemy = enemy(2940, 2);
 		fight(group.get(1), enemy, true);
-		steps(10);
+		steps(20);
 		for (final TownUnit unit : group) {
 			unit.behavior = behavior(CBehaviorCategory.MOVEMENT);
 		}
-		for (int i = 0; i < 10; i++) {
+		for (int i = 0; i < 5; i++) {
 			assertTrue(inCombat());
 			for (final TownUnit unit : group) {
 				place(unit, unit.getX() + ((i % 2) == 0 ? -10 : 10));
 			}
-			steps(10);
+			steps(20);
 		}
 		assertTrue(inCombat());
 		steps(20);
@@ -783,10 +845,10 @@ class TownDefenseTest {
 	void clearCaptainTargetsEndsTheCombatUntilTheNextLook() {
 		final List<TownUnit> group = marching(2);
 		fight(group.get(0), enemy(2100, 2), false);
-		steps(10);
+		steps(20);
 		this.ai.clearCaptainTargets();
 		assertFalse(inCombat());
-		steps(10);
+		steps(20);
 		assertTrue(inCombat());
 	}
 
@@ -1168,7 +1230,7 @@ class TownDefenseTest {
 		group.get(5).behavior = searching;
 		place(group.get(10), 5000);
 		place(group.get(11), 5000);
-		steps(10);
+		steps(20);
 		assertTrue(group.get(5).orders.isEmpty(), "still searching");
 		assertEquals(1, group.get(4).orders.size(), "walking");
 	}
@@ -1200,12 +1262,12 @@ class TownDefenseTest {
 			TestObjects.set(unit, "y", y);
 			unit.arrive();
 			unit.orders.clear();
-			steps(10);
+			steps(20);
 			sent.add((int) (HOME - y) + " " + unit.orders.size());
 		}
 		assertEquals(Arrays.asList("800 1", "130 1", "125 0", "125 0", "125 0"), sent);
 		TestObjects.set(unit, "y", HOME - 300);
-		steps(10);
+		steps(20);
 		assertEquals(1, unit.orders.size(), "drawn off again");
 	}
 
@@ -1236,7 +1298,7 @@ class TownDefenseTest {
 			TestObjects.set(unit, "acquisitionRange", 600f);
 			TestObjects.set(unit.getCurrentAttacks().get(0), "range", 500);
 		}
-		steps(10);
+		steps(20);
 		assertEquals(Collections.emptyList(), group.get(1).orders);
 		assertEquals(1, group.get(2).orders.size(), "walks up to another one");
 	}

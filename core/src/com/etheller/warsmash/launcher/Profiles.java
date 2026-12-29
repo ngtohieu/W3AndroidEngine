@@ -42,7 +42,7 @@ public class Profiles {
 	}
 
 	/** The launcher's choices among what the current profile has; another profile's save or mission is none of its. */
-	private static final String[] CHOSEN = { LauncherKeys.KEY_SAVE, LauncherKeys.KEY_CAMPAIGN,
+	static final String[] CHOSEN = { LauncherKeys.KEY_SAVE, LauncherKeys.KEY_CAMPAIGN,
 		LauncherKeys.KEY_CUSTOM_CAMPAIGN, LauncherKeys.KEY_MISSION };
 	/** Held while a profile's folder moves or goes, and while a thread writes in one. */
 	private static final Object FOLDERS = new Object();

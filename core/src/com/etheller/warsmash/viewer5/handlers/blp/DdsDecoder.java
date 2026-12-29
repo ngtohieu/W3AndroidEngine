@@ -67,6 +67,25 @@ public final class DdsDecoder {
 		return (data.remaining() >= HEADER_SIZE) && (data.getInt(0) == MAGIC) && (data.getInt(84) == FOURCC_ATI2);
 	}
 
+	/**
+	 * The width and height a decoded file has, from its header alone.
+	 *
+	 * @param header the file or its start, for which {@link #isDds} holds
+	 * @return null for a size no picture has
+	 */
+	public static int[] sizeOf(final ByteBuffer header, final int maxSize) {
+		final ByteBuffer data = header.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+		final int height = data.getInt(12);
+		final int width = data.getInt(16);
+		if ((width <= 0) || (height <= 0)) {
+			return null;
+		}
+		final int storedLevels = (data.getInt(8) & DDSD_MIPMAPCOUNT) != 0 ? Math.max(1, data.getInt(28)) : 1;
+		final int first = MipLevels.firstWithin(width, height, maxSize,
+				Math.min(storedLevels, MipLevels.levelCount(width, height)));
+		return new int[] { MipLevels.size(width, first), MipLevels.size(height, first) };
+	}
+
 	/** The top level only, at its full size. */
 	public static DdsDecoder decode(final ByteBuffer file) throws IOException {
 		return decode(file, 0, false);

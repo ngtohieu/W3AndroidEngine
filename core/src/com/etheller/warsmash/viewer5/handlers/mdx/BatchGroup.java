@@ -15,11 +15,14 @@ import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.WebGL;
+import com.etheller.warsmash.viewer5.gl.WebGL.StandIn;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.HdEnvironmentMaps;
 import com.etheller.warsmash.viewer5.handlers.w3x.W3xSceneLightManager;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxLayer;
 
 public class BatchGroup extends GenericGroup {
+	private final float[] modulateColor = new float[4];
 	private static final int GROUND_SHADOW_MAP_UNIT = 12;
 	private static final int GROUND_FOG_OF_WAR_MAP_UNIT = 13;
 	/** Below the limit of 16 texture units a phone guarantees, and not one the model shaders read otherwise. */
@@ -48,21 +51,27 @@ public class BatchGroup extends GenericGroup {
 	 * uniforms are the same for every instance on one ground, so a program keeps them until the ground's change.
 	 */
 	private static void bindGroundFog(final ShaderProgram shader, final MdxLocations locations,
-			final GroundFog groundFog) {
+			final MdxComplexInstance instance) {
 		if (locations.groundFog == -1) {
 			return;
 		}
+		final GroundFog groundFog = instance.groundFog;
 		final float[] placement = groundFog != null ? groundFog.bindGroundFog(GROUND_FOG_OF_WAR_MAP_UNIT) : null;
-		final boolean on = placement != null;
-		if (on && (placement != locations.groundFogPlacement)) {
+		if ((placement != null) && (placement != locations.groundFogPlacement)) {
 			shader.setUniformi(locations.groundFogOfWarMap, GROUND_FOG_OF_WAR_MAP_UNIT);
 			shader.setUniformf(locations.groundMapping, placement[0], placement[1], placement[2], placement[3]);
 			shader.setUniformf(locations.fogTexel, placement[4], placement[5]);
+			shader.setUniform4fv(locations.foggedObject, placement, 6, 4);
+			shader.setUniform4fv(locations.maskedObject, placement, 10, 4);
+			shader.setUniformf(locations.boundaryObject, placement[14], placement[15], placement[16]);
+			shader.setUniformf(locations.foggedBoundaryObject, placement[17], placement[18], placement[19]);
 			locations.groundFogPlacement = placement;
 		}
-		if (on != locations.groundFogOn) {
-			shader.setUniformf(locations.groundFog, on ? 1f : 0f);
-			locations.groundFogOn = on;
+		final int mode = placement == null ? 0
+				: groundFog.groundFogMode(instance.worldLocation.x, instance.worldLocation.y);
+		if (mode != locations.groundFogMode) {
+			shader.setUniformf(locations.groundFog, mode);
+			locations.groundFogMode = mode;
 		}
 	}
 
@@ -72,29 +81,43 @@ public class BatchGroup extends GenericGroup {
 	 * program, the lights, the bones and the buffers ready for it is many calls into the driver.
 	 */
 	private boolean anyBatchShown(final MdxComplexInstance instance) {
-		final List<Batch> batches = this.model.batches;
-		final int[] indices = getObjectArray();
-		if (this.hd) {
-			for (final int index : indices) {
-				final Batch batch = batches.get(index);
-				if ((instance.geosetColors[batch.geoset.index][3] > 0.01)
-						&& (instance.layerAlphas[batch.material.layers.get(0).index] > 0)) {
-					return true;
-				}
-			}
-			return false;
-		}
-		final List<Integer> replaceables = this.model.replaceables;
-		for (final int index : indices) {
-			final Batch batch = batches.get(index);
-			final int layerIndex = batch.layer.index;
-			if ((instance.geosetColors[batch.geoset.index][3] > 0.01) && (instance.layerAlphas[layerIndex] > 0.01)
-					&& !(instance.teamGlowHidden
-							&& (replaceables.get(instance.layerTextures[layerIndex]) == 2))) {
+		for (final int index : getObjectArray()) {
+			if (isShown(instance, index)) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** Whether one batch of the group is shown by its geoset and layer alphas. */
+	boolean isShown(final MdxComplexInstance instance, final int index) {
+		final Batch batch = this.model.batches.get(index);
+		if (instance.geosetColors[batch.geoset.index][3] <= 0.01) {
+			return false;
+		}
+		if (this.hd) {
+			final Layer diffuseLayer = batch.material.layers.get(0);
+			return !diffuseLayer.shadowOnly && (instance.layerAlphas[diffuseLayer.index] > 0);
+		}
+		final int layerIndex = batch.layer.index;
+		return (instance.layerAlphas[layerIndex] > 0.01) && !(instance.teamGlowHidden
+				&& (this.model.replaceables.get(instance.layerTextures[layerIndex]) == 2));
+	}
+
+	/**
+	 * Measured on 1.29: the colour of a geoset animation does not tint a layer that modulates, its alpha still fades it.
+	 *
+	 * @param white room for the answer of a modulating layer
+	 */
+	static float[] shownGeosetColor(final int filterMode, final float[] geosetColor, final float[] white) {
+		if (filterMode != MdlxLayer.FilterMode.MODULATE.ordinal()) {
+			return geosetColor;
+		}
+		white[0] = 1;
+		white[1] = 1;
+		white[2] = 1;
+		white[3] = geosetColor[3];
+		return white;
 	}
 
 	@Override
@@ -164,12 +187,18 @@ public class BatchGroup extends GenericGroup {
 				: lightManager.getUnitLightsTexture();
 
 		lightsTexture.bind(14);
+		final int pass = DrawState.getPass();
+		if ((pass == 0) || (locations.pass != pass)) {
+			locations.pass = pass;
+			scene.fogSettings.uploadUniforms(shader, locations.fogColor, locations.fogParams, locations.fogHeight,
+					locations.fogOrigin);
+		}
 		shader.setUniformi(locations.lightTexture, 14);
 		shader.setUniformf(locations.lightCount,
 				groundShading != null ? lightManager.getTerrainLightCount() : lightManager.getUnitLightCount());
 		shader.setUniformf(locations.lightTextureHeight, lightsTexture.getHeight());
 
-		// Instances of models with no bones don't have a bone texture.
+		// Instances of models with neither bones nor a mesh don't have a bone texture.
 		if (instance.bindBones(shader, locations)) {
 			shader.setUniformf(locations.hasBones, 1);
 		}
@@ -188,8 +217,9 @@ public class BatchGroup extends GenericGroup {
 			shader.setUniformi(locations.teamColorMap, 4);
 			shader.setUniformi(locations.environmentMap, HdEnvironmentMaps.UNIT);
 			environmentMapOverride = lightManager.getEnvironmentMap();
-			scene.fogSettings.uploadUniforms(shader, locations.fogColor, locations.fogParams, locations.fogHeight,
-					locations.fogOrigin);
+			if (environmentMapOverride != null) {
+				shader.setUniformf(locations.environmentLevels, HdEnvironmentMaps.LAST_LEVEL);
+			}
 			shader.setUniformf(locations.iblParams, HD_IBL_STRENGTH * lightManager.getHdIblScale(), HD_NIGHT_AMBIENT,
 					lightManager.getHdSpecularScale());
 			shader.setUniform4fv(locations.vertexColor, instance.vertexColor, 0, instance.vertexColor.length);
@@ -198,7 +228,7 @@ public class BatchGroup extends GenericGroup {
 				groundShading.bindGroundShading(shader, GROUND_SHADOW_MAP_UNIT, GROUND_FOG_OF_WAR_MAP_UNIT);
 			}
 			else {
-				bindGroundFog(shader, locations, instance.groundFog);
+				bindGroundFog(shader, locations, instance);
 			}
 			final float[] tone = lightManager.getHdTone();
 			if (tone != null) {
@@ -231,7 +261,7 @@ public class BatchGroup extends GenericGroup {
 				final float[] geosetColor = instance.geosetColors[geoset.index];
 				final float layerAlpha = instance.layerAlphas[diffuseLayer.index];
 
-				if ((geosetColor[3] > 0.01) && (layerAlpha > 0)) {
+				if ((geosetColor[3] > 0.01) && (layerAlpha > 0) && !diffuseLayer.shadowOnly) {
 					shader.setUniformf(locations.layerAlpha, layerAlpha * geosetColor[3]);
 					shader.setUniformf(locations.filterMode, diffuseLayer.filterMode);
 					final float unshaded = diffuseLayer.unshaded != 0 ? 1f : 0f;
@@ -264,84 +294,32 @@ public class BatchGroup extends GenericGroup {
 					final int teamColorId = instance.layerTextures[teamColorLayer.index];
 					final int environmentMapId = instance.layerTextures[environmentMapLayer.index];
 
-					final Texture diffuseTexture;
-					final Texture normalsTexture;
-					final Texture ormTexture;
-					final Texture emissiveTexture = textures.get(emissiveId);
-					final Texture teamColorTexture;
-					final Texture environmentMapTexture = textures.get(environmentMapId);
+					final Texture diffuseTexture = hdDiffuse(instance, diffuseId);
+					final Texture normalsTexture = hdMap(instance.replaceableTextures_normal, normalsLayer, normalsId);
+					final Texture ormTexture = hdMap(instance.replaceableTextures_orm, ormLayer, ormId);
+					final Texture emissiveTexture = emissiveLayer.textureless ? null : textures.get(emissiveId);
+					final Texture teamColorTexture = hdMap(instance.replaceableTextures, teamColorLayer, teamColorId);
+					final Texture environmentMapTexture = environmentMapLayer.textureless ? null
+							: textures.get(environmentMapId);
 
-					{
-						final Integer replaceable = replaceables.get(diffuseId);
-						if ((replaceable > 0) && (replaceable < WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT)
-								&& (instance.replaceableTextures_diffuse != null)
-								&& (instance.replaceableTextures_diffuse[replaceable] != null)) {
-							diffuseTexture = instance.replaceableTextures_diffuse[replaceable];
-						}
-						else {
-							diffuseTexture = textures.get(diffuseId);
-						}
-					}
-
-					{
-						final Integer replaceable = replaceables.get(normalsId);
-						if ((replaceable > 0) && (replaceable < WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT)
-								&& (instance.replaceableTextures_normal != null)
-								&& (instance.replaceableTextures_normal[replaceable] != null)) {
-							normalsTexture = instance.replaceableTextures_normal[replaceable];
-						}
-						else {
-							normalsTexture = textures.get(normalsId);
-						}
-					}
-
-					{
-						final Integer replaceable = replaceables.get(ormId);
-						if ((replaceable > 0) && (replaceable < WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT)
-								&& (instance.replaceableTextures_orm != null)
-								&& (instance.replaceableTextures_orm[replaceable] != null)) {
-							ormTexture = instance.replaceableTextures_orm[replaceable];
-						}
-						else {
-							ormTexture = textures.get(ormId);
-						}
-					}
-
-					final Integer replaceable = replaceables.get(teamColorId);
-					if ((replaceable > 0) && (replaceable < WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT)
-							&& (instance.replaceableTextures[replaceable] != null)) {
-						teamColorTexture = instance.replaceableTextures[replaceable];
-					}
-					else {
-						teamColorTexture = textures.get(teamColorId);
-					}
-
-					// Not short-circuited: each of the three that was let go is asked for at once.
-					if (isPending(gl, diffuseTexture) | isPending(gl, normalsTexture) | isPending(gl, ormTexture)) {
+					// Not short-circuited: each of the four that was let go is asked for at once.
+					if (isPending(gl, diffuseTexture) | isPending(gl, normalsTexture) | isPending(gl, ormTexture)
+							| isPending(gl, teamColorTexture)) {
 						continue;
 					}
-					webGL.bindTexture(diffuseTexture, 0);
-					if (isFallback(normalsTexture)) {
-						webGL.bindNeutralNormal(1);
-					}
-					else {
-						webGL.bindTexture(normalsTexture, 1);
-					}
-					if (isFallback(ormTexture)) {
-						webGL.bindNeutralOrm(2);
-					}
-					else {
-						webGL.bindTexture(ormTexture, 2);
-					}
+					webGL.bindTexture(diffuseTexture, 0, colorStandIn(diffuseLayer.filterMode));
+					webGL.bindTexture(normalsTexture, 1, StandIn.NORMAL);
+					webGL.bindTexture(ormTexture, 2, StandIn.ORM);
 					// The grey stand-in suits a diffuse map, but as light it would wash the model out: a missing
 					// emissive map emits nothing and a missing environment map reflects nothing.
-					webGL.bindTexture(isFallback(emissiveTexture) ? null : emissiveTexture, 3);
-					webGL.bindTexture(teamColorTexture, 4);
+					webGL.bindTexture(emissiveTexture, 3, StandIn.BLACK);
+					webGL.bindTexture(teamColorTexture, 4, StandIn.WHITE);
 					if (environmentMapOverride != null) {
 						webGL.bindPlain(environmentMapOverride, HdEnvironmentMaps.UNIT);
 					}
 					else {
-						webGL.bindTexture(isFallback(environmentMapTexture) ? null : environmentMapTexture, 5);
+						webGL.bindTexture(environmentMapTexture, 5, StandIn.BLACK);
+						shader.setUniformf(locations.environmentLevels, lastLevel(environmentMapTexture));
 					}
 
 					if (instance.vertexColor[3] < 1.0f) {
@@ -366,7 +344,7 @@ public class BatchGroup extends GenericGroup {
 				groundShading.bindGroundShading(shader, GROUND_SHADOW_MAP_UNIT, GROUND_FOG_OF_WAR_MAP_UNIT);
 			}
 			else {
-				bindGroundFog(shader, locations, instance.groundFog);
+				bindGroundFog(shader, locations, instance);
 			}
 
 			for (final int index : getObjectArray()) {
@@ -388,13 +366,12 @@ public class BatchGroup extends GenericGroup {
 					final int layerTexture = instance.layerTextures[layerIndex];
 					final float[] uvAnim = instance.uvAnims[layerIndex];
 
-					shader.setUniform4fv(locations.geosetColor, geosetColor, 0, geosetColor.length);
+					shader.setUniform4fv(locations.geosetColor,
+							shownGeosetColor(layer.filterMode, geosetColor, this.modulateColor), 0, geosetColor.length);
 
 					shader.setUniformf(locations.layerAlpha, layerAlpha);
 					shader.setUniformi(locations.unshaded, layer.unshaded != 0 ? 1 : 0);
 					shader.setUniformi(locations.unfogged, layer.unfogged != 0 ? 1 : 0);
-					scene.fogSettings.uploadUniforms(shader, locations.fogColor, locations.fogParams, locations.fogHeight,
-							locations.fogOrigin);
 
 					shader.setUniform2fv(locations.uvTrans, uvAnim, 0, 2);
 					shader.setUniform2fv(locations.uvRot, uvAnim, 2, 2);
@@ -432,7 +409,8 @@ public class BatchGroup extends GenericGroup {
 						continue;
 					}
 					PerfStats.count(PerfStats.Count.BATCH_DRAWS, 1);
-					viewer.webGL.bindTexture(texture, 0);
+					webGL.bindTexture(texture, 0,
+							instance.additiveOverrideMeshMode ? StandIn.BLACK : colorStandIn(layer.filterMode));
 
 					if (!DrawState.holdsAttributes(geoset.layout(layer.coordId), layer.coordId, shader)) {
 						if (skinningType == SkinningType.ExtendedVertexGroups) {
@@ -467,8 +445,45 @@ public class BatchGroup extends GenericGroup {
 		}
 	}
 
-	private static boolean isFallback(final Texture texture) {
-		return (texture != null) && texture.isFallback();
+	/** The number of the smallest level a texture of its size has, a single texel. */
+	private static int lastLevel(final Texture texture) {
+		final int side = texture == null ? 1 : Math.max(1, Math.max(texture.getWidth(), texture.getHeight()));
+		return 31 - Integer.numberOfLeadingZeros(side);
+	}
+
+	/** What a layer shows of a colour map that is missing: not black, but what its filter mode makes the least of. */
+	static StandIn colorStandIn(final int filterMode) {
+		switch (filterMode) {
+		case 3: // additive
+		case 4: // add alpha
+			return StandIn.BLACK;
+		case 5: // modulate
+			return StandIn.WHITE;
+		default:
+			return StandIn.GREY;
+		}
+	}
+
+	/** The map of an HD layer: the instance's own for a replaceable one, or null when the file names none. */
+	private Texture hdMap(final Texture[] replaced, final Layer layer, final int textureId) {
+		final Texture own = replacement(replaced, textureId);
+		return (own != null) || layer.textureless ? own : this.model.getTextures().get(textureId);
+	}
+
+	/** The diffuse map, which may be the team colour itself; where the file names none it is the model's first texture. */
+	private Texture hdDiffuse(final MdxComplexInstance instance, final int textureId) {
+		Texture own = replacement(instance.replaceableTextures_diffuse, textureId);
+		if (own == null) {
+			own = replacement(instance.replaceableTextures, textureId);
+		}
+		return own != null ? own : this.model.getTextures().get(textureId);
+	}
+
+	private Texture replacement(final Texture[] replaced, final int textureId) {
+		final int replaceable = this.model.replaceables.get(textureId);
+		return (replaced != null) && (replaceable > 0) && (replaceable < WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT)
+				? replaced[replaceable]
+				: null;
 	}
 
 	/**
@@ -610,29 +625,21 @@ public class BatchGroup extends GenericGroup {
 	private void bindCutoutTexture(final MdxComplexInstance instance, final Layer layer) {
 		final MdxModel model = this.model;
 		final List<Texture> textures = model.getTextures();
-		final List<Integer> replaceables = model.replaceables;
 		final int textureId = instance.layerTextures[layer.index];
-		final Integer replaceable = replaceables.get(textureId);
-		Texture texture = null;
-		if ((replaceable > 0) && (replaceable < WarsmashConstants.REPLACEABLE_TEXTURE_LIMIT)) {
-			if (this.hd) {
-				if (instance.replaceableTextures_diffuse != null) {
-					texture = instance.replaceableTextures_diffuse[replaceable];
-				}
-			}
-			else {
-				texture = instance.replaceableTextures[replaceable];
-			}
+		Texture texture;
+		if (this.hd) {
+			texture = hdDiffuse(instance, textureId);
 		}
-		if (texture == null) {
-			texture = textures.get(textureId);
-			if (!this.hd) {
+		else {
+			texture = replacement(instance.replaceableTextures, textureId);
+			if (texture == null) {
+				texture = textures.get(textureId);
 				final Texture mapped = instance.textureMapper.get(texture);
 				if (mapped != null) {
 					texture = mapped;
 				}
 			}
 		}
-		model.viewer.webGL.bindTexture(texture, 0);
+		model.viewer.webGL.bindTexture(texture, 0, StandIn.GREY);
 	}
 }

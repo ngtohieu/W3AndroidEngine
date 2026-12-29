@@ -175,6 +175,21 @@ class DamagedSoundsTest {
 		});
 	}
 
+	/** A long sound is given room once, for the samples its last page counts, and not the usual share of its file. */
+	@Test
+	void aLongOggTakesTheRoomItsLastPageTells() {
+		final int samples = 2_500_000;
+		final byte[] file = Arrays.copyOf(ogg(), 3 << 20);
+		ByteBuffer.wrap(file, file.length - 28, 28).order(ByteOrder.LITTLE_ENDIAN).put("OggS".getBytes())
+				.put((byte) 0).put((byte) 4).putLong(samples);
+		final com.sun.management.ThreadMXBean memory = (com.sun.management.ThreadMXBean) ManagementFactory
+				.getThreadMXBean();
+		final long before = memory.getThreadAllocatedBytes(Thread.currentThread().getId());
+		Ogg.decode(new ByteArrayInputStream(file));
+		final long used = memory.getThreadAllocatedBytes(Thread.currentThread().getId()) - before;
+		assertTrue(used < (12 << 20), used + " bytes");
+	}
+
 	@Test
 	void aDamagedWav() {
 		final ByteArrayOutputStream samples = new ByteArrayOutputStream();

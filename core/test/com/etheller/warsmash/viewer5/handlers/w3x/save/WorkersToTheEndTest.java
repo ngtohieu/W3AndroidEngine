@@ -159,7 +159,7 @@ class WorkersToTheEndTest {
 			final CUnit haunted = story.place("x0m2", 0, x, y);
 			haunted.getOverlayedGoldMineData().setParentMine(beneath, beneath.getGoldMineData());
 			beneath.setHidden(true);
-			beneath.setPaused(true);
+			beneath.setPaused(true, story.game);
 			return haunted;
 		}
 

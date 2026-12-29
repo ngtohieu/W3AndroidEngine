@@ -115,6 +115,7 @@ public class CAbilityAcidBomb extends CAbilityTargetSpellBase {
 				});
 		corrode(simulation, caster, center, this.primaryDamage);
 		for (final CUnit other : others) {
+			other.raiseSpellEffectHitEvents(simulation, caster, 1);
 			corrode(simulation, caster, other, this.secondaryDamage);
 		}
 	}

@@ -236,7 +236,7 @@ final class RegionNatives extends CommonNatives {
 
 		jassProgramVisitor.getJassNativeManager().createNative("CreateRegion",
 				(arguments, globalScope, triggerScope) -> {
-					return newHandle(regionType, new CRegion());
+					return newHandle(regionType, this.simulation.getRegionManager().createRegion());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("RemoveRegion",
 				(arguments, globalScope, triggerScope) -> {
@@ -416,9 +416,11 @@ final class RegionNatives extends CommonNatives {
 					if (whichLocation == null) {
 						return RealJassValue.ZERO;
 					}
-					return RealJassValue
-							.of(war3MapViewer.simulation.getTerrainData().getLocationZ(whichLocation.x,
-									whichLocation.y));
+					final float ground = war3MapViewer.simulation.getTerrainData().getLocationZ(whichLocation.x,
+							whichLocation.y);
+					final float walkable = war3MapViewer.getWalkableSurfaces().getHeight(whichLocation.x,
+							whichLocation.y, war3MapViewer.simulation.getGameTurnTick());
+					return RealJassValue.of(walkable > ground ? walkable : ground);
 				});
 	}
 

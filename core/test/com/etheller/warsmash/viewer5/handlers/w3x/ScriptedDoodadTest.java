@@ -70,7 +70,7 @@ class ScriptedDoodadTest {
 	}
 
 	private static MdxComplexInstance instance(final War3MapViewer viewer, final int index) {
-		return (MdxComplexInstance) viewer.doodads.get(index).instance;
+		return (MdxComplexInstance) viewer.doodads.get(index).getInstance();
 	}
 
 	private static List<SavedLook> looks(final War3MapViewer viewer) {

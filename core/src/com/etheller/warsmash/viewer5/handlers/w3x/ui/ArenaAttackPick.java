@@ -55,6 +55,15 @@ final class ArenaAttackPick {
 	 */
 	static int pick(final int chosen, final boolean chosenAttackable, final float heroX, final float heroY,
 			final float radius, final Candidates candidates) {
+		return pick(chosen, chosenAttackable, heroX, heroY, radius, candidates, false);
+	}
+
+	/**
+	 * As {@link #pick(int, boolean, float, float, float, Candidates)}; with heroesOnly the search takes only enemy
+	 * heroes (the caller lets a chosen unit through only when it is one).
+	 */
+	static int pick(final int chosen, final boolean chosenAttackable, final float heroX, final float heroY,
+			final float radius, final Candidates candidates, final boolean heroesOnly) {
 		if ((chosen != 0) && chosenAttackable) {
 			return chosen;
 		}
@@ -63,6 +72,9 @@ final class ArenaAttackPick {
 		int bestRank = Integer.MAX_VALUE;
 		float bestDistance = Float.MAX_VALUE;
 		for (int i = 0; i < candidates.count(); i++) {
+			if (heroesOnly && !candidates.hero(i)) {
+				continue;
+			}
 			final float dx = candidates.x(i) - heroX;
 			final float dy = candidates.y(i) - heroY;
 			final float distance = (dx * dx) + (dy * dy);
@@ -104,6 +116,39 @@ final class ArenaAttackPick {
 	 * @return the handle of the unit to deny, or 0 when none is in the circle
 	 */
 	static int pickDeny(final float heroX, final float heroY, final float radius, final Candidates deniable) {
+		return closest(heroX, heroY, radius, deniable);
+	}
+
+	/**
+	 * The share of a hit's damage a unit takes through its armor, by the game's armor formula; a negative armor takes
+	 * more.
+	 */
+	static float armorShare(final float defense, final float armorConstant) {
+		if (defense >= 0) {
+			return 1f - ((defense * armorConstant) / (1 + (armorConstant * defense)));
+		}
+		return 2f - (float) Math.pow(1f - armorConstant, -defense);
+	}
+
+	/**
+	 * Whether one hit of at least this damage (before the armor class and the armor, which the share tells) takes the
+	 * rest of the unit's life. The weakest hit counts, so the pick is a last hit for certain, not on a good roll.
+	 */
+	static boolean killable(final float life, final float weakestDamage, final float share) {
+		return (life > 0) && (weakestDamage > 0) && (life <= (weakestDamage * share));
+	}
+
+	/**
+	 * The enemy unit the Last Hit button attacks: of the units one hit takes the life of (the caller lets only those
+	 * through), the closest one inside the circle, an equal distance keeping the lower handle.
+	 *
+	 * @return the handle of the unit to attack, or 0 when none is in the circle
+	 */
+	static int pickLastHit(final float heroX, final float heroY, final float radius, final Candidates killable) {
+		return closest(heroX, heroY, radius, killable);
+	}
+
+	private static int closest(final float heroX, final float heroY, final float radius, final Candidates deniable) {
 		final float limit = radius * radius;
 		int best = -1;
 		float bestDistance = Float.MAX_VALUE;

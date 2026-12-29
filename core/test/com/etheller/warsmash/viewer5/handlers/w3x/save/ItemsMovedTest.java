@@ -204,7 +204,7 @@ class ItemsMovedTest {
 		assertEquals(other, rune.getContainedUnit());
 		game.call("UnitAddItem", pack, item(game, "xi01"));
 		game.call("UnitAddItem", pack, item(game, "xi02"));
-		assertFalse(pack.getInventoryData().hasRoomFor(game.game, rune));
+		assertFalse(pack.getInventoryData().hasRoomFor(game.game, pack, rune));
 		assertFalse(flag(game.call("UnitAddItem", pack, rune)));
 		assertEquals(other, rune.getContainedUnit());
 		final CItem lying = item(game, "xi04");

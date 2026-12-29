@@ -11,6 +11,7 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
  * What the steps of a skip would have shown that can last beyond them: the art of buffs and areas, lightning, splats,
@@ -105,6 +106,15 @@ final class SkippedArt {
 			if ((this.made != null) && !Float.isNaN(this.height)) {
 				this.made.setHeight(this.height);
 			}
+		}
+
+		@Override
+		public void removeAtOnce() {
+			if (this.made != null) {
+				this.made.removeAtOnce();
+				this.made = null;
+			}
+			remove();
 		}
 
 		@Override
@@ -214,7 +224,7 @@ final class SkippedArt {
 		if (duration < 0) {
 			return keep(new Lightning(source, target, Integer.MAX_VALUE, () -> maker.apply(duration)));
 		}
-		final int steps = (int) Math.ceil(duration / WarsmashConstants.SIMULATION_STEP_TIME);
+		final int steps = CTimer.ceilSteps(duration);
 		return keep(new Lightning(source, target, now + steps,
 				() -> maker.apply(duration - ((this.tick - now) * WarsmashConstants.SIMULATION_STEP_TIME))));
 	}

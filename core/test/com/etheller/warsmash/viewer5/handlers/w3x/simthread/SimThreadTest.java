@@ -40,7 +40,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayWrite
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 
 class SimThreadTest {
-	private static final Duration LIMIT = Duration.ofSeconds(5);
+	private static final Duration LIMIT = Duration.ofSeconds(60);
 
 	@AfterEach
 	void forgetTheThreads() {

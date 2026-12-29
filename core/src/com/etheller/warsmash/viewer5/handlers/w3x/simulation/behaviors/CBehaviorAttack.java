@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -130,9 +131,16 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	 */
 	public boolean continuesSwing(final CUnitAttack attack, final AbilityTarget target) {
 		return (this.damagePointLaunchTime != 0) && (this.unit.getCurrentBehavior() == this) && (this.unitAttack == attack)
-				&& (this.target == target) && (this.highlightOrderId == OrderIds.attack) && (this.forcedModifier == null)
+				&& (this.target == target)
+				&& ((this.highlightOrderId == OrderIds.attack) || (this.highlightOrderId == OrderIds.attackonce))
+				&& (this.forcedModifier == null)
 				&& !this.autoAcquired
 				&& !this.unit.isDead();
+	}
+
+	/** Whether the unit is in its attack, between two swings too, and not still on its way or waiting for the first swing. */
+	public boolean isAttackBegun() {
+		return (this.unit.getCurrentBehavior() == this) && (this.thisOrderCooldownEndTime != 0);
 	}
 
 	/** The swing goes on as the unit's own order now: nothing is left of what it was started for. */
@@ -244,10 +252,44 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		// too) attacks from there, while one walking up stops only in range.
 		final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
 		final double distance = this.unit.distance(this.target);
-		final boolean reached = ((targetUnit != null) && targetUnit.isBuilding())
-				? ((distance <= range) || (this.besideAtOrder && isAtOrderPoint() && this.unit.isBesideBuilding(targetUnit)))
-				: this.unit.canReach(this.target, range);
-		return reached && (distance >= this.unit.getMinimumAttackRange());
+		final boolean reached;
+		if ((targetUnit != null) && targetUnit.isBuilding()) {
+			reached = (distance <= range)
+					|| (this.besideAtOrder && isAtOrderPoint() && this.unit.isBesideBuilding(targetUnit));
+		}
+		else if ((this.target instanceof CDestructable) && this.unitAttack.getWeaponType().isRanged()) {
+			reached = reachesDestructable((CDestructable) this.target, range);
+		}
+		else {
+			reached = this.unit.canReach(this.target, range);
+		}
+		return reached && (distance >= this.unit.getMinimumAttackRange()) && !isStillLookingForTarget(simulation);
+	}
+
+	/**
+	 * Measured on 1.29: a ranged weapon reaches a destructable from its range and a cell off the centre, whatever the
+	 * size of the attacker, not from the edge of its pathing, which for a gate lies far further out.
+	 */
+	private boolean reachesDestructable(final CDestructable destructable, final float range) {
+		final double reach = range + 32f;
+		return (this.unit.distanceSquaredNoCollision(destructable.getX(), destructable.getY()) <= (reach * reach))
+				|| this.unit.isFootprintBeside(destructable);
+	}
+
+	/**
+	 * An enemy in range that the owner has not seen since the order does not end the order: in 1.29 the unit keeps it and
+	 * walks on, here until it sees the enemy.
+	 */
+	private boolean isStillLookingForTarget(final CSimulation simulation) {
+		if (this.targetSeen || this.throughFog || isDisableMove() || this.unit.isMovementDisabled()
+				|| !(this.target instanceof CUnit) || !isOrderedOntoTarget(simulation)) {
+			return false;
+		}
+		final CUnit targetUnit = (CUnit) this.target;
+		final CBehaviorMove walk = this.unit.getMoveBehavior();
+		return (walk != null) && !walk.hasSightedFollowedUnit() && !targetUnit.isDead() && !targetUnit.isHidden()
+				&& !targetUnit.isRemovedFromGame() && (targetUnit.getInvisLevels() == 0)
+				&& !targetUnit.isVisible(simulation, this.unit.getPlayerIndex());
 	}
 
 	private boolean isAtOrderPoint() {
@@ -261,6 +303,10 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	public void markAutoAcquired() {
 		this.autoAcquired = true;
 		this.throughFog = true;
+	}
+
+	boolean isThroughFog() {
+		return this.throughFog;
 	}
 
 	/** A chase that keeps its target while the fog hides it (attacking back an unseen attacker). */
@@ -506,7 +552,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		final double now = CTimer.currentTime(simulation);
 		this.swingCooldownTime = cooldownTime;
 		this.swingSpeed = this.unitAttack.getTotalAttackSpeedPercent();
-		this.cooldownReadyTime = now + CTimer.exactLength(cooldownTime);
+		this.cooldownReadyTime = CTimer.timeAfter(now, cooldownTime);
 		final int cooldownEndTick = Math.max(currentTurnTick + 1, (int) StrictMath
 				.ceil((this.cooldownReadyTime / WarsmashConstants.SIMULATION_STEP_TIME) - TIME_EPSILON) - 1);
 		this.unit.setCooldownEndTime(cooldownEndTick);

@@ -223,6 +223,15 @@ public final class LauncherOptions {
 	public static final Row PERF_INDICATOR = new Row("options_perf_indicator", Kind.RADIO, KEY_PERF_INDICATOR,
 			PERF_FPS, "options_perf_off", "options_perf_fps", "options_perf_full").applies(Applies.LIVE);
 
+	public static final Row SHOW_CLOCK = check("options_show_clock", "showClock", false).tip("options_show_clock_tip")
+			.applies(Applies.LIVE);
+	public static final Row SHOW_ACTIONS = check("options_show_apm", "showApm", false).tip("options_show_apm_tip")
+			.applies(Applies.LIVE);
+
+	/** Offered only where the device tells how hot it is. */
+	public static final Row HEAT_RELIEF = check("options_heat", "heatRelief", false).tip("options_heat_tip")
+			.applies(Applies.NEXT_GAME);
+
 	/** The shadow quality the stored unit shadows and shadows on models make. */
 	public static int shadowQuality(final EngineSettings engine) {
 		final int mode = UNIT_SHADOWS.value(engine);
@@ -324,17 +333,40 @@ public final class LauncherOptions {
 	/** Stored the other way round, as the game's own "disable mouse scrolling" box. */
 	public static final Row EDGE_SCROLL = new Row("options_edge_scroll", Kind.CHECK, "mouseScrollDisabled", 0)
 			.inverted().applies(Applies.LIVE);
+	/** A ring where a finger goes down; the buttons show their presses themselves. */
+	public static final Row TOUCH_POINT = check("options_touch_point", "showTouchPoint", false)
+			.tip("options_touch_point_tip").applies(Applies.LIVE);
 	public static final Row TOOLTIPS = check("options_tooltips", "enhancedTooltips", true);
 	public static final Row HEALTH_BARS = check("options_health_bars", "statusBars", false);
+	public static final Row TEAM_HEALTH_BARS = check("options_team_health_bars", "teamColorBars", false);
 	public static final Row FORMATION = check("options_formation", "formationMovement", true);
 	public static final Row CINE_PORTRAITS = check("options_cine_portraits", "cinePortraits", false);
 	public static final Row HERO_BARS = check("options_hero_bars", "newHeroBars", true);
 
+	public static final String KEY_GOLDMINE_COUNTER = "goldmineCounter";
+	/** The player's workers counted under each gold mine; until chosen, on with the Reforged and DE graphics. */
+	public static final Row GOLDMINE_COUNTER = new Row("options_goldmine_counter", Kind.CHECK, KEY_GOLDMINE_COUNTER, 0)
+			.defaultedBy(engine -> engine.graphicsSet() != GraphicsSet.CLASSIC ? 1 : 0);
+
+	public static final String KEY_COOLDOWN_NUMBERS = "cooldownNumbers";
+	public static final Row COOLDOWN_NUMBERS = check("options_cooldown_numbers", KEY_COOLDOWN_NUMBERS, true)
+			.tip("options_cooldown_numbers_tip").applies(Applies.LIVE);
+
+	public static final String KEY_HERO_MINIMAP_COLORS = "heroMinimapColors";
+	public static final int HERO_COLORS_OF_PLAYERS = 0;
+	public static final int HERO_COLORS_BY_SIDE = 1;
+	/** Whether the heroes on the minimap have the colours of their players, or white, green and red by their side. */
+	public static final Row HERO_MINIMAP_COLORS = new Row("options_hero_dots", Kind.RADIO, KEY_HERO_MINIMAP_COLORS,
+			HERO_COLORS_OF_PLAYERS, "options_hero_dots_players", "options_hero_dots_sides").tip("options_hero_dots_tip")
+					.applies(Applies.LIVE);
+
 	/** Every engine setting of the table, each shown in exactly one place of the Options. */
 	public static final List<Row> ALL = Collections.unmodifiableList(Arrays.asList(PARTICLES, FIRE_QUALITY, SHADOW_QUALITY,
-			GAMMA, PERF_INDICATOR, SOUND_EFFECTS, SOUND_VOLUME, MUSIC, MUSIC_VOLUME, AMBIENT_SOUNDS,
-			MOVEMENT_SOUNDS, UNIT_SOUNDS, SUBTITLES, DRAG_SCROLL, KEY_SCROLL, EDGE_SCROLL, TOOLTIPS, HEALTH_BARS,
-			FORMATION, CINE_PORTRAITS, HERO_BARS));
+			GAMMA, PERF_INDICATOR, SHOW_CLOCK, SHOW_ACTIONS, HEAT_RELIEF, SOUND_EFFECTS, SOUND_VOLUME, MUSIC, MUSIC_VOLUME, AMBIENT_SOUNDS,
+			MOVEMENT_SOUNDS, UNIT_SOUNDS, SUBTITLES, DRAG_SCROLL, KEY_SCROLL, EDGE_SCROLL, TOUCH_POINT, TOOLTIPS, HEALTH_BARS,
+			TEAM_HEALTH_BARS,
+			FORMATION, CINE_PORTRAITS, HERO_BARS, GOLDMINE_COUNTER, COOLDOWN_NUMBERS,
+			HERO_MINIMAP_COLORS));
 
 	/** The tabs of the Options, in their order, as string resource names. */
 	public enum Tab {

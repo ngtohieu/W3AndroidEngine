@@ -555,6 +555,22 @@ public class SplatModel implements Comparable<SplatModel> {
 		/** Whether the vertices, and what is in the buffers, are still those of where it was, or of its height then. */
 		private boolean placeWaits;
 		private boolean heightWaits;
+		/**
+		 * While it waits, a box round what is still drawn of it and all places it was asked for at since: one test for
+		 * both, that needs none of the vertices.
+		 */
+		private boolean boxed;
+		/** Whether its place or height changed after the box was made. */
+		private boolean moved;
+		private boolean boxOnGround;
+		private float boxX0;
+		private float boxY0;
+		private float boxX1;
+		private float boxY1;
+		private float boxLow;
+		private float boxHigh;
+		private float boxAbove;
+		private int hidingPlane = -1;
 		private float[] centerOffset;
 
 		private SplatMover(final SplatModel splatModel) {
@@ -597,6 +613,7 @@ public class SplatModel implements Comparable<SplatModel> {
 			this.stale = 0;
 			this.placeWaits = false;
 			this.heightWaits = false;
+			this.boxed = false;
 			this.index = index;
 			this.vertices.clear();
 			this.uvs.clear();
@@ -618,6 +635,7 @@ public class SplatModel implements Comparable<SplatModel> {
 			// batches it is about to replace would do the work twice.
 			if (!this.hidden && !this.splatModel.rebuildPending()) {
 				this.placeWaits = true;
+				this.moved = true;
 				this.centerOffset = centerOffset;
 				this.splatModel.waiting = true;
 			}
@@ -641,25 +659,46 @@ public class SplatModel implements Comparable<SplatModel> {
 		}
 
 		private boolean isIn(final MarkView view) {
-			final float above = this.locs[4];
-			// the vertices lie on the corners of the ground around it
-			final float x0 = this.locs[0] - 128;
-			final float y0 = this.locs[1] - 128;
-			final float x1 = this.locs[2] + 128;
-			final float y1 = this.locs[3] + 128;
-			final float[] first = this.vertices.get(0);
-			final float[] last = this.vertices.get(this.vertices.size() - 1);
-			final float drawnHeight = this.absoluteHeights.get(0)[0];
-			final float height = this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT;
-			return isIn(view, x0, y0, x1, y1, height, above)
-					|| isIn(view, first[0], first[1], last[0], last[1], drawnHeight, above);
+			if (!this.boxed) {
+				this.boxed = true;
+				this.moved = true;
+				final float[] first = this.vertices.get(0);
+				final float[] last = this.vertices.get(this.vertices.size() - 1);
+				this.boxX0 = first[0];
+				this.boxY0 = first[1];
+				this.boxX1 = last[0];
+				this.boxY1 = last[1];
+				this.boxLow = Float.POSITIVE_INFINITY;
+				this.boxHigh = Float.NEGATIVE_INFINITY;
+				this.boxOnGround = false;
+				boxReaches(this.absoluteHeights.get(0)[0]);
+			}
+			if (this.moved) {
+				this.moved = false;
+				// the vertices lie on the corners of the ground around it
+				this.boxX0 = Math.min(this.boxX0, this.locs[0] - 128);
+				this.boxY0 = Math.min(this.boxY0, this.locs[1] - 128);
+				this.boxX1 = Math.max(this.boxX1, this.locs[2] + 128);
+				this.boxY1 = Math.max(this.boxY1, this.locs[3] + 128);
+				boxReaches(this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT);
+			}
+			final float low = this.boxOnGround ? Math.min(this.boxLow, view.getLowest()) : this.boxLow;
+			final float high = this.boxOnGround ? Math.max(this.boxHigh, view.getHighest()) : this.boxHigh;
+			this.hidingPlane = view.hidingPlane(this.boxX0, this.boxY0, this.boxX1, this.boxY1, low + this.boxAbove,
+					high + this.boxAbove, this.hidingPlane);
+			return this.hidingPlane < 0;
 		}
 
-		private static boolean isIn(final MarkView view, final float x0, final float y0, final float x1,
-				final float y1, final float height, final float above) {
+		private void boxReaches(final float height) {
+			this.boxAbove = this.locs[4];
 			// as the shader tells them apart
-			return height < -256 ? view.mayShow(x0, y0, x1, y1, above)
-					: view.mayShow(x0, y0, x1, y1, height + above, height + above);
+			if (height < -256) {
+				this.boxOnGround = true;
+			}
+			else {
+				this.boxLow = Math.min(this.boxLow, height);
+				this.boxHigh = Math.max(this.boxHigh, height);
+			}
 		}
 
 		public void setLocation(final float x, final float y, final float[] centerOffset) {
@@ -703,6 +742,7 @@ public class SplatModel implements Comparable<SplatModel> {
 
 		private void updateAfterMove(final float[] centerOffset) {
 			this.placeWaits = false;
+			this.boxed = false;
 			final float x0 = this.locs[0];
 			final float y0 = this.locs[1];
 			final float x1 = this.locs[2];
@@ -838,6 +878,7 @@ public class SplatModel implements Comparable<SplatModel> {
 			}
 			changed(STALE_VERTICES | STALE_UVS | STALE_FACES);
 			this.placeWaits = false;
+			this.boxed = false;
 			this.hidden = true;
 		}
 
@@ -859,6 +900,7 @@ public class SplatModel implements Comparable<SplatModel> {
 				this.heightIsAbsolute = absolute;
 				if (!this.splatModel.released && !this.splatModel.rebuildPending()) {
 					this.heightWaits = true;
+					this.moved = true;
 					this.splatModel.waiting = true;
 				}
 			}
@@ -866,6 +908,7 @@ public class SplatModel implements Comparable<SplatModel> {
 
 		private void updateAbsoluteHeightParams() {
 			this.heightWaits = false;
+			this.boxed = false;
 			final float height = this.heightIsAbsolute ? this.absoluteHeightValue : NO_ABS_HEIGHT;
 			for (final float[] absHeight : this.absoluteHeights) {
 				absHeight[0] = height;

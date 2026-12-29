@@ -218,7 +218,10 @@ public class JassAIEnvironment {
 			ai.setReplacementCount(integer(arguments, 0));
 			return null;
 		});
-		natives.createNative("DisablePathing", (arguments, globalScope, triggerScope) -> null);
+		natives.createNative("DisablePathing", (arguments, globalScope, triggerScope) -> {
+			ai.disablePathing();
+			return null;
+		});
 		natives.createNative("SetAmphibious", (arguments, globalScope, triggerScope) -> {
 			ai.setAmphibious();
 			return null;

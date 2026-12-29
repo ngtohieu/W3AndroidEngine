@@ -535,6 +535,24 @@ class SavedObjectGraphTest {
 		}
 	}
 
+	/** Which of its constructors a class names first is up to the machine. */
+	static final class CopyingList extends ArrayList<String> {
+		CopyingList(final int size, final List<String> from) {
+			this(size);
+			addAll(from.subList(0, from.size()));
+		}
+
+		CopyingList(final int size) {
+			super(size);
+		}
+	}
+
+	@Test
+	void aListThatCanAlsoBeMadeFromAnotherOneComesBack() throws IOException {
+		final CopyingList list = new CopyingList(2, java.util.Arrays.asList("a", "b"));
+		assertEquals(list, roundTrip(list, new Rules(), new Rules()));
+	}
+
 	@Test
 	void wholeNumbersStoredNarrowerKeepTheirValues() throws IOException {
 		final OldWidth old = new OldWidth();

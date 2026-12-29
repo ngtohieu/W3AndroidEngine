@@ -435,6 +435,67 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 		}
 	}
 
+	/** All the regions and links of one ground, for another game on it. */
+	static final class Made {
+		private final byte[] labels;
+		private final int[] regionBase;
+		private final byte[] regionCounts;
+		private final int[] regionCluster;
+		private final int[] regionLinkStart;
+		private final int[] regionLinkCount;
+		private final float[] regionCenterX;
+		private final float[] regionCenterY;
+		private final int[] linkTo;
+		private final int[] linkRect;
+
+		private Made(final RegionGraph from) {
+			this.labels = from.labels.clone();
+			this.regionBase = from.regionBase.clone();
+			this.regionCounts = from.regionCounts.clone();
+			final int regions = from.regionsUsed;
+			this.regionCluster = Arrays.copyOf(from.regionCluster, regions);
+			this.regionLinkStart = Arrays.copyOf(from.regionLinkStart, regions);
+			this.regionLinkCount = Arrays.copyOf(from.regionLinkCount, regions);
+			this.regionCenterX = Arrays.copyOf(from.regionCenterX, regions);
+			this.regionCenterY = Arrays.copyOf(from.regionCenterY, regions);
+			this.linkTo = Arrays.copyOf(from.linkTo, from.linksUsed);
+			this.linkRect = Arrays.copyOf(from.linkRect, from.linksUsed);
+		}
+	}
+
+	/** Once every cluster is made. */
+	Made made() {
+		return new Made(this);
+	}
+
+	/** Whether no region was made yet, so that {@link #makeAll} numbers them as in any other graph of the ground. */
+	boolean isUntouched() {
+		return this.regionsUsed == 0;
+	}
+
+	/** What {@link #makeAll} makes of the ground, which is the one the other graph was made on. */
+	void take(final Made made) {
+		final int regions = made.regionCluster.length;
+		while (this.regionCluster.length < regions) {
+			this.regionsUsed = this.regionCluster.length;
+			growRegions();
+		}
+		this.regionsUsed = regions;
+		growLinks(made.linkTo.length);
+		this.linksUsed = made.linkTo.length;
+		System.arraycopy(made.labels, 0, this.labels, 0, made.labels.length);
+		System.arraycopy(made.regionBase, 0, this.regionBase, 0, made.regionBase.length);
+		System.arraycopy(made.regionCounts, 0, this.regionCounts, 0, made.regionCounts.length);
+		Arrays.fill(this.linked, true);
+		System.arraycopy(made.regionCluster, 0, this.regionCluster, 0, regions);
+		System.arraycopy(made.regionLinkStart, 0, this.regionLinkStart, 0, regions);
+		System.arraycopy(made.regionLinkCount, 0, this.regionLinkCount, 0, regions);
+		System.arraycopy(made.regionCenterX, 0, this.regionCenterX, 0, regions);
+		System.arraycopy(made.regionCenterY, 0, this.regionCenterY, 0, regions);
+		System.arraycopy(made.linkTo, 0, this.linkTo, 0, this.linksUsed);
+		System.arraycopy(made.linkRect, 0, this.linkRect, 0, this.linksUsed);
+	}
+
 	int clustersToMake() {
 		int missing = 0;
 		for (final boolean made : this.linked) {

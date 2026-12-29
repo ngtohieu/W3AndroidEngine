@@ -370,12 +370,12 @@ class ComputerCastingRulesTest {
 		assertFalse(isCastAfterHit(sorceress, sorceress, caster));
 		caster.setMana(100);
 		assertTrue(isCastAfterHit(sorceress, sorceress, caster));
-		for (final float life : new float[] { 200, 451, 835, 3000 }) {
-			final Caster strong = unit(ENEMY, X + 100, Y, life);
-			TestObjects.set(TestObjects.get(strong, "stats"), "maximumMana", 0);
-			strong.setMana(0);
+		for (final float life : new float[] { 200, 420, 450, 451, 835, 3000 }) {
+			final Caster manaless = unit(ENEMY, X + 100, Y, life);
+			TestObjects.set(TestObjects.get(manaless, "stats"), "maximumMana", 0);
+			manaless.setMana(0);
 			step(30);
-			assertFalse(isCastAfterHit(sorceress, sorceress, strong), "life " + life);
+			assertEquals(life > 450, isCastAfterHit(sorceress, sorceress, manaless), "life " + life);
 		}
 	}
 
@@ -442,6 +442,51 @@ class ComputerCastingRulesTest {
 	}
 
 	@Test
+	void acidBombAndSoulBurnAnswerOnlyAHeroWhoHitsTheCaster() {
+		for (final int orderId : new int[] { OrderIds.acidbomb, OrderIds.soulburn }) {
+			final Caster caster = hero(COMPUTER, X, Y, 500);
+			spell(caster, orderId, "Area", 200);
+			final Caster friend = unit(COMPUTER, X + 100, Y, 420);
+			assertFalse(isCastAfterHit(caster, caster, unit(ENEMY, X + 100, Y, 420)));
+			final Caster foe = hero(ENEMY, X + 100, Y, 700);
+			assertFalse(isCastAfterHit(caster, friend, foe));
+			assertTrue(isCastAfterHit(caster, caster, foe));
+			step(60);
+		}
+	}
+
+	@Test
+	void theSpellsAgainstACrowdCountTheEnemiesAroundTheAttacker() {
+		crowd(OrderIds.clusterrockets, 3, false);
+		crowd(OrderIds.forkedlightning, 4, false);
+		crowd(OrderIds.monsoon, 5, true);
+		crowd(OrderIds.stampede, 5, true);
+	}
+
+	private void crowd(final int orderId, final int wanted, final boolean countsFlyers) {
+		final float y = Y + (this.nextHandleId * 100);
+		final Caster caster = hero(COMPUTER, X, y, 500);
+		spell(caster, orderId, "Area", 200);
+		final Caster friend = unit(COMPUTER, X - 100, y, 420);
+		final Caster foe = unit(ENEMY, X + 400, y, 420);
+		Caster last = null;
+		for (int i = 1; i < wanted; i++) {
+			assertFalse(isCastAfterHit(caster, caster, foe), orderId + " at " + i);
+			last = unit(ENEMY, X + 400, y + (i * 20), 420);
+		}
+		last.types.add(CUnitTypeJass.FLYING);
+		assertEquals(countsFlyers, isCastAfterHit(caster, caster, foe), orderId + " with a flyer");
+		step(60);
+		last.types.clear();
+		TestObjects.set(last, "structure", true);
+		assertFalse(isCastAfterHit(caster, caster, foe), orderId + " with a structure");
+		TestObjects.set(last, "structure", false);
+		assertFalse(isCastAfterHit(caster, friend, foe), orderId + " for a friend");
+		assertTrue(isCastAfterHit(caster, caster, foe), orderId + " at " + wanted);
+		step(60);
+	}
+
+	@Test
 	void theDeadAreRaisedAgainstAnAttackerOnTheGround() {
 		final Caster necromancer = unit(COMPUTER, X, Y, 305);
 		spell(necromancer, OrderIds.raisedead);
@@ -492,7 +537,7 @@ class ComputerCastingRulesTest {
 	}
 
 	@Test
-	void theHealOfAnotherUnitWaitsForThePlayersPause() {
+	void theHealOfAnotherUnitDoesNotWaitForThePlayersPause() {
 		final Caster first = unit(COMPUTER, X, Y, 290);
 		autocast(first, OrderIds.heal, "Cool", 10f);
 		final Caster second = unit(COMPUTER, X, Y + 1000, 290);
@@ -506,7 +551,7 @@ class ComputerCastingRulesTest {
 		final int start = this.game.getGameTurnTick() + 1;
 		step(60);
 		assertEquals(2, this.orders.size(), this.orders.toString());
-		assertEquals(start + CAST_TICKS + 19, Integer.parseInt(this.orders.get(1).split(":")[0]));
+		assertEquals(start, Integer.parseInt(this.orders.get(1).split(":")[0]));
 	}
 
 	private final class Caster extends CUnit {

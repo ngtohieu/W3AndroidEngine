@@ -132,6 +132,9 @@ public class CollapsedObjectData {
 	private static final int KEPT_LEVEL_NAMES = 100;
 	/** No map has an ability of so many levels; the lists of a damaged file's level would not fit in memory. */
 	private static final int HIGHEST_LEVEL = 1 << 20;
+	/** How many levels the standard ability table has columns for. */
+	private static final int STANDARD_COLUMNS = 4;
+	private static final War3ID LEVELS = War3ID.fromString("alev");
 	/** The data fields of an ability are DataA to DataI. */
 	private static final int LAST_DATA_POINTER = 9;
 
@@ -172,6 +175,9 @@ public class CollapsedObjectData {
 				problem("there is no such object");
 			}
 			else {
+				// Read before the changes: a custom object is still its standard one here, and so is a standard one.
+				final Map<Column, List<String>> standard = (this.levelColumns != null)
+						&& mayPassStandardLevels(gameObject, entry) ? this.levelColumns.lastStandard(gameObject) : null;
 				for (final Map.Entry<War3ID, List<Change>> changes : entry.getChanges()) {
 					final MetaField field = metaField(changes.getKey());
 					if (field == null) {
@@ -182,7 +188,7 @@ public class CollapsedObjectData {
 					applyChange(gameObject, changes.getKey(), changes.getValue(), field);
 				}
 				if (this.levelColumns != null) {
-					this.levelColumns.carryLastLevel(gameObject);
+					this.levelColumns.carryLastLevel(gameObject, standard);
 				}
 			}
 			if (!this.problems.isEmpty()) {
@@ -190,6 +196,18 @@ public class CollapsedObjectData {
 				DataErrors.report(DataErrors.BAD_ENTRY, object, object + ": " + String.join(", ", this.problems));
 				this.problems.clear();
 			}
+		}
+
+		private static boolean mayPassStandardLevels(final GameObject ability, final ObjectDataChangeEntry entry) {
+			if (LevelFieldNames.abilityLevels(ability) > STANDARD_COLUMNS) {
+				return true;
+			}
+			for (final Map.Entry<War3ID, List<Change>> changes : entry.getChanges()) {
+				if (LEVELS.equals(changes.getKey())) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		private void applyChange(final GameObject gameObject, final War3ID fieldId, final List<Change> changes,
@@ -317,9 +335,9 @@ public class CollapsedObjectData {
 	}
 
 	/**
-	 * A map ability with more levels than its data lists only holds the fields the author changed; the levels after the
-	 * last one that has a value for a field take that value (the area and targets of a level 16 stomp whose levels
-	 * 4 and 5 are the last the map wrote), instead of reading 0 and no targets.
+	 * A level above the fourth that a map does not write reads the standard ability's fourth column. Where the standard
+	 * ability has nothing there, the levels after the last one that has a value take that value (the area and targets
+	 * of a level 16 stomp whose levels 4 and 5 are the last the map wrote), instead of reading 0 and no targets.
 	 */
 	private static final class LevelColumns {
 		private final Map<String, Column> columns = new LinkedHashMap<>();
@@ -350,13 +368,43 @@ public class CollapsedObjectData {
 			}
 		}
 
-		private void carryLastLevel(final GameObject ability) {
+		/** The fourth column of the data fields, those where it is the last one that has a value. */
+		private Map<Column, List<String>> lastStandard(final GameObject ability) {
+			final Map<Column, List<String>> values = new HashMap<>();
+			for (final Column column : this.columns.values()) {
+				if ("Profile".equals(column.slk)) {
+					continue;
+				}
+				final String last = ability.getField(column.names.get(STANDARD_COLUMNS));
+				if (!last.isEmpty() && !"-".equals(last) && !"_".equals(last)
+						&& ability.getField(column.names.get(STANDARD_COLUMNS + 1)).isEmpty()) {
+					values.put(column, new ArrayList<>(ability.getFieldAsList(column.names.get(STANDARD_COLUMNS))));
+				}
+			}
+			return values;
+		}
+
+		private void carryLastLevel(final GameObject ability, final Map<Column, List<String>> standard) {
 			final int levels = LevelFieldNames.abilityLevels(ability);
 			if (levels < 2) {
 				return;
 			}
 			final int highest = ability.getHighestNamedLevel();
 			for (final Column column : this.columns.values()) {
+				final List<String> values = standard == null ? null : standard.get(column);
+				if (values != null) {
+					for (int level = STANDARD_COLUMNS + 1; level <= levels; level++) {
+						final String field = column.names.get(level);
+						if (ability.getField(field).isEmpty()) {
+							ability.clearFieldList(column.slk, field);
+							for (int k = 0; k < values.size(); k++) {
+								ability.setField(column.slk, field, values.get(k), k);
+							}
+						}
+					}
+					// Every level above the fourth has its value now.
+					continue;
+				}
 				ability.carryLastLevel(column.slk, column.names, levels, highest);
 			}
 		}

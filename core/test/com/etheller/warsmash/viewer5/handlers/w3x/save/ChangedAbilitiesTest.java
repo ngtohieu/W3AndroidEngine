@@ -53,7 +53,7 @@ class ChangedAbilitiesTest {
 	}
 
 	/** When it is done: at a step, or in an event of the cast, whose numbers no step before the end has. */
-	private static final int[] WHEN = { 4, 272, 273, 274, 276, 12, 40 };
+	private static final int[] WHEN = { 4, SpellStage.CHANNEL, SpellStage.CAST, SpellStage.EFFECT, SpellStage.ENDCAST, 12, 40 };
 
 	private static final class Told extends ScriptedAbilities {
 		private final What what;
@@ -86,7 +86,7 @@ class ChangedAbilitiesTest {
 
 		void heard(final ContinuedGame game, final String said) {
 			final String[] words = said.split(" ");
-			if (!words[0].equals("event") || !(this.when > 271)) {
+			if (!words[0].equals("event") || !SpellStage.OF_A_CAST.contains(this.when)) {
 				return;
 			}
 			if (words[1].equals(String.valueOf(this.when))
@@ -363,7 +363,7 @@ class ChangedAbilitiesTest {
 				if ((when != WHEN[0]) && ((what == What.TWO_COPIES) || (what == What.OTHER_BUFF))) {
 					continue;
 				}
-				if ((on != On.UNIT) && (when != 274) && (when != 12)) {
+				if ((on != On.UNIT) && (when != SpellStage.EFFECT) && (when != 12)) {
 					continue;
 				}
 				final Played one = play(new Told(id, COPY, what, when, true, on), loads);
@@ -376,7 +376,7 @@ class ChangedAbilitiesTest {
 					continue;
 				}
 				final boolean type = (what == What.TYPE) || (what == What.KEPT_AND_TYPE);
-				if (type && (when > 271)) {
+				if (type && SpellStage.OF_A_CAST.contains(when)) {
 					// whether the event came decides the type: a game without the ability has none to compare
 					continue;
 				}

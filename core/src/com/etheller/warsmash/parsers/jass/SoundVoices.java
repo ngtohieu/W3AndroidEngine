@@ -41,12 +41,13 @@ final class SoundVoices {
 		return path == null ? "" : path;
 	}
 
+	/** The voices of another language have other lengths: a replay goes by those of the machine it was played on. */
 	private float fileDuration(final String fileName) {
 		UnitSound.ScriptFile file = this.viewer.cachedScriptSoundFile(fileName);
 		if (file == null) {
 			file = this.link.onRender("CreateSound", () -> this.viewer.getScriptSoundFile(fileName));
 		}
-		return file.getDuration();
+		return this.viewer.replayedLocalValue(file.getDuration());
 	}
 
 	/** The length scripts see for a file, as GetSoundFileDuration reads it. */
@@ -54,9 +55,17 @@ final class SoundVoices {
 		return fileDuration(noneIfNull(fileName));
 	}
 
+	/** The lengths of the files as {@link #fileDuration} gives them. */
 	private SoundLabelInfo labelInfo(final String label) {
-		final SoundLabelInfo info = this.viewer.cachedSoundLabelInfo(label);
-		return info != null ? info : this.link.onRender("SoundLabelInfo", () -> this.viewer.getSoundLabelInfo(label));
+		SoundLabelInfo info = this.viewer.cachedSoundLabelInfo(label);
+		if (info == null) {
+			info = this.link.onRender("SoundLabelInfo", () -> this.viewer.getSoundLabelInfo(label));
+		}
+		final float[] durations = new float[info.getFileCount()];
+		for (int i = 0; i < durations.length; i++) {
+			durations[i] = this.viewer.replayedLocalValue(info.getDuration(i));
+		}
+		return new SoundLabelInfo(durations);
 	}
 
 	private SoundLabelParams labelParams(final String label) {

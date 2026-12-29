@@ -5,6 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.GL20;
 import com.etheller.warsmash.viewer5.GroundSplats;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.Texture;
@@ -31,12 +32,20 @@ final class MapGroundSplats implements GroundSplats {
 		}
 		final String key = "event:" + this.count++;
 		final SplatModel model = new SplatModel(Gdx.gl30, texture, new ArrayList<>(), this.terrain.centerOffset, null,
-				true, false, false, false);
+				keepsOwnLight(this.viewer.isPackageInterface(), blendDst), false, false, false);
 		model.setBlend(blendSrc, blendDst);
 		model.add(x - halfSize, y - halfSize, x + halfSize, y + halfSize, 1, this.terrain.centerOffset);
 		this.terrain.addSplatBatchModel(key, model);
 		this.keys.put(model, key);
 		return model;
+	}
+
+	/**
+	 * The original darkens a crater or a scorch mark with the hour as it does the ground it lies on; only a glow that is
+	 * added to the picture keeps its own light. The marks of a graphics package are left as they are.
+	 */
+	static boolean keepsOwnLight(final boolean packageInterface, final int blendDst) {
+		return packageInterface || (blendDst == GL20.GL_ONE);
 	}
 
 	@Override

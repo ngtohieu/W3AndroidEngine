@@ -18,7 +18,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.BehaviorTargetUnitVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectile;
@@ -33,6 +35,9 @@ class AutocastTargetTest {
 	private static final EnumSet<CTargetType> FRIENDS = EnumSet.of(CTargetType.GROUND, CTargetType.FRIEND,
 			CTargetType.SELF);
 	private static final EnumSet<CTargetType> ENEMIES = EnumSet.of(CTargetType.GROUND, CTargetType.ENEMIES);
+
+	/** The first of the four neutral players. */
+	private static final int NEUTRAL_HOSTILE = 4;
 
 	private final AutocastRig rig = new AutocastRig();
 	private CUnit near;
@@ -137,8 +142,8 @@ class AutocastTargetTest {
 	private CUnit takenWhileAMissileFlies(final String missileOf) {
 		final AutocastRig.Unit first = slower(600, "1");
 		final AutocastRig.Unit second = slower(600, "1");
-		this.near = this.rig.unit(1, 100, 1);
-		this.far = this.rig.unit(1, 200, 1);
+		this.near = fighting(1, 100, first);
+		this.far = fighting(1, 200, first);
 		final int order = first.autocastAbility.getBaseOrderId();
 		first.autocastAbility.setAutoCastOn(this.rig.game, first, false,
 				true);
@@ -229,23 +234,51 @@ class AutocastTargetTest {
 			final AutocastRig.Unit caster = field.unit(0, 0, 0, AutocastRig.type(600, 0.4f, 0.67f));
 			field.give(caster, "humanUnitActives", "Aslo", 700, 1, EnumSet.of(CTargetType.GROUND, CTargetType.NOTSELF), "0.1", "0.1", "1",
 					"0");
-			field.unit(2, 100, 1);
+			field.fight(field.unit(2, 100, 1), caster);
 			field.step(1);
 			assertEquals(1, caster.casts().size());
 		}
 	}
 
+	/** Whether a caster of that player whose type has the acquisition range casts on a target that far from it. */
+	private static boolean looksAsFarAs(final int player, final float ofItsType, final Float setByAScript,
+			final float collision, final float distance, final boolean web) {
+		final AutocastRig field = new AutocastRig();
+		final CUnitType type = AutocastRig.type(ofItsType, 0.4f, 0.67f);
+		TestObjects.set(type, "collisionSize", collision);
+		final AutocastRig.Unit caster = field.unit(player, 0, 0, type);
+		if (web) {
+			field.web(caster, 400);
+		}
+		else {
+			field.give(caster, "humanUnitActives", "Aslo", 300, 1, ENEMIES, "0.1", "0.1", "1", "0");
+		}
+		if (setByAScript != null) {
+			caster.setAcquisitionRange(setByAScript);
+		}
+		field.fight(field.unit(1, distance, 1), caster);
+		return CUnitAcquisition.autoAcquireAutocastTargets(caster, field.game, false);
+	}
+
 	@Test
-	void everyCasterLooks600FarWhateverItsAcquisitionRange() {
-		for (final float acquisition : new float[] { 0, 300, 1000 }) {
-			for (final float x : new float[] { 631, 633 }) {
-				final AutocastRig field = new AutocastRig();
-				final AutocastRig.Unit caster = field.unit(0, 0, 0, AutocastRig.type(acquisition, 0.4f, 0.67f));
-				field.give(caster, "humanUnitActives", "Aslo", 700, 1, ENEMIES, "0.1", "0.1", "1", "0");
-				field.unit(1, x, 1);
-				field.step(1);
-				assertEquals(x < 632 ? 1 : 0, caster.casts().size(), "range " + acquisition + ", target at " + x);
+	void aCasterLooksAsFarAsItsTypeAcquiresBetweenTheCentresLessTheCollisions() {
+		for (final boolean web : new boolean[] { false, true }) {
+			for (final Float set : new Float[] { null, 300f, 1200f }) {
+				for (final float range : new float[] { 500, 600, 700, 1000 }) {
+					final float reach = range + 32 + 16;
+					assertTrue(looksAsFarAs(0, range, set, 32, reach, web), range + " set " + set);
+					assertFalse(looksAsFarAs(0, range, set, 32, reach + 1, web), range + " set " + set);
+				}
 			}
+		}
+	}
+
+	@Test
+	void aCasterOfNeutralHostileLooksAtLeast600Far() {
+		for (final float range : new float[] { 0, 500, 600, 700 }) {
+			final float reach = Math.max(600, range) + 32;
+			assertTrue(looksAsFarAs(NEUTRAL_HOSTILE, range, null, 16, reach, false), "range " + range);
+			assertFalse(looksAsFarAs(NEUTRAL_HOSTILE, range, null, 16, reach + 1, false), "range " + range);
 		}
 	}
 
@@ -342,12 +375,31 @@ class AutocastTargetTest {
 			field.give(caster, "activeBuffs", spell[0], 500, 1, FRIENDS);
 			final CUnit enemy = field.unit(1, 200, 1);
 			for (final float x : new float[] { 400, 150, 300 }) {
-				field.fight(field.unit(0, x, 1), enemy);
+				final AutocastRig.Unit friend = field.unit(0, x, 1);
+				field.fight(friend, enemy);
+				hit(field, friend);
 			}
 			field.step(1);
 			final int target = Integer.parseInt(caster.casts().get(0).split(" ")[1]);
 			assertEquals(Float.parseFloat(spell[1]), field.game.getUnit(target).getX(), spell[0]);
 		}
+	}
+
+	private static void hit(final AutocastRig field, final CUnit unit) {
+		TestObjects.set(TestObjects.get(unit, "aggro"), "lastAttackHitTick", field.tick());
+	}
+
+	@Test
+	void frostArmorTakesAFriendBeingHitAndNotOneThatOnlyAttacks() {
+		final AutocastRig.Unit caster = caster(600);
+		this.rig.give(caster, "activeBuffs", "AUfu", 500, 1, FRIENDS);
+		final CUnit enemy = this.rig.unit(1, 200, 1);
+		fighting(0, 150, enemy);
+		final CUnit victim = ally(300, 1);
+		this.rig.step(100);
+		assertEquals(0, caster.casts().size());
+		hit(this.rig, victim);
+		assertEquals(victim.getHandleId(), taken(caster));
 	}
 
 	@Test
@@ -365,19 +417,68 @@ class AutocastTargetTest {
 		assertEquals(near.getHandleId(), taken(caster));
 	}
 
+	private enum Enemy {
+		STANDS, WALKS_PAST, IS_PAUSED, IS_PAUSED_IN_ITS_ATTACK, ATTACKS_A_UNIT, ATTACKS_A_BUILDING, WALKS_TO_ITS_ATTACK
+	}
+
 	@Test
-	void slowTakesIdleEnemiesWhenItsDataSaysAlways() {
-		final AutocastRig.Unit caster = slower(600, "1");
-		final CUnit idle = this.rig.unit(1, 100, 1);
-		assertEquals(idle.getHandleId(), taken(caster));
+	void slowAndFaerieFireGoOnlyOnAnEnemyThatAttacks() {
+		for (final String spell : new String[] { "Aslo", "Afae" }) {
+			for (final String always : new String[] { "0", "1" }) {
+				for (final Enemy does : Enemy.values()) {
+					final AutocastRig field = new AutocastRig();
+					final AutocastRig.Unit caster = field.unit(0, 0, 0, AutocastRig.type(600, 0.4f, 0.67f));
+					final boolean slow = spell.equals("Aslo");
+					field.give(caster, slow ? "humanUnitActives" : "nightElfUnitActives", spell, 700, 1, ENEMIES,
+							slow ? "0.1" : "4", slow ? "0.1" : always, slow ? always : "0", "0");
+					final AutocastRig.Unit enemy = field.unit(1, 200, 1);
+					final AutocastRig.Unit victim = field.unit(0, 300, 1);
+					if (does == Enemy.ATTACKS_A_BUILDING) {
+						TestObjects.set(victim, "structure", true);
+					}
+					if (does == Enemy.WALKS_PAST) {
+						enemy.beginBehavior(field.game,
+								enemy.getMoveBehavior().reset(OrderIds.move, new AbilityPointTarget(200, 900)));
+					}
+					else if (does == Enemy.WALKS_TO_ITS_ATTACK) {
+						walkToAttack(field, enemy, victim);
+					}
+					else if (does.compareTo(Enemy.IS_PAUSED_IN_ITS_ATTACK) >= 0) {
+						field.fight(enemy, victim);
+					}
+					enemy.setPaused((does == Enemy.IS_PAUSED) || (does == Enemy.IS_PAUSED_IN_ITS_ATTACK), field.game);
+					assertEquals(does.compareTo(Enemy.ATTACKS_A_UNIT) >= 0,
+							CUnitAcquisition.autoAcquireAutocastTargets(caster, field.game, false),
+							spell + " always " + always + ", the enemy " + does);
+				}
+			}
+		}
+	}
+
+	private static void walkToAttack(final AutocastRig field, final AutocastRig.Unit unit, final CUnit victim) {
+		final CBehaviorAttack attack = new CBehaviorAttack(unit);
+		TestObjects.set(attack, "target", victim);
+		unit.beginBehavior(field.game, unit.getMoveBehavior().reset(victim, attack, false));
+	}
+
+	@Test
+	void slowLeavesAnEnemyOnItsWayToAttackOutsideItsCastRange() {
+		for (final float range : new float[] { 150, 250 }) {
+			final AutocastRig field = new AutocastRig();
+			final AutocastRig.Unit caster = field.unit(0, 0, 0, AutocastRig.type(600, 0.4f, 0.67f));
+			field.give(caster, "humanUnitActives", "Aslo", range, 1, ENEMIES, "0.1", "0.1", "0", "0");
+			walkToAttack(field, field.unit(1, 200, 1), field.unit(0, 300, 1));
+			assertEquals(range > 200, CUnitAcquisition.autoAcquireAutocastTargets(caster, field.game, false));
+		}
 	}
 
 	@Test
 	void faerieFireLeavesTheDying() {
 		final AutocastRig.Unit caster = caster(600);
 		this.rig.give(caster, "nightElfUnitActives", "Afae", 700, 1, ENEMIES, "4", "1", "0", "0");
-		this.rig.unit(1, 100, 0.1f);
-		final CUnit other = this.rig.unit(1, 200, 0.11f);
+		this.rig.fight(this.rig.unit(1, 100, 0.1f), caster);
+		final AutocastRig.Unit other = this.rig.unit(1, 200, 0.11f);
+		this.rig.fight(other, caster);
 		assertEquals(other.getHandleId(), taken(caster));
 	}
 

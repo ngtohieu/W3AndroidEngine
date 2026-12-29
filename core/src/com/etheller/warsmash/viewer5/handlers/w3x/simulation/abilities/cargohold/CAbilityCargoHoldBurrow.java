@@ -92,9 +92,7 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		if (isEmpty()) {
 			cargoHoldUnit.setDisableAttacks(true);
 		}
-		else {
-			updateAttackCooldowns(cargoHoldUnit);
-		}
+		updateAttackCooldowns(cargoHoldUnit);
 		return removedUnit;
 	}
 
@@ -108,9 +106,7 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		if (isEmpty()) {
 			burrow.setDisableAttacks(true);
 		}
-		else {
-			updateAttackCooldowns(burrow);
-		}
+		updateAttackCooldowns(burrow);
 	}
 
 	@Override
@@ -122,7 +118,7 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 				game.unitSoundEffectEvent(caster, getAlias());
 				addUnit(caster, worker);
 				worker.setHidden(true);
-				worker.setPaused(true);
+				worker.setPaused(true, game);
 				worker.fireLoadedEvents(game, caster);
 			}
 			return false;
@@ -136,7 +132,7 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		if (orderId == OrderIds.smart) {
 			final CUnit worker = target.visit(AbilityTargetVisitor.UNIT);
 			if ((worker != null) && canBoard(game, unit, worker, true)) {
-				if (unit.canReach(worker, getCastRange())) {
+				if (isInReach(unit, worker)) {
 					receiver.targetOk(target);
 				}
 				else {
@@ -172,7 +168,12 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		else if (!worker.isUnitType(CUnitTypeJass.PEON)) {
 			return false;
 		}
-		return ignoreRange || burrow.canReach(worker, getCastRange());
+		return ignoreRange || isInReach(burrow, worker);
+	}
+
+	private boolean isInReach(final CUnit burrow, final CUnit worker) {
+		// Measured from the worker too: that goes to the building's footprint, which is where its walk ends.
+		return burrow.canReach(worker, getCastRange()) || worker.canReach(burrow, getCastRange());
 	}
 
 	public static CAbilityCargoHoldBurrow getBurrowLoad(final CSimulation game, final CUnit worker,
@@ -186,11 +187,17 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		return null;
 	}
 
+	/**
+	 * Measured on 1.29: with one to four Peons a weapon of 4 s shoots every 2, 1.33, 1 and 0.8 s, and another bonus of the
+	 * attack speed is added to theirs: each of them counts as a bonus of 100%.
+	 */
 	private void updateAttackCooldowns(final CUnit cargoHoldUnit) {
 		final List<CUnitAttack> unitSpecificAttacks = cargoHoldUnit.getUnitSpecificAttacks();
 		for (int i = 0, l = unitSpecificAttacks.size(); i < l; i++) {
-			unitSpecificAttacks.get(i)
-					.setCooldownTime(originalBaseAttackRates[i] / getCargoCount());
+			final CUnitAttack attack = unitSpecificAttacks.get(i);
+			// a game saved before the crew counted as a bonus has the cooldown divided by it
+			attack.setCooldownTime(originalBaseAttackRates[i]);
+			attack.setAttackSpeedBonus(getCargoCount());
 		}
 
 	}

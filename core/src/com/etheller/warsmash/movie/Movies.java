@@ -2,19 +2,24 @@ package com.etheller.warsmash.movie;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.launcher.DataManifest;
 import com.etheller.warsmash.util.Log;
 
 /**
  * The full screen movies: the campaign openings and endings, the logos and the movies a map asks for with
- * PlayCinematic. The game data keeps each one as Movies\name_width.avi (VP9 at 640, 1280 and 1920 pixels wide) with
- * its sound in Movies\Audio\name.ogg (.flac in some releases) and its captions in Movies\Captions\name.srt, the sound
- * and the captions in the language folder when they are spoken.
+ * PlayCinematic. The game data keeps each one as Movies\name_width.avi (VP9 at 640, 1280 and 1920 pixels wide), or
+ * before Reforged as one Movies\name.avi, with its sound in Movies\Audio\name.ogg (.flac or .mp3 in other releases)
+ * and its captions in Movies\Captions\name.srt, the sound and the captions in the language folder when they are
+ * spoken. Games older than the CASC storage have DivX movies with their sound inside, named .mpq; those are played
+ * where the platform can decode them.
  */
 public final class Movies {
 	/** Plays movies on the platform's own video decoder. */
@@ -25,9 +30,12 @@ public final class Movies {
 		void play(List<Movie> movies, Runnable done);
 	}
 
+	private static final String VP9 = "VP9";
+	private static final String MPEG4 = "MPEG-4";
 	private static final int[] WIDTHS = { 1920, 1280, 640 };
-	private static final String[] AUDIO_EXTENSIONS = { ".ogg", ".flac" };
+	private static final String[] AUDIO_EXTENSIONS = { ".ogg", ".flac", ".mp3" };
 	private static volatile Player player;
+	private static volatile BooleanSupplier oldVideo;
 
 	private Movies() {
 	}
@@ -41,6 +49,16 @@ public final class Movies {
 		if ((player != null) && (Movies.player == player)) {
 			Movies.player = null;
 		}
+	}
+
+	/** Tells how to ask whether the platform decodes the old games' MPEG-4 video; without it, it does not. */
+	public static void setOldVideoSupport(final BooleanSupplier check) {
+		Movies.oldVideo = check;
+	}
+
+	private static boolean playsOldVideo() {
+		final BooleanSupplier check = oldVideo;
+		return (check != null) && check.getAsBoolean();
 	}
 
 	public static boolean canPlay() {
@@ -79,18 +97,69 @@ public final class Movies {
 				}
 			}
 		}
-		if (video == null) {
-			return null;
-		}
 		File audio = null;
+		if (video == null) {
+			File single = file(data, base + ".avi");
+			if (single == null) {
+				single = file(data, base + ".mpq");
+			}
+			final String codec = single == null ? null : codec(single);
+			if (VP9.equals(codec)) {
+				video = single;
+			}
+			else if (MPEG4.equals(codec) && playsOldVideo()) {
+				video = single;
+				// Its sound is in the same file.
+				audio = single;
+			}
+			else {
+				return null;
+			}
+		}
 		for (final String extension : AUDIO_EXTENSIONS) {
-			audio = file(data, "Movies\\Audio\\" + name + extension);
 			if (audio != null) {
 				break;
 			}
+			audio = file(data, "Movies\\Audio\\" + name + extension);
 		}
 		final File captions = file(data, "Movies\\Captions\\" + name + ".srt");
 		return new Movie(name, video, audio, captions, () -> captionFonts(data));
+	}
+
+	/** VP9, MPEG4, or null for a file that is neither or cannot be read. */
+	private static String codec(final File video) {
+		try (AviReader reader = new AviReader(video)) {
+			return "VP90".equalsIgnoreCase(reader.getCodec()) ? VP9 : reader.isMpeg4() ? MPEG4 : null;
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.error("Unable to read the movie " + video + ": " + e);
+			return null;
+		}
+	}
+
+	/**
+	 * Whether the movie is missing because the data is of a game version whose movies cannot be played: it is there in
+	 * the old codec, or the data is a package of an old game, which holds no movies.
+	 */
+	public static boolean needsNewerData(final DataSource data, final String name) {
+		if ((data == null) || (name == null) || name.isEmpty() || (find(data, name, 0) != null)) {
+			return false;
+		}
+		// The old installs name their DivX files .mpq.
+		return data.has("Movies\\" + name + ".mpq") || data.has("Movies\\" + name + ".avi") || isOldGamePackage(data);
+	}
+
+	private static boolean isOldGamePackage(final DataSource data) {
+		if (!data.has(DataManifest.MANIFEST)) {
+			return false;
+		}
+		try (InputStream in = data.getResourceAsStream(DataManifest.MANIFEST)) {
+			return (in != null) && "mpq".equals(DataManifest.parse(in, false).source);
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.error("Unable to read the package manifest: " + e);
+			return false;
+		}
 	}
 
 	/** Fonts of the computer that cover the scripts the game's own fonts miss: Windows, macOS, then Linux. */

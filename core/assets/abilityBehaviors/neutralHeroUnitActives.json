@@ -357,6 +357,14 @@
 					}
 				},
 				"iterationActions": [{
+					"type": "raiseSpellHitEvents",
+					"source": {
+						"type": "getCastingUnit"
+					},
+					"target": {
+						"type": "getEnumUnit"
+					}
+				}, {
 					"type": "createTimedBuff",
 					"buffId": {
 						"type": "getFirstBuffId"

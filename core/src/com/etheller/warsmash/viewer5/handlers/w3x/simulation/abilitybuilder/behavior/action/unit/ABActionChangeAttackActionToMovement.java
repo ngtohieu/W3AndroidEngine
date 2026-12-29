@@ -30,8 +30,8 @@ public class ABActionChangeAttackActionToMovement implements ABAction {
 			// Killed while the spell took effect: it fights no more and does nothing that could be changed.
 			return;
 		}
-		// Measured on 1.29: an invisible unit drops a fight it took up by itself and walks back to its spot; only an
-		// attack it was ordered to make is carried on as a walk to the target.
+		// Measured on 1.29: an invisible unit drops a fight it took up by itself and walks back to its spot; an
+		// attack it was ordered to make and has not begun is carried on as a walk to the target.
 		if (targetUnit.isFightingByItself() && ((targetUnit.getCurrentBehavior().getBehaviorCategory() == CBehaviorCategory.ATTACK)
 				|| (targetUnit.getCurrentBehavior().getBehaviorCategory() == CBehaviorCategory.MOVEMENT
 						&& (targetUnit.getCurrentBehavior().visit(BehaviorNextBehaviorVisitor.INSTANCE) != null)
@@ -42,6 +42,15 @@ public class ABActionChangeAttackActionToMovement implements ABAction {
 				targetUnit.endFightWithoutReturn();
 			}
 			targetUnit.performDefaultBehavior(game);
+		}
+		else if (targetUnit.getMoveBehavior() == null) {
+			// Measured on 1.29: a tower that turns invisible keeps its order to attack, and its blows show it.
+			return;
+		}
+		else if ((targetUnit.getCurrentBehavior() == targetUnit.getAttackBehavior())
+				&& targetUnit.getAttackBehavior().isAttackBegun()) {
+			// An ordered attack that has begun ends with its order.
+			targetUnit.beginBehavior(game, targetUnit.pollNextOrderBehavior(game), true);
 		}
 		else if (targetUnit.getCurrentBehavior().getBehaviorCategory() == CBehaviorCategory.ATTACK) {
 			targetUnit.beginBehavior(game,

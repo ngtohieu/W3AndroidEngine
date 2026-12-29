@@ -14,6 +14,8 @@ final class CUnitTypeOverrides {
 	Integer lumberBountySides;
 	Float deathTime;
 	Float minimumAttackRange;
+	Float castPoint;
+	Float castBackswingPoint;
 	String armorType;
 	CRegenType lifeRegenType;
 	/** What a script set of the fields that nothing but their getters reads, by field id; see {@link CUnit#setScriptField}. */

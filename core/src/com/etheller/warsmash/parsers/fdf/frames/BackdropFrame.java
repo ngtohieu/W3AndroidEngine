@@ -1,6 +1,7 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
 import java.util.EnumSet;
+import java.util.function.BooleanSupplier;
 
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -12,6 +13,8 @@ import com.etheller.warsmash.parsers.fdf.datamodel.Vector4Definition;
 import com.etheller.warsmash.util.SessionResources;
 
 public class BackdropFrame extends AbstractUIFrame {
+	private static final int MAX_PIECES = 1024;
+
 	private final boolean decorateFileNames;
 	private final boolean tileBackground;
 	private Texture background;
@@ -27,6 +30,7 @@ public class BackdropFrame extends AbstractUIFrame {
 	private final boolean mirrored;
 	private boolean opaqueBacking;
 	private Texture solidBacking;
+	private BooleanSupplier standsAlone;
 
 	public BackdropFrame(final String name, final UIFrame parent, final boolean decorateFileNames,
 			final boolean tileBackground, final Texture background, final EnumSet<BackdropCornerFlags> cornerFlags,
@@ -55,8 +59,22 @@ public class BackdropFrame extends AbstractUIFrame {
 		this.opaqueBacking = opaqueBacking;
 	}
 
+	/** While this holds, only what the backdrop holds is drawn, whether or not its parents are shown. */
+	public void setStandsAlone(final BooleanSupplier standsAlone) {
+		this.standsAlone = standsAlone;
+	}
+
+	@Override
+	protected boolean standsAlone() {
+		return (this.standsAlone != null) && this.standsAlone.getAsBoolean();
+	}
+
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+		if (standsAlone()) {
+			super.internalRender(batch, baseFont, glyphLayout);
+			return;
+		}
 		if (this.opaqueBacking) {
 			if (this.solidBacking == null) {
 				final Pixmap pixmap = new Pixmap(1, 1, Pixmap.Format.RGBA8888);
@@ -77,7 +95,8 @@ public class BackdropFrame extends AbstractUIFrame {
 					- this.backgroundInsets.getZ();
 			final float backgroundHeight = this.renderBounds.height - this.backgroundInsets.getY()
 					- this.backgroundInsets.getW();
-			if (this.tileBackground) {
+			if (this.tileBackground && tiles(backgroundWidth, this.backgroundSize)
+					&& tiles(backgroundHeight, this.backgroundSize)) {
 				final float backgroundVerticalRepeatCount = (backgroundHeight / this.backgroundSize);
 				final float backgroundHorizontalRepeatCount = backgroundWidth / this.backgroundSize;
 				final float backgroundHeightRemainder = backgroundHeight % this.backgroundSize;
@@ -118,7 +137,9 @@ public class BackdropFrame extends AbstractUIFrame {
 				}
 			}
 		}
-		if (this.edgeFile != null) {
+		// A map may declare a border of no size; counting how often such a piece fits along a side never ends.
+		if ((this.edgeFile != null)
+				&& tiles(Math.max(this.renderBounds.width, this.renderBounds.height), this.cornerSize)) {
 			float widthNeedingEdge = this.renderBounds.width;
 			float heightNeedingEdge = this.renderBounds.height;
 			float xNeedingEdge = this.renderBounds.x;
@@ -242,6 +263,11 @@ public class BackdropFrame extends AbstractUIFrame {
 			}
 		}
 		super.internalRender(batch, baseFont, glyphLayout);
+	}
+
+	/** Whether pieces of this size can be laid side by side along the length. */
+	private static boolean tiles(final float length, final float size) {
+		return (size > 0) && ((length / size) <= MAX_PIECES);
 	}
 
 	public float getCornerSize() {

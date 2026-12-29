@@ -21,6 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.etheller.warsmash.BuildInfo;
+import com.etheller.warsmash.launcher.MenuScene;
 import com.etheller.warsmash.launcher.BuildOrigin;
 import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.launcher.DataFolderCheck;
@@ -40,10 +41,52 @@ final class HomePage extends LauncherViews {
 	}
 
 	/** The main menu scene of the chosen edition, as the engine's menu shows it, over the free area. */
-	private BackdropView editionScene(final boolean roc) {
-		return this.activity.sceneBackdrop(roc ? "mainmenu" : "mainmenu_tft", sceneStill(), LauncherActivity.LAYER_PAGE,
+	private BackdropView editionScene(final MenuScene scene) {
+		final boolean roc = scene == MenuScene.REIGN_OF_CHAOS;
+		final String recorded = scene == MenuScene.FORSAKEN ? SkinArt.FORSAKEN_SCENE : roc ? "mainmenu" : "mainmenu_tft";
+		// The Forsaken Kingdom scene is a recording only; without movement its first frame stands in.
+		if (scene == MenuScene.FORSAKEN) {
+			return this.activity.recordedBackdrop(recorded, sceneStill());
+		}
+		return this.activity.sceneBackdrop(recorded, sceneStill(), LauncherActivity.LAYER_PAGE,
 				roc ? "GlueSpriteLayerBackground_V0" : "GlueSpriteLayerBackground_V1", "GlueSpriteLayerBackground",
 				null, roc ? 0 : 1);
+	}
+
+	/** The main menu picture now behind the pages; the Forsaken Kingdom one only in that skin. */
+	private MenuScene menuScene() {
+		final boolean roc = LauncherKeys.EDITION_ROC
+				.equals(this.activity.preferences.getString(KEY_EDITION, LauncherKeys.EDITION_TFT));
+		return MenuScene.shown(roc, this.activity.art.offersForsaken()
+				&& this.activity.preferences.getBoolean(LauncherKeys.KEY_FORSAKEN_SCENE, true));
+	}
+
+	/** The logo's (and the phone's edition icon's) change to the next main menu picture. */
+	private void nextMenuScene(final boolean onHome) {
+		final MenuScene next = menuScene().next(this.activity.art.offersForsaken());
+		final boolean forsaken = this.activity.art.offersForsaken();
+		final String target = next == MenuScene.FORSAKEN ? SkinArt.FORSAKEN_SCENE
+				: next == MenuScene.REIGN_OF_CHAOS ? "mainmenu" : "mainmenu_tft";
+		this.activity.changeScene(next, new String[] { logoOf(next),
+				"webms/" + this.activity.art.sceneName(target) + ".jpg" }, () -> {
+			// Only the skin that offers the Forsaken Kingdom picture says whether it is up.
+			if (forsaken) {
+				this.activity.preferences.edit()
+						.putBoolean(LauncherKeys.KEY_FORSAKEN_SCENE, next == MenuScene.FORSAKEN).apply();
+			}
+			// The Forsaken Kingdom picture stands over whichever edition is chosen.
+			if (next != MenuScene.FORSAKEN) {
+				chooseEdition(next == MenuScene.REIGN_OF_CHAOS ? LauncherKeys.EDITION_ROC : LauncherKeys.EDITION_TFT);
+			}
+			if (onHome) {
+				showHome();
+			}
+		});
+	}
+
+	private static String logoOf(final MenuScene scene) {
+		return scene == MenuScene.FORSAKEN ? SkinArt.LOGO_FK
+				: scene == MenuScene.REIGN_OF_CHAOS ? SkinArt.LOGO_ROC : SkinArt.LOGO_TFT;
 	}
 
 	/**
@@ -60,13 +103,15 @@ final class HomePage extends LauncherViews {
 	 *                     main menu scene of the chosen edition, Home as it is and the rest dimmed
 	 */
 	FrameLayout shell(final int selected, final boolean editionScene) {
-		this.activity.art = new SkinCache.Art(this.activity.cache);
+		this.activity.art = this.activity.newArt();
 		final LauncherBoard b = this.activity.board;
 		final boolean home = selected < 0;
+		final MenuScene scene = menuScene();
+		this.activity.pointer.show(scene, this.activity.art);
 		final boolean roc = "roc".equals(this.activity.preferences.getString(KEY_EDITION, "tft"));
 		final FrameLayout view = new FrameLayout(this.activity);
 		if (editionScene) {
-			view.addView(editionScene(roc), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+			view.addView(editionScene(scene), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 					ViewGroup.LayoutParams.MATCH_PARENT));
 			if (!home) {
 				final View scrim = new View(this.activity);
@@ -82,25 +127,27 @@ final class HomePage extends LauncherViews {
 			rail.setBackground(new LauncherKit.CoverDrawable(stone, 0.5f, Color.argb(0x33, 0, 0, 0)));
 		}
 		else {
-			rail.setBackground(gradient(false, new int[] { Color.argb(0xDB, 0, 0, 0), Color.argb(0xB3, 0, 0, 0) },
-					null));
+			// Solid: a scene's picture covers the free area only, and its left edge would show through the rail.
+			rail.setBackgroundColor(Color.BLACK);
 		}
 		place(view, rail, 0, 0, b.railW - 6, b.height);
 		final View railEdge = new View(this.activity);
-		railEdge.setBackgroundColor(
-				this.activity.art.reforged() ? Color.rgb(0x6A, 0x65, 0x5C) : Color.rgb(0x2C, 0x24, 0x16));
+		railEdge.setBackgroundColor(this.activity.art.forsaken() ? Color.rgb(0x2C, 0x3A, 0x2A)
+				: this.activity.art.reforged() ? Color.rgb(0x6A, 0x65, 0x5C) : Color.rgb(0x2C, 0x24, 0x16));
 		place(view, railEdge, b.railW - 6, 0, 6, b.height);
 
 		final ImageView logo = new ImageView(this.activity);
 		logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-		logo.setImageBitmap(this.activity.art.bitmap(roc ? SkinArt.LOGO_ROC : SkinArt.LOGO_TFT));
+		logo.setImageBitmap(this.activity.art.bitmap(logoOf(scene)));
 		// On Home the logo switches the edition; elsewhere it leads back to Home.
 		logo.setContentDescription(getString(home ? R.string.launcher_logo_edition : R.string.launcher_logo_home));
 		onTap(logo, false, v -> {
 			if (home) {
-				chooseEdition(roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC);
+				nextMenuScene(true);
 			}
-			showHome();
+			else {
+				showHome();
+			}
 		});
 		if (b.tablet) {
 			// Only Home darkens the top of the rail under the logo; the other pages show the rail's stone.
@@ -163,58 +210,64 @@ final class HomePage extends LauncherViews {
 		final LauncherBoard b = this.activity.board;
 		final float size = 96;
 		final int shown = roc ? 1 : 0;
-		final Bitmap up = this.activity.art.bitmap(SkinArt.editionIcon(shown, 0));
-		addVersionLine(parent, roc);
+		final MenuScene next = menuScene().next(this.activity.art.offersForsaken());
+		// The game has no edition picture of Forsaken Kingdom; its logo stands for it.
+		final Bitmap up = next == MenuScene.FORSAKEN ? this.activity.art.bitmap(SkinArt.LOGO_FK)
+				: this.activity.art.bitmap(SkinArt.editionIcon(next == MenuScene.REIGN_OF_CHAOS ? 0 : 1, 0));
+		addVersionLine(parent);
 		if (up == null) {
 			addEditionButton(parent, roc);
 			return;
 		}
 		final ImageView icon = new ImageView(this.activity);
-		icon.setScaleType(ImageView.ScaleType.FIT_XY);
+		icon.setScaleType(next == MenuScene.FORSAKEN ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.FIT_XY);
 		final android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
-		final Bitmap down = this.activity.art.bitmap(SkinArt.editionIcon(shown, 1));
+		final Bitmap down = next == MenuScene.FORSAKEN ? null
+				: this.activity.art.bitmap(SkinArt.editionIcon(next == MenuScene.REIGN_OF_CHAOS ? 0 : 1, 1));
 		if (down != null) {
 			states.addState(new int[] { android.R.attr.state_pressed },
 					new android.graphics.drawable.BitmapDrawable(this.activity.getResources(), down));
 		}
 		states.addState(new int[0], new android.graphics.drawable.BitmapDrawable(this.activity.getResources(), up));
 		icon.setImageDrawable(states);
-		icon.setContentDescription(
-				this.activity.getString(roc ? R.string.profile_frozen : R.string.profile_reign));
-		onTap(icon, false, v -> {
-			chooseEdition(roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC);
-			showHome();
-		});
+		icon.setContentDescription(this.activity.getString(sceneName(next)));
+		onTap(icon, false, v -> nextMenuScene(true));
 		place(parent, icon, b.width - 16 - size, b.height - 44 - size, size, size);
 	}
 
 	/** The edition switch of game data without the edition pictures (before 1.28): the launcher's own button. */
 	private void addEditionButton(final FrameLayout parent, final boolean roc) {
 		final LauncherBoard b = this.activity.board;
-		final String target = getString(roc ? R.string.profile_frozen : R.string.profile_reign);
+		final String target = getString(sceneName(menuScene().next(this.activity.art.offersForsaken())));
 		final float w = 300;
 		final float h = 64;
 		final LauncherKit.GlueButton button = new LauncherKit.GlueButton(this.activity, this.activity.art, px(h),
 				h * 0.4f * this.activity.scale);
 		button.setText(LauncherKit.glueText(target));
 		button.setContentDescription(target);
-		onTap(button, true, v -> {
-			chooseEdition(roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC);
-			showHome();
-		});
+		onTap(button, true, v -> nextMenuScene(true));
 		place(parent, button, b.width - 16 - w, b.height - 44 - h - 8, w, h);
 	}
 
+	private static int sceneName(final MenuScene scene) {
+		return scene == MenuScene.FORSAKEN ? R.string.launcher_forsaken
+				: scene == MenuScene.REIGN_OF_CHAOS ? R.string.profile_reign : R.string.profile_frozen;
+	}
+
 	/** The same version line the tablet footer shows, right-aligned in the bottom-right corner. */
-	private void addVersionLine(final FrameLayout parent, final boolean roc) {
+	private void addVersionLine(final FrameLayout parent) {
 		final LauncherBoard b = this.activity.board;
-		final TextView version = text(buildLine() + dataVersion(), 20, LauncherKit.CAPTION);
+		// The backdrops run from bright snow to dark stone: a soft shade along the bottom and nearly white letters.
+		final View shade = new View(this.activity);
+		shade.setBackground(gradient(true, new int[] { Color.TRANSPARENT, Color.argb(0xB0, 0, 0, 0) }, null));
+		place(parent, shade, b.railW, b.height - 96, b.width - b.railW, 96);
+		final TextView version = text(buildLine() + dataVersion(), 20, Color.rgb(0xF2, 0xF2, 0xF2));
 		version.setSingleLine(true);
 		version.setEllipsize(android.text.TextUtils.TruncateAt.START);
 		version.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-		// No panel behind the line: it is black on the bright Frozen Throne backdrop and white on the dark Reign of Chaos one.
-		version.setTextColor(roc ? Color.WHITE : Color.BLACK);
-		place(parent, version, b.width - 16 - 560, b.height - 40, 560, 34);
+		// No panel behind the line and every look has its own backdrop: a dark halo keeps it readable on dark and bright.
+		version.setShadowLayer(px(6), 0, 0, Color.BLACK);
+		place(parent, fitWidth(version, 0.6f), b.width - 16 - 560, b.height - 40, 560, 34);
 	}
 
 	/** Without a recorded first frame: dark until the live scene shows, the generic screen when none will. */
@@ -236,6 +289,15 @@ final class HomePage extends LauncherViews {
 	 * A menu entry as the original main menu draws it: the holder frame with the blue button in its middle. The
 	 * Reforged menu has no holders; its blue button fills most of the place.
 	 */
+	/** Forsaken Kingdom frames its menu buttons in iron; the button sits inside the frame. */
+	private void addForsakenFrame(final FrameLayout holder) {
+		final View iron = new View(this.activity);
+		iron.setBackground(new LauncherKit.FrameDrawable(this.activity.art.bitmap(SkinArt.HOLDER),
+				px(this.activity.board.holderH * 0.2f)));
+		holder.addView(iron, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.MATCH_PARENT));
+	}
+
 	private void addHolder(final FrameLayout parent, final String label, final float y, final boolean selected,
 			final View.OnClickListener listener) {
 		addHolder(parent, label, y, selected, listener, false);
@@ -247,6 +309,9 @@ final class HomePage extends LauncherViews {
 		final FrameLayout holder = new FrameLayout(this.activity);
 		final Bitmap frame = this.activity.art.bitmap(SkinArt.HOLDER);
 		final boolean held = (frame != null) && !this.activity.art.reforged();
+		if ((frame != null) && this.activity.art.forsaken()) {
+			addForsakenFrame(holder);
+		}
 		if (held) {
 			final ImageView image = new ImageView(this.activity);
 			image.setScaleType(ImageView.ScaleType.FIT_XY);
@@ -499,7 +564,7 @@ final class HomePage extends LauncherViews {
 		final TextView version = text(buildLine() + dataVersion(), 24, LauncherKit.CAPTION);
 		version.setPadding(px(20), 0, 0, 0);
 		version.setShadowLayer(0, 0, 0, 0);
-		place(parent, version, 24, showsBuildBadge() ? 1766 : 1730, 592, 48);
+		place(parent, fitWidth(version, 0.6f), 24, showsBuildBadge() ? 1766 : 1730, 592, 48);
 	}
 
 	private View indicator(final String label, final boolean present) {

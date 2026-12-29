@@ -146,7 +146,7 @@ final class ReforgedMiscNatives {
 				return RealJassValue.ZERO;
 			}
 			final float ground = this.simulation.getTerrainData().getGroundZ(unit.getX(), unit.getY());
-			return RealJassValue.of(ground + unit.getFlyHeight());
+			return RealJassValue.of(ground + this.simulation.getFlyHeightGoal(unit));
 		});
 		add("BlzPauseUnitEx", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
@@ -281,6 +281,7 @@ final class ReforgedMiscNatives {
 				// order with the unit's other events and with its state of this step.
 				if (this.simulation.getUnitData().getUnitType(skin) != null) {
 					this.simulation.getSimulationRenderController().unitUpdatedType(unit, skin, true);
+					this.simulation.redrawUnitColor(unit);
 				}
 			}
 			return null;
@@ -375,7 +376,8 @@ final class ReforgedMiscNatives {
 			if (inventory != null) {
 				inventory.addItemAbility(this.simulation, item.getContainedUnit(), item, abilityId);
 			}
-			else if (item.getGroundAbilities() != null) {
+			// also while a unit carries it that cannot use items: that one has no abilities of it
+			if (item.getGroundAbilities() != null) {
 				final CAbility ability = createGroundAbility(item, abilityId);
 				if (ability != null) {
 					item.getGroundAbilities().add(ability);
@@ -393,7 +395,7 @@ final class ReforgedMiscNatives {
 			if (inventory != null) {
 				inventory.removeItemAbility(this.simulation, item.getContainedUnit(), item, abilityId);
 			}
-			else if (item.getGroundAbilities() != null) {
+			if (item.getGroundAbilities() != null) {
 				item.getGroundAbilities().removeIf(ability -> abilityId.equals(ability.getAlias()));
 			}
 			return BooleanJassValue.TRUE;
@@ -631,14 +633,10 @@ final class ReforgedMiscNatives {
 	}
 
 	/**
-	 * Settings of features this engine does not have: HD water, height fog, point light shadows and camera blockers.
+	 * Settings of features this engine does not have: height fog, point light shadows and camera blockers.
 	 * A map that sets them runs on; the switches that read back (point light count) keep what was set.
 	 */
 	private void registerWithoutCounterpart() {
-		ignored("no HD water in the renderer", "SetHDWaterParams", "BlzSetHDWaterColor", "BlzSetHDWaterColorOverride",
-				"BlzSetHDWaterVertexDisplacement", "BlzSetHDWaterMinOpacity", "BlzSetHDWaterMaxOpacity",
-				"BlzSetHDWaterReflectivity", "BlzSetHDWaterEmissivity", "BlzSetHDWaterEdgeSoftness",
-				"BlzSetHDWaterWaveStrength", "BlzSetHDWaterEnvMapStrength");
 		ignored("no camera blockers in the camera of this engine", "EnableCameraBlocker", "AddCameraBlocker");
 		add("BlzSetMinShadowCastingPointLightCount", (arguments, globalScope, triggerScope) -> {
 			this.viewer.scriptUiState.getSwitches().minShadowPointLights = integer(arguments, 0);

@@ -196,7 +196,7 @@ class UnitFlightTest {
 		for (final String list : new String[] { "units", "newUnits", "removedUnits", "removedDestructables",
 				"projectiles", "newProjectiles", "unitInRangeEvents", "addedTimers", "addedOnTickTriggers",
 				"removedOnTickTriggers", "postUpdateCallbacks", "runningPostUpdateCallbacks", "scriptTextTags",
-				"timeOfDayVariableEvents", "gameStateVariableEvents" }) {
+				"timeOfDayVariableEvents", "gameStateVariableEvents", "spellEffectListeners" }) {
 			TestObjects.set(this.game, list, new ArrayList<>());
 		}
 		TestObjects.set(this.game, "onTickTriggers", new LinkedList<>());
@@ -427,6 +427,47 @@ class UnitFlightTest {
 	}
 
 	@Test
+	void aFootmanAndAHeroOfAPlayerThatCanFightBackDoNotRun() {
+		for (final boolean isHero : new boolean[] { false, true }) {
+			final CUnit unit = isHero ? hero(FOOTMAN, COMPUTER, X) : create(FOOTMAN, COMPUTER, X, Y);
+			TestObjects.set(TestObjects.get(unit, "auto"), "autoAttack", true);
+			final CUnit attacker = attacker(GRUNT, X - 90);
+			run(10);
+			for (int i = 0; i < 5; i++) {
+				hit(unit, attacker, 500 - (90 * i));
+				run(SECOND);
+				// the attacker, which does not answer, runs from it
+				assertEquals(attacker.getX(), unit.getX(), 200);
+				assertTrue(unit.getX() <= X);
+			}
+			this.game.removeUnit(unit);
+			this.game.removeUnit(attacker);
+			run(1);
+		}
+	}
+
+	@Test
+	void aPlayersHeroThatCannotFightBackRunsAsFarAsAnyUnit() {
+		final CUnit unit = hero(PRIEST, COMPUTER, X);
+		TestObjects.set(TestObjects.get(unit, "auto"), "autoAttack", true);
+		final CUnit attacker = attacker(GRUNT, X - 90);
+		run(10);
+		hit(unit, attacker, 500);
+		run(8 * SECOND);
+		assertEquals(X + 300, unit.getX(), 50);
+	}
+
+	@Test
+	void aComputersHeroRunsAsFarFromAnAttackerWithoutAnAttack() {
+		computer(true, false, false);
+		final CUnit unit = hero(PRIEST, COMPUTER, X);
+		TestObjects.set(TestObjects.get(unit, "auto"), "autoAttack", true);
+		final CUnit attacker = attacker(PRIEST, X - 90);
+		run(10);
+		assertEquals(1200, run(unit, attacker, 500), 1);
+	}
+
+	@Test
 	void aUnitOnAnAttackMoveWalksOn() {
 		final CUnit unit = create(FOOTMAN, COMPUTER, X, Y);
 		final CUnit attacker = attacker(GRUNT, X + 700);
@@ -462,6 +503,19 @@ class UnitFlightTest {
 			this.game.removeUnit(caster);
 			run(2 * SECOND);
 		}
+	}
+
+	@Test
+	void aComputerUnitWithoutAWeaponStandsThroughTheFirstShards() {
+		computer(false, false, false);
+		final CUnit unit = create(PRIEST, COMPUTER, X, Y);
+		final CUnit caster = create(ARCHMAGE, OWNER, X - 600, Y);
+		run(10);
+		// Not armed: no unit steps out of it yet, so the run is the answer to the hit.
+		this.game.getHarmfulAreas().addUnarmed(this.game, caster, X, Y, 200, 3);
+		hit(unit, caster, 500);
+		run(SECOND);
+		assertEquals(X, unit.getX(), 1);
 	}
 
 	@Test
@@ -510,6 +564,18 @@ class UnitFlightTest {
 		assertEquals(190, run(unit, enemyHero, 800), 1);
 	}
 
+	@Test
+	void aHeroBelowTwoHundredLifeStepsBackAfterEveryHit() {
+		computer(true, false, true);
+		final CUnit unit = hero(ARCHMAGE, COMPUTER, X);
+		final CUnit grunt = attacker(GRUNT, X - 90);
+		run(10);
+		assertEquals(200, run(unit, grunt, 190), 1);
+		unit.order(this.game, OrderIds.stop, null);
+		run(1);
+		assertEquals(200, run(unit, grunt, 150), 1);
+	}
+
 	/** A computer player's worker on its way to a gold mine 600 to its right. */
 	private CUnit miner() {
 		computer(true, true, false);
@@ -517,7 +583,7 @@ class UnitFlightTest {
 		type.getClassifications().add(CUnitClassification.PEON);
 		final CUnit mine = create(MINE, OWNER, X + 600, Y);
 		mine.add(this.game, new CAbilityGoldMine(this.game.getHandleIdAllocator().createHandleId(), MINE, MINE, 10000, 1, 1));
-		mine.setPaused(true);
+		mine.setPaused(true, this.game);
 		final CUnit worker = create(PEASANT, COMPUTER, X, Y);
 		worker.add(this.game, new CAbilityHarvest(this.game.getHandleIdAllocator().createHandleId(), PEASANT, PEASANT, 1, 10,
 				10, 100, 1));
@@ -553,11 +619,39 @@ class UnitFlightTest {
 		final CUnit hall = create(HALL, COMPUTER, X - 1500, Y);
 		hall.add(this.game, new CAbilityReturnResources(this.game.getHandleIdAllocator().createHandleId(), HALL, HALL,
 				EnumSet.of(ResourceType.GOLD)));
-		hall.setPaused(true);
+		hall.setPaused(true, this.game);
 		worker.getFirstAbilityOfType(CAbilityHarvest.class).setCarriedResources(ResourceType.GOLD, 10);
 		hit(worker, attacker, 120);
 		run(2 * SECOND);
 		assertEquals(OrderIds.returnresources, worker.getCurrentBehavior().getHighlightOrderId());
+	}
+
+	@Test
+	void aWorkerWhoseHarvestAScriptRenewsOnItsRunStands() {
+		final CUnit worker = miner();
+		hit(worker, attacker(GRUNT, X - 90), 120);
+		run(2);
+		worker.remove(this.game, worker.getFirstAbilityOfType(CAbilityHarvest.class));
+		worker.add(this.game, new CAbilityHarvest(this.game.getHandleIdAllocator().createHandleId(), PEASANT, PEASANT, 1,
+				10, 10, 100, 1));
+		run(4 * SECOND);
+		assertEquals(worker.getStopBehavior(), worker.getCurrentBehavior());
+	}
+
+	@Test
+	void aWorkerThatLostItsRepairWhileItRepairsRunsToo() {
+		final CUnit worker = builder();
+		final CUnit hall = create(HALL, COMPUTER, X + 100, Y);
+		hall.setLife(this.game, 100);
+		run(10);
+		assertTrue(worker.order(this.game, OrderIds.repair, hall));
+		run(SECOND);
+		worker.remove(this.game, worker.getFirstAbilityOfType(CAbilityHumanRepair.class));
+		hit(worker, attacker(GRUNT, X - 90), 120);
+		run(2);
+		assertEquals(OrderIds.move, worker.getCurrentBehavior().getHighlightOrderId());
+		run(6 * SECOND);
+		assertEquals(worker.getStopBehavior(), worker.getCurrentBehavior());
 	}
 
 	@Test

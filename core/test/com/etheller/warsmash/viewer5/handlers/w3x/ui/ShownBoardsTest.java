@@ -7,16 +7,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.management.ManagementFactory;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.glutils.GLOnlyTextureData;
+import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
+import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
@@ -68,6 +76,59 @@ class ShownBoardsTest {
 	}
 
 	@Test
+	void aCellLeftEmptyBeforeAFilledOneShowsNothing() {
+		final CMultiboard board = shownBoard(1, 3);
+		this.stage.frame();
+		board.getItem(0, 2).value = "First to";
+		board.getItem(0, 2).width = 0.05f;
+		// a change the board counts, so that it is laid out again
+		board.setTitle("Title");
+		this.stage.frame();
+		assertFalse(this.stage.root.getFrameByName("SmashMultiboardCell0", 0).isVisible());
+		assertFalse(this.stage.root.getFrameByName("SmashMultiboardCell1", 0).isVisible());
+		assertTrue(this.stage.root.getFrameByName("SmashMultiboardCell2", 0).isVisible());
+	}
+
+	@Test
+	void aCellShowsTheDefaultIconUntilTheMapGivesItsOwnOrTurnsIconsOff() {
+		final Map<String, Texture> pictures = (Map<String, Texture>) TestObjects.get(this.stage.root, "pathToTexture");
+		final Texture picture = TestObjects.allocate(Texture.class);
+		TestObjects.set(picture, "data", new GLOnlyTextureData(64, 64, 0, 0, 0, 0));
+		pictures.put(ImageUtils.DEFAULT_ICON_PATH, picture);
+		final CMultiboard board = shownBoard(1, 2);
+		board.setItemsWidth(0.08f);
+		board.setItemsValue("a");
+		this.stage.frame();
+		final UIFrame icon = this.stage.root.getFrameByName("SmashMultiboardIcon0", 0);
+		final StringFrame text = (StringFrame) this.stage.root.getFrameByName("SmashMultiboardCell0", 0);
+		assertTrue(icon.isVisible());
+		assertTrue(this.stage.root.getFrameByName("SmashMultiboardIcon1", 0).isVisible());
+		final float besideIcon = text.getFramePointX(FramePoint.LEFT);
+
+		board.setItemsStyle(true, false);
+		this.stage.frame();
+		assertFalse(icon.isVisible());
+		assertTrue(text.getFramePointX(FramePoint.LEFT) < besideIcon);
+
+		board.setItemsStyle(true, true);
+		board.setItemsIcon("no such picture");
+		pictures.put("no such picture", null);
+		((Map<String, String>) TestObjects.get(this.stage.root, "missingTextures")).put("no such picture", null);
+		this.stage.frame();
+		assertFalse(icon.isVisible(), "the default one does not stand in for a wrong path");
+	}
+
+	@Test
+	void aBoardShrunkToItsContentHasNoDefaultIcons() {
+		assertEquals(ImageUtils.DEFAULT_ICON_PATH,
+				TestObjects.call(this.stage.multiboard, "iconPath",
+				new Class<?>[] { CMultiboard.Item.class }, new CMultiboard.Item()));
+		TestObjects.set(this.stage.multiboard, "narrowed", true);
+		assertEquals(null, TestObjects.call(this.stage.multiboard, "iconPath",
+				new Class<?>[] { CMultiboard.Item.class }, new CMultiboard.Item()));
+	}
+
+	@Test
 	void aColoredCellIsCutBetweenItsLetters() {
 		final CMultiboard board = shownBoard(1, 2);
 		board.getItem(0, 0).value = "|cffff0000Strength|r";
@@ -87,6 +148,34 @@ class ShownBoardsTest {
 		final String label = text("SmashLeaderboardLabels");
 		assertTrue(label.startsWith("|cffffffff|cffff0000Abcdefghijklmnop"), label);
 		assertTrue(label.length() < 58, label);
+	}
+
+	/** Letters that are as wide as this part of the screen's 0.8, or a little less. */
+	private String letters(final float width) {
+		final BitmapFont font = ((StringFrame) this.stage.root.getFrameByName("SmashLeaderboardLabels", 0)).getFrameFont();
+		final GlyphLayout layout = new GlyphLayout();
+		final StringBuilder letters = new StringBuilder();
+		do {
+			letters.append("iIl".charAt(letters.length() % 3));
+			layout.setText(font, letters);
+		} while (layout.width <= GameUI.convertX(this.stage.viewport, width));
+		return letters.substring(0, letters.length() - 1);
+	}
+
+	/** Measured (1.29): "Monoliths Destroyed - 0/2", 0.137 wide, is shown whole on a board without values. */
+	@Test
+	void aRowWithoutAValueHasTheWholeWidth() {
+		final CLeaderboard board = new CLeaderboard();
+		this.stage.messages.setLeaderboard(board);
+		final String label = letters(0.138f);
+		assertTrue(label.length() > letters(0.134f).length());
+		board.addItem(label, 5, -1);
+		board.setStyle(false, true, false, false);
+		this.stage.messages.setLeaderboard(board);
+		assertEquals("|cffffffff" + label + "|r", text("SmashLeaderboardLabels"));
+		board.setStyle(false, true, true, false);
+		this.stage.messages.setLeaderboard(board);
+		assertTrue(text("SmashLeaderboardLabels").length() < (label.length() + 12), "the value takes its place");
 	}
 
 	@Test

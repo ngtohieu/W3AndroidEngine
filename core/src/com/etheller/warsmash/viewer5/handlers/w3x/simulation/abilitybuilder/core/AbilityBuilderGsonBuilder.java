@@ -6,6 +6,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beha
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.attack.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.attack.internal.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.behavior.*;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.buff.ABActionAddHitBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.buff.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.destructable.*;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.events.timeofday.*;
@@ -339,7 +340,7 @@ public abstract class AbilityBuilderGsonBuilder {
 		callbackTypeFactory.registerSubtype(ABCallbackAddFloat.class, "f+")
 				.registerSubtype(ABCallbackSubtractFloat.class, "f-")
 				.registerSubtype(ABCallbackMultiplyFloat.class, "f*")
-				.registerSubtype(ABCallbackDivideFloat.class, "f/")
+				.registerSubtype(ABCallbackDivideFloat.class, "f/").registerSubtype(ABCallbackPowerFloat.class, "fPow")
 				.registerSubtype(ABCallbackMinFloat.class, "fMin")
 				.registerSubtype(ABCallbackMaxFloat.class, "fMax")
 				.registerSubtype(ABCallbackCeilFloat.class, "ceil")
@@ -349,7 +350,7 @@ public abstract class AbilityBuilderGsonBuilder {
 	private static void registerSpecialFloatCallbacks(RuntimeTypeAdapterFactory callbackTypeFactory) {
 		callbackTypeFactory.registerSubtype(ABCallbackAddFloat.class, "f+")
 				.registerSubtype(ABCallbackSubtractFloat.class, "f-").registerSubtype(ABCallbackMultiplyFloat.class, "f*")
-				.registerSubtype(ABCallbackDivideFloat.class, "f/")
+				.registerSubtype(ABCallbackDivideFloat.class, "f/").registerSubtype(ABCallbackPowerFloat.class, "fPow")
 				.registerSubtype(ABCallbackMinFloat.class, "fMin").registerSubtype(ABCallbackMaxFloat.class, "fMax")
 				.registerSubtype(ABCallbackCeilFloat.class, "ceil")
 				.registerSubtype(ABCallbackFloorFloat.class, "floor");
@@ -889,6 +890,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABConditionIsUnitEnemy.class, "isUnitEnemy")
 				.registerSubtype(ABConditionIsUnitFriend.class, "isUnitFriend")
 				.registerSubtype(ABConditionIsUnitAlive.class, "isUnitAlive")
+				.registerSubtype(ABConditionIsUnitCorpse.class, "isUnitCorpse")
 				.registerSubtype(ABConditionIsUnitDead.class, "isUnitDead")
 				.registerSubtype(ABConditionIsUnitReincarnating.class, "isUnitReincarnating")
 				.registerSubtype(ABConditionIsUnitHidden.class, "isUnitHidden")
@@ -1044,6 +1046,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionSetSpeed.class, "setSpeed")
 				.registerSubtype(ABActionMultiplyUnitScale.class, "multiplyUnitScale")
 				.registerSubtype(ABActionAddStunBuff.class, "addStunBuff")
+				.registerSubtype(ABActionAddHitBuff.class, "addHitBuff")
 				.registerSubtype(ABActionAddSlowBuff.class, "addSlowBuff")
 				.registerSubtype(ABActionKillUnit.class, "killUnit")
 				.registerSubtype(ABActionRaiseSpellHitEvents.class, "raiseSpellHitEvents")
@@ -1064,6 +1067,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionStartSacrificingUnit.class, "startSacrificingUnit")
 				.registerSubtype(ABActionForceBeginCreatedBehavior.class, "forceBeginCreatedBehavior")
 				.registerSubtype(ABActionChangeAttackActionToMovement.class, "changeAttackActionToMovement")
+				.registerSubtype(ABActionEscapeAttackMissiles.class, "escapeAttackMissiles")
 				.registerSubtype(ABActionStartModifiedAttack.class, "startModifiedAttack")
 				.registerSubtype(ABActionFireModifiedAttack.class, "fireModifiedAttack")
 
@@ -1145,6 +1149,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionRemoveNonStackingStatBuff.class, "removeNonStackingStatBuff")
 				.registerSubtype(ABActionUpdateNonStackingStatBuff.class, "updateNonStackingStatBuff")
 				.registerSubtype(ABActionRecomputeStatBuffsOnUnit.class, "recomputeStatBuffsOnUnit")
+				.registerSubtype(ABActionScaleStatBuffsOfThisBuff.class, "scaleStatBuffsOfThisBuff")
 
 				.registerSubtype(ABActionCreateAttackModifier.class, "createAttackModifier")
 				.registerSubtype(ABActionAddAttackModifier.class, "addAttackModifier")
@@ -1194,6 +1199,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionPreDamageListenerAddDamageMultiplier.class, "addDamageDealtMultiplier")
 				.registerSubtype(ABActionPreDamageListenerKeepItemDamage.class, "keepItemDamageFromMultiplier")
 				.registerSubtype(ABActionPreDamageListenerAddBonusDamage.class, "addBonusDamageDealt")
+				.registerSubtype(ABActionPreDamageListenerRaiseBuffEvent.class, "raiseHitBuffEvent")
 				.registerSubtype(ABActionPreDamageListenerLockDamageModifications.class, "lockDamageModifications")
 				.registerSubtype(ABActionPreDamageListenerSetMiss.class, "preDamageListenerSetMiss")
 				.registerSubtype(ABActionSetPreDamageStacking.class, "setStacking")

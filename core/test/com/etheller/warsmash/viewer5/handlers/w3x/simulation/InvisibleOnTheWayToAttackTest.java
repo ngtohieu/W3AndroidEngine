@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,13 +51,17 @@ class InvisibleOnTheWayToAttackTest {
 		units.put(this.target.getHandleId(), this.target);
 		TestObjects.set(this.game, "handleIdToUnit", units);
 
+		attack();
+		step(10);
+		assertSame(this.unit.getMoveBehavior(), this.unit.getCurrentBehavior());
+		assertTrue(this.unit.getX() > X);
+	}
+
+	private void attack() {
 		this.unit.orders.currentBehavior = this.unit.getAttackBehavior().reset(this.game, OrderIds.attack,
 				this.unit.getCurrentAttacks().get(0), this.target, false, CBehaviorAttackListener.DO_NOTHING);
 		TestObjects.set(this.unit.orders, "lastStartedOrder",
 				new COrderTargetWidget(CUnitTargetChoiceTest.OWN, 0, OrderIds.attack, this.target.getHandleId(), false));
-		step(10);
-		assertSame(this.unit.getMoveBehavior(), this.unit.getCurrentBehavior());
-		assertTrue(this.unit.getX() > X);
 	}
 
 	private void step(final int steps) {
@@ -105,6 +110,30 @@ class InvisibleOnTheWayToAttackTest {
 		assertEquals(0, this.unit.getCurrentOrderId());
 		assertTrue((distance() <= (RANGE + RADII)) && (distance() > (RANGE + RADII - STEP)), "at " + distance());
 		assertEquals(0, this.unit.getCooldownEndTime(), "it has swung");
+	}
+
+	@Test
+	void anAttackThatHasBegunEndsWithItsOrder() {
+		for (final boolean spell : new boolean[] { true, false }) {
+			// in the first swing before it hits, and between two swings
+			for (final boolean betweenSwings : new boolean[] { false, true }) {
+				attack();
+				for (int i = 0; (i < 200) && !this.unit.getAttackBehavior().isAttackBegun(); i++) {
+					step(1);
+				}
+				if (betweenSwings) {
+					TestObjects.set(this.unit.getAttackBehavior(), "damagePointLaunchTime", 0);
+					TestObjects.set(this.unit.getAttackBehavior(), "backSwingTime", 0);
+				}
+				assertSame(this.unit.getAttackBehavior(), this.unit.getCurrentBehavior());
+				final float x = this.unit.getX();
+				turnInvisible(spell);
+				assertSame(this.unit.getStopBehavior(), this.unit.getCurrentBehavior());
+				assertEquals(0, this.unit.getCurrentOrderId());
+				step(40);
+				assertEquals(x, this.unit.getX(), "it stays where it fought");
+			}
+		}
 	}
 
 	@Test

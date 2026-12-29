@@ -27,7 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  * Healing Spray: a bottle flies to the target point and sprays waves of healing mist there. Measured (1.29): the first
  * wave falls where the bottle lands and one more every interval; a wave heals each friendly unit in the area by the
  * data's amount, or by the wave's total shared by the units in the area (healed or not) when that is less, and marks
- * them with the spray's buff for one interval, all but the last wave.
+ * them with the spray's buff for one interval, all but the last wave. The caster is busy with it until the last wave.
  */
 public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 	private final Rectangle recycleRect = new Rectangle();
@@ -39,6 +39,9 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 	private float areaOfEffect;
 	private War3ID effectId;
 	private War3ID buffId;
+	/** Where the cast that keeps the caster busy goes, and its waves once the bottle has landed. */
+	private AbilityPointTarget castPoint;
+	private Waves castWaves;
 
 	public CAbilityHealingSpray(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -68,6 +71,8 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final AbilityPointTarget point = new AbilityPointTarget(target.getX(), target.getY());
+		this.castPoint = point;
+		this.castWaves = null;
 		simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
 				(float) caster.angleTo(point), null, null, point, new CAbilityProjectileListener() {
 					@Override
@@ -78,10 +83,26 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 					@Override
 					public void onHit(final CSimulation game, final CProjectile projectile,
 							final AbilityTarget target) {
-						new Waves(caster, point).begin(game);
+						final Waves waves = new Waves(caster, point);
+						if (point == CAbilityHealingSpray.this.castPoint) {
+							CAbilityHealingSpray.this.castWaves = waves;
+						}
+						waves.begin(game);
 					}
 				});
-		return false;
+		return true;
+	}
+
+	@Override
+	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		return (this.castWaves == null) || (this.castWaves.wavesDone < this.waveCount);
+	}
+
+	@Override
+	public void doChannelEnd(final CSimulation game, final CUnit unit, final AbilityTarget target,
+			final boolean interrupted) {
+		this.castPoint = null;
+		this.castWaves = null;
 	}
 
 	/**

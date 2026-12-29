@@ -9,6 +9,9 @@ public interface CommandErrorListener {
 
 	void showUpgradeCompleteAlert(int playerIndex, War3ID queuedRawcode, int level);
 
+	/** A building of the player is done, built or upgraded to the given type. */
+	void showStructureCompleteAlert(int playerIndex, War3ID typeId);
+
 	/** Where an alert of the player happened: a unit is ready, a building or research is done. */
 	void noteAlertPosition(int playerIndex, float x, float y);
 

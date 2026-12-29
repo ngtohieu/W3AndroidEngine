@@ -12,13 +12,18 @@ import org.junit.jupiter.api.Test;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
+import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
+
+import com.etheller.warsmash.NoSurvivedErrors;
 
 import net.warsmash.parsers.jass.SmashJassParser;
 
@@ -31,12 +36,19 @@ class ReturnBugTest {
 			"type agent extends handle", //
 			"type group extends agent", //
 			"type texttag extends handle", //
+			"type gamecache extends agent", //
+			"type trigger extends agent", //
+			"native UseTrigger takes trigger t returns boolean", //
 			"globals", //
 			"    group g = null", //
 			"    group back = null", //
 			"    texttag tag = null", //
 			"    agent agentBack = null", //
 			"    integer id = -1", //
+			"    gamecache cache = null", //
+			"    trigger trig = null", //
+			"    boolean went = false", //
+			"    boolean used = false", //
 			"endglobals", //
 			"function H2I takes handle h returns integer", //
 			"    return h", //
@@ -49,6 +61,19 @@ class ReturnBugTest {
 			"endfunction", //
 			"function I2A takes integer i returns agent", //
 			"    return i", //
+			"endfunction", //
+			"function C2T takes gamecache c returns trigger", //
+			"    return c", //
+			"endfunction", //
+			"function C2TT takes gamecache c returns texttag", //
+			"    return c", //
+			"endfunction", //
+			"function CacheAsTrigger takes nothing returns nothing", //
+			"    local trigger t = C2T(cache)", //
+			"    set trig = t", //
+			"    set tag = C2TT(cache)", //
+			"    set used = UseTrigger(trig)", //
+			"    set went = true", //
 			"endfunction", //
 			"function ReadAsAgent takes nothing returns nothing", //
 			"    set agentBack = I2A(id)", //
@@ -72,12 +97,19 @@ class ReturnBugTest {
 	private static final class Group extends AllocatedHandle {
 	}
 
+	private static final class Cache extends AllocatedHandle {
+	}
+
 	private final HandleIdAllocator allocator = new HandleIdAllocator();
 	private final JassProgram program;
 	private final GlobalScope scope;
 
 	ReturnBugTest() throws Exception {
 		this.program = new JassProgram();
+		this.program.getJassNativeManager().createNative("UseTrigger", (arguments, globalScope, triggerScope) -> {
+			final Trigger trigger = arguments.get(0).visit(ObjectJassValueVisitor.<Trigger>getInstance());
+			return BooleanJassValue.of(trigger != null);
+		});
 		new SmashJassParser(new StringReader(SCRIPT)).scanAndParse("test.j", this.program);
 		this.program.initialize();
 		this.scope = this.program.getGlobalScope();
@@ -167,5 +199,27 @@ class ReturnBugTest {
 		run("Convert");
 		run("ReadAsAgent");
 		assertSame(group, handle("agentBack"));
+	}
+
+	/** A map from before 1.24 keeps its triggers in a game cache and turns one into the other without a number between. */
+	@Test
+	@NoSurvivedErrors.Expected("The native gets a handle of the wrong kind")
+	void aHandleReturnedAsAnotherKindOfHandleIsStillTheHandle() {
+		final Cache cache = this.allocator.assign(new Cache());
+		this.scope.setGlobal("cache", new HandleJassValue((HandleJassType) this.scope.parseType("gamecache"), cache));
+		run("CacheAsTrigger");
+		assertSame(cache, handle("trig"));
+		assertNull(handle("tag"), "the numbers of text tags are their own");
+		assertEquals("true", String.valueOf(this.scope.getGlobal("went").visit(BooleanJassValueVisitor.getInstance())));
+		assertEquals("false", String.valueOf(this.scope.getGlobal("used").visit(BooleanJassValueVisitor.getInstance())),
+				"a native that takes a trigger finds none");
+	}
+
+	@Test
+	void noHandleReturnedAsAnotherKindIsNone() {
+		this.scope.setGlobal("cache", new HandleJassValue((HandleJassType) this.scope.parseType("gamecache"), null));
+		run("CacheAsTrigger");
+		assertNull(handle("trig"));
+		assertEquals("true", String.valueOf(this.scope.getGlobal("went").visit(BooleanJassValueVisitor.getInstance())));
 	}
 }

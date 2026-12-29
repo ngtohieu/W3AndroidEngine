@@ -20,6 +20,7 @@ import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignMastery;
 import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.launcher.CustomGame;
+import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.FrameGeometry;
 import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.GameResult;
@@ -395,11 +396,12 @@ final class ProfilePages {
 			}
 			final float nameX = x + d(192, 91);
 			final float xpW = d(170, 80);
-			String name = matchName(game);
-			if (ProfileGame.SOURCE_LAN.equals(game.source)) {
-				name = name + " (" + this.s.s("profile_mode_lan") + ")";
-			}
-			this.u.fitLabel(name, d(36, 19), text, nameX, cy, (x + w) - xpW - nameX - d(8, 4), ProfileUi.LEFT);
+			final String name = matchName(game);
+			final String kind = ProfileGame.SOURCE_LAN.equals(game.source) ? " (" + this.s.s("profile_mode_lan") + ")" : "";
+			final float nameW = (x + w) - xpW - nameX - d(8, 4);
+			final int kept = FittedLine.kept(this.u.g, name, kind, nameW, d(36, 19));
+			this.u.label((kept < name.length() ? name.substring(0, kept) + FittedLine.ELLIPSIS : name) + kind, d(36, 19),
+					text, nameX, cy, nameW, ProfileUi.LEFT);
 			this.u.label(xpText(game), d(36, 19), game.xp > 0 ? gold : text2, (x + w) - xpW, cy, xpW, ProfileUi.RIGHT);
 			if ((this.u.hit("srecent" + i, x, cy - (rowH / 2), w, rowH, xpTip(game)) & Gui.CLICK) != 0) {
 				this.s.playClick();
@@ -470,6 +472,9 @@ final class ProfilePages {
 	/** Where the Summary's last row may end, so that nothing of it is cut off by the panel. */
 	private float summaryBottom;
 
+	/** The name's letters are the largest of the page, so that they may get smaller than others. */
+	private static final float SUMMARY_NAME_LEAST = 0.36f;
+
 	/** The portrait and name, the level and its bar, the sums and the table of races. */
 	private float identity() {
 		final String name = this.data.name;
@@ -491,7 +496,7 @@ final class ProfilePages {
 		final float columnEnd = d(660, 350);
 		this.g.bold(true);
 		this.u.fitLabel(name.toUpperCase(Locale.ROOT), d(62, 30), text, nameX, d(70, 33),
-				(columnEnd + d(40, 0)) - nameX, ProfileUi.LEFT, 0.5f);
+				(columnEnd + d(40, 0)) - nameX, ProfileUi.LEFT, SUMMARY_NAME_LEAST);
 		this.g.bold(false);
 
 		final int level = this.data.progress.level.level;
@@ -542,8 +547,8 @@ final class ProfilePages {
 		for (int i = 0; i < order.length; i++) {
 			final int race = order[i];
 			cy = d(910, 399) + (i * d(112, 31.5f));
-			final int percent = this.data.races[race][0] > 0
-					? Math.round((this.data.races[race][1] * 100f) / this.data.races[race][0]) : 0;
+			final int decided = this.data.races[race][0] - this.data.raceTies[race];
+			final int percent = decided > 0 ? Math.round((this.data.races[race][1] * 100f) / decided) : 0;
 			this.u.tipArea(0, cy - d(50, 16), columnEnd, d(100, 33), this.s.glue("COLON_WIN_PERCENTAGE") + " " + percent + " %");
 			this.u.raceMark(race, d(20, 18), cy - (raceIcon / 2), raceIcon);
 			final float nameAt = d(112, 57);
@@ -563,7 +568,7 @@ final class ProfilePages {
 
 		CampaignRow(final CampaignCatalog.Entry entry, final boolean frozen, final ProfileData.ProgressView view) {
 			this.entry = entry;
-			this.key = entry.getSection();
+			this.key = entry.getProgressSection();
 			this.frozen = frozen;
 			this.view = view;
 		}
@@ -1003,9 +1008,10 @@ final class ProfilePages {
 
 	/** The name a game is listed under: the mission of a campaign game, else the map's name, else its file. */
 	private String matchName(final ProfileGame game) {
-		if (game.campaign() && !game.customCampaign) {
-			final CampaignMission mission = ProfileLogic.missionOf(
-					this.s.campaigns == null ? null : this.s.campaigns.catalog, game.mapKey);
+		if (game.campaign()) {
+			final CampaignMission mission = game.customCampaign
+					? ProfileLogic.customMissionOf(this.s.campaigns, game.mapKey)
+					: ProfileLogic.missionOf(this.s.campaigns == null ? null : this.s.campaigns.catalog, game.mapKey);
 			if (mission != null) {
 				return GlueText.plain(this.s.glue(mission.getMissionName(), mission.getMissionName()));
 			}
@@ -1288,8 +1294,8 @@ final class ProfilePages {
 			this.u.raceMark(race, d(14, 6), y - (icon / 2), icon);
 			this.u.label(races[race], size, text2, raceX, y, inner - raceX, ProfileUi.LEFT);
 		}
-		this.u.label(GlueText.plain(name), size, text, d(14, 6) + icon + d(24, 10), y, raceX - icon - d(48, 20),
-				ProfileUi.LEFT);
+		this.u.fitLabel(GlueText.plain(name), size, text, d(14, 6) + icon + d(24, 10), y, raceX - icon - d(48, 20),
+				ProfileUi.LEFT, Gui.NAME_LEAST);
 	}
 
 	// ---------------------------------------------------------------- Achievements
@@ -2191,7 +2197,7 @@ final class ProfilePages {
 			else {
 				header = GlueText.plain(ProfilePages.this.s.glue("RANK_UP_TITLE", ProfilePages.this.s.s("profile_rank_up")));
 				final CampaignCatalog.Entry entry = ProfilePages.this.s.campaigns.catalog
-						.entryOfSection(ProfileGame.sectionOf(this.toast.campaign));
+						.entryOfProgressSection(ProfileGame.sectionOf(this.toast.campaign));
 				final String campaign = entry == null ? ""
 						: GlueText.plain(ProfilePages.this.s.glue(entry.getData().getName(), entry.getData().getName()));
 				name = u.tierName(this.toast.value) + (campaign.isEmpty() ? "" : " · " + campaign);

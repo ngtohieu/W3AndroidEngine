@@ -9,6 +9,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.hiveworkshop.rms.parsers.mdlx.InterpolationType;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxFloatArrayTimeline;
@@ -60,6 +61,54 @@ class SdSequenceRunsTest {
 			}
 		}
 		assertTrue((sharedKeys > 1000) && (ownKeys > 100), sharedKeys + " and " + ownKeys);
+	}
+
+	private static MdlxFloatArrayTimeline counting(final int keys) {
+		final MdlxFloatArrayTimeline timeline = new MdlxFloatArrayTimeline(3);
+		timeline.name = War3ID.fromString("KGTR");
+		timeline.interpolationType = InterpolationType.LINEAR;
+		timeline.globalSequenceId = -1;
+		timeline.frames = new long[keys];
+		timeline.values = new float[keys][];
+		for (int i = 0; i < keys; i++) {
+			timeline.frames[i] = i;
+			timeline.values[i] = new float[] { i, 0, 0 };
+		}
+		return timeline;
+	}
+
+	private static SdSequence<float[]> sequences(final MdxModel model, final VectorSd sd,
+			final MdlxFloatArrayTimeline timeline, final int... starts) {
+		final int[] ends = new int[starts.length];
+		for (int i = 0; i < starts.length; i++) {
+			ends[i] = (i == (starts.length - 1) ? timeline.frames.length : starts[i + 1]) - 1;
+		}
+		return new SdSequence<>(sd, starts, ends, timeline, false, SdArrayDescriptor.FLOAT_ARRAY,
+				SdSequence.sharedKeys(model, timeline));
+	}
+
+	/** Where the keys of a sequence are takes two bytes a number, unless a timeline has more keys than that counts. */
+	@Test
+	void theRunsAreNarrowAndVeryLongTimelinesStillPlay() {
+		final MdxModel model = new MdxModel(null, null, ".mdx", null, "made.mdx");
+		final MdlxFloatArrayTimeline usual = counting(300);
+		final VectorSd usualSd = new VectorSd(model, usual);
+		assertTrue(TestObjects.get(sequences(model, usualSd, usual, 0, 100, 200), "runs") instanceof char[]);
+
+		final float[] value = new float[3];
+		// a first key past 65535, and a count that does not fit with its flag
+		for (final int[] starts : new int[][] { { 0, 100, 69000 }, { 0, 100, 30000 } }) {
+			final MdlxFloatArrayTimeline timeline = counting(70000);
+			final VectorSd sd = new VectorSd(model, timeline);
+			final SdSequence<float[]> sequences = sequences(model, sd, timeline, starts);
+			for (int i = 0; i < starts.length; i++) {
+				assertTrue(!sequences.isConstant(i) && sequences.hasKeys(i));
+				sequences.getValue(sd, value, i, starts[i] + 7);
+				assertEquals(starts[i] + 7, value[0], 0.01f);
+			}
+			sequences.getValue(sd, value, 2, 69990);
+			assertEquals(69990, value[0], 0.01f);
+		}
 	}
 
 	private static boolean inOrder(final long[] frames) {

@@ -114,6 +114,12 @@ public class CAbilityGetCorpse extends CAbilityTargetSpellBase implements CAutoc
 		}
 	}
 
+	/** It finds its corpse by itself: with none around, the order without a target is refused. */
+	@Override
+	public boolean isTargetOrder(final int orderId) {
+		return false;
+	}
+
 	@Override
 	protected void innerCheckCanTargetNoTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final AbilityTargetCheckReceiver<Void> receiver) {

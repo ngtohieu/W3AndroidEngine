@@ -78,6 +78,14 @@
 					}
 				},
 				"iterationActions": [{
+					"type": "raiseSpellHitEvents",
+					"source": {
+						"type": "getCastingUnit"
+					},
+					"target": {
+						"type": "getEnumUnit"
+					}
+				}, {
 						"type": "createTimedBuff",
 						"buffId": {
 							"type": "getFirstBuffId"
@@ -968,6 +976,24 @@
 			},
 			{
 				"type": "createStateModBuff",
+				"buffType": "MAGIC_IMMUNE_TYPE"
+			},
+			{
+				"type": "storeValueLocally",
+				"key": {
+					"type": "rawString",
+					"value": "typemod"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				},
+				"valueToStore": {
+					"type": "getLastCreatedStateModBuff"
+				}
+			},
+			{
+				"type": "createStateModBuff",
 				"buffType": "INVULNERABLE"
 			},
 			{
@@ -988,6 +1014,17 @@
 				"stateMods": [
 					{
 						"type": "getLastCreatedStateModBuff"
+					},
+					{
+						"type": "getStoredStateModBuffByKey",
+						"key": {
+							"type": "rawString",
+							"value": "typemod"
+						},
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
+						}
 					}
 				]
 			},

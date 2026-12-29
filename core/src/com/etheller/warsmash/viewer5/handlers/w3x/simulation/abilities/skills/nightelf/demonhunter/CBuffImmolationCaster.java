@@ -56,7 +56,6 @@ public class CBuffImmolationCaster extends AbstractCBuff {
 			final int delayTicks = CTimer.wholeSteps(this.abilityImmolation.getDuration());
 			final float areaOfEffect = CBuffImmolationCaster.this.abilityImmolation.getAreaOfEffect();
 			this.nextDamageTick = currentTick + delayTicks;
-			// Measured: a paused unit takes only the first pulse; its buffs do not tick while paused.
 			final boolean firstPulse = !this.pulsed;
 			this.pulsed = true;
 			this.recycleRect.set(caster.getX() - areaOfEffect, caster.getY() - areaOfEffect, areaOfEffect * 2,
@@ -64,20 +63,31 @@ public class CBuffImmolationCaster extends AbstractCBuff {
 			game.getWorldCollision().enumUnitsInRect(this.recycleRect, new CUnitEnumFunction() {
 				@Override
 				public boolean call(final CUnit enumUnit) {
-					if (caster.canReach(enumUnit, areaOfEffect) && (firstPulse || !enumUnit.isPaused())
+					if (caster.canReach(enumUnit, areaOfEffect)
 							&& enumUnit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY,
 							CBuffImmolationCaster.this.abilityImmolation.getTargetsAllowed())) {
-						enumUnit.damage(game, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
-								CWeaponSoundTypeJass.WHOKNOWS.name(),
-								CBuffImmolationCaster.this.abilityImmolation.getDamagePerInterval());
-						game.createPersistentSpellEffectOnUnit(enumUnit,
-								CBuffImmolationCaster.this.abilityImmolation.getBuffId(), CEffectType.SPECIAL, 0)
-								.remove();
+						burn(game, caster, enumUnit, firstPulse,
+								CBuffImmolationCaster.this.abilityImmolation.getDamagePerInterval(),
+								CBuffImmolationCaster.this.abilityImmolation.getBuffId());
 					}
 					return false;
 				}
 			});
 		}
+	}
+
+	/**
+	 * A pulse of a fire, cast or permanent, on a unit in its area. Measured: a paused unit takes only the first pulse;
+	 * its buffs do not tick while paused.
+	 */
+	public static void burn(final CSimulation game, final CUnit source, final CUnit target, final boolean firstPulse,
+			final float damage, final War3ID buffId) {
+		if (!firstPulse && target.isPaused()) {
+			return;
+		}
+		target.damage(game, source, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
+				CWeaponSoundTypeJass.WHOKNOWS.name(), damage);
+		game.createPersistentSpellEffectOnUnit(target, buffId, CEffectType.SPECIAL, 0).remove();
 	}
 
 	@Override

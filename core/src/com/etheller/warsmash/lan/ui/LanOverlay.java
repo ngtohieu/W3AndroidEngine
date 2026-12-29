@@ -83,7 +83,7 @@ public final class LanOverlay {
 		}
 		final LanPlay.Window window = this.play.window();
 		if (window == null) {
-			hide();
+			close();
 			return;
 		}
 		final String layout = layoutOf(window);
@@ -109,13 +109,13 @@ public final class LanOverlay {
 	static String reasonText(final int reason) {
 		switch (reason) {
 		case LanProtocol.LAG_BACKGROUND:
-			return LauncherText.get("lan_wait_background");
+			return LauncherText.inGame("lan_wait_background");
 		case LanProtocol.LAG_RECONNECTING:
-			return LauncherText.get("lan_wait_reconnecting");
+			return LauncherText.inGame("lan_wait_reconnecting");
 		case LanProtocol.LAG_MIGRATING:
-			return LauncherText.get("lan_wait_migrating");
+			return LauncherText.inGame("lan_wait_migrating");
 		default:
-			return LauncherText.get("lan_wait_not_responding");
+			return LauncherText.inGame("lan_wait_not_responding");
 		}
 	}
 
@@ -126,27 +126,27 @@ public final class LanOverlay {
 			return LanText.cannotSync();
 		}
 		if (window.rejoinPercent >= 0) {
-			return LanText.rejoining(window.rejoinPercent, window.rejoinTime);
+			return LauncherText.inGame("lan_rejoining", window.rejoinPercent, window.rejoinTime);
 		}
 		if (window.migrating) {
-			return LauncherText.get("lan_wait_host_migration");
+			return LauncherText.inGame("lan_wait_host_migration");
 		}
 		if (window.hostLost) {
-			return LauncherText.get("lan_wait_host_left") + "|n" + LauncherText.get("lan_wait_cannot_go_on");
+			return LauncherText.inGame("lan_wait_host_left") + "|n" + LauncherText.inGame("lan_wait_cannot_go_on");
 		}
 		if (window.loading) {
-			b.append(LauncherText.get("lan_wait_players_load"));
+			b.append(LauncherText.inGame("lan_wait_players_load"));
 			for (final LanPlay.Row row : window.rows) {
-				b.append("|n").append(LauncherText.get("lan_wait_loading", nameOf(row), row.loadPercent));
+				b.append("|n").append(LauncherText.inGame("lan_wait_loading", nameOf(row), row.loadPercent));
 			}
 			return b.toString();
 		}
 		if (window.absentOnly) {
-			return LauncherText.get("lan_wait_absent");
+			return LauncherText.inGame("lan_wait_absent");
 		}
-		b.append(LauncherText.get("lan_wait_players"));
+		b.append(LauncherText.inGame("lan_wait_players"));
 		for (final LanPlay.Row row : window.rows) {
-			b.append("|n").append(LauncherText.get("lan_wait_row", nameOf(row), reasonText(row.reason),
+			b.append("|n").append(LauncherText.inGame("lan_wait_row", nameOf(row), reasonText(row.reason),
 					(int) (row.waitedMs / 1000)));
 		}
 		return b.toString();
@@ -157,16 +157,17 @@ public final class LanOverlay {
 	}
 
 	static String continueLabelOf(final LanPlay.Window window) {
-		final String label = LauncherText.get("lan_wait_continue");
-		return window.canContinue() ? label : LauncherText.get("lan_wait_count", label, window.continueInSeconds);
+		final String label = LauncherText.inGame("lan_wait_continue");
+		return window.canContinue() ? label : LauncherText.inGame("lan_wait_count", label, window.continueInSeconds);
 	}
 
 	static String claimLabelOf(final LanPlay.Window window) {
-		final String label = LauncherText.get("lan_wait_claim");
-		return window.canClaim() ? label : LauncherText.get("lan_wait_count", label, window.claimInSeconds);
+		final String label = LauncherText.inGame("lan_wait_claim");
+		return window.canClaim() ? label : LauncherText.inGame("lan_wait_count", label, window.claimInSeconds);
 	}
 
-	private void hide() {
+	/** Takes the window off the screen, if it is on it. */
+	public void close() {
 		if (this.frame != null) {
 			Log.warn("LAN: the waiting window is closed");
 			this.rootFrame.remove(this.frame);
@@ -180,7 +181,7 @@ public final class LanOverlay {
 	}
 
 	private void build(final LanPlay.Window window, final String layout) {
-		hide();
+		close();
 		this.shownLayout = layout;
 		Log.warn("LAN: the waiting window shows " + layout);
 		this.shownText = "";
@@ -188,6 +189,7 @@ public final class LanOverlay {
 		this.shownClaim = "";
 		// Made as a map script makes a dialog, so that the frames are the ones the game's input already takes clicks on.
 		this.frame = (SimpleFrame) this.rootFrame.createFrame("ScriptDialog", this.rootFrame, 0, 0);
+		this.rootFrame.placeOverPlain(this.frame);
 		this.frame.addAnchor(new AnchorDefinition(FramePoint.TOP, 0, GameUI.convertY(this.viewport, -0.05f)));
 		this.text = (StringFrame) this.rootFrame.getFrameByName("ScriptDialogText", 0);
 		this.rootFrame.setText(this.text, textOf(window));
@@ -198,7 +200,7 @@ public final class LanOverlay {
 		this.minButtonWidth = 0;
 		UIFrame last = this.text;
 		if (window.hostLost || window.migrating || window.cannotSync) {
-			last = addButton(last, LauncherText.get("lan_wait_leave"), () -> this.host.leave(), false);
+			last = addButton(last, LauncherText.inGame("lan_wait_leave"), () -> this.host.leave(), false);
 		}
 		else {
 			if (window.continueInSeconds >= 0) {
@@ -282,7 +284,7 @@ public final class LanOverlay {
 			}
 		}
 		CScriptDialog.fitBox(this.rootFrame, this.viewport, this.frame, this.text, this.lastComponent != null
-				? this.lastComponent : this.text);
+				? this.lastComponent : this.text, true);
 	}
 
 	private void refresh(final LanPlay.Window window) {

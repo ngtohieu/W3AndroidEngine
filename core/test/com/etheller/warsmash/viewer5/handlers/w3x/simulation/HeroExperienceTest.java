@@ -190,23 +190,23 @@ class HeroExperienceTest extends HeroTestWorld {
 		start(State.ALIVE);
 		onLevel((unit) -> {
 			assertEquals("", unit.getHeroData().getXp() >= (unit.getHeroData().getHeroLevel() * LEVEL_XP) ? "" : disagreement());
-			if (unit.getHeroData().getHeroLevel() == 5) {
+			if (unit.getHeroData().getHeroLevel() == 6) {
 				unit.getHeroData().setHeroLevel(this.game, unit, 8, false);
 			}
 		});
 		gain(LEVEL_XP * 2);
-		assertEquals(List.of(5, 6, 7, 8), this.levels);
+		assertEquals(List.of(6, 8), this.levels);
 		assertEquals("", disagreement());
 
 		start(State.ALIVE);
 		onLevel((unit) -> {
-			if ((unit.getHeroData().getHeroLevel() == 6) && (this.levels.size() < 4)) {
+			if (unit.getHeroData().getHeroLevel() == 8) {
 				unit.getHeroData().stripLevels(this.game, unit, 3);
 				unit.getHeroData().addXpUnscaled(this.game, unit, 2 * LEVEL_XP, false);
 			}
 		});
 		gain(LEVEL_XP * 4);
-		assertEquals(List.of(5, 6, 4, 5), this.levels);
+		assertEquals(List.of(8, 7), this.levels);
 		assertEquals("", disagreement());
 	}
 

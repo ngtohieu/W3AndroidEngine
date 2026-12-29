@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameMarks;
@@ -77,9 +78,7 @@ class ProblemReportGameTest {
 			final ProblemReport.Request request = new ProblemReport.Request();
 			request.time = 1_700_000_000_000L;
 			catalog.problemReport(request, new File(this.temp, "Reports"), ZoneId.of("UTC"), answer::set);
-			for (int i = 0; (i < 400) && (answer.get() == null); i++) {
-				Thread.sleep(25);
-			}
+			Waiting.until(() -> answer.get() != null);
 			assertNotNull(answer.get());
 			result[0] = answer.get();
 		}

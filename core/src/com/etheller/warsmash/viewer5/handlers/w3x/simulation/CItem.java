@@ -6,9 +6,11 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
@@ -34,6 +36,8 @@ public class CItem extends CWidget {
 	private boolean invulnerable;
 	private int charges;
 	private boolean spent;
+	@SavedDefault("0")
+	private int createdTick;
 	private CAbilityInventory containedInventory;
 	private CUnit containedUnit;
 	private CUnit lastHolder;
@@ -41,6 +45,9 @@ public class CItem extends CWidget {
 	@SavedTransient
 	private transient boolean beingDropped;
 	private Rectangle registeredEnumRectangle;
+	/** The number of its coming into the cell of the map it is in; 0 in a save from before they were counted. */
+	@SavedDefault("0")
+	long cellEntry;
 	private boolean dropOnDeath;
 	private boolean droppable;
 	private boolean pawnable;
@@ -84,6 +91,7 @@ public class CItem extends CWidget {
 		final CAbilityInventory inventory = this.containedInventory;
 		final CUnit holder = this.containedUnit;
 		final int slot = inventory == null ? -1 : inventory.getSlot(this);
+		final int stowed = inventory == null ? -1 : inventory.getBackpackPlace(this);
 		this.forceDropIfHeld(game);
 		this.typeId = typeId;
 		this.itemType = game.getItemData().getItemType(typeId);
@@ -109,6 +117,9 @@ public class CItem extends CWidget {
 		// a worn item has no numbered slot to go back to, and the drop event may have taken the inventory
 		if ((slot >= 0) && (holder.getInventoryData() == inventory)) {
 			inventory.giveItem(game, holder, this, slot, false);
+		}
+		else if ((stowed >= 0) && (holder.getInventoryData() == inventory)) {
+			inventory.giveItemToBackpack(game, holder, this, stowed);
 		}
 		
 	}
@@ -219,24 +230,15 @@ public class CItem extends CWidget {
 
 	public void setPointAndCheckUnstuck(final float newX, final float newY, final CSimulation game) {
 		final PathingGrid pathingGrid = game.getPathingGrid();
-		;
 		float outputX = newX, outputY = newY;
-		int checkX = 0;
-		int checkY = 0;
-		tempRect.setSize(16, 16);
-		for (int i = 0; i < 300; i++) {
-			final float centerX = newX + (checkX * 64);
-			final float centerY = newY + (checkY * 64);
-			tempRect.setCenter(centerX, centerY);
-			// Measured on 1.29: an item is only kept off the cell under its own point.
-			if (pathingGrid.isPathable(centerX, centerY, MovementType.FOOT, 0f)) {
-				outputX = centerX;
-				outputY = centerY;
-				break;
+		// Measured on 1.29: an item is only kept off the cell under its own point.
+		if (!pathingGrid.isPathable(newX, newY, MovementType.FOOT, 0f)) {
+			final Vector2 spot = game.findItemSpot(newX, newY,
+					(x, y) -> pathingGrid.isPathable(x, y, MovementType.FOOT, 0f));
+			if (spot != null) {
+				outputX = spot.x;
+				outputY = spot.y;
 			}
-			final double angle = ((((int) Math.floor(Math.sqrt((4 * i) + 1))) % 4) * Math.PI) / 2;
-			checkX -= (int) StrictMath.cos(angle);
-			checkY -= (int) StrictMath.sin(angle);
 		}
 		final float oldX = getX();
 		final float oldY = getY();
@@ -303,7 +305,7 @@ public class CItem extends CWidget {
 	}
 
 	/**
-	 * An item a script takes the last charge from can be used once more and is gone after that; one that had none
+	 * An item a script takes the last charge from can still be used, see {@link #goesWithItsUse}; one that had none
 	 * before stays as it is.
 	 */
 	public void setChargesByScript(final int charges) {
@@ -318,9 +320,21 @@ public class CItem extends CWidget {
 		this.spent = true;
 	}
 
-	/** Whether a script took the last charge, so that the next use is the last one. */
+	/** Whether a script took the last charge. */
 	public boolean isSpent() {
 		return this.spent;
+	}
+
+	public void setCreatedTick(final int createdTick) {
+		this.createdTick = createdTick;
+	}
+
+	/**
+	 * Measured on 1.29: an item a script took the last charge from is gone after its use in the step it was created in;
+	 * used more than one step later it stays in its slot, with no charges.
+	 */
+	public boolean goesWithItsUse(final CSimulation game) {
+		return this.spent && ((game.getGameTurnTick() - this.createdTick) <= 1);
 	}
 
 	public void setContainedInventory(final CAbilityInventory containedInventory, final CUnit containedUnit) {

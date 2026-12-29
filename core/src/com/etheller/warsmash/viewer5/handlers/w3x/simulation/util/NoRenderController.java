@@ -306,6 +306,13 @@ public class NoRenderController implements SimulationRenderController {
 	}
 
 	@Override
+	public void spawnBountyEffect(final float x, final float y, final int playerIndex) {
+		if (this.presenting) {
+			this.world.spawnBountyEffect(x, y, playerIndex);
+		}
+	}
+
+	@Override
 	public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 		if (this.presenting) {
 			this.world.spawnEffectOnUnit(unit, effectPath);

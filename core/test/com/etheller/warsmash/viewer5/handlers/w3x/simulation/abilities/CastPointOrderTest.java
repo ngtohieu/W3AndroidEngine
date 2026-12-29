@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.parsers.jass.JassTextGenerator;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
@@ -381,6 +383,54 @@ class CastPointOrderTest {
 	}
 
 	@ParameterizedTest
+	@EnumSource(value = Kind.class, names = { "TARGET", "NO_TARGET" })
+	void aCastingTimeLastsItsWholeSteps(final Kind kind) {
+		final float[] seconds = { 0.05f, 0.65f, 1.5f, 0.48f };
+		final int[] steps = { 1, 13, 30, 9 };
+		for (int i = 0; i < seconds.length; i++) {
+			final Cast cast = new Cast(kind);
+			((Spell) cast.ability).setCastingTime(seconds[i]);
+			cast.order();
+			int waited = 0;
+			while (cast.unit.log.stream().noneMatch(line -> line.startsWith("CAST ")) && (waited < 100)) {
+				cast.step(1);
+				waited++;
+			}
+			assertEquals(steps[i], waited, seconds[i] + " s");
+		}
+	}
+
+	/** The effect types a cast without a target shows on its caster, the caster's own spell or a Channel. */
+	private static List<Object> artOfNoTargetCast(final boolean channel) {
+		final Cast cast = new Cast(Kind.NO_TARGET);
+		final List<Object> shown = new ArrayList<>();
+		TestObjects.set(cast.game, "simulationRenderController",
+				Proxy.newProxyInstance(SimulationRenderController.class.getClassLoader(),
+						new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> {
+							if (method.getName().equals("spawnTemporarySpellEffectOnUnit")) {
+								shown.add(args[2]);
+							}
+							return null;
+						}));
+		if (channel) {
+			final CAbilityChannel ability = new CAbilityChannel(5, ID);
+			TestObjects.set(ability, "code", ID);
+			cast.unit.getAbilities().remove(cast.ability);
+			cast.unit.getAbilities().add(ability);
+			ability.onAdd(cast.game, cast.unit);
+			cast.ability = ability;
+		}
+		cast.run();
+		return shown;
+	}
+
+	@Test
+	void aChannelNeverShowsItsEffectArt() {
+		assertEquals(List.of(CEffectType.EFFECT), artOfNoTargetCast(false));
+		assertEquals(List.of(CEffectType.CASTER), artOfNoTargetCast(true));
+	}
+
+	@ParameterizedTest
 	@EnumSource(Kind.class)
 	void theCooldownStartsLast(final Kind kind) {
 		final Cast cast = new Cast(kind).run();
@@ -529,7 +579,7 @@ class CastPointOrderTest {
 
 	private static Cast castPausedIn(final Kind kind, final JassGameEventsWar3 event) {
 		final Cast cast = new Cast(kind);
-		cast.script(event, () -> cast.unit.setPaused(true));
+		cast.script(event, () -> cast.unit.setPaused(true, cast.game));
 		cast.order();
 		cast.step(kind.name().startsWith("ITEM") ? 0 : 10);
 		return cast;

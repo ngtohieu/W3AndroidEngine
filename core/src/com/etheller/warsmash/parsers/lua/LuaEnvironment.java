@@ -1059,7 +1059,8 @@ public final class LuaEnvironment implements AutoCloseable {
 					return IntegerJassValue.of((int) this.lua.integerArgument(index));
 				}
 				final double number = this.lua.numberArgument(index);
-				if ((number != Math.floor(number)) || Double.isInfinite(number)) {
+				// Lua's integers have 64 bits, of which a native takes the lower 32.
+				if ((number != Math.floor(number)) || (number < -0x1p63) || (number >= 0x1p63)) {
 					throw new LuaNativeError("bad argument #" + index + " to '" + nativeName
 							+ "' (number has no integer representation)");
 				}

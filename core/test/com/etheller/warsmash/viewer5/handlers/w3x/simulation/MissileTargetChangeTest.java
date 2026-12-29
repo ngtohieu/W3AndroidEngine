@@ -79,6 +79,8 @@ class MissileTargetChangeTest {
 		TestObjects.set(this.game, "gameplayConstants", constants);
 		TestObjects.set(this.game, "harmfulAreas", new CHarmfulAreas());
 		TestObjects.set(this.game, "computerCasting", new CComputerCasting());
+		TestObjects.set(this.game, "units", new ArrayList<CUnit>());
+		TestObjects.set(this.game, "newUnits", new ArrayList<CUnit>());
 		TestObjects.set(this.game, "sharedVisions", new LongMap<>());
 		TestObjects.set(this.game, "timerQueue", new CTimerQueue());
 		TestObjects.set(this.game, "addedTimers", new ArrayList<>());

@@ -56,7 +56,8 @@ public final class LauncherBoard {
 		final boolean tablet = uiPercent <= UI_TABLET_MAX;
 		final float scale;
 		if (tablet) {
-			scale = Math.min(windowW / 2960f, windowH / 1848f) * u;
+			// The columns of the pages need the width a 16:9 window has at the largest scale.
+			scale = Math.min(Math.min(windowW / 2960f, windowH / 1848f) * u, windowW / 2840f);
 		}
 		else {
 			// The compact layout starts where its rail buttons are as tall as the tablet ones at that scale.
@@ -226,6 +227,11 @@ public final class LauncherBoard {
 		return this.backH + (this.tablet ? 40 : 12);
 	}
 
+	/** Where the difficulty box at the bottom left of the campaign lists ends, over a button at the bottom or without. */
+	public float difficultyBottom(final boolean aboveButton) {
+		return this.tablet || aboveButton ? this.contentY + this.contentH : this.height - 8;
+	}
+
 	/** How far a page that shows the profile itself moves up into the band the profile chip would take. */
 	public float profileLift() {
 		return this.tablet ? this.contentY - this.chipY : 0;
@@ -234,6 +240,16 @@ public final class LauncherBoard {
 	/** The profile of the main window: where its chip begins and ends (device: the right edge, name before the portrait). */
 	public float chipRight() {
 		return this.tablet ? this.width - 40 : this.width - 6;
+	}
+
+	/** How far the hover plate of a window's campaign or chapter row reaches left of the row. */
+	public static float rowReach(final float rowH) {
+		return rowH * 0.25f;
+	}
+
+	/** The left edge of the profile's portrait where it stands at the chip's right end. */
+	public float chipPortraitX() {
+		return chipRight() - this.chipH;
 	}
 
 	/** Design pixels to screen pixels. */

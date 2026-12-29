@@ -23,6 +23,7 @@ public final class DrawState {
 	private static long verified;
 
 	private static boolean tracking;
+	private static int passes;
 	private static int blend = UNKNOWN;
 	private static int cullFace = UNKNOWN;
 	private static int depthTest = UNKNOWN;
@@ -94,10 +95,19 @@ public final class DrawState {
 		return tracking;
 	}
 
+	/**
+	 * The number of the pass over the scene under way, whose camera, fog and lights stay as they are until its end; 0
+	 * outside of one.
+	 */
+	public static int getPass() {
+		return tracking ? passes : 0;
+	}
+
 	public static void begin() {
 		tracking = false;
 		forget();
 		tracking = true;
+		passes = (passes == Integer.MAX_VALUE) ? 1 : passes + 1;
 	}
 
 	public static void end() {

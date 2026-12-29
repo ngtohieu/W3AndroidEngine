@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
+import java.util.HashMap;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
@@ -26,6 +27,7 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.viewer5.CanvasProvider;
@@ -34,6 +36,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPreset;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.OldSaveWorld;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
@@ -66,9 +69,17 @@ final class DrawnGame {
 	final GlobalScope scope;
 	private final GameCameraManager camera;
 	private final Scene interfaceScene;
+	/** What the map screen keeps for its map, the icons among it. */
+	private final SessionResources.Scope resources;
 
 	DrawnGame(final String script) throws Exception {
+		this(script, null);
+	}
+
+	/** @param saved the save the game goes on from, or null for a new game */
+	DrawnGame(final String script, final FileHandle saved) throws Exception {
 		installBackend();
+		this.resources = SessionResources.begin();
 		final War3MapConfig config = new War3MapConfig(16);
 		for (int i = 0; i < 2; i++) {
 			final CBasePlayer player = config.getPlayer(i);
@@ -89,6 +100,8 @@ final class DrawnGame {
 				return Gdx.graphics.getHeight();
 			}
 		}, config, GameTurnManager.LOCAL);
+		// the same game each time, so that what is counted does not hang on a roll
+		this.viewer.setGameSeed(1229);
 		TestObjects.set(this.viewer, "gameData", OldSaveWorld.gameData());
 		this.viewer.startLocations = new Vector2[16];
 		this.viewer.worldScene.enableAudio();
@@ -108,6 +121,10 @@ final class DrawnGame {
 		}
 		final GameUI texts = TestObjects.allocate(GameUI.class);
 		TestObjects.set(texts, "mapStrings", WTS.DO_NOTHING);
+		TestObjects.set(texts, "dataSource", data);
+		for (final String textures : new String[] { "pathToTexture", "fileToTexture", "missingTextures" }) {
+			TestObjects.set(texts, textures, new HashMap<>());
+		}
 		final DataTable skins = new DataTable(StringBundle.EMPTY);
 		final Element skin = new Element("Own", skins);
 		skin.setField("CommandButtonDisabledArtPath", "own\\disabled\\");
@@ -136,7 +153,14 @@ final class DrawnGame {
 		if (load.getEnvironment().getScriptError() != null) {
 			throw new IllegalStateException(load.getEnvironment().getScriptError());
 		}
-		load.getEnvironment().main();
+		if (saved == null) {
+			load.getEnvironment().main();
+		}
+		else {
+			final SavedGame.Loading loading = load.getEnvironment().beginSavedGameLoad(this.viewer, saved);
+			while (!loading.next()) {
+			}
+		}
 		this.scope = this.viewer.simulation.getGlobalScope();
 	}
 
@@ -184,6 +208,12 @@ final class DrawnGame {
 			this.camera.updateCamera();
 			this.viewer.updateAndRender();
 		}
+	}
+
+	/** Leaves the map as its screen does. */
+	void dispose() {
+		this.viewer.dispose();
+		this.resources.dispose();
 	}
 
 	int global(final String name) {

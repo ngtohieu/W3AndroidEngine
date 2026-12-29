@@ -63,7 +63,10 @@ public class CAbilityWispHarvest extends AbstractGenericSingleIconActiveAbility 
 	/** Another Wisp can have its tree. */
 	@Override
 	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
-		this.behaviorWispHarvest.end(game, true);
+		// made only once the ability is first switched on
+		if (this.behaviorWispHarvest != null) {
+			this.behaviorWispHarvest.end(game, true);
+		}
 	}
 
 	@Override

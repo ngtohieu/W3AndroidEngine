@@ -303,13 +303,11 @@ class AIHarvestTest {
 		load(workers[2], ResourceType.GOLD);
 		TestObjects.set(workers[1], "hidden", true);
 		round(wood(0, 1), gold(0, 2), wood(0, 5));
-		assertEquals("wood - order 852660 gold wood", told(workers));
+		assertEquals("wood - - - wood", told(workers), "two mine already, one of them with a load");
 		TestObjects.set(workers[1], "hidden", false);
 		load(workers[0], ResourceType.LUMBER);
-		// Brought home, or it would first need a building that takes the gold.
-		workers[2].getFirstAbilityOfType(CAbilityHarvest.class).setCarriedResources(ResourceType.GOLD, 0);
 		round(wood(0, 1), gold(0, 4), wood(0, 9));
-		assertEquals("order 852660 gold gold - -", told(workers));
+		assertEquals("order 852660 - - - -", told(workers));
 	}
 
 	@Test
@@ -320,6 +318,33 @@ class AIHarvestTest {
 		round(wood(0, 2), gold(0, 3));
 		assertEquals("- - wood order 852660 -", told(workers));
 		assertEquals(5, this.ai.harvestJobs.size(), "the one inside counts for gold");
+	}
+
+	@Test
+	void aWorkerThatMinesWithoutAJobKeepsItsRoundWithTheGold() {
+		final Worker[] workers = miners(4);
+		round();
+		round();
+		told(workers);
+		load(workers[0], ResourceType.GOLD);
+		TestObjects.set(workers[1], "hidden", true);
+		load(workers[3], ResourceType.LUMBER);
+		calls(gold(0, 4));
+		calls(gold(0, 4), wood(0, 1));
+		assertEquals("- - - order 852660", told(workers));
+		assertEquals(4, this.ai.harvestJobs.size());
+	}
+
+	@Test
+	void aWorkerOfAnotherMineIsStillSentToThisOne() {
+		expandTo(5000);
+		final Worker[] workers = miners(2);
+		round();
+		round();
+		told(workers);
+		load(workers[0], ResourceType.GOLD);
+		round(gold(1, 2));
+		assertEquals("order 852660 gold", told(workers));
 	}
 
 	@Test
@@ -391,6 +416,17 @@ class AIHarvestTest {
 		round(gold(0, 4));
 		assertEquals("- - - - - gold", told(workers[0], workers[1], workers[2], workers[3], workers[4], newest));
 		assertFalse(this.ai.harvestJobs.containsKey(workers[0]));
+	}
+
+	@Test
+	void aWorkerWithTheHandleOfOneThatIsGoneIsStillTheNewest() {
+		final Worker[] workers = workers(3);
+		for (int i = 0; i < workers.length; i++) {
+			workers[i].setCreationOrder(i + 1);
+		}
+		TestObjects.set(workers[2], "handleId", 900);
+		round(gold(0, 1), wood(0, 2));
+		assertEquals("wood wood gold", told(workers));
 	}
 
 	@Test

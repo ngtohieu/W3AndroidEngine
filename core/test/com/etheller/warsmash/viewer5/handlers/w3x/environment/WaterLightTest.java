@@ -20,6 +20,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
+import com.etheller.warsmash.util.Vector4;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
@@ -143,6 +144,9 @@ class WaterLightTest {
 		TestObjects.set(viewer, "lastLoadedMapInformation", map);
 		final Camera camera = TestObjects.allocate(Camera.class);
 		TestObjects.set(camera, "viewProjectionMatrix", new Matrix4());
+		final Vector4[] planes = new Vector4[6];
+		Arrays.setAll(planes, i -> new Vector4());
+		TestObjects.set(camera, "planes", planes);
 		final Terrain terrain = TestObjects.allocate(Terrain.class);
 		final Uniforms water = TestObjects.allocate(Uniforms.class);
 		water.values = new HashMap<>();
@@ -151,6 +155,10 @@ class WaterLightTest {
 		TestObjects.set(terrain, "viewer", viewer);
 		TestObjects.set(terrain, "camera", camera);
 		TestObjects.set(terrain, "centerOffset", new float[2]);
+		TestObjects.set(terrain, "shownTiles", new int[4]);
+		TestObjects.set(terrain, "groundCornerHeights", new float[0]);
+		terrain.minShallowColorApplied = new float[4];
+		terrain.maxDeepColorApplied = new float[4];
 		terrain.renderWater(TestObjects.allocate(DynamicShadowManager.class));
 		return water.values;
 	}
@@ -175,6 +183,13 @@ class WaterLightTest {
 			assertEquals(7, values.get("lightCount")[0]);
 			assertEquals(9, values.get("lightTextureHeight")[0]);
 			assertEquals(0, values.get("u_objectFog")[0]);
+		}
+	}
+
+	@Test
+	void theFogIsAColouredCoverInTheReforgedGraphicsOnly() {
+		for (final GraphicsSet graphics : GraphicsSet.values()) {
+			assertEquals(graphics == GraphicsSet.REFORGED ? 1 : 0, renderWater(graphics, false, null).get("u_fogOverlay")[0]);
 		}
 	}
 

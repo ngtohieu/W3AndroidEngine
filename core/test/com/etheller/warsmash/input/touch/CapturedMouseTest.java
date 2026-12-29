@@ -70,6 +70,7 @@ class CapturedMouseTest {
 						return null;
 					}
 				});
+		VirtualCursor.setFingerInput(false);
 		VirtualCursor.mouseAt(50, 25);
 		CapturedMouse.setActive(true);
 		CapturedMouse.drain();
@@ -77,6 +78,7 @@ class CapturedMouseTest {
 
 	@AfterEach
 	void tearDown() {
+		CapturedMouse.setInverted(false, false);
 		CapturedMouse.setActive(false);
 		CapturedMouse.drain();
 		Gdx.input = this.savedInput;
@@ -101,6 +103,57 @@ class CapturedMouseTest {
 		CapturedMouse.drain();
 		assertEquals(List.of("move@60,25", "down" + Input.Buttons.LEFT + "@60,25", "drag@65,25",
 				"up" + Input.Buttons.LEFT), this.calls);
+	}
+
+	@Test
+	void aMouseToldAsOnAnUprightScreenMovesThePointerTheWayItIsMoved() {
+		final TouchInputRouter before = TouchInputRouter.installedRouter();
+		final TouchInputRouter router = new TouchInputRouter(TouchSettings.fromIni(null, 1, ControlScheme.TOUCH), () -> 0,
+				false);
+		TouchInputRouter.install(router);
+		try {
+			router.setMouseDirection(MouseDirection.TURNED_LEFT);
+			CapturedMouse.post(10, 0, 0, 0, 0);
+			CapturedMouse.post(0, 20, 0, 0, 1);
+			CapturedMouse.drain();
+			assertEquals(List.of("move@50,15", "move@70,15", "wheel-1"), this.calls);
+		}
+		finally {
+			TouchInputRouter.install(before);
+		}
+	}
+
+	@Test
+	void theSwitchesTurnTheDirectionsOfTheScreenRoundAfterTheTurning() {
+		final TouchInputRouter before = TouchInputRouter.installedRouter();
+		final TouchInputRouter router = new TouchInputRouter(TouchSettings.fromIni(null, 1, ControlScheme.TOUCH), () -> 0,
+				false);
+		TouchInputRouter.install(router);
+		try {
+			for (final MouseDirection direction : MouseDirection.values()) {
+				router.setMouseDirection(direction);
+				for (int switches = 0; switches < 4; switches++) {
+					final boolean x = (switches & 1) != 0;
+					final boolean y = (switches & 2) != 0;
+					CapturedMouse.setInverted(x, y);
+					final int fromX = VirtualCursor.getMouseX();
+					final int fromY = VirtualCursor.getMouseY();
+					CapturedMouse.post(3, 2, 0, 0, 0);
+					CapturedMouse.drain();
+					assertEquals((int) direction.x(3, 2) * (x ? -1 : 1), VirtualCursor.getMouseX() - fromX,
+							direction + " " + switches);
+					assertEquals((int) direction.y(3, 2) * (y ? -1 : 1), VirtualCursor.getMouseY() - fromY,
+							direction + " " + switches);
+				}
+			}
+			this.calls.clear();
+			CapturedMouse.post(0, 0, 0, 0, 1);
+			CapturedMouse.drain();
+			assertEquals(List.of("wheel-1"), this.calls);
+		}
+		finally {
+			TouchInputRouter.install(before);
+		}
 	}
 
 	@Test

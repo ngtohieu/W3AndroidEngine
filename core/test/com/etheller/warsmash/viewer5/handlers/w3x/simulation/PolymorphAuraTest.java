@@ -24,6 +24,7 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPassiveSpellBase;
@@ -207,14 +208,7 @@ class PolymorphAuraTest {
 	}
 
 	private void fiveSeconds() {
-		for (int i = 0; i < FIVE_SECONDS; i++) {
-			this.game.tick++;
-			for (final CUnit unit : List.of(this.carrier, this.neighbour)) {
-				for (final CAbility ability : new ArrayList<>(unit.getAbilities())) {
-					ability.onTick(this.game, unit);
-				}
-			}
-		}
+		allSteps(FIVE_SECONDS);
 	}
 
 	private static boolean hasBuff(final CUnit unit) {
@@ -257,8 +251,132 @@ class PolymorphAuraTest {
 		assertPolymorph("", false);
 	}
 
+	/** Measured on 1.29: the units around a bearer turned into a sheep keep the buff another 3 s, as those of a dead one. */
+	@Test
+	void theUnitsAroundAPolymorphedBearerKeepTheBuffForAWhile() {
+		for (int phase = 0; phase < 40; phase++) {
+			setUp("");
+			fiveSeconds();
+			allSteps(phase);
+			final StateModBuff polymorph = new StateModBuff(StateModBuffType.POLYMORPHED, 1);
+			this.carrier.addStateModBuff(polymorph);
+			this.carrier.computeUnitState(this.game, StateModBuffType.POLYMORPHED);
+			allSteps(39);
+			assertTrue(hasBuff(this.neighbour), "buff, phase " + phase);
+			assertTrue(this.templateAura.held.contains(this.neighbour), "template, phase " + phase);
+			assertFalse(this.templateAura.held.contains(this.carrier), "the sheep itself, phase " + phase);
+			allSteps(42);
+			assertFalse(hasBuff(this.neighbour), "buff after 4 s, phase " + phase);
+			assertFalse(this.templateAura.held.contains(this.neighbour), "template after 4 s, phase " + phase);
+		}
+	}
+
+	/**
+	 * Measured on 1.29: the bearer of an item with an aura and the units around it lose the buff together, 0.5 to 3.8 s
+	 * after it was polymorphed, and have it again as soon as that ends.
+	 */
+	@Test
+	void theAuraOfACarriedItemEndsForAllTogetherAWhileAfterThePolymorph() {
+		for (int phase = 0; phase < 60; phase++) {
+			setUp("");
+			final CAbilityInventory inventory = TestObjects.allocate(CAbilityInventory.class);
+			TestObjects.set(inventory, "itemsHeldAbilities", new List[] { List.of(this.templateAura) });
+			this.carrier.getAbilities().add(inventory);
+			fiveSeconds();
+			steps(phase);
+			final StateModBuff polymorph = new StateModBuff(StateModBuffType.POLYMORPHED, 1);
+			this.carrier.addStateModBuff(polymorph);
+			this.carrier.computeUnitState(this.game, StateModBuffType.POLYMORPHED);
+			assertFalse(this.templateAura.isDisabled());
+			int steps = 0;
+			while (!this.templateAura.held.isEmpty()) {
+				assertEquals(2, this.templateAura.held.size(), "phase " + phase + " after " + steps);
+				steps(1);
+				steps++;
+				assertTrue(steps <= 76, "phase " + phase);
+			}
+			assertTrue(steps >= 10, "phase " + phase + " after " + steps);
+			steps(100);
+			assertEquals(List.of(), this.templateAura.held, "phase " + phase);
+			this.carrier.removeStateModBuff(polymorph);
+			this.carrier.computeUnitState(this.game, StateModBuffType.POLYMORPHED);
+			steps(1);
+			assertEquals(2, this.templateAura.held.size(), "phase " + phase);
+			steps(200);
+			assertEquals(2, this.templateAura.held.size(), "phase " + phase);
+		}
+	}
+
+	/** Steps of all abilities of both units. */
+	private void allSteps(final int count) {
+		for (int i = 0; i < count; i++) {
+			this.game.tick++;
+			for (final CUnit unit : List.of(this.carrier, this.neighbour)) {
+				for (final CAbility ability : new ArrayList<>(unit.getAbilities())) {
+					ability.onTick(this.game, unit);
+				}
+			}
+		}
+	}
+
 	@Test
 	void aPolymorphedUnitKeepsItsAurasWhenAllowed() {
 		assertPolymorph("PolymorphedUnitsBestowAuras=1\n", true);
+	}
+
+	private void steps(final int count) {
+		for (int i = 0; i < count; i++) {
+			this.game.tick++;
+			this.templateAura.onTick(this.game, this.carrier);
+		}
+	}
+
+	private void moveNeighbour(final float x) {
+		final float shift = x - this.neighbour.getX();
+		TestObjects.set(this.neighbour, "x", x);
+		this.game.collision.translate(this.neighbour, shift, 0);
+	}
+
+	/** The steps until the unit is in the aura or out of it. */
+	private int stepsUntil(final boolean held) {
+		int steps = 0;
+		while (this.templateAura.held.contains(this.neighbour) != held) {
+			steps(1);
+			steps++;
+			assertTrue(steps <= 100, "still " + !held);
+		}
+		return steps;
+	}
+
+	@Test
+	void anAuraLooksForItsUnitsEachHalfSecond() {
+		setUp("");
+		moveNeighbour(1700f);
+		steps(12);
+		assertEquals(List.of(this.carrier), this.templateAura.held);
+		for (int look = 0; look < 30; look++) {
+			steps(1);
+			moveNeighbour(650f);
+			steps(8);
+			assertFalse(this.templateAura.held.contains(this.neighbour), "before look " + look);
+			steps(1);
+			assertTrue(this.templateAura.held.contains(this.neighbour), "at look " + look);
+			this.templateAura.removeUnitFromAura(this.game, this.neighbour);
+			moveNeighbour(1700f);
+		}
+	}
+
+	@Test
+	void aUnitThatLeavesLosesTheAuraOnceAndKeepsItUntilThen() {
+		setUp("");
+		stepsUntil(true);
+		steps(200);
+		assertEquals(2, this.templateAura.held.size());
+		moveNeighbour(1700f);
+		assertTrue(stepsUntil(false) <= 60);
+		steps(200);
+		assertEquals(List.of(this.carrier), this.templateAura.held);
+		moveNeighbour(650f);
+		assertTrue(stepsUntil(true) <= 10);
 	}
 }

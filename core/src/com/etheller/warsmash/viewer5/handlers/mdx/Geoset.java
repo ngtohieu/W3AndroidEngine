@@ -69,6 +69,8 @@ public class Geoset {
 	private static final int MIN_TRIANGLES_FOR_CHUNKS = 1024;
 	private ByteBuffer unsafePickVertices;
 	private ByteBuffer unsafePickFaces;
+	public final float centerX;
+	public final float centerY;
 	public final float centerZ;
 	/** What the top of the posed mesh is read from; null for a mesh without bones. */
 	public ModelTop.Points topPoints;
@@ -101,6 +103,8 @@ public class Geoset {
 			this.pickVertices = pick.vertexView;
 			this.pickFaceBones = pick.faceBones;
 		}
+		this.centerX = (mdlxGeoset.extent.max[0] + mdlxGeoset.extent.min[0]) / 2;
+		this.centerY = (mdlxGeoset.extent.max[1] + mdlxGeoset.extent.min[1]) / 2;
 		this.centerZ = (mdlxGeoset.extent.max[2] + mdlxGeoset.extent.min[2]) / 2;
 
 		for (final GeosetAnimation geosetAnimation : model.getGeosetAnimations()) {

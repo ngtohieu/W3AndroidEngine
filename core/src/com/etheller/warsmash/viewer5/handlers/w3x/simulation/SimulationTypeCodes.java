@@ -19,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.time
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.TransformationMorphAnimationTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorApproachEnemy;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorApproachForAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackGroundWalk;
@@ -70,6 +71,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CPseudoProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CSpellArtProjectile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CStolenBuffProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerDamagePoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerFacing;
@@ -99,6 +101,7 @@ final class SimulationTypeCodes {
 		add(CBehaviorAbilityBuilderBase.class, "BehaviorAbilityBuilderBase");
 		add(CBehaviorAbilityBuilderNoTarget.class, "BehaviorAbilityBuilderNoTarget");
 		add(CBehaviorAcolyteHarvest.class, "BehaviorAcolyteHarvest");
+		add(CBehaviorApproachEnemy.class, "BehaviorApproachEnemy");
 		add(CBehaviorApproachForAttack.class, "BehaviorApproachForAttack");
 		add(CBehaviorAttack.class, "BehaviorAttack");
 		add(CBehaviorAttackGroundWalk.class, "BehaviorAttackGroundWalk");
@@ -148,6 +151,7 @@ final class SimulationTypeCodes {
 		add(CJassProjectile.class, "JassProjectile");
 		add(CPseudoProjectile.class, "PseudoProjectile");
 		add(CSpellArtProjectile.class, "SpellArtProjectile");
+		add(CStolenBuffProjectile.class, "StolenBuffProjectile");
 
 		add(CTimer.class, "Timer");
 		add(CTimerJassBase.class, "TimerJassBase");

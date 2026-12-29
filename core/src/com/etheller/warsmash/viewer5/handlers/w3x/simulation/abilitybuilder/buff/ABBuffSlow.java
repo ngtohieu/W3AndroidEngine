@@ -23,6 +23,8 @@ public class ABBuffSlow extends ABGenericTimedBuff {
 	/** The color of the unit before this slow and the one it gave it; null in games saved before they were kept. */
 	private float[] colorBefore;
 	private float[] slowColor;
+	/** Higher than that of every slow the unit had when this one was put on. */
+	private int order;
 
 	public ABBuffSlow(final CSimulation game, final int handleId, final War3ID alias, Map<String, Object> localStore,
 			CAbility sourceAbility, CUnit sourceUnit, final float duration, boolean leveled) {
@@ -70,7 +72,12 @@ public class ABBuffSlow extends ABGenericTimedBuff {
 		}
 
 		this.colorBefore = game.getUnitVertexColor(unit);
-		this.slowColor = slowed(this.colorBefore);
+		final ABBuffSlow earlier = latestOtherSlow(unit);
+		if ((earlier != null) && sameTint(this.colorBefore, earlier.slowColor)) {
+			this.colorBefore = earlier.colorBefore.clone();
+		}
+		this.order = earlier == null ? 1 : earlier.order + 1;
+		this.slowColor = slowed(game.getUnitData().getTintingColor(unit.getTypeId()), this.colorBefore[3]);
 		game.changeUnitVertexColor(unit, this.slowColor[0], this.slowColor[1], this.slowColor[2], this.slowColor[3]);
 	}
 
@@ -94,35 +101,51 @@ public class ABBuffSlow extends ABGenericTimedBuff {
 		}
 	}
 
-	private static float[] slowed(final float[] color) {
-		final float[] slowed = color.clone();
-		slowed[0] *= 0.6;
-		slowed[1] *= 0.6;
-		return slowed;
+	/** Puts the tint over a new base color, after the slows put on before this one. */
+	public float[] tintAgain(final float[] color, final float[] typeTint) {
+		if (this.slowColor == null) {
+			return color;
+		}
+		this.colorBefore = color;
+		this.slowColor = slowed(typeTint, color[3]);
+		return this.slowColor;
 	}
 
 	/**
-	 * Takes the tint of this slow out of the colors that later slows were laid on. A color something else gave the unit
-	 * in the meantime, as a script does, stays.
+	 * Measured on 1.29: the blue of a slow covers the color a script gave the unit, which shows again when the slow
+	 * ends. It is made from the type's tint.
+	 */
+	static float[] slowed(final float[] typeTint, final float alpha) {
+		return new float[] { typeTint[0] * 0.6f, typeTint[1] * 0.6f, typeTint[2], alpha };
+	}
+
+	/**
+	 * Every slow tints alike, so while one is left the tint stays and only the latest keeps the color under it. A color
+	 * something else gave the unit in the meantime, as a script does, stays.
 	 */
 	private void takeColorBack(final CSimulation game, final CUnit unit) {
-		float[] oldColor = this.slowColor;
-		float[] newColor = this.colorBefore;
-		// Buffs are in the order they were put on.
-		for (final CAbility ability : unit.getAbilities()) {
-			if ((ability instanceof ABBuffSlow) && (ability != this)
-					&& sameTint(((ABBuffSlow) ability).colorBefore, oldColor)) {
-				final ABBuffSlow later = (ABBuffSlow) ability;
-				oldColor = later.slowColor;
-				later.colorBefore = newColor;
-				later.slowColor = slowed(newColor);
-				newColor = later.slowColor;
+		final float[] color = game.getUnitVertexColor(unit);
+		final ABBuffSlow latest = latestOtherSlow(unit);
+		if (latest != null) {
+			if (latest.order < this.order) {
+				latest.colorBefore = this.colorBefore;
 			}
 		}
-		final float[] color = game.getUnitVertexColor(unit);
-		if (sameTint(color, oldColor)) {
-			game.changeUnitVertexColor(unit, newColor[0], newColor[1], newColor[2], color[3]);
+		else if (sameTint(color, this.slowColor)) {
+			game.changeUnitVertexColor(unit, this.colorBefore[0], this.colorBefore[1], this.colorBefore[2], color[3]);
 		}
+	}
+
+	/** The last put on of the other slows of the unit, or null. */
+	private ABBuffSlow latestOtherSlow(final CUnit unit) {
+		ABBuffSlow latest = null;
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability instanceof ABBuffSlow) && (ability != this) && (((ABBuffSlow) ability).slowColor != null)
+					&& ((latest == null) || (((ABBuffSlow) ability).order > latest.order))) {
+				latest = (ABBuffSlow) ability;
+			}
+		}
+		return latest;
 	}
 
 	/** Without the alpha, which an invisibility put on or taken off during the slow has changed. */

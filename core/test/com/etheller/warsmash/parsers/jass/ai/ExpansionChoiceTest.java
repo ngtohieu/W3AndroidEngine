@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Field;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -12,6 +14,9 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.GameDataConstants;
@@ -63,6 +68,7 @@ class ExpansionChoiceTest {
 	private final AIController ai = TestObjects.allocate(AIController.class);
 	private final List<CUnit> units = new ArrayList<>();
 	private PathingGrid grid;
+	private int searches;
 
 	@BeforeEach
 	void makeMap() throws IOException {
@@ -303,28 +309,56 @@ class ExpansionChoiceTest {
 		assertSame(far, chosen(), "free again without the builder");
 	}
 
+	/** The foe as found on a map where the units stand where they are now. */
+	private CUnit foe() {
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, 16384, 16384), 64f);
+		for (final CUnit unit : this.units) {
+			TestObjects.set(unit.getUnitType(), "movementType", MovementType.FOOT);
+			giveStates(unit);
+			// Each search has a map of its own.
+			unit.setCollisionRectangle(null);
+			collision.addUnit(unit);
+		}
+		// The units remember the number of the last search that found them.
+		this.searches += 1000;
+		TestObjects.set(collision, "enumStampCounter", this.searches);
+		TestObjects.set(this.game, "worldCollision", collision);
+		return this.ai.getExpansionFoe();
+	}
+
+	/** Gives an allocated unit the empty state objects its constructor would have made. */
+	private static void giveStates(final CUnit unit) {
+		for (final Field field : CUnit.class.getDeclaredFields()) {
+			if (field.getType().getSimpleName().endsWith("State") && !field.getType().isEnum()
+					&& !Modifier.isStatic(field.getModifiers()) && (TestObjects.get(unit, field.getName()) == null)) {
+				TestObjects.set(unit, field.getName(), TestObjects.allocate(field.getType()));
+			}
+		}
+	}
+
 	@Test
-	void theFoeIsTheFirstEnemyByTheMine() {
-		assertNull(this.ai.getExpansionFoe());
+	void theFoeIsTheFirstEnemyFoundByTheMine() {
+		assertNull(foe());
 		mine(4000, 5000);
-		assertNull(this.ai.getExpansionFoe());
+		assertNull(foe());
 		unit(US, 4000);
 		unit(CREEPS, 4000 + 1600);
 		final Thing first = unit(CREEPS, 4000 + 1200);
 		final CUnit second = unit(CREEPS, 4100);
 		TestObjects.set(second.getUnitType(), "level", 9);
-		assertSame(first, this.ai.getExpansionFoe());
-		first.safe = true;
-		assertSame(second, this.ai.getExpansionFoe());
+		// A search of the place takes a row from the west: the younger unit comes first.
+		assertSame(second, foe());
+		((Thing) second).safe = true;
+		assertSame(first, foe());
 	}
 
 	@Test
 	void aCreepRightAtTheLimitCounts() {
 		mine(4000, 5000);
 		final Thing creep = unit(CREEPS, 4000 + 1501);
-		assertNull(this.ai.getExpansionFoe());
+		assertNull(foe());
 		TestObjects.set(creep, "x", HOME + 4000 + 1500);
-		assertSame(creep, this.ai.getExpansionFoe());
+		assertSame(creep, foe());
 	}
 
 	@Test

@@ -2,6 +2,7 @@ package mpq;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -114,5 +115,30 @@ class MpqDataSourceReadTest {
 		assertTrue(source(bytes).getListfile(path -> true).isEmpty());
 		assertTrue(source(bytes).getListfileByExtension(".wts").isEmpty());
 		assertTrue(new SubdirDataSource(source(bytes), "folder\\").getListfile().isEmpty());
+	}
+
+	private static MpqDataSource archive(final String listfile) throws Exception {
+		final MPQArchiveTest.Builder builder = new MPQArchiveTest.Builder(16);
+		builder.chain("Custom_V1\\a.txt", 0, builder.file(new byte[] { 'a' }));
+		if (listfile != null) {
+			builder.chain("(listfile)", 0, builder.file(listfile.getBytes(StandardCharsets.UTF_8)));
+		}
+		return source(builder.build(new byte[0]));
+	}
+
+	@Test
+	void anArchiveThatHidesNamesMayHaveAnyFolder() throws Exception {
+		for (final String listfile : new String[] { null, "war3map.j\r\n", "war3map.j\r\nCustom_V1\\b.txt" }) {
+			final MpqDataSource archive = archive(listfile);
+			assertTrue(archive.mayHaveFolder("Melee_V1\\"), listfile);
+			assertArrayEquals(new byte[] { 'a' }, new SubdirDataSource(archive, "Custom_V1\\").read("a.txt").array());
+		}
+	}
+
+	@Test
+	void anArchiveThatNamesAllItsFilesKnowsItsFolders() throws Exception {
+		final MpqDataSource archive = archive("custom_v1/A.txt\r\nCustom_V1\\a.txt\r\ngone.txt");
+		assertTrue(archive.mayHaveFolder("Custom_V1\\"));
+		assertFalse(archive.mayHaveFolder("Melee_V1\\"));
 	}
 }

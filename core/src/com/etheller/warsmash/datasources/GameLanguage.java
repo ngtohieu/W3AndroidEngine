@@ -45,6 +45,12 @@ public final class GameLanguage {
 	/** The language the game data itself is made for, whose speech the graphics packages carry. */
 	private static volatile String dataLanguage = "";
 
+	/** Whether the data or its configuration names {@link #gameLanguage}; else the data's own words tell better. */
+	private static volatile boolean languageTold = true;
+
+	/** The language of the words in the data the game reads now; empty when they do not tell. */
+	private static volatile String wordsLanguage = "";
+
 	private GameLanguage() {
 	}
 
@@ -57,6 +63,8 @@ public final class GameLanguage {
 	public static void useInGame(final DataTable ini) {
 		gameLanguage = effective(ini);
 		dataLanguage = ofData(ini);
+		languageTold = !DataFolderCheck.playableLanguages(ini).isEmpty()
+				|| (configured(ini).isEmpty() && !DataFolderCheck.toldLanguage(ini).isEmpty());
 		MPQArchive.setPreferredLocale(archiveLocale(gameLanguage));
 	}
 
@@ -124,6 +132,20 @@ public final class GameLanguage {
 	public static String inGame() {
 		final String language = gameLanguage;
 		return language.isEmpty() ? "enUS" : language;
+	}
+
+	/** Notes the language the strings of the data read now are in; empty when they do not tell. */
+	public static void noteWords(final String language) {
+		wordsLanguage = canonical(language);
+	}
+
+	/**
+	 * The language of what the engine itself has to say in a game, so that it reads as the game's own text around it:
+	 * the one the game reads its data in, or that of the data's words when the data does not name its language.
+	 */
+	public static String ofOwnWords() {
+		final String words = wordsLanguage;
+		return languageTold || words.isEmpty() ? inGame() : words;
 	}
 
 	/** The language the game data is made for; "enUS" until a configuration says otherwise. */

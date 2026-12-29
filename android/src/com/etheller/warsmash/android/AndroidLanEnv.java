@@ -84,7 +84,8 @@ final class AndroidLanEnv implements LanLauncherModel.Env {
 	public boolean reforgedSkin() {
 		final String skin = this.context.getSharedPreferences(com.etheller.warsmash.launcher.LauncherKeys.PREFERENCES,
 				Context.MODE_PRIVATE).getString(com.etheller.warsmash.launcher.LauncherKeys.KEY_SKIN, null);
-		return SkinArt.REFORGED_SKIN.equals(SkinChoice.resolve(skin, SkinCache.hasReforged(this.context)));
+		return SkinArt.isReforged(SkinChoice.resolve(skin, SkinCache.hasReforged(this.context),
+				SkinCache.hasForsaken(this.context)));
 	}
 
 	@Override
@@ -155,6 +156,17 @@ final class AndroidLanEnv implements LanLauncherModel.Env {
 		}
 		activity.catalog.lanMap(map.getAbsolutePath(), mapIndex(),
 				shared -> done.accept(com.etheller.warsmash.launcher.GameCatalog.LanMap.settings(shared)));
+	}
+
+	@Override
+	public void mapPicture(final File map,
+			final java.util.function.Consumer<com.etheller.warsmash.util.ArgbImage> done) {
+		final LauncherActivity activity = LauncherActivity.current();
+		if ((activity == null) || (activity.catalog == null)) {
+			done.accept(null);
+			return;
+		}
+		activity.catalog.mapDetails(map.getAbsolutePath(), details -> done.accept(details == null ? null : details.minimap));
 	}
 
 	@Override

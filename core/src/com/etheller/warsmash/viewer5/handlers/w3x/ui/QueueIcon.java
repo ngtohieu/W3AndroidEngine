@@ -23,6 +23,8 @@ public class QueueIcon extends AbstractClickableActionFrame implements Clickable
 	/** What stands in this place of the queue, and what stood there when the icon was pressed. */
 	private int shown;
 	private int pressed;
+	/** The queue of another player's building is only looked at. */
+	private boolean pressable = true;
 
 	private String toolTip;
 	private String uberTip;
@@ -41,6 +43,14 @@ public class QueueIcon extends AbstractClickableActionFrame implements Clickable
 
 	void setShown(final int shown) {
 		this.shown = shown;
+	}
+
+	void setPressable(final boolean pressable) {
+		this.pressable = pressable;
+	}
+
+	boolean isPressable() {
+		return this.pressable;
 	}
 
 	boolean isPressedShown() {

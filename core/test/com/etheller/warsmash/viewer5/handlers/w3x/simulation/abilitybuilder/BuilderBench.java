@@ -358,6 +358,7 @@ public final class BuilderBench {
 	public final class BenchUnit extends CUnit {
 		public final List<Integer> damageSteps = new ArrayList<>();
 		public final List<Float> damages = new ArrayList<>();
+		public final List<Boolean> unanswered = new ArrayList<>();
 		public boolean blocksSpells;
 		public boolean killed;
 		public int reachesAsked;
@@ -372,6 +373,7 @@ public final class BuilderBench {
 				final float damage) {
 			this.damageSteps.add(BuilderBench.this.tick - START_TICK);
 			this.damages.add(damage);
+			this.unanswered.add(flags.isUnanswered());
 			return damage;
 		}
 
@@ -422,6 +424,11 @@ public final class BuilderBench {
 
 		private BenchUnitData() {
 			super(null, null, null, null, null, 0, 0);
+		}
+
+		@Override
+		public float[] getTintingColor(final War3ID rawcode) {
+			return new float[] { 1, 1, 1, 1 };
 		}
 
 		@Override

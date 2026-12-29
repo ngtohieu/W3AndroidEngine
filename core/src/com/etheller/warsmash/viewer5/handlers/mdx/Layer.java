@@ -14,6 +14,8 @@ public class Layer extends AnimatedObject {
 	public int priorityPlane;
 	public int filterMode;
 	public int textureId;
+	/** Whether the file gives the layer no texture: {@link #textureId} is then the first one of the model. */
+	public final boolean textureless;
 	public int coordId;
 	public float alpha;
 	public int unshaded;
@@ -22,6 +24,8 @@ public class Layer extends AnimatedObject {
 	public int unfogged;
 	public int noDepthTest;
 	public int noDepthSet;
+	/** A layer that casts a shadow and is not seen itself: the shapes that shade the scenes of a cinematic. */
+	public final boolean shadowOnly;
 	public boolean depthMaskValue;
 	public int blendSrc;
 	public int blendDst;
@@ -48,6 +52,8 @@ public class Layer extends AnimatedObject {
 		this.priorityPlane = priorityPlane;
 		this.filterMode = filterMode.ordinal();
 		this.textureId = TextureIds.valid(layer.getTextureId(), textureCount);
+		this.textureless = ((layer.getTextureId() < 0) || (layer.getTextureId() >= textureCount))
+				&& !hasTimeline(AnimationMap.KMTF.getWar3id());
 		this.coordId = (int) layer.getCoordId();
 		this.alpha = layer.getAlpha();
 		this.shaderTypeId = layer.shaderTypeId;
@@ -66,6 +72,7 @@ public class Layer extends AnimatedObject {
 		this.unfogged = flags & 0x20;
 		this.noDepthTest = flags & 0x40;
 		this.noDepthSet = flags & 0x80;
+		this.shadowOnly = (flags & 0x200) != 0;
 
 		this.depthMaskValue = ((filterMode == MdlxLayer.FilterMode.NONE)
 				|| (filterMode == MdlxLayer.FilterMode.TRANSPARENT));

@@ -1,15 +1,22 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +24,7 @@ import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.IndependentStream;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.gl.AudioExtension;
 import com.etheller.warsmash.viewer5.gl.Extensions;
@@ -29,7 +37,12 @@ import com.etheller.warsmash.viewer5.AudioContext;
 class UnitSoundPrefetchTest {
 	private final AtomicInteger opened = new AtomicInteger();
 	private final AtomicInteger prefetched = new AtomicInteger();
+	private final List<Thread> readers = Collections.synchronizedList(new ArrayList<>());
 	private AudioExtension saved;
+	/** Whether the files may be opened on any thread. */
+	private boolean anyThread;
+	/** The sounds being decoded off this thread, null for a backend that does it at once. */
+	private List<Consumer<com.badlogic.gdx.audio.Sound>> decoding;
 
 	@BeforeEach
 	void setUp() {
@@ -50,6 +63,11 @@ class UnitSoundPrefetchTest {
 			@Override
 			public com.badlogic.gdx.audio.Sound newSound(final FileHandle file) {
 				return UnitSoundPrefetchTest.silence();
+			}
+
+			@Override
+			public boolean newSoundLater(final FileHandle file, final Consumer<com.badlogic.gdx.audio.Sound> ready) {
+				return (UnitSoundPrefetchTest.this.decoding != null) && UnitSoundPrefetchTest.this.decoding.add(ready);
 			}
 
 			@Override
@@ -98,6 +116,14 @@ class UnitSoundPrefetchTest {
 			}
 
 			@Override
+			public IndependentStream.Opener opener(final String filepath) {
+				return UnitSoundPrefetchTest.this.anyThread ? () -> {
+					UnitSoundPrefetchTest.this.readers.add(Thread.currentThread());
+					return new ByteArrayInputStream(file);
+				} : null;
+			}
+
+			@Override
 			public File getFile(final String filepath) {
 				return null;
 			}
@@ -137,6 +163,24 @@ class UnitSoundPrefetchTest {
 		final int openedByPrefetch = this.opened.get();
 		assertEquals(1f, sound.getDuration(0), 0.001f);
 		assertEquals(openedByPrefetch, this.opened.get(), "the first play reads no file");
+	}
+
+	/** The length of a file that may be read on any thread is not read by the one that draws. */
+	@Test
+	@SuppressWarnings("unchecked")
+	void theLengthOfASoundFirstPlayedIsReadWhileItIsDecoded() throws Exception {
+		this.anyThread = true;
+		this.decoding = new ArrayList<>();
+		final UnitSound sound = new UnitSound(source(), 1, 1, 0, 0, 0, 0, false);
+		TestObjects.set(sound, "unresolvedFiles", new String[] { "Sound\\Answer.wav" });
+		sound.play(new AudioContext(new AudioContext.Listener.Placed(), null), 0, 0, 0, 0);
+		assertEquals(1, this.decoding.size());
+		((Map<Integer, Future<Float>>) TestObjects.get(sound, "durationsRead")).get(0).get(10, TimeUnit.SECONDS);
+		this.decoding.get(0).accept(silence());
+		assertEquals(1f, sound.getDuration(0), 0.001f);
+		assertEquals(1, this.readers.size());
+		assertNotSame(Thread.currentThread(), this.readers.get(0));
+		assertEquals(0, this.opened.get());
 	}
 
 	@Test

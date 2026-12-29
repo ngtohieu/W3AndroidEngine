@@ -4,6 +4,7 @@ import java.util.Arrays;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.WayGateEdges;
 
 /**
  * The map as the long search sees it for one kind of movement: squares of 64 units, open when the terrain, buildings
@@ -49,6 +50,30 @@ public final class TerrainSquares {
 		final int square = (cell - (this.room > PathSearchConstants.SQUARE_CELLS ? 1 : 0))
 				/ PathSearchConstants.SQUARE_CELLS;
 		return Math.max(0, Math.min(square, count - 1));
+	}
+
+	/** Whether a unit in the node can stand in the area of a way gate. */
+	boolean touchesGate(final int node, final WayGateEdges gates, final int gate) {
+		final int size = getNodeSize(node);
+		final int x = node % this.width;
+		final int y = node / this.width;
+		return (getSquareX(gates.getMinCellX(gate)) < (x + size)) && (getSquareY(gates.getMinCellY(gate)) < (y + size))
+				&& (getSquareX(gates.getMaxCellX(gate)) >= x) && (getSquareY(gates.getMaxCellY(gate)) >= y);
+	}
+
+	boolean hasScripted() {
+		return this.grid.isTerrainScriptedBetween(this.grid.getWorldX(0), this.grid.getWorldY(0),
+				this.grid.getWorldX(this.grid.getWidth() - 1), this.grid.getWorldY(this.grid.getHeight() - 1));
+	}
+
+	/** Whether a script has changed the ground a unit would need in the square, or right beside it. */
+	boolean isScripted(final int x, final int y) {
+		if (!isInside(x, y)) {
+			return false;
+		}
+		final int middle = this.room / 2;
+		return this.grid.isTerrainScripted(this.grid.getWorldX((x * PathSearchConstants.SQUARE_CELLS) + middle),
+				this.grid.getWorldY((y * PathSearchConstants.SQUARE_CELLS) + middle), middle + 1);
 	}
 
 	/** Takes over what changed on the map since the last call. */

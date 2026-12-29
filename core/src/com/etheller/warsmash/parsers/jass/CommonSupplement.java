@@ -11,9 +11,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The types and natives that newer game versions added to common.j and that the engine has code for. A map made with
- * a newer editor calls them, and game data of an older version does not declare them, so the script would not
- * compile: what the data's common.j lacks is declared from this list, after the file, before any script uses it.
+ * The types and natives that newer game versions added to common.j and that the engine has code for, and the constants
+ * for them. A map made with a newer editor uses them, and game data of an older version does not declare them, so the
+ * script would not compile: what the data's common.j lacks is declared after the file, before any script uses it.
  * Each entry is "type name base" or "native Name(parameter types) return type".
  */
 public final class CommonSupplement {
@@ -48,6 +48,7 @@ public final class CommonSupplement {
 		"type loadoutslot handle",
 		"type metakeytype handle",
 		"type minimapicon handle",
+		"type mousebuttontype handle",
 		"type movetype handle",
 		"type originframetype handle",
 		"type oskeytype handle",
@@ -120,6 +121,8 @@ public final class CommonSupplement {
 		"native BlzCreateItemWithSkin(integer,real,real,integer) item",
 		"native BlzCreateSimpleFrame(string,framehandle,integer) framehandle",
 		"native BlzCreateUnitWithSkin(player,integer,real,real,real,integer) unit",
+		"native BlzDecPlayerTechResearched(player,integer,integer) nothing",
+		"native BlzDeleteHeroAbility(unit,integer) nothing",
 		"native BlzDestroyFrame(framehandle) nothing",
 		"native BlzDisplayChatMessage(player,integer,string) nothing",
 		"native BlzEnableCursor(boolean) nothing",
@@ -127,6 +130,7 @@ public final class CommonSupplement {
 		"native BlzEnableTargetIndicator(boolean) nothing",
 		"native BlzEnableUIAutoPosition(boolean) nothing",
 		"native BlzEndRecording() nothing",
+		"native BlzEndUnitAbilityCooldown(unit,integer) nothing",
 		"native BlzForceHasPlayer(force,player) boolean",
 		"native BlzFrameAddText(framehandle,string) nothing",
 		"native BlzFrameCageMouse(framehandle,boolean) nothing",
@@ -170,19 +174,33 @@ public final class CommonSupplement {
 		"native BlzFrameSetVisible(framehandle,boolean) nothing",
 		"native BlzFrameToPixelX(real) integer",
 		"native BlzFrameToPixelY(real) integer",
+		"native BlzGetAbilityActivatedExtendedTooltip(integer,integer) string",
+		"native BlzGetAbilityActivatedIcon(integer) string",
+		"native BlzGetAbilityActivatedPosX(integer) integer",
+		"native BlzGetAbilityActivatedPosY(integer) integer",
+		"native BlzGetAbilityActivatedTooltip(integer,integer) string",
 		"native BlzGetAbilityBooleanField(ability,abilitybooleanfield) boolean",
 		"native BlzGetAbilityBooleanLevelArrayField(ability,abilitybooleanlevelarrayfield,integer,integer) boolean",
 		"native BlzGetAbilityBooleanLevelField(ability,abilitybooleanlevelfield,integer) boolean",
+		"native BlzGetAbilityCooldown(integer,integer) real",
+		"native BlzGetAbilityExtendedTooltip(integer,integer) string",
+		"native BlzGetAbilityIcon(integer) string",
 		"native BlzGetAbilityId(ability) integer",
 		"native BlzGetAbilityIntegerField(ability,abilityintegerfield) integer",
 		"native BlzGetAbilityIntegerLevelArrayField(ability,abilityintegerlevelarrayfield,integer,integer) integer",
 		"native BlzGetAbilityIntegerLevelField(ability,abilityintegerlevelfield,integer) integer",
+		"native BlzGetAbilityManaCost(integer,integer) integer",
+		"native BlzGetAbilityPosX(integer) integer",
+		"native BlzGetAbilityPosY(integer) integer",
 		"native BlzGetAbilityRealField(ability,abilityrealfield) real",
 		"native BlzGetAbilityRealLevelArrayField(ability,abilityreallevelarrayfield,integer,integer) real",
 		"native BlzGetAbilityRealLevelField(ability,abilityreallevelfield,integer) real",
+		"native BlzGetAbilityResearchExtendedTooltip(integer,integer) string",
+		"native BlzGetAbilityResearchTooltip(integer,integer) string",
 		"native BlzGetAbilityStringField(ability,abilitystringfield) string",
 		"native BlzGetAbilityStringLevelArrayField(ability,abilitystringlevelarrayfield,integer,integer) string",
 		"native BlzGetAbilityStringLevelField(ability,abilitystringlevelfield,integer) string",
+		"native BlzGetAbilityTooltip(integer,integer) string",
 		"native BlzGetAbsorbingItem() item",
 		"native BlzGetAnimName(animtype) string",
 		"native BlzGetCameraAllowsHotkeyTargetLock() boolean",
@@ -209,14 +227,22 @@ public final class CommonSupplement {
 		"native BlzGetItemAbility(item,integer) ability",
 		"native BlzGetItemAbilityByIndex(item,integer) ability",
 		"native BlzGetItemBooleanField(item,itembooleanfield) boolean",
+		"native BlzGetItemDescription(item) string",
 		"native BlzGetItemEquipmentType(item) equipmentType",
+		"native BlzGetItemExtendedTooltip(item) string",
+		"native BlzGetItemIconPath(item) string",
 		"native BlzGetItemIntegerField(item,itemintegerfield) integer",
 		"native BlzGetItemRealField(item,itemrealfield) real",
 		"native BlzGetItemSkin(item) integer",
 		"native BlzGetItemStringField(item,itemstringfield) string",
 		"native BlzGetItemTag(item) itemTag",
+		"native BlzGetItemTooltip(item) string",
 		"native BlzGetLocalClientHeight() integer",
 		"native BlzGetLocalClientWidth() integer",
+		"native BlzGetLocalSpecialEffectX(effect) real",
+		"native BlzGetLocalSpecialEffectY(effect) real",
+		"native BlzGetLocalSpecialEffectZ(effect) real",
+		"native BlzGetLocalUnitZ(unit) real",
 		"native BlzGetLocale() string",
 		"native BlzGetManipulatedItemWasAbsorbed() boolean",
 		"native BlzGetMinShadowCastingPointLightCount() integer",
@@ -240,16 +266,31 @@ public final class CommonSupplement {
 		"native BlzGetTriggerPlayerIsKeyDown() boolean",
 		"native BlzGetTriggerPlayerKey() oskeytype",
 		"native BlzGetTriggerPlayerMetaKey() integer",
+		"native BlzGetTriggerPlayerMouseButton() mousebuttontype",
+		"native BlzGetTriggerPlayerMousePosition() location",
+		"native BlzGetTriggerPlayerMouseX() real",
+		"native BlzGetTriggerPlayerMouseY() real",
 		"native BlzGetTriggerSyncData() string",
 		"native BlzGetTriggerSyncPrefix() string",
 		"native BlzGetUnequippedItem() item",
 		"native BlzGetUnitAbility(unit,integer) ability",
 		"native BlzGetUnitAbilityByIndex(unit,integer) ability",
+		"native BlzGetUnitAbilityCooldown(unit,integer,integer) real",
 		"native BlzGetUnitAbilityCooldownPercent(unit,integer) real",
+		"native BlzGetUnitAbilityCooldownRemaining(unit,integer) real",
+		"native BlzGetUnitAbilityManaCost(unit,integer,integer) integer",
 		"native BlzGetUnitAnimationDuration(unit,string) real",
 		"native BlzGetUnitAnimationDurationByIndex(unit,integer) real",
+		"native BlzGetUnitArmor(unit) real",
+		"native BlzGetUnitAttackCooldown(unit,integer) real",
+		"native BlzGetUnitBaseDamage(unit,integer) integer",
 		"native BlzGetUnitBooleanField(unit,unitbooleanfield) boolean",
+		"native BlzGetUnitCollisionSize(unit) real",
+		"native BlzGetUnitDiceNumber(unit,integer) integer",
+		"native BlzGetUnitDiceSides(unit,integer) integer",
 		"native BlzGetUnitIntegerField(unit,unitintegerfield) integer",
+		"native BlzGetUnitMaxHP(unit) integer",
+		"native BlzGetUnitMaxMana(unit) integer",
 		"native BlzGetUnitOrderCount(unit) integer",
 		"native BlzGetUnitRealField(unit,unitrealfield) real",
 		"native BlzGetUnitSkin(unit) integer",
@@ -275,6 +316,8 @@ public final class CommonSupplement {
 		"native BlzIsSelectionEnabled() boolean",
 		"native BlzIsTargetIndicatorEnabled() boolean",
 		"native BlzIsTerrainPathableEx(real,real,pathingtype) boolean",
+		"native BlzIsUnitInvulnerable(unit) boolean",
+		"native BlzIsUnitSelectable(unit) boolean",
 		"native BlzItemAddAbility(item,integer) boolean",
 		"native BlzItemRemoveAbility(item,integer) boolean",
 		"native BlzLoadTOCFile(string) boolean",
@@ -306,21 +349,34 @@ public final class CommonSupplement {
 		"native BlzResetUnitAttack(unit,integer) nothing",
 		"native BlzResetUnitTalents(unit) nothing",
 		"native BlzSendSyncData(string,string) boolean",
+		"native BlzSetAbilityActivatedExtendedTooltip(integer,string,integer) nothing",
+		"native BlzSetAbilityActivatedIcon(integer,string) nothing",
+		"native BlzSetAbilityActivatedPosX(integer,integer) nothing",
+		"native BlzSetAbilityActivatedPosY(integer,integer) nothing",
+		"native BlzSetAbilityActivatedTooltip(integer,string,integer) nothing",
 		"native BlzSetAbilityBooleanField(ability,abilitybooleanfield,boolean) boolean",
 		"native BlzSetAbilityBooleanLevelArrayField(ability,abilitybooleanlevelarrayfield,integer,integer,boolean) boolean",
 		"native BlzSetAbilityBooleanLevelField(ability,abilitybooleanlevelfield,integer,boolean) boolean",
+		"native BlzSetAbilityExtendedTooltip(integer,string,integer) nothing",
+		"native BlzSetAbilityIcon(integer,string) nothing",
 		"native BlzSetAbilityIntegerField(ability,abilityintegerfield,integer) boolean",
 		"native BlzSetAbilityIntegerLevelArrayField(ability,abilityintegerlevelarrayfield,integer,integer,integer) boolean",
 		"native BlzSetAbilityIntegerLevelField(ability,abilityintegerlevelfield,integer,integer) boolean",
+		"native BlzSetAbilityPosX(integer,integer) nothing",
+		"native BlzSetAbilityPosY(integer,integer) nothing",
 		"native BlzSetAbilityRealField(ability,abilityrealfield,real) boolean",
 		"native BlzSetAbilityRealLevelArrayField(ability,abilityreallevelarrayfield,integer,integer,real) boolean",
 		"native BlzSetAbilityRealLevelField(ability,abilityreallevelfield,integer,real) boolean",
+		"native BlzSetAbilityResearchExtendedTooltip(integer,string,integer) nothing",
+		"native BlzSetAbilityResearchTooltip(integer,string,integer) nothing",
 		"native BlzSetAbilityStringField(ability,abilitystringfield,string) boolean",
 		"native BlzSetAbilityStringLevelArrayField(ability,abilitystringlevelarrayfield,integer,integer,string) boolean",
 		"native BlzSetAbilityStringLevelField(ability,abilitystringlevelfield,integer,string) boolean",
+		"native BlzSetAbilityTooltip(integer,string,integer) nothing",
 		"native BlzSetCameraAllowsHotkeyTargetLock(boolean) nothing",
 		"native BlzSetCinematicEnabledDE(boolean) nothing",
 		"native BlzSetEventAttackType(attacktype) boolean",
+		"native BlzSetEventDamage(real) nothing",
 		"native BlzSetEventDamageType(damagetype) boolean",
 		"native BlzSetEventWeaponType(weapontype) boolean",
 		"native BlzSetHDWaterColor(integer,integer,integer) nothing",
@@ -334,19 +390,41 @@ public final class CommonSupplement {
 		"native BlzSetHDWaterVertexDisplacement(integer) nothing",
 		"native BlzSetHDWaterWaveStrength(integer) nothing",
 		"native BlzSetHUDScale(integer) nothing",
+		"native BlzSetHeroProperName(unit,string) nothing",
 		"native BlzSetItemBooleanField(item,itembooleanfield,boolean) boolean",
 		"native BlzSetItemColor(item,playercolor) nothing",
+		"native BlzSetItemDescription(item,string) nothing",
+		"native BlzSetItemExtendedTooltip(item,string) nothing",
+		"native BlzSetItemIconPath(item,string) nothing",
 		"native BlzSetItemIntegerField(item,itemintegerfield,integer) boolean",
+		"native BlzSetItemName(item,string) nothing",
 		"native BlzSetItemRealField(item,itemrealfield,real) boolean",
 		"native BlzSetItemSkin(item,integer) nothing",
 		"native BlzSetItemStringField(item,itemstringfield,string) boolean",
+		"native BlzSetItemTooltip(item,string) nothing",
 		"native BlzSetMinShadowCastingPointLightCount(integer) nothing",
 		"native BlzSetMousePos(integer,integer) nothing",
 		"native BlzSetSingleDoodadAnimation(integer,string,boolean) nothing",
 		"native BlzSetSingleDoodadColor(integer,playercolor) nothing",
+		"native BlzSetSpecialEffectAlpha(effect,integer) nothing",
 		"native BlzSetSpecialEffectAnimation(effect,string) nothing",
 		"native BlzSetSpecialEffectAnimationBlendTime(effect,real) nothing",
+		"native BlzSetSpecialEffectColor(effect,integer,integer,integer) nothing",
+		"native BlzSetSpecialEffectColorByPlayer(effect,player) nothing",
+		"native BlzSetSpecialEffectHeight(effect,real) nothing",
 		"native BlzSetSpecialEffectMatrixScale(effect,real,real,real) nothing",
+		"native BlzSetSpecialEffectOrientation(effect,real,real,real) nothing",
+		"native BlzSetSpecialEffectPitch(effect,real) nothing",
+		"native BlzSetSpecialEffectPosition(effect,real,real,real) nothing",
+		"native BlzSetSpecialEffectPositionLoc(effect,location) nothing",
+		"native BlzSetSpecialEffectRoll(effect,real) nothing",
+		"native BlzSetSpecialEffectScale(effect,real) nothing",
+		"native BlzSetSpecialEffectTime(effect,real) nothing",
+		"native BlzSetSpecialEffectTimeScale(effect,real) nothing",
+		"native BlzSetSpecialEffectX(effect,real) nothing",
+		"native BlzSetSpecialEffectY(effect,real) nothing",
+		"native BlzSetSpecialEffectYaw(effect,real) nothing",
+		"native BlzSetSpecialEffectZ(effect,real) nothing",
 		"native BlzSetTerrainFogColor(real,real,real) nothing",
 		"native BlzSetTerrainFogDensity(real) nothing",
 		"native BlzSetTerrainFogDrawOverSky(boolean) nothing",
@@ -359,11 +437,21 @@ public final class CommonSupplement {
 		"native BlzSetTerrainFogZEnd(real) nothing",
 		"native BlzSetTerrainFogZStart(real) nothing",
 		"native BlzSetThematicMusicAbsoluteVolume(integer) nothing",
+		"native BlzSetUnitAbilityCooldown(unit,integer,integer,real) nothing",
 		"native BlzSetUnitAbilityCooldownPercent(unit,integer,real) nothing",
 		"native BlzSetUnitAbilityCooldownRemaining(unit,integer,real) nothing",
+		"native BlzSetUnitAbilityManaCost(unit,integer,integer,integer) nothing",
+		"native BlzSetUnitArmor(unit,real) nothing",
+		"native BlzSetUnitAttackCooldown(unit,real,integer) nothing",
+		"native BlzSetUnitBaseDamage(unit,integer,integer) nothing",
 		"native BlzSetUnitBooleanField(unit,unitbooleanfield,boolean) boolean",
+		"native BlzSetUnitDiceNumber(unit,integer,integer) nothing",
+		"native BlzSetUnitDiceSides(unit,integer,integer) nothing",
 		"native BlzSetUnitFacingEx(unit,real) nothing",
 		"native BlzSetUnitIntegerField(unit,unitintegerfield,integer) boolean",
+		"native BlzSetUnitMaxHP(unit,integer) nothing",
+		"native BlzSetUnitMaxMana(unit,integer) nothing",
+		"native BlzSetUnitName(unit,string) nothing",
 		"native BlzSetUnitRealField(unit,unitrealfield,real) boolean",
 		"native BlzSetUnitSkin(unit,integer) nothing",
 		"native BlzSetUnitStringField(unit,unitstringfield,string) boolean",
@@ -386,7 +474,9 @@ public final class CommonSupplement {
 		"native BlzTriggerRegisterPlayerKeyEvent(trigger,player,oskeytype,integer,boolean) event",
 		"native BlzTriggerRegisterPlayerSyncEvent(trigger,player,string,boolean) event",
 		"native BlzUnitCanEquipItemOfEquipmentType(unit,equipmentType) boolean",
+		"native BlzUnitCancelTimedLife(unit) nothing",
 		"native BlzUnitClearOrders(unit,boolean) nothing",
+		"native BlzUnitDisableAbility(unit,integer,boolean,boolean) nothing",
 		"native BlzUnitEnableAuras(unit,boolean,boolean) nothing",
 		"native BlzUnitEquipItem(unit,item) boolean",
 		"native BlzUnitExtendedInventorySize(unit) integer",
@@ -397,6 +487,8 @@ public final class CommonSupplement {
 		"native BlzUnitHasItemEquipped(unit,item) boolean",
 		"native BlzUnitHasLoadoutSlotEmpty(unit,loadoutslot) boolean",
 		"native BlzUnitHeal(unit,unit,real,boolean,boolean) real",
+		"native BlzUnitHideAbility(unit,integer,boolean) nothing",
+		"native BlzUnitInterruptAttack(unit) nothing",
 		"native BlzUnitIsAlive(unit) boolean",
 		"native BlzUnitItemInBagSlot(unit,integer) item",
 		"native BlzUnitItemInEquipmentSlot(unit,loadoutslot) item",
@@ -433,6 +525,7 @@ public final class CommonSupplement {
 		"native ConvertItemStringField(integer) itemstringfield",
 		"native ConvertItemTag(integer) itemTag",
 		"native ConvertLoadoutSlot(integer) loadoutslot",
+		"native ConvertMouseButtonType(integer) mousebuttontype",
 		"native ConvertMoveType(integer) movetype",
 		"native ConvertOriginFrameType(integer) originframetype",
 		"native ConvertOsKeyType(integer) oskeytype",
@@ -460,6 +553,10 @@ public final class CommonSupplement {
 		"native DestroyMinimapIcon(minimapicon) nothing",
 		"native DisallowHeroGlowOnUnit(unit) nothing",
 		"native EnableCameraBlocker(rect,boolean) nothing",
+		"native GetBJMaxPlayerSlots() integer",
+		"native GetBJMaxPlayers() integer",
+		"native GetBJPlayerNeutralExtra() integer",
+		"native GetBJPlayerNeutralVictim() integer",
 		"native GetCameraFieldControlledByInput(camerafield) boolean",
 		"native GetDialogueSpeakerNameKey(sound) string",
 		"native GetDialogueTextKey(sound) string",
@@ -468,6 +565,8 @@ public final class CommonSupplement {
 		"native GetItemTag(item) itemTag",
 		"native GetPlayerHandicapDamage(player) real",
 		"native GetPlayerHandicapReviveTime(player) real",
+		"native GetPlayerNeutralAggressive() integer",
+		"native GetPlayerNeutralPassive() integer",
 		"native GetUnequippedItem() item",
 		"native HeroGlowIsAllowedOnUnit(unit) boolean",
 		"native IsItemEquipped(item) boolean",
@@ -535,15 +634,22 @@ public final class CommonSupplement {
 		return names;
 	}
 
+	/** As the other, for a map whose script is not in JASS or not known. */
+	public static String missingFrom(final String commonJ) {
+		return missingFrom(commonJ, "");
+	}
+
 	/**
 	 * @param commonJ the text of the game data's common.j
-	 * @return JASS source that declares the listed types and natives the file does not, or an empty string
+	 * @param mapScript the JASS script of the map, or an empty string
+	 * @return JASS source that declares the listed types, natives and constants the file does not, or an empty string
 	 */
-	public static String missingFrom(final String commonJ) {
+	public static String missingFrom(final String commonJ, final String mapScript) {
 		final Set<String> declared = new HashSet<>();
 		final Set<String> knownTypes = new HashSet<>(Arrays.asList("handle", "integer", "real", "boolean", "string",
 				"code", "nothing"));
-		final Matcher matcher = DECLARED.matcher(withoutComments(commonJ));
+		final String declarations = withoutComments(commonJ);
+		final Matcher matcher = DECLARED.matcher(declarations);
 		while (matcher.find()) {
 			declared.add(matcher.group(2).toLowerCase(Locale.US));
 			if (matcher.group(1).equals("type")) {
@@ -570,7 +676,31 @@ public final class CommonSupplement {
 			}
 			source.append(declaration(entry)).append('\n');
 		}
-		return prefix.append(source).toString();
+		for (final String type : CommonConstants.types()) {
+			if (knownTypes.add(type.toLowerCase(Locale.US))) {
+				prefix.append("type ").append(type).append(" extends handle\n");
+			}
+		}
+		return prefix.append(source)
+				.append(CommonConstants.missingFrom(declarations + "\n" + source, mapScript)).toString();
+	}
+
+	/** Whether the file is of a version that declares the fields of the spells itself, so that no map's need is asked. */
+	public static boolean hasSpellFields(final String commonJ) {
+		return commonJ.contains("ABILITY_RLF_COOLDOWN");
+	}
+
+	/** Lua that gives a script the fields of single spells it names and the game data does not declare. */
+	public static String spellFieldsInLua(final String mapScript) {
+		final StringBuilder lua = new StringBuilder();
+		for (final java.util.Map.Entry<String, String> field : CommonConstants.spellFields(mapScript).entrySet()) {
+			final String value = field.getValue();
+			final int open = value.indexOf('(');
+			lua.append("if ").append(field.getKey()).append(" == nil then ").append(field.getKey()).append(" = ")
+					.append(value, value.indexOf(' ') + 1, open).append("(FourCC").append(value, open, value.length())
+					.append(") end\n");
+		}
+		return lua.toString();
 	}
 
 	/** The types an entry needs before it: the base of a type, the parameters and the return type of a native. */
@@ -619,7 +749,7 @@ public final class CommonSupplement {
 		return declaration.append(" returns ").append(entry.substring(close + 2).trim()).toString();
 	}
 
-	private static String withoutComments(final String script) {
+	static String withoutComments(final String script) {
 		final StringBuilder out = new StringBuilder(script.length());
 		boolean comment = false;
 		for (int i = 0; i < script.length(); i++) {

@@ -137,7 +137,7 @@ final class AINatives extends CommonNatives {
 				}
 				else if (types[i] == QueueItemType.HERO_REVIVE) {
 					final CUnit hero = simulation.getUnit(queue[i].getValue());
-					if ((hero != null) && id.equals(hero.getTypeId())) {
+					if ((hero != null) && id.equals(hero.getRevivedTypeId())) {
 						count++;
 					}
 				}

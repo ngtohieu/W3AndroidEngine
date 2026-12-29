@@ -8,6 +8,7 @@ import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -71,7 +72,10 @@ public class CAbilityItemGlyph extends AbstractCAbilityItemInstantUse {
 	private void applyUpgrades(final CSimulation game, final CUnit caster) {
 		final CPlayer player = game.getPlayer(caster.getPlayerIndex());
 		for (int i = 0; i < this.upgrades.size(); i++) {
-			player.setTechResearched(game, this.upgrades.get(i), this.upgradeLevels.get(i));
+			final CUpgradeType upgrade = game.getUpgradeData().getType(this.upgrades.get(i));
+			final int level = this.upgradeLevels.get(i);
+			player.setTechResearched(game, this.upgrades.get(i),
+					upgrade == null ? level : Math.min(level, upgrade.getLevelCount()));
 		}
 	}
 }

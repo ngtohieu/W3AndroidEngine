@@ -70,6 +70,20 @@ public abstract class AbstractGenericAliasedAbility extends AbstractCAbility imp
 		refreshCostOverrides();
 	}
 
+	@Override
+	public boolean hasScriptValues() {
+		return super.hasScriptValues() || (this.manaCostOverrides != null) || (this.cooldownOverrides != null);
+	}
+
+	@Override
+	public void copyScriptValues(final AbstractCAbility from) {
+		super.copyScriptValues(from);
+		final AbstractGenericAliasedAbility other = (AbstractGenericAliasedAbility) from;
+		this.manaCostOverrides = other.manaCostOverrides == null ? null : new HashMap<>(other.manaCostOverrides);
+		this.cooldownOverrides = other.cooldownOverrides == null ? null : new HashMap<>(other.cooldownOverrides);
+		refreshCostOverrides();
+	}
+
 	/** Abilities that keep a mana cost and a cooldown per level load the overrides of their current level here. */
 	protected void refreshCostOverrides() {
 	}

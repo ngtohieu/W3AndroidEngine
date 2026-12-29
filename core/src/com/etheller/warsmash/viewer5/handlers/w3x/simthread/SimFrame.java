@@ -13,6 +13,9 @@ import java.util.Arrays;
 public final class SimFrame {
 	/** Position in publication order, set by the ring; consecutive from 0. */
 	public long sequence;
+	/** Writer only (the ring's): written since it was last emptied, and holds arrays it has grown. */
+	boolean written;
+	boolean grown;
 	/** Simulation step number. */
 	public int tick;
 	/** Game time at the end of the step, in milliseconds. */
@@ -33,7 +36,8 @@ public final class SimFrame {
 	public final UnitFrameState units = new UnitFrameState();
 	public final WorldObjectFrameState projectiles = new WorldObjectFrameState();
 	public final WorldObjectFrameState items = new WorldObjectFrameState();
-	public final WorldObjectFrameState trees = new WorldObjectFrameState();
+	/** Shared with the frames before and after; see {@link DestructableFrameState}. */
+	public DestructableFrameState trees = DestructableFrameState.NONE;
 	public final UiFrameState ui = new UiFrameState();
 
 	/**
@@ -91,7 +95,7 @@ public final class SimFrame {
 		units.clear();
 		projectiles.clear();
 		items.clear();
-		trees.clear();
+		trees = DestructableFrameState.NONE;
 		ui.clear();
 		fogChanged = false;
 		uiWritten = false;
@@ -103,7 +107,6 @@ public final class SimFrame {
 		units.trim();
 		projectiles.trim();
 		items.trim();
-		trees.trim();
 		if (fog.length > 0) {
 			fog = new byte[0];
 			fogLength = 0;

@@ -96,7 +96,8 @@ class DamageInItsEventsTest {
 			spell(text, "ANms", "DataA1=0.5", "DataB1=1");
 			spell(text, "Aams", "DataA1=0", "DataB1=0", "DataC1=80");
 			spell(text, "Adda", "Dur1=0.5", "HeroDur1=0.5", "DataA1=100", "DataB1=100", "DataC1=250", "DataD1=50");
-			spell(text, "Asds", "DataA1=100", "DataB1=100", "DataC1=250", "DataD1=50", "DataE1=1", "DataF1=1", "Rng1=60");
+			spell(text, "Asds", "Dur1=0.1", "HeroDur1=0.1", "DataA1=100", "DataB1=100",
+					"DataC1=250", "DataD1=50", "DataE1=1", "DataF1=1", "Rng1=60");
 			spell(text, "ANdr", "Area1=900", "DataA1=15", "DataB1=0", "DataC1=0.5", "DataD1=0", "DataE1=0");
 			return text.toString();
 		}
@@ -143,7 +144,7 @@ class DamageInItsEventsTest {
 				if (step == AttackInItsEventsTest.END) {
 					for (final CUnit unit : game.game.getUnitsIncludingNew()) {
 						if (!unit.isDead()) {
-							unit.setPaused(true);
+							unit.setPaused(true, game.game);
 						}
 					}
 				}

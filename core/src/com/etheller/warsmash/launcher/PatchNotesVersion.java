@@ -15,11 +15,16 @@ import com.nikoltu.w3prep.FolderAccess;
 
 /**
  * The game version of Classic data that names none, read from the version history the game ships ("patch-tft.txt",
- * "patch-roc.txt"): its newest "Patch 1.21b" heading. The history ends with 1.26, so a game of 1.27 or later is shown as
+ * "patch-roc.txt"): its newest "Patch 1.21b" heading, or the like in another language. The history ends with 1.26, so a game of 1.27 or later is shown as
  * "1.26+" rather than as a version it is not.
  */
 public final class PatchNotesVersion {
-	private static final Pattern HEADING = Pattern.compile("^Patch (1\\.(\\d+)([a-z]?))\\s*$");
+	/**
+	 * A line of nothing but one word and a version. The word is the language's own: it begins with a capital or, in
+	 * whatever encoding, with a letter beyond ASCII, which prose broken before "patch 1.03" does not.
+	 */
+	private static final Pattern HEADING = Pattern
+			.compile("^[A-Z\\x80-\\xFF][^\\s\\d.,:;()]*[ \\t\\xA0]+(1\\.(\\d+)([a-z]?))\\s*$");
 	private static final int LAST_NOTED_MINOR = 26;
 	private static final Pattern VERSION = Pattern.compile("^(1\\.(\\d+)([a-z]?))$");
 

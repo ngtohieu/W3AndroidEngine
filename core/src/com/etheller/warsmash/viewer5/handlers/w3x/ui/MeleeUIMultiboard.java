@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.math.Rectangle;
@@ -15,12 +16,15 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.BackdropFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ColorCodedText;
+import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
 
 /**
@@ -171,8 +175,11 @@ final class MeleeUIMultiboard {
 	}
 
 	private static boolean covers(final UIFrame frame, final Rectangle rectangle) {
-		return (frame instanceof AbstractRenderableFrame) && frame.isVisible()
-				&& rectangle.overlaps(((AbstractRenderableFrame) frame).getRenderBounds());
+		if (!(frame instanceof AbstractRenderableFrame) || !frame.isVisible()) {
+			return false;
+		}
+		final AbstractRenderableFrame shown = (AbstractRenderableFrame) frame;
+		return rectangle.overlaps(shown.isOnField() ? shown.getHudBounds(new Rectangle()) : shown.getRenderBounds());
 	}
 
 	/** Called every frame with the board the simulation shows, or null. */
@@ -363,9 +370,11 @@ final class MeleeUIMultiboard {
 		return isShowing() ? this.shownBoard : null;
 	}
 
-	/** The width of the board as laid out last, the minimize button and the title bar, in viewport units; the same collapsed. */
+	/** The width of the board as laid out last, the minimize button and the title bar, in viewport units. */
 	float getWidth() {
-		return this.boardWidth;
+		// a board that a map's script put on the screen is laid out in the units of the field
+		return AbstractRenderableFrame.toHudX(this.boardFrame, this.boardWidth)
+				- AbstractRenderableFrame.toHudX(this.boardFrame, 0);
 	}
 
 	float getAnchorRight() {
@@ -378,8 +387,8 @@ final class MeleeUIMultiboard {
 
 	/** The bottom edge of the drawn board, in the root frame's coordinates. */
 	float getBottom() {
-		return this.bodyBackdrop.isVisible() ? this.bodyBackdrop.getFramePointY(FramePoint.BOTTOM)
-				: this.titleBackdrop.getFramePointY(FramePoint.BOTTOM);
+		final UIFrame lowest = this.bodyBackdrop.isVisible() ? this.bodyBackdrop : this.titleBackdrop;
+		return AbstractRenderableFrame.toHudY(lowest, lowest.getFramePointY(FramePoint.BOTTOM));
 	}
 
 	void resetAnchor() {
@@ -489,10 +498,11 @@ final class MeleeUIMultiboard {
 		for (final float width : columnWidths) {
 			gridWidth += width;
 		}
-		// A minimized board is only its title bar, which under the scheme is as wide as its title and no wider.
-		if (this.narrowed && (this.localMinimized || rows.isEmpty() || (columnCount == 0))) {
+		// A minimized board is only its title bar, as wide as its title: its columns are not on the screen.
+		if (this.localMinimized) {
 			gridWidth = 0;
 		}
+		showArrow(arrowSkin(this.localMinimized));
 		final float titleWidth = Math.max(TITLE_MIN_WIDTH, Math.max(
 				gridWidth + BODY_INSET_X + BODY_INSET_RIGHT - BUTTON_SIZE, measureTitle(board.getTitle()) + TITLE_PADDING));
 		this.titleBackdrop.setWidth(GameUI.convertX(this.ui.uiViewport, titleWidth));
@@ -527,6 +537,30 @@ final class MeleeUIMultiboard {
 		positionAll();
 	}
 
+	static String arrowSkin(final boolean minimized) {
+		return minimized ? "MultiboardMaximizeButton" : "MultiboardMinimizeButton";
+	}
+
+	/** The button shows what a press does: the arrow down opens a minimized board, the arrow up closes an open one. */
+	private void showArrow(final String skinName) {
+		final UIFrame button = this.ui.rootFrame.getFrameByName("MultiboardMinimizeButton", 0);
+		if (button instanceof GlueButtonFrame) {
+			final GlueButtonFrame glue = (GlueButtonFrame) button;
+			setPicture(glue.getControlBackdrop(), skinName + "Enabled");
+			setPicture(glue.getControlPushedBackdrop(), skinName + "Pushed");
+			setPicture(glue.getControlDisabledBackdrop(), skinName + "Disabled");
+		}
+	}
+
+	private void setPicture(final UIFrame backdrop, final String skinName) {
+		if (backdrop instanceof BackdropFrame) {
+			final Texture picture = this.ui.rootFrame.loadTexture(this.ui.rootFrame.trySkinField(skinName));
+			if (picture != null) {
+				((BackdropFrame) backdrop).setBackground(picture);
+			}
+		}
+	}
+
 	private void ensureCells(final int index) {
 		final GameUI root = this.ui.rootFrame;
 		while (this.cellTexts.size() <= index) {
@@ -540,6 +574,9 @@ final class MeleeUIMultiboard {
 						false, null);
 				this.cellIcons.add(icon);
 				sizeCell(text, icon);
+				// a frame is made with its name as its text, and a cell with nothing in it is never laid out
+				text.setVisible(false);
+				icon.setVisible(false);
 				text.setScriptHidden(this.followedHidden);
 				icon.setScriptHidden(this.followedHidden);
 				text.setRenderAlpha(this.followedAlpha);
@@ -554,8 +591,19 @@ final class MeleeUIMultiboard {
 
 	/** The texture lookup finds the .dds names of the newer data too, which a plain file check does not. */
 	private boolean iconShown(final CMultiboard.Item item) {
-		return item.showIcon && (item.icon != null) && !item.icon.isEmpty()
-				&& (this.ui.rootFrame.loadTexture(item.icon) != null);
+		final String path = item.showIcon ? iconPath(item) : null;
+		return (path != null) && (this.ui.rootFrame.loadTexture(path) != null);
+	}
+
+	/**
+	 * A cell whose style shows an icon has the default one until the map gives it another. A board shrunk to what the map
+	 * put into it does without.
+	 */
+	private String iconPath(final CMultiboard.Item item) {
+		if ((item.icon != null) && !item.icon.isEmpty()) {
+			return item.icon;
+		}
+		return this.narrowed ? null : ImageUtils.DEFAULT_ICON_PATH;
 	}
 
 	private static boolean textShown(final CMultiboard.Item item) {
@@ -625,7 +673,7 @@ final class MeleeUIMultiboard {
 			drawn.textShown = textShown(item);
 			float textLeft = x;
 			if (drawn.iconShown) {
-				icon.setTexture(item.icon, root);
+				icon.setTexture(iconPath(item), root);
 				icon.addSetPoint(new SetPoint(FramePoint.LEFT, this.bodyBackdrop, FramePoint.TOPLEFT,
 						GameUI.convertX(this.ui.uiViewport, x),
 						GameUI.convertY(this.ui.uiViewport, -(y + ((ROW_HEIGHT * this.rowShare) / 2)))));

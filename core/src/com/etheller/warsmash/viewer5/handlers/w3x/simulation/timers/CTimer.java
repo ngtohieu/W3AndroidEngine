@@ -5,6 +5,8 @@ import java.util.Set;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.util.Log;
 
 public abstract class CTimer implements SavedAddedFields {
 	private static final float MIN_SAME_TICK_TIMEOUT = 0.001f;
@@ -411,8 +413,16 @@ public abstract class CTimer implements SavedAddedFields {
 			this.paused = true;
 		}
 		final int generation = this.generation;
+		final long start = PerfStats.ENABLED ? System.nanoTime() : 0;
 		try {
 			onFire(simulation);
+			if (PerfStats.ENABLED) {
+				final long end = System.nanoTime();
+				final String slow = PerfStats.slowTimerReport(end - start, end);
+				if (slow != null) {
+					Log.warn(slow + getClass().getName());
+				}
+			}
 		}
 		finally {
 			simulation.setTimerFiringExactTime(outerTime);

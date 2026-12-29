@@ -74,6 +74,8 @@ class CritterFleeOrderTest {
 		TestObjects.set(this.game, "handleIdToAbility", new HashMap<Integer, CAbility>());
 		TestObjects.set(this.game, "harmfulAreas", new CHarmfulAreas());
 		TestObjects.set(this.game, "computerCasting", new CComputerCasting());
+		TestObjects.set(this.game, "units", new ArrayList<CUnit>());
+		TestObjects.set(this.game, "newUnits", new ArrayList<CUnit>());
 		TestObjects.set(this.game, "simulationRenderController", silent(SimulationRenderController.class));
 		TestObjects.set(this.game, "gameTurnTick", 100);
 		TestObjects.set(this.game, "seededRandom", new Random(1));

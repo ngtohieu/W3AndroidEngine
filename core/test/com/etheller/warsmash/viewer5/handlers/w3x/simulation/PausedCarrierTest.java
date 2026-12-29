@@ -13,11 +13,15 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector2;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWander;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
@@ -129,6 +133,12 @@ class PausedCarrierTest {
 		}
 
 		@Override
+		public boolean order(final CSimulation simulation, final int orderId, final AbilityTarget target) {
+			PausedCarrierTest.this.orderPoints.add(new Vector2(target.getX(), target.getY()));
+			return true;
+		}
+
+		@Override
 		public void setTypeId(final CSimulation game, final War3ID typeId, final boolean keepRatios) {
 			assertEquals(CONVERTED, typeId);
 			this.conversions.add(now());
@@ -166,6 +176,8 @@ class PausedCarrierTest {
 	private final Game game = TestObjects.allocate(Game.class);
 	private final Unit carrier;
 	private final Unit other;
+	private final List<Vector2> orderPoints = new ArrayList<>();
+	private final List<AbilityTarget> fireTargets = new ArrayList<>();
 
 	PausedCarrierTest() throws IOException {
 		this.game.made = new ArrayList<>();
@@ -326,6 +338,7 @@ class PausedCarrierTest {
 			public void launch(final CSimulation simulation, final CUnit unit, final AbilityTarget target,
 					final float damage, final CUnitAttackListener attackListener) {
 				PausedCarrierTest.this.game.note();
+				PausedCarrierTest.this.fireTargets.add(target);
 			}
 		})));
 		final CAbilityAttack attack = new CAbilityAttack(9);
@@ -334,6 +347,31 @@ class PausedCarrierTest {
 		TestObjects.set(this.carrier, "attackBehavior", new CBehaviorAttack(this.carrier));
 		this.carrier.add(this.game, (CAbility) new CAbilityPhoenixFire(10, ID, ID, 0, 0, 600, 1, 3, BUFF,
 				EnumSet.of(CTargetType.GROUND)));
+	}
+
+	@Test
+	void aCritterWandersToAPointOfASquareInsideTheMap() {
+		TestObjects.set(this.game, "seededRandom", new Random(1));
+		TestObjects.set(this.game, "playableMapArea", new Rectangle(400, 0, 2048, 2048));
+		this.carrier.add(this.game, (CAbility) new CAbilityWander(12, ID));
+		TestObjects.set(this.carrier, "moveBehavior", new CBehaviorMove(this.carrier));
+		until(400);
+		float farthest = 0;
+		for (final Vector2 point : this.orderPoints) {
+			assertTrue((point.x >= 400) && (point.x <= 750) && (Math.abs(point.y - 500) <= 250), point.toString());
+			farthest = Math.max(farthest, point.dst(500, 500));
+		}
+		// A corner of the square is farther off than its sides are.
+		assertTrue(farthest > 260, this.orderPoints.toString());
+	}
+
+	@Test
+	void theFireGoesToAnyOfTheUnitsInRange() {
+		TestObjects.set(this.game, "seededRandom", new Random(1));
+		final List<Unit> enemies = List.of(this.other, unit(3, 750), unit(4, 850));
+		aPhoenix();
+		until(30);
+		assertEquals(Set.copyOf(enemies), Set.copyOf(this.fireTargets));
 	}
 
 	@Test
@@ -383,6 +421,18 @@ class PausedCarrierTest {
 		until(51);
 		// The 300th step after the return.
 		assertTimes(this.game.made, 34.95, 49.95);
+	}
+
+	@Test
+	void aPhoenixWhoseAttackIsTakenAwayFiresOn() {
+		aPhoenix();
+		until(1.5);
+		final int before = this.game.made.size();
+		this.carrier.setUnitSpecificAttacks(new ArrayList<>(this.carrier.getCurrentAttacks()));
+		this.carrier.setUnitSpecificCurrentAttacks(new ArrayList<>());
+		TestObjects.set(this.carrier, "attackBehavior", null);
+		until(3.5);
+		assertTrue(this.game.made.size() > before, this.game.made.toString());
 	}
 
 	@Test
@@ -443,6 +493,28 @@ class PausedCarrierTest {
 
 	private boolean showsItsFire() {
 		return this.carrier.getAbilities().stream().anyMatch(ability -> ability instanceof CBuffSpellArt);
+	}
+
+	@Test
+	void aPausedUnitTakesTheFirstPulseOfAFireOnly() {
+		this.other.pauseByScript(true, this.game);
+		burnForEver();
+		until(2.5);
+		assertTimes(this.other.hits, 0);
+		this.other.pauseByScript(false, this.game);
+		until(3.5);
+		assertTimes(this.other.hits, 0, 3);
+	}
+
+	@Test
+	void aPausedUnitTakesTheFirstPulseOfACastFireOnly() {
+		this.other.pauseByScript(true, this.game);
+		final CAbilityImmolation immolation = new CAbilityImmolation(10, ID, ID, 0, 5, 0, 300, 0, 1,
+				EnumSet.of(CTargetType.GROUND), BUFF);
+		this.carrier.add(this.game, (CAbility) immolation);
+		immolation.activate(this.game, this.carrier);
+		until(2.5);
+		assertTimes(this.other.hits, 0);
 	}
 
 	@Test
@@ -521,6 +593,7 @@ class PausedCarrierTest {
 	private void aHauntedMine() {
 		final CAbilityBlightedGoldMine mine = new CAbilityBlightedGoldMine(10, ID, ID, 10, 1, 5, 100);
 		mine.setParentMine(null, new CAbilityGoldMine(11, ID, ID, 1000, 1, 1));
+		this.carrier.setUnitAnimationListener(CUnitAnimationListener.NONE);
 		this.carrier.add(this.game, (CAbility) mine);
 		TestObjects.set(mine, "currentActiveMinerCount", 5);
 	}
@@ -646,14 +719,14 @@ class PausedCarrierTest {
 		until(5);
 		this.carrier.pauseByScript(true, this.game);
 		this.carrier.pauseCounted(true, this.game);
-		this.carrier.setPaused(false);
+		this.carrier.setPaused(false, this.game);
 		assertFalse(this.carrier.isPausedByScript());
 		until(6);
-		this.carrier.setPaused(true);
+		this.carrier.setPaused(true, this.game);
 		assertFalse(this.carrier.isPausedByScript(), "a transport or a spell holds it now");
 		assertFalse(this.carrier.isScriptPaused());
 		until(8);
-		this.carrier.setPaused(false);
+		this.carrier.setPaused(false, this.game);
 		this.carrier.pauseCounted(true, this.game);
 		this.carrier.pauseCounted(false, this.game);
 		assertFalse(this.carrier.isPaused(), "the pauses counted before are gone");

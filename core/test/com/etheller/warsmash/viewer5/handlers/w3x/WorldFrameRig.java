@@ -276,6 +276,9 @@ abstract class WorldFrameRig {
 		TestObjects.set(viewer.webGL, "floatPrecision", "");
 		TestObjects.set(viewer.webGL, "emptyTexture", NoTexture.make());
 		TestObjects.set(viewer.webGL, "transparentTexture", NoTexture.make());
+		final Texture[] standIns = new Texture[WebGL.StandIn.values().length];
+		Arrays.setAll(standIns, i -> NoTexture.make());
+		TestObjects.set(viewer.webGL, "standIns", standIns);
 		TestObjects.set(viewer, "dataSource", noFiles());
 		TestObjects.set(viewer, "canvas", new CanvasProvider() {
 			@Override
@@ -377,6 +380,7 @@ abstract class WorldFrameRig {
 		TestObjects.set(terrain, "uberSplatModels", new HashMap<>());
 		TestObjects.set(terrain, "uberSplatModelsList", new ArrayList<>());
 		TestObjects.set(terrain, "unitShadowSplatModels", new HashSet<>());
+		TestObjects.set(terrain, "waterShadowSplatModels", new HashSet<>());
 		this.map.terrain = terrain;
 		this.map.walkableObjectsTree = new Quadtree<>(new Rectangle(-4096, -4096, 8192, 8192));
 		return pathing;
@@ -468,9 +472,10 @@ abstract class WorldFrameRig {
 			for (final String[] state : new String[][] { { "placement", "CUnitPlacementState" },
 					{ "movement", "CUnitMovementState" }, { "death", "CUnitDeathState" },
 					{ "visibility", "CUnitVisibilityState" }, { "illusionState", "CUnitIllusionState" },
-					{ "production", "CUnitProductionState" } }) {
+					{ "production", "CUnitProductionState" }, { "stats", "CUnitStatsState" } }) {
 				TestObjects.set(unit, state[0], part(state[1]));
 			}
+			TestObjects.set(TestObjects.get(unit, "stats"), "maximumLife", 100);
 			this.units.add(unit);
 			place(i);
 			final RenderUnit shown = new RenderUnit(this.map, unit.getX(), unit.getY(), 0, 0, 0, false, LOCAL_PLAYER, unit,
@@ -542,7 +547,7 @@ abstract class WorldFrameRig {
 			batch.drawn = 0;
 			minimap.render(game, batch, this.map.units, this.map.getFogGhosts(), game.getPathingGrid(),
 					player.getFogOfWar(), player);
-			assertTrue(batch.drawn > UNITS);
+			assertTrue(batch.drawn > this.map.units.size());
 		};
 	}
 

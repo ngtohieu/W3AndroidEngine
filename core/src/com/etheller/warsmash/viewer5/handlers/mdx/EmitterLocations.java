@@ -19,6 +19,7 @@ final class EmitterLocations {
 	final int teamColored;
 	final int unshaded;
 	final int unfogged;
+	final int tailKeepsWidth;
 	final int fogColor;
 	final int fogParams;
 	final int fogHeight;
@@ -43,6 +44,11 @@ final class EmitterLocations {
 	final int tail;
 	final int leftRightTop;
 
+	/** The pass over the scene whose fog, lights and camera the program has. */
+	int pass;
+	/** The kind of particles whose values the program has since that pass began, null when others were set. */
+	ParticleEmitter2Object particles;
+
 	private final int links;
 
 	private EmitterLocations(final ShaderProgram shader, final int links) {
@@ -58,6 +64,7 @@ final class EmitterLocations {
 		this.teamColored = uniform(shader, "u_teamColored");
 		this.unshaded = uniform(shader, "u_unshaded");
 		this.unfogged = uniform(shader, "u_unfogged");
+		this.tailKeepsWidth = uniform(shader, "u_tailKeepsWidth");
 		this.fogColor = uniform(shader, "u_fogColor");
 		this.fogParams = uniform(shader, "u_fogParams");
 		this.fogHeight = uniform(shader, "u_fogHeight");

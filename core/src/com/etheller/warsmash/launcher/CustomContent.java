@@ -31,6 +31,8 @@ import com.etheller.warsmash.util.HiddenFiles;
 import com.etheller.warsmash.util.StoredName;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.MapListContainer;
 
+import net.warsmash.util.FileReplace;
+
 /**
  * The player's own content folder. Its Maps folder is read as part of the game data, so the maps in it are listed with
  * the game's own and need no copying; the other folders are for the campaigns, replays and saves the player keeps
@@ -55,17 +57,26 @@ public final class CustomContent {
 	/** Why a map was not imported. */
 	public enum Problem {
 		/** The folder cannot be written to. */
-		NO_FOLDER,
+		NO_FOLDER("game_import_no_folder", "game_import_no_folder"),
 		/** The file is not named like a map (.w3x or .w3m). */
-		NOT_A_MAP_NAME,
+		NOT_A_MAP_NAME("game_import_not_map", "campaign_import_unreadable"),
 		/** The file is not a map archive, or it is damaged. */
-		UNREADABLE,
+		UNREADABLE("game_import_unreadable", "campaign_import_unreadable"),
 		/** The archive has no map information. */
-		NO_INFORMATION,
+		NO_INFORMATION("game_import_no_information", "campaign_import_no_missions"),
 		/** The file could not be copied. */
-		IO,
-		/** The folder's storage has less free space than the file needs. */
-		NO_SPACE
+		IO("game_import_failed", "game_import_failed"),
+		/** The folder's storage has less free space than the file needs; the launchers add how much. */
+		NO_SPACE("game_import_failed", "game_import_failed");
+
+		/** The names of the launcher's texts for a map and for a campaign; both take the file's name. */
+		public final String mapText;
+		public final String campaignText;
+
+		Problem(final String mapText, final String campaignText) {
+			this.mapText = mapText;
+			this.campaignText = campaignText;
+		}
 	}
 
 	public static final class ImportException extends IOException {
@@ -239,6 +250,10 @@ public final class CustomContent {
 	 * which file. A game data without a maps source gets one when there is a folder.
 	 */
 	static void attach(final DataSource data, final File folder) {
+		if (data instanceof SharedDataSource) {
+			((SharedDataSource) data).attach(folder);
+			return;
+		}
 		final Path path = folder == null ? null : folder.toPath();
 		if (!repoint(data, path) && (path != null)) {
 			final CompoundDataSource base = baseOf(data);
@@ -380,7 +395,14 @@ public final class CustomContent {
 			return null;
 		}
 		maps.sort(Comparator.comparing((File map) -> !map.equals(own)).thenComparing(Comparator.naturalOrder()));
-		final byte[] content = digest(picked.open());
+		final byte[] content;
+		try {
+			content = digest(picked.open());
+		}
+		catch (final RuntimeException e) {
+			// The app the file was picked from answers with whatever it threw: a sign-in or a right that is gone.
+			throw new IOException("The picked file cannot be read", e);
+		}
 		for (final File map : maps) {
 			if (Arrays.equals(content, digest(Files.newInputStream(map.toPath())))) {
 				return pathOf(root, map);
@@ -491,7 +513,7 @@ public final class CustomContent {
 			// A file cannot be moved over the folder of a map that is kept unpacked.
 			final File before = MapDownloads.setAside(file);
 			try {
-				Files.move(partial.toPath(), file.toPath());
+				FileReplace.replace(partial, file);
 			}
 			finally {
 				MapDownloads.dropOrRestore(before, file);
@@ -528,6 +550,39 @@ public final class CustomContent {
 			}
 		}
 		return maps;
+	}
+
+	/**
+	 * The file of a listed map that was put into the content folder by importing or downloading, or null for every other
+	 * map: one of the game data, or of another folder of the player's.
+	 */
+	public static File importedMap(final File root, final String gamePath) {
+		if (root == null) {
+			return null;
+		}
+		for (final String folder : new String[] { DOWNLOAD_FOLDER, IMPORT_FOLDER }) {
+			final String listed = folder.replace('/', '\\') + '\\';
+			if (gamePath.regionMatches(true, 0, listed, 0, listed.length())) {
+				final String name = gamePath.substring(listed.length());
+				if (name.equals(mapFileName(name))) {
+					final File file = new File(new File(root, folder), name);
+					// a downloaded map can be kept unpacked, as a folder
+					if (file.isFile() || (folder.equals(DOWNLOAD_FOLDER) && file.isDirectory())) {
+						return file;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Deletes a map that {@link #importedMap} named, whether it is a file or a folder. */
+	public static boolean deleteMap(final File map) {
+		if (map.isDirectory()) {
+			DataPackage.deleteTree(map);
+			return !map.exists();
+		}
+		return map.delete();
 	}
 
 	/**

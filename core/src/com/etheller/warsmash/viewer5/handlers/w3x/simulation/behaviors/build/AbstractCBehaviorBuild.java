@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -39,6 +40,14 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 	private boolean startsFromEdge;
 	/** The worker is still on this behavior for its last building, so that one's end is yet to come. */
 	private boolean lastBuildingEnds;
+	/** The step the order was begun in, and its number among all build orders. */
+	@SavedDefault("-1")
+	private int orderedTick = -1;
+	@SavedDefault("0")
+	private int orderNumber;
+	/** The step the building is started in, known once the worker is at its site; 0 before. */
+	@SavedDefault("0")
+	private int startTick;
 	private final BuildOnBuildingIntersector buildOnBuildingIntersector;
 
 	public AbstractCBehaviorBuild(final CUnit unit) {
@@ -56,6 +65,9 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 		this.charged = true;
 		this.foodPayer = this.unit.getPlayerIndex();
 		this.startsFromEdge = false;
+		this.orderedTick = game.getGameTurnTick();
+		this.orderNumber = game.countBuildOrder();
+		this.startTick = 0;
 		resetStructure();
 		final CBehavior first = innerReset(game, target);
 		if (first != this) {
@@ -96,26 +108,32 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 
 	/**
 	 * The player's units on the site step aside only once the building starts, so a worker they keep from the middle
-	 * starts it from the edge; so does one at a site whose middle lies in the water or on a cliff.
+	 * starts it from the edge; so does one at a site whose middle lies in the water or on a cliff. A worker held up
+	 * near a site that was taken has walked as far as it can: from there it drops the order and is paid back.
 	 */
 	@Override
 	public boolean actsWhereHeldUp(final CSimulation simulation) {
 		final ArgbImage buildingPathingPixelMap = simulation.getUnitData().getUnitType(this.orderId)
 				.getBuildingPathingPixelMap();
 		this.startsFromEdge = this.charged && (buildingPathingPixelMap != null)
-				&& isTouchingSite(simulation, buildingPathingPixelMap);
+				&& (isTouchingSite(simulation, buildingPathingPixelMap)
+						|| (isNearSite(buildingPathingPixelMap) && isSiteTaken(simulation)));
 		return this.startsFromEdge;
 	}
 
+	private boolean isNearSite(final ArgbImage buildingPathingPixelMap) {
+		final float dx = Math.max(0,
+				Math.abs(this.unit.getX() - this.target.getX()) - (buildingPathingPixelMap.getWidth() * 16f));
+		final float dy = Math.max(0,
+				Math.abs(this.unit.getY() - this.target.getY()) - (buildingPathingPixelMap.getHeight() * 16f));
+		return ((dx * dx) + (dy * dy)) <= (START_DISTANCE * START_DISTANCE);
+	}
+
 	/**
-	 * Measured on 1.29: a worker of a group ordered to build one structure on the same site walks only until another
-	 * structure stands there; it then drops the order and gets its cost back.
+	 * Measured: each worker of a group ordered to build one structure on the same site walks up to it, also when another
+	 * structure stands there by then; only there it drops the order and gets its cost back.
 	 */
-	@Override
-	public boolean isTargetTaken(final CSimulation simulation) {
-		if (!this.charged) {
-			return false;
-		}
+	private boolean isSiteTaken(final CSimulation simulation) {
 		final CUnitType unitType = simulation.getUnitData().getUnitType(this.orderId);
 		final ArgbImage pathingPixelMap = unitType.getBuildingPathingPixelMap();
 		if ((pathingPixelMap == null) || unitType.isCanBeBuiltOnThem()) {
@@ -140,7 +158,7 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 	/** A worker that finds no way to its site says so; one whose site was taken meanwhile drops the order quietly. */
 	@Override
 	public void onWalkGivenUp(final CSimulation simulation) {
-		if (this.charged && !isTargetTaken(simulation)) {
+		if (this.charged && !isSiteTaken(simulation)) {
 			showUnableToBuild(simulation);
 		}
 	}
@@ -153,6 +171,42 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 	@Override
 	public int getHighlightOrderId() {
 		return this.highlightOrderId;
+	}
+
+	/**
+	 * Measured on 1.29: of workers ordered in the same step that reach their sites together, the one ordered last starts
+	 * its building first. The others start theirs in the steps after it, from the last ordered to the first.
+	 */
+	protected final boolean waitsForLaterOrdered(final CSimulation simulation) {
+		if (!this.charged) {
+			return false;
+		}
+		if (this.startTick == 0) {
+			this.startTick = simulation.getGameTurnTick();
+			for (final CUnit worker : simulation.getUnits()) {
+				if ((worker.getPlayerIndex() == this.unit.getPlayerIndex()) && startsBefore(buildOrderOf(worker))) {
+					this.startTick++;
+				}
+			}
+		}
+		return simulation.getGameTurnTick() < this.startTick;
+	}
+
+	private boolean startsBefore(final AbstractCBehaviorBuild other) {
+		if ((other == null) || !other.charged || (other.orderedTick != this.orderedTick)
+				|| (other.orderNumber <= this.orderNumber)) {
+			return false;
+		}
+		final double reach = START_DISTANCE + (other.unit.getSpeed() * WarsmashConstants.SIMULATION_STEP_TIME);
+		return other.unit.distanceSquaredNoCollision(other.target) <= (reach * reach);
+	}
+
+	private static AbstractCBehaviorBuild buildOrderOf(final CUnit worker) {
+		CBehavior behavior = worker.getCurrentBehavior();
+		if (behavior instanceof CBehaviorMove) {
+			behavior = ((CBehaviorMove) behavior).getRangedBehavior();
+		}
+		return behavior instanceof AbstractCBehaviorBuild ? (AbstractCBehaviorBuild) behavior : null;
 	}
 
 	/**
@@ -170,7 +224,9 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 		final int playerIndex = this.unit.getPlayerIndex();
 		if (buildLocationObstructed) {
 			refund(simulation, unitTypeToCreate);
-			showUnableToBuild(simulation);
+			if (!isSiteTaken(simulation)) {
+				showUnableToBuild(simulation);
+			}
 			return null;
 		}
 		final CUnit constructedStructure = simulation.createUnit(this.orderId, playerIndex, this.target.getX(),
@@ -214,7 +270,7 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 					blightedGoldMine.setParentMine(unitToBuildOn, abilityGoldMine);
 					abilityGoldMine.letMinersOut(simulation);
 					unitToBuildOn.setHidden(true);
-					unitToBuildOn.setPaused(true);
+					unitToBuildOn.setPaused(true, simulation);
 				}
 			}
 		}

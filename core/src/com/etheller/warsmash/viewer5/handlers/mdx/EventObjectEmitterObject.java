@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.handlers.EmitterObject;
+import com.etheller.warsmash.viewer5.handlers.w3x.DialogueLabels;
 import com.etheller.warsmash.viewer5.handlers.w3x.SharedSounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.SoundLabelFiles;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -43,16 +44,10 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 
 		@Override
 		public Object call(final InputStream data) {
-			if (data != null) {
-				// The handle names the file as a prefetch of it does (see prefetchSounds), so that a sound decoded
-				// ahead is taken over; the stream given is then not opened.
-				return new EventObjectSound(DataSourceFileHandle.ofResolved(this.dataSource, this.filename),
-						new SoundFileHandle(this.dataSource, this.filename, data));
-			}
-			else {
-				DataErrors.report(DataErrors.MISSING_SOUND, this.filename, "Warning: missing sound file: " + this.filename);
-				return null;
-			}
+			// The handle names the file as a prefetch of it does (see prefetchSounds), so that a sound decoded ahead is
+			// taken over; the stream given is then not opened.
+			return new EventObjectSound(DataSourceFileHandle.ofResolved(this.dataSource, this.filename),
+					new SoundFileHandle(this.dataSource, this.filename, data));
 		}
 	}
 
@@ -261,22 +256,77 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				: new String[0];
 	}
 
-	/** The path of a file of a row of the AnimSounds table, before the path solver and the sound formats. */
-	private static String soundFilePath(final MappedDataRow animSoundsRow, final String fileName) {
+	/** The dialogue label a row of the AnimSounds table names in place of a file; null when the name is a file. */
+	private static DialogueLabels.Label dialogueLabel(final ModelViewer viewer, final MappedDataRow animSoundsRow,
+			final String fileName) {
+		return hasFolder(animSoundsRow) || (fileName.indexOf('.') != -1) ? null
+				: viewer.getDialogueLabels().get(fileName);
+	}
+
+	private static boolean hasFolder(final MappedDataRow animSoundsRow) {
 		final String directoryBase = text(animSoundsRow, "DirectoryBase");
-		String path;
-		if ((directoryBase != null) && !"_".equals(directoryBase)) {
-			path = SoundLabelFiles.path(directoryBase, fileName);
+		return (directoryBase != null) && !directoryBase.isEmpty() && !"_".equals(directoryBase);
+	}
+
+	/**
+	 * The paths of the files of a row of the AnimSounds table, before the path solver and the sound formats; without
+	 * those of the HD look in another one.
+	 */
+	private static List<String> soundFilePaths(final ModelViewer viewer, final MappedDataRow animSoundsRow) {
+		final List<String> paths = new ArrayList<>();
+		for (final String fileName : soundFileNames(animSoundsRow)) {
+			final DialogueLabels.Label label = dialogueLabel(viewer, animSoundsRow, fileName);
+			if ((label != null) && label.isHdOnly() && !viewer.isHdGraphics()) {
+				continue;
+			}
+			String path = label != null ? label.getPath()
+					: hasFolder(animSoundsRow) ? SoundLabelFiles.path(text(animSoundsRow, "DirectoryBase"), fileName)
+							: fileName;
+			path = path.trim();
+			paths.add(DataSourceFileHandle.isSoundPath(path) ? path : path + ".wav");
 		}
-		else {
-			path = fileName;
+		return paths;
+	}
+
+	/**
+	 * The row with what it leaves out taken from the first dialogue label it names. Its distances go together, as a row
+	 * without a cutoff carries as far as its largest distance.
+	 */
+	private static MappedDataRow withLabelValues(final ModelViewer viewer, final MappedDataRow animSoundsRow) {
+		DialogueLabels.Label label = null;
+		for (final String fileName : soundFileNames(animSoundsRow)) {
+			label = dialogueLabel(viewer, animSoundsRow, fileName);
+			if (label != null) {
+				break;
+			}
 		}
-		path = path.trim();
-		if (!DataSourceFileHandle.isSoundPath(path)) {
-			// 2.0 and later tables also give a few sounds as a bare name (PeasantDeath1).
-			path = path + ".wav";
+		if (label == null) {
+			return animSoundsRow;
 		}
-		return path;
+		final MappedDataRow row = new MappedDataRow();
+		row.putAll(animSoundsRow);
+		putMissing(row, "Volume", label, 127f);
+		putMissing(row, "Pitch", label, 1f);
+		putMissing(row, "PitchVariance", label, null);
+		putMissing(row, "Channel", label, null);
+		if (!(row.get("MaxDistance") instanceof Number)) {
+			putMissing(row, "MinDistance", label, null);
+			putMissing(row, "MaxDistance", label, null);
+			putMissing(row, "DistanceCutoff", label, null);
+		}
+		final String flags = text(row, "Flags");
+		if ((flags == null) || flags.isEmpty() || "_".equals(flags)) {
+			row.put("Flags", label.getFlags());
+		}
+		return row;
+	}
+
+	private static void putMissing(final MappedDataRow row, final String column, final DialogueLabels.Label label,
+			final Float unset) {
+		if (!(row.get(column) instanceof Number)) {
+			final Float value = label.getValue(column);
+			row.put(column, value != null ? value : unset);
+		}
 	}
 
 	/**
@@ -309,10 +359,10 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 		if (animSoundsRow == null) {
 			return;
 		}
-		for (final String fileName : soundFileNames(animSoundsRow)) {
+		for (final String path : soundFilePaths(viewer, animSoundsRow)) {
 			try {
 				final String pathString = DataSourceFileHandle.resolveSoundPath(viewer.dataSource,
-						model.pathSolver.solve(soundFilePath(animSoundsRow, fileName), model.solverParams).finalSrc);
+						model.pathSolver.solve(path, model.solverParams).finalSrc);
 				if (!viewer.has(pathString) && started.add(pathString)) {
 					final FileHandle handle = DataSourceFileHandle.ofResolved(viewer.dataSource, pathString);
 					SharedSounds.file(handle).prefetch(handle);
@@ -322,6 +372,15 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				// left to the event object, which reports it
 			}
 		}
+	}
+
+	/**
+	 * The game never reads the blend mode of an ubersplat: it lays every one over the ground by its alpha, so the
+	 * dark cracks of a row marked additive stay dark. A splat or footprint does take the mode of its row.
+	 */
+	static int[] splatBlendModes(final String type, final int blendMode) {
+		return "UBR".equals(type) ? FilterMode.BLEND
+				: FilterMode.emitterFilterMode(MdlxParticleEmitter2.FilterMode.fromId(blendMode));
 	}
 
 	static float pitchVariance(final MappedDataRow row) {
@@ -342,6 +401,14 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 	static float distanceCutoff(final MappedDataRow row) {
 		return row.get("DistanceCutoff") instanceof Number ? getFloat(row, "DistanceCutoff")
 				: getFloat(row, "MaxDistance");
+	}
+
+	/**
+	 * The game keeps each channel of a splat colour in one byte, so the 256 some rows hold is 0: the orange rune of
+	 * Flame Strike is therefore never seen, only the green one.
+	 */
+	static float colorByte(final float value) {
+		return ((int) value) & 0xFF;
 	}
 
 	static int getInt(final MappedDataRow row, final String name) {
@@ -381,12 +448,12 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 
 				this.scale = getFloat(row, "Scale");
 				this.colors = new float[][] {
-						{ getFloat(row, "StartR"), getFloat(row, "StartG"), getFloat(row, "StartB"),
-								getFloat(row, "StartA") },
-						{ getFloat(row, "MiddleR"), getFloat(row, "MiddleG"), getFloat(row, "MiddleB"),
-								getFloat(row, "MiddleA") },
-						{ getFloat(row, "EndR"), getFloat(row, "EndG"), getFloat(row, "EndB"),
-								getFloat(row, "EndA") } };
+						{ colorByte(getFloat(row, "StartR")), colorByte(getFloat(row, "StartG")), colorByte(getFloat(row, "StartB")),
+								colorByte(getFloat(row, "StartA")) },
+						{ colorByte(getFloat(row, "MiddleR")), colorByte(getFloat(row, "MiddleG")), colorByte(getFloat(row, "MiddleB")),
+								colorByte(getFloat(row, "MiddleA")) },
+						{ colorByte(getFloat(row, "EndR")), colorByte(getFloat(row, "EndG")), colorByte(getFloat(row, "EndB")),
+								colorByte(getFloat(row, "EndA")) } };
 
 				if ("SPL".equals(this.type) || "FPT".equals(this.type)) {
 					this.footprint = "FPT".equals(this.type);
@@ -408,8 +475,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 							getFloat(row, "Decay") };
 				}
 
-				final int[] blendModes = FilterMode
-						.emitterFilterMode(MdlxParticleEmitter2.FilterMode.fromId(getInt(row, "BlendMode")));
+				final int[] blendModes = splatBlendModes(this.type, getInt(row, "BlendMode"));
 
 				this.blendSrc = blendModes[0];
 				this.blendDst = blendModes[1];
@@ -422,7 +488,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				// full maps.
 				if (viewer.audioEnabled) {
 
-					final MappedDataRow animSoundsRow;
+					MappedDataRow animSoundsRow;
 					if (this.soundsByEventCode) {
 						animSoundsRow = row;
 					}
@@ -431,6 +497,8 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 					}
 
 					if (animSoundsRow != null) {
+						final List<String> paths = soundFilePaths(viewer, animSoundsRow);
+						animSoundsRow = withLabelValues(viewer, animSoundsRow);
 						this.maxDistance = getFloat(animSoundsRow, "MaxDistance");
 						this.distanceCutoff = distanceCutoff(animSoundsRow);
 						this.minDistance = getFloat(animSoundsRow, "MinDistance");
@@ -439,18 +507,19 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 						this.volume = getFloat(animSoundsRow, "Volume") / 127f;
 						this.channel = (int) getFloat(animSoundsRow, "Channel");
 
-						final String[] fileNames = soundFileNames(animSoundsRow);
-						final GenericResource[] resources = new GenericResource[fileNames.length];
-						for (int i = 0; i < fileNames.length; i++) {
-							final String path = soundFilePath(animSoundsRow, fileNames[i]);
+						final GenericResource[] resources = new GenericResource[paths.size()];
+						for (int i = 0; i < resources.length; i++) {
+							final String path = paths.get(i);
 							try {
 								final String pathString = DataSourceFileHandle.resolveSoundPath(viewer.dataSource,
 										pathSolver.solve(path, model.solverParams).finalSrc);
 								final GenericResource genericResource = viewer.loadGeneric(pathString,
 										FetchDataTypeName.ARRAY_BUFFER,
 										new LoadGenericSoundCallback(viewer.dataSource, pathString));
-								if (genericResource == null) {
-									Log.warn("Null sound: " + fileNames[i]);
+								if (genericResource.data == null) {
+									// a file that is not there never comes to the callback
+									DataErrors.report(DataErrors.MISSING_SOUND, pathString,
+											"Warning: missing sound file: " + pathString);
 								}
 								resources[i] = genericResource;
 							}
@@ -472,7 +541,8 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				}
 			}
 			else {
-				Log.warn("Unknown event object type: " + this.type + this.id);
+				DataErrors.report(DataErrors.UNKNOWN_ID, "event object " + this.type + this.id,
+						"Unknown event object type: " + this.type + this.id);
 			}
 		}
 		else if ("SPN".equals(this.type)) {

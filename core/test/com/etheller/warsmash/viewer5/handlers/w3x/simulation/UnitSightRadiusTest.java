@@ -209,8 +209,7 @@ class UnitSightRadiusTest {
 		return new CAbilityData(sightItemData(), 1, Collections.emptyList()).createAbility(War3ID.fromString("AIsi"), 50);
 	}
 
-	// The original's radius glides to its new value, here as at dusk, dawn and with upgrades. How long that takes is
-	// not measured, so the engine changes the radius at once.
+	// In a game the radius glides to its new value; a unit not made by one has it at once.
 	@Test
 	void aSightItemAddsToTheRadiusByDayAndByNight() throws IOException {
 		final CUnit unit = unit(HUMAN, 1400, 500, false);

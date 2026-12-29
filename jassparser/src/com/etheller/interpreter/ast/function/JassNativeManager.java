@@ -20,7 +20,6 @@ import com.etheller.warsmash.util.Log;
 public class JassNativeManager {
 	private final Map<String, JassFunction> nameToNativeCode;
 	private final Set<String> registeredNativeNames = new HashSet<>();
-	private final Map<String, HandleJassValue> convertedConstants = new HashMap<>();
 	private BiFunction<String, JassFunction, JassFunction> wrapper;
 	private boolean noGame;
 	private final Set<String> reportedWithoutGame = new HashSet<>();
@@ -117,8 +116,7 @@ public class JassNativeManager {
 
 	/** The constant Convert<Type>(value) gives, for natives that hand a script one of those constants. */
 	public HandleJassValue convertedConstant(final HandleJassType type, final int value) {
-		return this.convertedConstants.computeIfAbsent(type.getName() + ":" + value,
-				key -> new HandleJassValue(type, new ConvertedConstant(type.getName(), value)));
+		return type.getConvertedConstant(value);
 	}
 
 	/**

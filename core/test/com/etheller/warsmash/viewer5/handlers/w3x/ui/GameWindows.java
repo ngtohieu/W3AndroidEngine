@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Files;
@@ -41,6 +42,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleCheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.parsers.w3x.War3Map;
+import com.etheller.warsmash.testing.NoDrawing;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
@@ -48,9 +50,12 @@ import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.HeroSystemsModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
@@ -155,6 +160,7 @@ final class GameWindows implements AutoCloseable {
 		VirtualCursorAccess.system();
 		StorageRoot.set(null);
 		Gdx.files = this.filesBefore;
+		NoDrawing.forget(Gdx.app);
 		Gdx.app = this.appBefore;
 		this.hud.close();
 	}
@@ -190,6 +196,42 @@ final class GameWindows implements AutoCloseable {
 		unscaled();
 		allies().setVisible(true);
 		return controls(allies().getFrame());
+	}
+
+	/** The windows of a hero the game tells this of; the hero is selected. */
+	List<Control> heroPanel(final int kind, final Consumer<HeroSystemsModel> hero) {
+		if (this.ui.heroPanels.getFrame() == null) {
+			this.hud.setHeroes(3);
+			if (this.ui.input == null) {
+				input();
+				TestObjects.set(this.ui, "ringBounds", new float[4]);
+				TestObjects.set(this.ui, "touchScrollRect", new Rectangle());
+			}
+			this.ui.heroPanels.create();
+		}
+		selectHero(HudStage.FIRST_HERO);
+		final HeroSystemsModel model = this.ui.commands.frameState(false).heroSystems;
+		model.unit = HudStage.FIRST_HERO;
+		hero.accept(model);
+		this.ui.heroPanels.update();
+		if (!this.ui.heroPanels.isVisible()) {
+			unscaled();
+			heroPanelButton(kind).onClick(0);
+			this.ui.heroPanels.update();
+		}
+		return controls(this.ui.heroPanels.getFrame());
+	}
+
+	void selectHero(final int handle) {
+		final CUnit unit = TestObjects.allocate(CUnit.class);
+		TestObjects.set(unit, "handleId", handle);
+		final RenderUnit shown = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(shown, "simulationUnit", unit);
+		TestObjects.set(this.ui, "selectedUnit", shown);
+	}
+
+	HeroPanelIcon heroPanelButton(final int kind) {
+		return ((HeroPanelIcon[]) TestObjects.get(this.ui.heroPanels, "buttons"))[kind];
 	}
 
 	/** What the player's commands were, in order; the simulation gets none of them. */
@@ -504,7 +546,8 @@ final class GameWindows implements AutoCloseable {
 			return;
 		}
 		if ((frame instanceof GlueButtonFrame) || (frame instanceof ScrollBarFrame) || (frame instanceof EditBoxFrame)
-				|| (frame instanceof PopupMenuFrame) || (frame instanceof CommandCardIcon)) {
+				|| (frame instanceof PopupMenuFrame) || (frame instanceof CommandCardIcon)
+				|| ((frame instanceof HeroPanelIcon) && !frame.getName().startsWith("SmashHeroPanelLabel"))) {
 			found.add(new Control(frame.getName(), place(frame)));
 		}
 		else if (frame instanceof SimpleCheckBoxFrame) {

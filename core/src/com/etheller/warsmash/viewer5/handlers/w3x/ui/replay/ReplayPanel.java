@@ -257,12 +257,11 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		this.timeline = new Timeline(this.holder);
 		listVisionChoices();
 
-		final boolean touch = TouchInputRouter.isActive();
 		final String[][] buttonArt = { { "ReplayPauseIcon", "REPLAY_TOOLTIP_PAUSE" },
 			{ "ReplaySpeedUpIcon", "REPLAY_TOOLTIP_SPEED_UP" }, { "ReplaySpeedDownIcon", "REPLAY_TOOLTIP_SPEED_DOWN" },
 			{ "ReplayRestartIcon", "REPLAY_TOOLTIP_RESTART" } };
 		for (int i = 0; i < this.buttons.length; i++) {
-			this.buttons[i] = button(i, skinTexture(buttonArt[i][0]), tip(buttonArt[i][1], touch));
+			this.buttons[i] = button(i, skinTexture(buttonArt[i][0]), decorated(buttonArt[i][1]));
 		}
 		this.holder.add(this.timeline);
 		arrange(phoneScreen(), defaultVisionIndex(), true, false);
@@ -417,10 +416,8 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		this.buttonPictures[index].setHeight(side);
 	}
 
-	/** A touch screen has no keys, so the key in the tip is left out there. */
-	private String tip(final String key, final boolean touch) {
-		final String tip = this.rootFrame.getTemplates().getDecoratedString(key);
-		return touch ? tip.replaceAll("\\s*\\((?i:\\|c[0-9a-f]{8})[^|]*\\|r\\)", "") : tip;
+	private String decorated(final String key) {
+		return this.rootFrame.getTemplates().getDecoratedString(key);
 	}
 
 	/** The Classic panel as its FrameDef places it; only the buttons' places are the art's, not in the FrameDef. */

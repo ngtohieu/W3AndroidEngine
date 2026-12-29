@@ -13,7 +13,7 @@ public class ABCallbackGetUnitCastPoint extends ABFloatCallback {
 	@Override
 	public Float callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		final var source = unit.callback(game, caster, localStore, castId);
-		return source == null ? 0f : source.getUnitType().getCastPoint();
+		return source == null ? 0f : source.getCastPoint();
 	}
 
 }

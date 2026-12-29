@@ -30,15 +30,18 @@ public abstract class CAbilityOverlayedMine extends AbstractGenericNoIconAbility
 	public void onDeath(final CSimulation game, final CUnit cUnit) {
 		if (this.parentGoldMineUnit != null) {
 			this.parentGoldMineUnit.setHidden(false);
-			this.parentGoldMineUnit.setPaused(false);
+			this.parentGoldMineUnit.setPaused(false, game);
 		}
 	}
 
-	/** Measured: a gold mine under a removed Haunted Gold Mine or Entangled Gold Mine is back, whole, as it was. */
-	public void revealParentMine() {
+	/**
+	 * Measured: a gold mine under a removed Entangled Gold Mine is back, whole, as it was; one under a Haunted Gold Mine
+	 * is not when a script removes that (see {@link CAbilityBlightedGoldMine#removeWithParentMine}).
+	 */
+	public void revealParentMine(final CSimulation game) {
 		if (this.parentGoldMineUnit != null) {
 			this.parentGoldMineUnit.setHidden(false);
-			this.parentGoldMineUnit.setPaused(false);
+			this.parentGoldMineUnit.setPaused(false, game);
 		}
 	}
 

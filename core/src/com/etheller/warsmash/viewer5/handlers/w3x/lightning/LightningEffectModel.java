@@ -1,7 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.lightning;
 
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.graphics.GL20;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.*;
@@ -18,15 +16,11 @@ public class LightningEffectModel extends Model<LightningEffectModelHandler> {
 	private final float texCoordScale;
 	private final float duration;
 	private final int version;
-	public int elementBuffer;
-	/** How many lightnings the element buffer has the triangles of. */
-	int elementBufferLightnings;
 	protected Texture texture;
 	private boolean textureLoaded;
 
 	@Override
 	public void dispose() {
-		this.viewer.gl.glDeleteBuffer(this.elementBuffer);
 	}
 
 	public LightningEffectModel(LightningEffectModelHandler handler, ModelViewer viewer, String extension,
@@ -112,7 +106,7 @@ public class LightningEffectModel extends Model<LightningEffectModelHandler> {
 	}
 
 	/**
-	 * The texture and buffer come with the first effect of the type, or shortly before it when a unit in play can cast it,
+	 * The texture comes with the first effect of the type, or shortly before it when a unit in play can cast it,
 	 * not with the map's whole table of types. While the game goes on the texture is decoded aside, and the lightning
 	 * draws nothing until it is there.
 	 */
@@ -132,11 +126,6 @@ public class LightningEffectModel extends Model<LightningEffectModelHandler> {
 
 			this.bounds.fromExtents(new float[]{-width, -width, -width}, new float[]{width, width, width}, width);
 
-			GL20 gl = Gdx.gl;
-			elementBuffer = gl.glGenBuffer();
-			// TODO probably dont need to bind here if we're not going to do some preliminary glBufferData call,
-			// but maybe we should do such a call (isn't this inefficient?)
-			gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, elementBuffer);
 		}
 		catch (Exception exc) {
 			Log.error(exc);

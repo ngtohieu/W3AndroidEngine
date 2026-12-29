@@ -46,8 +46,18 @@ public abstract class CFogModifier {
 	}
 
 	private boolean sharedVision = true;
-	/** Its place among the fog modifiers of all players; a later one writes over an earlier one. */
+	/** Its place among the fog modifiers of all players, in the order they were made. */
 	private int place;
+	private boolean scripted;
+
+	/** Whether a script made it. */
+	public boolean isScripted() {
+		return this.scripted;
+	}
+
+	public void setScripted() {
+		this.scripted = true;
+	}
 
 	public int getPlace() {
 		return this.place;

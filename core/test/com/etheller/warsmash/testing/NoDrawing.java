@@ -10,9 +10,15 @@ import java.nio.LongBuffer;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
+import com.badlogic.gdx.graphics.Cubemap;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
+import com.badlogic.gdx.graphics.Mesh;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.TextureArray;
+import com.badlogic.gdx.graphics.glutils.GLFrameBuffer;
 import com.badlogic.gdx.graphics.glutils.GLVersion;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 
 /**
  * A graphics driver that draws nothing and says that all went well. Unlike a proxy it makes no objects when it is
@@ -40,6 +46,19 @@ public class NoDrawing implements GL30 {
 				}));
 	}
 
+	/**
+	 * libGDX keeps every program, mesh and texture of an application, in lists of the whole process, until it is told
+	 * that the application is gone; what they hold on to, as a viewer, would stay with them.
+	 */
+	public static void forget(final Application app) {
+		ShaderProgram.clearAllShaderPrograms(app);
+		Mesh.clearAllMeshes(app);
+		Texture.clearAllTextures(app);
+		TextureArray.clearAllTextureArrays(app);
+		Cubemap.clearAllCubemaps(app);
+		GLFrameBuffer.clearAllFrameBuffers(app);
+	}
+
 	/** Makes this the driver of libGDX; what is returned puts the one before back. */
 	public Runnable install() {
 		final Application app = Gdx.app;
@@ -48,12 +67,14 @@ public class NoDrawing implements GL30 {
 		final GL20 gl20 = Gdx.gl20;
 		final GL30 gl30 = Gdx.gl30;
 		final GLVersion version = new GLVersion(Application.ApplicationType.Desktop, "4.1", "", "");
-		Gdx.app = standIn(Application.class, Application.ApplicationType.Desktop);
+		final Application own = standIn(Application.class, Application.ApplicationType.Desktop);
+		Gdx.app = own;
 		Gdx.graphics = standIn(Graphics.class, version);
 		Gdx.gl = this;
 		Gdx.gl20 = this;
 		Gdx.gl30 = this;
 		return () -> {
+			forget(own);
 			Gdx.app = app;
 			Gdx.graphics = graphics;
 			Gdx.gl = gl;

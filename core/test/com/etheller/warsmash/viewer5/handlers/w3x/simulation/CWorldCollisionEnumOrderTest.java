@@ -2,8 +2,10 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 
@@ -112,6 +114,139 @@ class CWorldCollisionEnumOrderTest {
 		collision.translate(units.get(1), cell, 0);
 		collision.translate(units.get(1), -cell, 0);
 		assertArrayEquals(new int[] { 1, 5, 2, 3, 4, 0 }, scriptOrder(collision, units, new Rectangle(0, 0, SIZE, SIZE)));
+	}
+
+	private static final float[][] PLACES = { { 3.5f, 3.5f }, { 1.4f, 1.5f }, { 1.6f, 1.5f }, { 3.5f, 1.5f },
+			{ 1.5f, 3.5f }, { 1.5f, 1.6f } };
+
+	private static CItem item(final float x, final float y) {
+		final CItem item = TestObjects.allocate(CItem.class);
+		TestObjects.set(item, "life", 1f);
+		item.setX(x);
+		item.setY(y);
+		return item;
+	}
+
+	private static int[] itemOrder(final CWorldCollision collision, final List<CItem> items) {
+		final List<Integer> found = new ArrayList<>();
+		collision.enumItemsByCells(new Rectangle(0, 0, SIZE, SIZE), (item) -> {
+			found.add(items.indexOf(item));
+			return false;
+		});
+		return found.stream().mapToInt(Integer::intValue).toArray();
+	}
+
+	/** Items and trees are searched by the cells units are searched by. */
+	@Test
+	void aScriptSearchOfItemsAndTreesGoesTheSameWay() {
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, SIZE, SIZE), 64f);
+		final CDestructableType tree = TestObjects.allocate(CDestructableType.class);
+		final List<CItem> items = new ArrayList<>();
+		final List<CDestructable> trees = new ArrayList<>();
+		for (final float[] at : PLACES) {
+			final float x = at[0] * CUnitCells.CELL_WIDTH;
+			final float y = at[1] * CUnitCells.CELL_HEIGHT;
+			final CItem item = item(x, y);
+			items.add(item);
+			collision.addItem(item);
+			final CDestructable destructable = TestObjects.allocate(CDestructable.class);
+			TestObjects.set(destructable, "destType", tree);
+			destructable.setX(x);
+			destructable.setY(y);
+			trees.add(destructable);
+			collision.addDestructable(destructable);
+		}
+		final List<Integer> found = new ArrayList<>();
+		collision.enumDestructablesByCells(new Rectangle(0, 0, SIZE, SIZE), (destructable) -> {
+			found.add(trees.indexOf(destructable));
+			return false;
+		});
+		assertEquals(List.of(5, 2, 1, 3, 4, 0), found);
+		assertArrayEquals(new int[] { 5, 2, 1, 3, 4, 0 }, itemOrder(collision, items));
+		// a step inside the cell changes nothing, one out and back makes the item the last to come in
+		collision.translate(items.get(1), 2, 0);
+		assertArrayEquals(new int[] { 5, 2, 1, 3, 4, 0 }, itemOrder(collision, items));
+		collision.translate(items.get(1), CUnitCells.CELL_WIDTH, 0);
+		collision.translate(items.get(1), -CUnitCells.CELL_WIDTH, 0);
+		assertArrayEquals(new int[] { 1, 5, 2, 3, 4, 0 }, itemOrder(collision, items));
+	}
+
+	/** The search spelled out: those the walk of the tree finds, sorted by their cell and their coming into it. */
+	private static List<CItem> sortedByCells(final CWorldCollision collision, final Rectangle map,
+			final Rectangle rect) {
+		final List<CItem> found = new ArrayList<>();
+		collision.enumItemsInRect(rect, (item) -> {
+			found.add(item);
+			return false;
+		});
+		found.sort(Comparator.comparingInt((CItem item) -> CUnitCells.cellOf(map, item.getX(), item.getY()))
+				.thenComparing(Comparator.comparingLong((CItem item) -> item.cellEntry).reversed()));
+		return found;
+	}
+
+	@Test
+	void scriptSearchesOfMovingItemsKeepToTheCellsAlsoAfterALoad() {
+		final Rectangle map = new Rectangle(-1000, -1000, 3000, 2500);
+		final CWorldCollision collision = new CWorldCollision(map, 64f);
+		final Random random = new Random(5);
+		final List<CItem> items = new ArrayList<>();
+		for (int i = 0; i < 200; i++) {
+			// some of them off the map
+			items.add(item(random.nextInt(3200) - 1100, random.nextInt(2700) - 1100));
+			collision.addItem(items.get(i));
+		}
+		for (int step = 0; step < 300; step++) {
+			for (int i = 0; i < 10; i++) {
+				final CItem item = items.get(random.nextInt(items.size()));
+				if (random.nextInt(5) == 0) {
+					collision.removeItem(item);
+					collision.addItem(item);
+				}
+				else {
+					item.setX(item.getX() + random.nextInt(161) - 80, collision);
+					item.setY(item.getY() + random.nextInt(161) - 80, collision);
+				}
+			}
+			if ((step % 20) == 0) {
+				// what a save leaves out
+				TestObjects.set(collision, "itemCells", null);
+			}
+			final Rectangle rect = new Rectangle(random.nextInt(2500) - 1000, random.nextInt(2000) - 1000,
+					1 + random.nextInt(step % 2 == 0 ? 500 : 3000), 1 + random.nextInt(1500));
+			final List<CItem> found = new ArrayList<>();
+			collision.enumItemsByCells(rect, (item) -> {
+				found.add(item);
+				return false;
+			});
+			assertEquals(sortedByCells(collision, map, rect), found);
+		}
+	}
+
+	/** Custom maps search all trees of the map in timers: that a search sorts none of them shows in its time. */
+	@Test
+	void aSearchOfAllTreesTakesNoLongerThanTheWalkOfTheTree() {
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, 16384, 16384), 64f);
+		final Random random = new Random(3);
+		final CDestructableType type = TestObjects.allocate(CDestructableType.class);
+		for (int i = 0; i < 4000; i++) {
+			final CDestructable tree = TestObjects.allocate(CDestructable.class);
+			TestObjects.set(tree, "destType", type);
+			tree.setX(random.nextFloat() * 16384);
+			tree.setY(random.nextFloat() * 16384);
+			collision.addDestructable(tree);
+		}
+		final Rectangle all = new Rectangle(0, 0, 16384, 16384);
+		long walk = Long.MAX_VALUE;
+		long byCells = Long.MAX_VALUE;
+		for (int i = 0; i < 2000; i++) {
+			final long start = System.nanoTime();
+			collision.enumDestructablesInRect(all, (tree) -> false);
+			final long middle = System.nanoTime();
+			collision.enumDestructablesByCells(all, (tree) -> false);
+			walk = Math.min(walk, middle - start);
+			byCells = Math.min(byCells, System.nanoTime() - middle);
+		}
+		assertTrue(byCells < (walk * 1.5), byCells + " ns by the cells, " + walk + " ns by the tree");
 	}
 
 	@Test

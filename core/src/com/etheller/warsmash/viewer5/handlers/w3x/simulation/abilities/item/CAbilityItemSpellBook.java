@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
@@ -14,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CA
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -36,11 +38,7 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.spellList.clear();
-		for (final String spell : worldEditorAbility.getFieldAsList(AbilityFields.DATA_A + level)) {
-			if (spell.length() == 4) {
-				this.spellList.add(War3ID.fromString(spell));
-			}
-		}
+		this.spellList.addAll(CUnitData.parseIDList(worldEditorAbility.getFieldAsList(AbilityFields.DATA_A + level)));
 		this.minimumSpells = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0);
 		this.maximumSpells = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_D + level, 0);
 	}
@@ -75,7 +73,7 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 				cheapest = Math.min(cheapest, ((CAbilitySpellBase) spell).getManaCost());
 			}
 		}
-		if (isCarriedUse() && (cheapest != Integer.MAX_VALUE) && (unit.getMana() < cheapest)) {
+		if (isCarriedUse() && (cheapest != Integer.MAX_VALUE) && (unit.getMana() < CReleaseCheats.manaCost(game, unit, cheapest))) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_MANA);
 			return;
 		}

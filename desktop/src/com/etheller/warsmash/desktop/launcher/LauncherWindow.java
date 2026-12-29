@@ -46,6 +46,14 @@ public final class LauncherWindow {
 		}
 	}
 
+	/** The size a window that is smaller than the pages need goes to, but no larger than the screen; null when it stays. */
+	static int[] grown(final int width, final int height, final int screenW, final int screenH) {
+		final int leastW = Math.min(LauncherScreen.MIN_WIDTH, screenW);
+		final int leastH = Math.min(LauncherScreen.MIN_HEIGHT, screenH);
+		return (width < leastW) || (height < leastH) ? new int[] { Math.max(leastW, width), Math.max(leastH, height) }
+				: null;
+	}
+
 	private static int[] stored(final Preferences preferences) {
 		final String[] parts = preferences.getString(LauncherScreen.KEY_WINDOW, "").split(",");
 		if (parts.length != 4) {
@@ -65,7 +73,7 @@ public final class LauncherWindow {
 
 	/** Keeps the window's place and size for the next start; a fullscreen window keeps the last window's. */
 	static void remember(final Preferences preferences, final Runnable write) {
-		if (Gdx.graphics.isFullscreen() || !Display.isCreated()) {
+		if (Gdx.graphics.isFullscreen() || !Display.isCreated() || GameDataFolders.standingInForFullscreen()) {
 			return;
 		}
 		final String value = Display.getX() + "," + Display.getY() + "," + Gdx.graphics.getWidth() + ","

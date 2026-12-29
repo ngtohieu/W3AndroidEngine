@@ -12,11 +12,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUni
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackPostDamageListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitPriorityLoopData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
 /**
  * Pillage: attacks that damage an enemy building pay out the damaged share of the building cost times the salvage
- * cost ratio, in whole accumulation steps.
+ * cost ratio, in whole accumulation steps. Measured on 1.29: nothing shows over the attacker when it pays.
  */
 public class CAbilityPillage extends CAbilityPassiveSpellBase implements CUnitAttackPostDamageListener {
 	private float salvageCostRatio;
@@ -61,14 +60,12 @@ public class CAbilityPillage extends CAbilityPassiveSpellBase implements CUnitAt
 		if (gold > 0) {
 			this.goldAccumulated -= gold;
 			player.addGold(gold);
-			simulation.unitGainResourceEvent(attacker, attacker.getPlayerIndex(), ResourceType.GOLD, gold);
 		}
 		final int lumber = (int) (Math.floor(this.lumberAccumulated / this.accumulationStep)
 				* this.accumulationStep);
 		if (lumber > 0) {
 			this.lumberAccumulated -= lumber;
 			player.addLumber(lumber);
-			simulation.unitGainResourceEvent(attacker, attacker.getPlayerIndex(), ResourceType.LUMBER, lumber);
 		}
 	}
 

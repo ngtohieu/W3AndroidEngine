@@ -2,12 +2,14 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.Locale;
 import com.badlogic.gdx.Input;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
@@ -15,6 +17,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SingleStringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.util.KeyMarks;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableActionFrame;
@@ -27,12 +30,16 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private TextureFrame iconFrame;
 	private TextureFrame activeHighlightFrame;
 	private SpriteFrame cooldownFrame;
+	/** Multiplied into the sweep while it runs, null to draw it as its data has it. */
+	private Color sweepShade;
 	private SpriteFrame autocastFrame;
 	private SpriteFrame effectFrame;
 	private boolean effectShown;
 	private TextureFrame numberOverlayFrame;
 	private SingleStringFrame numberOverlayStringFrame;
 	private SingleStringFrame hotkeyStringFrame;
+	private SingleStringFrame cooldownNumberFrame;
+	private final CooldownNumber cooldownNumber = new CooldownNumber();
 	private float defaultWidth;
 	private float defaultHeight;
 	private int abilityHandleId;
@@ -42,6 +49,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private boolean cooldownActive;
 	private final CommandCardCommandListener commandCardCommandListener;
 	private boolean menuButton;
+	private boolean missingRequirement;
 	private String tip;
 	private String uberTip;
 	private int tipGoldCost;
@@ -89,6 +97,28 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		this.hotkeyStringFrame = hotkeyStringFrame;
 	}
 
+	/** The seconds in the middle of the button while it cools down, see {@link CooldownNumberLayer}. */
+	void setCooldownNumberFrame(final SingleStringFrame cooldownNumberFrame) {
+		this.cooldownNumberFrame = cooldownNumberFrame;
+	}
+
+	void renderCooldownNumber(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout,
+			final long nowMillis) {
+		if ((this.cooldownNumberFrame == null) || !isVisible()) {
+			return;
+		}
+		final String number = this.cooldownNumber.of(cooldownSecondsLeft(nowMillis));
+		if (number != null) {
+			this.cooldownNumberFrame.setText(number);
+			this.cooldownNumberFrame.setRenderScale(getRenderScale());
+			this.cooldownNumberFrame.render(batch, baseFont, glyphLayout);
+		}
+	}
+
+	CooldownNumber getCooldownNumber() {
+		return this.cooldownNumber;
+	}
+
 	/** @return the key as the button's corner shows it, or null when the key has no printable name */
 	static String hotkeyLabel(final char hotkey) {
 		if (hotkey == 0x7E) {
@@ -100,6 +130,24 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return ((hotkey > ' ') && (hotkey < 0x7F) && (hotkey != 0x7C)) ? String.valueOf(hotkey) : null;
 	}
 
+	/**
+	 * The button's models stand beside the interface's frames, not under the button, so they leave and come back with
+	 * its card only when told.
+	 */
+	void followCard() {
+		if (!isVisible()) {
+			return;
+		}
+		final boolean shown = !isHiddenByAncestor();
+		this.cooldownFrame.setVisible(shown && this.cooldownActive);
+		if (this.autocastFrame != null) {
+			this.autocastFrame.setVisible(shown && (this.autoCastOrderId != 0));
+		}
+		if (this.effectFrame != null) {
+			this.effectFrame.setVisible(shown && this.effectShown);
+		}
+	}
+
 	/** The model of a script's button effect; without one the active highlight stands in for it. */
 	public void setEffectFrame(final SpriteFrame effectFrame) {
 		this.effectFrame = effectFrame;
@@ -108,7 +156,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	/** Lets the button shine for a script's command button effect. */
 	public void setButtonEffect(final boolean shown) {
 		if (this.effectFrame != null) {
-			this.effectFrame.setVisible(shown);
+			this.effectFrame.setVisible(shown && !isHiddenByAncestor());
 			if (shown && !this.effectShown) {
 				this.effectFrame.setSequence(PrimaryTag.STAND);
 			}
@@ -166,7 +214,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 			this.numberOverlayStringFrame.setText(Integer.toString(numberOverlay));
 		}
 		if (this.autocastFrame != null) {
-			this.autocastFrame.setVisible(autoCastOrderId != 0);
+			this.autocastFrame.setVisible((autoCastOrderId != 0) && !isHiddenByAncestor());
 			if (autoCastOrderId != 0) {
 				if (this.autoCastActive != autoCastActive) {
 					if (autoCastActive) {
@@ -202,11 +250,28 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		}
 	}
 
+	/**
+	 * The later game data ship the sweep's texture, which only they have as DDS, in an almost opaque navy with a white
+	 * edge; it is shaded to the translucent black of the earlier one (alpha 153 where theirs is 233).
+	 */
+	static Color sweepShade(final DataSource dataSource) {
+		final String texture = "UI\\Feedback\\Cooldown\\cooldown";
+		return (dataSource != null) && dataSource.has(texture + ".dds") && !dataSource.has(texture + ".blp") ? new Color(0, 0, 0, 153 / 233f)
+				: null;
+	}
+
+	void setSweepShade(final Color sweepShade) {
+		this.sweepShade = sweepShade;
+	}
+
 	private void showCooldown(final float remaining, final float max, final long nowMillis) {
 		if (remaining > 0) {
-			this.cooldownFrame.setVisible(true);
+			this.cooldownFrame.setVisible(!isHiddenByAncestor());
 			this.cooldownFrame.setAnimationSpeed(this.cooldownTimeScale / max);
 			this.cooldownFrame.setSequence(PrimaryTag.STAND);
+			if (this.sweepShade != null) {
+				this.cooldownFrame.setVertexColor(this.sweepShade);
+			}
 			this.cooldownFrame.setFrameByRatio(1.0f - (remaining / max));
 			this.cooldownActive = true;
 		}
@@ -241,7 +306,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		return this.cooldownRemaining > 0;
 	}
 
-	private float cooldownSecondsLeft(final long nowMillis) {
+	float cooldownSecondsLeft(final long nowMillis) {
 		return Math.max(0, this.cooldownRemaining - (((nowMillis - this.cooldownSetMillis) / 1000f) * this.cooldownSpeed));
 	}
 
@@ -281,6 +346,9 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if (this.hotkeyStringFrame != null) {
 			this.hotkeyStringFrame.positionBounds(gameUI, viewport);
 		}
+		if (this.cooldownNumberFrame != null) {
+			this.cooldownNumberFrame.positionBounds(gameUI, viewport);
+		}
 	}
 
 	@Override
@@ -299,6 +367,9 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if (this.cooldownFrame.isVisible() && this.cooldownFrame.isSequenceEnded() && this.cooldownActive) {
 			this.cooldownFrame.setAnimationSpeed(1.0f);
 			this.cooldownFrame.setSequence(PrimaryTag.DEATH);
+			if (this.sweepShade != null) {
+				this.cooldownFrame.setVertexColor(Color.WHITE);
+			}
 			this.cooldownActive = false;
 		}
 		if (this.autocastFrame != null) {
@@ -374,6 +445,22 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	void setCommand(final int command, final boolean menu) {
 		this.command = command;
 		this.commandMenu = menu;
+		this.missingRequirement = false;
+	}
+
+	/** The button is grey because the player has not met what its command requires. */
+	void setMissingRequirement(final boolean missingRequirement) {
+		this.missingRequirement = missingRequirement;
+	}
+
+	/** The order the button gives or, while it is grey for a missing requirement, will give; 0 for any other one. */
+	int getShownOrderId() {
+		return this.missingRequirement ? this.command : this.orderId;
+	}
+
+	/** Whether the button opens a menu, or will once its requirement is met. */
+	boolean isShownMenu() {
+		return this.missingRequirement ? this.commandMenu : this.menuButton;
 	}
 
 	/**
@@ -416,6 +503,10 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 
 	private boolean placesItemOnLeftClick() {
 		return this.leftClickPlacesItem && (this.autoCastOrderId != 0);
+	}
+
+	int getAutoCastOrderId() {
+		return this.autoCastOrderId;
 	}
 
 	public boolean isAutoCastCapable() {
@@ -481,7 +572,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	/**
 	 * Current game data keeps the hotkey apart from the tip and the game shows it as "(A)" in gold after the name,
 	 * before the level; older map data marks the letter inside the tip instead. A touch screen has no keyboard, so
-	 * neither form is shown there.
+	 * neither form is shown there, nor a letter in plain brackets.
 	 */
 	static String hotkeyTip(final String tip, final char hotkey, final boolean touch) {
 		if (tip == null) {
@@ -489,8 +580,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		}
 		final boolean marked = tip.toLowerCase(Locale.ROOT).contains(HOTKEY_COLOR);
 		if (touch) {
-			return marked ? tip.replaceAll("(?i)\\s*[(\uFF08]\\|cffffcc00[^|]*\\|r[)\uFF09]", "")
-					.replaceAll("(?i)\\|cffffcc00([^|]*)\\|r", "$1") : tip;
+			return KeyMarks.without(marked ? KeyMarks.withoutGold(tip)
+					.replaceAll("(?i)\\|cffffcc00([^|]*)\\|r", "$1") : tip);
 		}
 		final String key = hotkey == 0x7E ? "ESC"
 				: Character.isLetterOrDigit(hotkey) ? String.valueOf(Character.toUpperCase(hotkey))

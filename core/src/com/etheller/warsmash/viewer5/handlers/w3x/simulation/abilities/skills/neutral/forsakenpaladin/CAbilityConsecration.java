@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.forsakenpaladin;
 
+import java.util.EnumSet;
+
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -54,54 +57,92 @@ public class CAbilityConsecration extends CAbilityNoTargetSpellBase {
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final float x = caster.getX();
 		final float y = caster.getY();
-		final float heal = this.heal;
-		final float damage = this.damage;
-		final float healingReduction = this.healingReduction;
-		final float area = this.area;
 		final SimulationRenderComponentModel ground = simulation.spawnSpellEffectOnPoint(x, y, 0, getAlias(),
 				CEffectType.AREA_EFFECT, 0);
 		final int pulses = Math.max(1, Math.round(getDuration() / INTERVAL));
-		final CTimer timer = new CTimer() {
-			private int pulse;
-
-			@Override
-			public void onFire(final CSimulation game) {
-				game.getWorldCollision().enumUnitsInRange(x, y, area, (enumUnit) -> {
-					if (enumUnit.isDead()
-							|| (enumUnit.isUnitType(CUnitTypeJass.MECHANICAL)
-									&& !getTargetsAllowed().contains(CTargetType.MECHANICAL))
-							|| (enumUnit.isBuilding() && !getTargetsAllowed().contains(CTargetType.STRUCTURE))
-							|| !enumUnit.canBeAreaTargetedBy(game, caster, CAreaTargetVisibility.ANY,
-									getTargetsAllowed())) {
-						return false;
-					}
-					final boolean undead = enumUnit.isUnitType(CUnitTypeJass.UNDEAD);
-					final boolean ally = enumUnit.isUnitAlly(game.getPlayer(caster.getPlayerIndex()));
-					if (ally && !undead) {
-						enumUnit.heal(game, heal);
-						refresh(game, enumUnit, ALLY_BUFF, 1f, true);
-					}
-					else if (!ally && undead) {
-						enumUnit.damage(game, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
-								CWeaponSoundTypeJass.WHOKNOWS.name(), damage);
-						refresh(game, enumUnit, ENEMY_BUFF, 1f - healingReduction, false);
-					}
-					return false;
-				});
-				this.pulse++;
-				if (this.pulse >= pulses) {
-					pause(game);
-					if (ground != null) {
-						ground.remove();
-					}
-				}
-			}
-		};
+		final CTimer timer = new Pulses(this, caster, x, y, ground, pulses);
 		timer.setRepeats(true);
 		timer.setTimeoutTime(INTERVAL);
 		timer.start(simulation);
 		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		return false;
+	}
+
+	/** A class of its own, as saves keep it: that of an earlier version knew nothing of its ability. */
+	private static final class Pulses extends CTimer {
+		@SavedFormerly("this$0")
+		private final CAbilityConsecration ability;
+		@SavedFormerly("val$caster")
+		private final CUnit caster;
+		@SavedFormerly("val$x")
+		private final float x;
+		@SavedFormerly("val$y")
+		private final float y;
+		@SavedFormerly("val$heal")
+		private final float heal;
+		@SavedFormerly("val$damage")
+		private final float damage;
+		@SavedFormerly("val$healingReduction")
+		private final float healingReduction;
+		@SavedFormerly("val$area")
+		private final float area;
+		@SavedFormerly("val$ground")
+		private final SimulationRenderComponentModel ground;
+		@SavedFormerly("val$pulses")
+		private final int pulses;
+		private int pulse;
+
+		private Pulses(final CAbilityConsecration ability, final CUnit caster, final float x, final float y,
+				final SimulationRenderComponentModel ground, final int pulses) {
+			this.ability = ability;
+			this.caster = caster;
+			this.x = x;
+			this.y = y;
+			this.heal = ability.heal;
+			this.damage = ability.damage;
+			this.healingReduction = ability.healingReduction;
+			this.area = ability.area;
+			this.ground = ground;
+			this.pulses = pulses;
+		}
+
+		private boolean reaches(final CSimulation game, final CUnit unit) {
+			if (this.ability == null) {
+				return !unit.isUnitType(CUnitTypeJass.MECHANICAL) && !unit.isBuilding();
+			}
+			final EnumSet<CTargetType> targetsAllowed = this.ability.getTargetsAllowed();
+			return (!unit.isUnitType(CUnitTypeJass.MECHANICAL) || targetsAllowed.contains(CTargetType.MECHANICAL))
+					&& (!unit.isBuilding() || targetsAllowed.contains(CTargetType.STRUCTURE))
+					&& unit.canBeAreaTargetedBy(game, this.caster, CAreaTargetVisibility.ANY, targetsAllowed);
+		}
+
+		@Override
+		public void onFire(final CSimulation game) {
+			game.getWorldCollision().enumUnitsInRange(this.x, this.y, this.area, (enumUnit) -> {
+				if (enumUnit.isDead() || !reaches(game, enumUnit)) {
+					return false;
+				}
+				final boolean undead = enumUnit.isUnitType(CUnitTypeJass.UNDEAD);
+				final boolean ally = enumUnit.isUnitAlly(game.getPlayer(this.caster.getPlayerIndex()));
+				if (ally && !undead) {
+					enumUnit.heal(game, this.heal);
+					refresh(game, enumUnit, ALLY_BUFF, 1f, true);
+				}
+				else if (!ally && undead) {
+					enumUnit.damage(game, this.caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
+							CWeaponSoundTypeJass.WHOKNOWS.name(), this.damage);
+					refresh(game, enumUnit, ENEMY_BUFF, 1f - this.healingReduction, false);
+				}
+				return false;
+			});
+			this.pulse++;
+			if (this.pulse >= this.pulses) {
+				pause(game);
+				if (this.ground != null) {
+					this.ground.remove();
+				}
+			}
+		}
 	}
 
 	private static void refresh(final CSimulation simulation, final CUnit unit, final War3ID buffId, final float factor,

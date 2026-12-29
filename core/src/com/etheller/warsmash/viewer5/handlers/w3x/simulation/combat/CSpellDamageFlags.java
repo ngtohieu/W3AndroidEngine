@@ -5,6 +5,14 @@ public class CSpellDamageFlags extends CBaseDamageFlags {
 	public CSpellDamageFlags() {
 		super();
 		this.setRanged(true);
+		this.setSpell(true);
+	}
+
+	/** Damage that is only given back or passed on by an ability. */
+	public static CSpellDamageFlags notOfASpell() {
+		final CSpellDamageFlags flags = new CSpellDamageFlags();
+		flags.setSpell(false);
+		return flags;
 	}
 
 	@Override

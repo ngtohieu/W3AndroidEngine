@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.List;
 
 import com.badlogic.gdx.Input;
@@ -69,6 +70,16 @@ final class MeleeMessageLog {
 				this.lines.removeFirst();
 			}
 		}
+		this.changed = true;
+	}
+
+	String[] capture() {
+		return this.lines.toArray(new String[0]);
+	}
+
+	void restore(final String[] saved) {
+		this.lines.clear();
+		Collections.addAll(this.lines, saved);
 		this.changed = true;
 	}
 

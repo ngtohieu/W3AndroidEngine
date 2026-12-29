@@ -243,13 +243,18 @@ public final class GameResult {
 
 	/** The deepest cause of an exception in one short line, such as "NoSuchFileException: Data/data/data.003". */
 	public static String describeFailure(final Throwable failure) {
+		return describeFailure(failure, LauncherText::get);
+	}
+
+	/** @param words {@link LauncherText#get} for a launcher or {@link LauncherText#inGame} for the game's own menu */
+	public static String describeFailure(final Throwable failure, final LauncherText.Source words) {
 		Throwable cause = failure;
 		while ((cause.getCause() != null) && (cause.getCause() != cause)) {
 			cause = cause.getCause();
 		}
 		final String message = cause.getMessage();
 		// A map start refused for a known cause says it in a sentence of its own.
-		final String text = cause instanceof MapScriptException ? ((MapScriptException) cause).shown()
+		final String text = cause instanceof MapScriptException ? ((MapScriptException) cause).shown(words)
 				: (cause instanceof MapIssueException) && (message != null) ? message
 				: cause.getClass().getSimpleName() + ((message == null) || message.isEmpty() ? "" : ": " + message);
 		return text.length() > MAX_REASON ? text.substring(0, MAX_REASON - 3) + "..." : text;

@@ -55,6 +55,7 @@ import android.widget.TextView;
 import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.launcher.MenuScene;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
@@ -66,6 +67,7 @@ import com.etheller.warsmash.launcher.DataPackage;
 import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LaunchGuard;
+import com.etheller.warsmash.launcher.MapFilter;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
@@ -137,6 +139,7 @@ public class LauncherActivity extends AndroidApplication {
 	private final FirstFinger firstFinger = new FirstFinger();
 	float scale;
 	FrameLayout root;
+	LauncherPointer pointer;
 	private FrameLayout page;
 	DataTable ini;
 	SkinCache cache;
@@ -184,7 +187,10 @@ public class LauncherActivity extends AndroidApplication {
 	final CampaignPage campaignPage = new CampaignPage(this);
 	final CustomGamePage customPage = new CustomGamePage(this);
 	final MapsPage mapsPage = new MapsPage(this);
+	/** What the map lists are narrowed to; the lists of a custom game and of a LAN game share it, as they do the map. */
+	final MapFilter mapFilter = new MapFilter();
 	final CustomContentActions customContent = new CustomContentActions(this);
+	final BackupActions backups = new BackupActions(this);
 	final LoadPage loadPage = new LoadPage(this);
 	final ReplayPage replayPage = new ReplayPage(this);
 	final ProfilePage profilePage = new ProfilePage(this);
@@ -315,6 +321,9 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		this.preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
 		this.profiles = new Profiles(this, this.preferences);
+		if (BackupActions.of(this, this.profiles).recover()) {
+			BackupActions.readAnew(this);
+		}
 		LauncherDisk.WORK.run(this.profiles::look);
 		new Thread(() -> CrashLogs.clearLegacyCopies(getApplicationContext(), this.preferences), "crash-copies").start();
 		DataPackage.recover(new File(EngineResources.appFolder(this), "data"));
@@ -348,6 +357,7 @@ public class LauncherActivity extends AndroidApplication {
 		this.root = new FrameLayout(this);
 		outer.addView(this.root, new FrameLayout.LayoutParams(px(this.board.width), px(this.board.height),
 				Gravity.CENTER));
+		this.pointer = new LauncherPointer(outer, (int) screenH);
 		addSceneView();
 		setContentView(outer);
 		this.dialogs.trackOnscreenKeyboard();
@@ -365,6 +375,7 @@ public class LauncherActivity extends AndroidApplication {
 		else {
 			this.prepPage.showPrep();
 		}
+		this.backups.launcherOpened();
 	}
 
 	@Override
@@ -645,7 +656,8 @@ public class LauncherActivity extends AndroidApplication {
 	 * finds out again.
 	 */
 	String chosenSkin() {
-		return SkinChoice.resolve(this.preferences.getString(KEY_SKIN, null), SkinCache.hasReforged(this));
+		return SkinChoice.resolve(this.preferences.getString(KEY_SKIN, null), SkinCache.hasReforged(this),
+				SkinCache.hasForsaken(this));
 	}
 
 	@Override
@@ -733,6 +745,7 @@ public class LauncherActivity extends AndroidApplication {
 
 	@Override
 	protected void onPause() {
+		endTransition();
 		this.resumed = false;
 		this.lanClock.removeCallbacks(this.lanTick);
 		if (currentActivity == this) {
@@ -814,6 +827,7 @@ public class LauncherActivity extends AndroidApplication {
 
 	@Override
 	protected void onDestroy() {
+		this.backups.launcherClosed();
 		stopMusic();
 		if (this.clicks != null) {
 			this.clicks.release();
@@ -843,9 +857,7 @@ public class LauncherActivity extends AndroidApplication {
 			return;
 		}
 		if (this.dialogs.dialog != null) {
-			if (!this.dialogs.dialogLocked) {
-				this.dialogs.closeDialog();
-			}
+			this.dialogs.goBack();
 		}
 		else if (this.shown == PAGE_MAPS) {
 			this.mapsPage.back();
@@ -1164,10 +1176,100 @@ public class LauncherActivity extends AndroidApplication {
 			final ScenePlacement live = ScenePlacement.onBoard(recorded, b, CampaignChoice.RECORDING_ASPECT);
 			final Rectangle clip = glRect(0, 0, b.width, b.height);
 			this.buildingScenes[layer] = new GlueBackdropRenderer.Request(++this.sceneRequests, skinField,
-					fallbackField, fog, fogVersion, glRect(live.x, live.y, live.w, live.h), clip).inCampaign(campaign);
+					fallbackField, fog, fogVersion, this.art.reforged(), glRect(live.x, live.y, live.w, live.h), clip)
+							.inCampaign(campaign);
 			this.buildingSceneViews[layer] = view;
 		}
 		return view;
+	}
+
+	/** A page backdrop that has only a recording: its first frame stays where it cannot move. */
+	BackdropView recordedBackdrop(final String scene, final Drawable stand) {
+		final LauncherBoard b = this.board;
+		final Bitmap still = this.art.poster(scene);
+		final float aspect = still != null ? still.getWidth() / (float) still.getHeight()
+				: CampaignChoice.RECORDING_ASPECT;
+		final ScenePlacement placed = ScenePlacement.onBoard(this.art.sceneName(scene), b, aspect);
+		final RectF place = new RectF(px(placed.x), px(placed.y), px(placed.x + placed.w), px(placed.y + placed.h));
+		final BackdropView view = new BackdropView(this,
+				still != null ? new LauncherKit.PlacedDrawable(still, place) : stand,
+				animated() ? this.art.recording(scene) : null, place);
+		this.building.add(view);
+		return view;
+	}
+
+	/** The art in the look the next page is drawn with, read before a change of the menu picture began. */
+	private SkinCache.Art readyArt;
+	/** Whether that art is being read; a second tap meanwhile does nothing. */
+	private boolean readingArt;
+
+	/** The art for a page: the one read ahead where it has the look asked for. */
+	SkinCache.Art newArt() {
+		final SkinCache.Art made = new SkinCache.Art(this.cache);
+		final SkinCache.Art ready = this.readyArt;
+		if ((ready != null) && ready.of(this.cache, made.forsaken())) {
+			this.readyArt = null;
+			return ready;
+		}
+		return made;
+	}
+
+	/** The game's recorded change to a main menu picture, over whatever page is shown; only one at a time. */
+	private BackdropTransition transition;
+
+	/**
+	 * @param swap changes the picture; run once the recording covers the screen, or at once where there is no
+	 *             recording to play (classic skin, data without it, movement off)
+	 */
+	void changeScene(final MenuScene to, final String[] pictures, final Runnable swap) {
+		if (this.readingArt) {
+			return;
+		}
+		if (this.transition != null) {
+			this.transition.skip();
+			return;
+		}
+		final File recording = this.cache.file(SkinArt.transitionFile(to));
+		if (!this.art.reforged() || !animated() || !recording.isFile()) {
+			swap.run();
+			return;
+		}
+		final boolean toForsaken = this.art.offersForsaken() && (to == MenuScene.FORSAKEN);
+		if (toForsaken == this.art.forsaken()) {
+			startTransition(recording, to, swap);
+			return;
+		}
+		// The other look's pictures are large: reading them while the change plays or at its swap would stall it.
+		final SkinCache.Art next = new SkinCache.Art(this.cache, toForsaken);
+		final java.util.Collection<String> drawn = this.art.drawn();
+		final int generation = this.generation;
+		this.readingArt = true;
+		new Thread(() -> {
+			next.preload(drawn, pictures);
+			runOnUiThread(() -> {
+				this.readingArt = false;
+				// Left or rebuilt meanwhile: nothing changes.
+				if ((generation == this.generation) && !isFinishing() && !isDestroyed()) {
+					this.readyArt = next;
+					startTransition(recording, to, swap);
+				}
+			});
+		}, "launcher-look").start();
+	}
+
+	private void startTransition(final File recording, final MenuScene to, final Runnable swap) {
+		this.transition = new BackdropTransition(this, recording, to, swap, () -> {
+			this.transition = null;
+			this.readyArt = null;
+		});
+		this.transition.start(this.root);
+	}
+
+	/** Ends a running change at once: its picture is changed and nothing of it stays. */
+	private void endTransition() {
+		if (this.transition != null) {
+			this.transition.skip();
+		}
 	}
 
 	/** A campaign's background model skin field in the edition the campaign list is shown for. */
@@ -1298,7 +1400,7 @@ public class LauncherActivity extends AndroidApplication {
 		stopMusic();
 		request.profile = this.profiles.current();
 		request.edition = this.preferences.getString(KEY_EDITION, LauncherKeys.EDITION_TFT);
-		request.skin = chosenSkin();
+		request.skin = SkinArt.gameSkin(chosenSkin());
 		if (SkinArt.REFORGED_SKIN.equals(request.skin)) {
 			request.portrait = this.profiles.portrait(request.profile) + 1;
 		}
@@ -1359,6 +1461,12 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		else if (requestCode == CustomContentActions.REQUEST_MAP) {
 			this.customContent.mapChosen(data.getData());
+		}
+		else if (requestCode == BackupActions.REQUEST_SAVE) {
+			this.backups.save(data.getData());
+		}
+		else if (requestCode == BackupActions.REQUEST_RESTORE) {
+			this.backups.askRestore(data.getData());
 		}
 	}
 

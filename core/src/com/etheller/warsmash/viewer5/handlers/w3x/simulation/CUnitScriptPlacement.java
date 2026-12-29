@@ -62,9 +62,28 @@ public final class CUnitScriptPlacement {
 
 	/** SetUnitPosition keeps every unit inside the map, also one that needs no free ground; SetUnitX and SetUnitY do not. */
 	public static void place(final CUnit unit, final float x, final float y, final CSimulation game) {
+		unit.aggro.postLeft = false;
 		final PathingGrid pathingGrid = game.getPathingGrid();
 		unit.setPointAndCheckUnstuck(CUnitPlacement.insideMapX(pathingGrid, x), CUnitPlacement.insideMapY(pathingGrid, y),
 				game);
+	}
+
+	/** SetUnitX: the unit goes on with its order, and an idle one keeps the post it goes back to after a fight. */
+	public static void setX(final CUnit unit, final float x, final CSimulation game) {
+		final boolean keepsPost = CUnitAggro.standsForItsPost(unit);
+		unit.setX(x + unit.getStepRestX(game), game.getWorldCollision(), game.getRegionManager());
+		if (keepsPost) {
+			CUnitAggro.leavePost(unit);
+		}
+	}
+
+	/** SetUnitY, see {@link #setX(CUnit, float, CSimulation)}. */
+	public static void setY(final CUnit unit, final float y, final CSimulation game) {
+		final boolean keepsPost = CUnitAggro.standsForItsPost(unit);
+		unit.setY(y + unit.getStepRestY(game), game.getWorldCollision(), game.getRegionManager());
+		if (keepsPost) {
+			CUnitAggro.leavePost(unit);
+		}
 	}
 
 	/**

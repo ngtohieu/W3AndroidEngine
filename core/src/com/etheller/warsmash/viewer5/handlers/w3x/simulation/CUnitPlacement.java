@@ -23,6 +23,7 @@ final class CUnitPlacement {
 	private static final int STRUCTURE_PLACE_ATTEMPTS = 24;
 	private static final int STRUCTURE_PUSH_MIN_FROM_CENTER = 209;
 	private static final int STRUCTURE_PUSH_SPREAD = 34;
+	private static final float MOST_OFF_CLOSED_GROUND = 128;
 
 	private CUnitPlacement() {
 	}
@@ -38,11 +39,54 @@ final class CUnitPlacement {
 		final float unitY = AbstractCAbilityBuild.roundToBuildGrid(self.getY(), buildingPathingPixelMap.getHeight());
 		self.placement.pathingInstance = game.getPathingGrid().blitRemovablePathingOverlayTexture(unitX, unitY,
 				270 /* no rotation, face forward */, buildingPathingPixelMap);
-		if (self.unitType.getOccluderHeight() > 0) {
-			self.placement.pathingInstance.setOccluderHeight(self.unitType.getOccluderHeight());
-		}
+		self.placement.pathingInstance.setOpen(self.isHidden());
 		self.setX(unitX);
 		self.setY(unitY);
+		if ((self.unitType.getOccluderHeight() > 0) && !takeSharedOcclusion(self, game, buildingPathingPixelMap)) {
+			self.placement.pathingInstance.setOccluderHeight(self.unitType.getOccluderHeight());
+		}
+	}
+
+	/**
+	 * Measured: of two structures that block sight and stand on the very same cells neither does, also when the first
+	 * was removed in the same step, as maps do that swap their shops in place. A hidden one keeps only the height it left
+	 * on its cells: that is gone for good once another is placed there, as it is once the hidden one is shown again.
+	 */
+	private static boolean takeSharedOcclusion(final CUnit self, final CSimulation game, final ArgbImage footprint) {
+		boolean shared = false;
+		for (final CUnit removed : game.getUnitsPendingRemoval()) {
+			shared |= (removed != self) && standsOnSameCells(removed, self, footprint);
+		}
+		final float width = footprint.getWidth() * 32f;
+		final float height = footprint.getHeight() * 32f;
+		final Rectangle area = new Rectangle(self.getX() - (width / 2), self.getY() - (height / 2), width, height);
+		final List<CUnit> standing = new ArrayList<>();
+		game.getWorldCollision().enumUnitsInRect(area, (other) -> {
+			if ((other != self) && !other.isHidden() && (other.getPathingInstance() != null)
+					&& standsOnSameCells(other, self, footprint)) {
+				standing.add(other);
+			}
+			return false;
+		});
+		for (final CUnit other : standing) {
+			other.getPathingInstance().setOccluderHeight(0);
+		}
+		// The world's enumerations leave out what is hidden.
+		for (final CUnit other : game.viewUnitsIncludingNew()) {
+			if (other.isHidden() && (other != self) && (other.getPathingInstance() != null)
+					&& standsOnSameCells(other, self, footprint)) {
+				other.getPathingInstance().setOccluderHeight(0);
+			}
+		}
+		return shared || !standing.isEmpty();
+	}
+
+	private static boolean standsOnSameCells(final CUnit other, final CUnit self, final ArgbImage footprint) {
+		final CUnitType type = other.getUnitType();
+		final ArgbImage pathing = type.getBuildingPathingPixelMap();
+		return (other.getX() == self.getX()) && (other.getY() == self.getY()) && (type.getOccluderHeight() > 0)
+				&& (pathing != null) && (pathing.getWidth() == footprint.getWidth())
+				&& (pathing.getHeight() == footprint.getHeight());
 	}
 
 	static void setPointAndCheckUnstuck(final CUnit self, final float newX, final float newY, final CSimulation game) {
@@ -100,7 +144,7 @@ final class CUnitPlacement {
 	/**
 	 * Measured (1.29): a unit that stands over others when it is paused by a script, or when it is idle and takes a
 	 * stop, hold, move or smart order, goes at once (same tick) to the first free cell of the placement spiral from
-	 * its own cell; a unit that fits stays. Units are handled in the order the calls come, each against the current
+	 * its own cell; a unit that fits stays, and so does one on closed ground with no free cell near. Units are handled in the order the calls come, each against the current
 	 * places of the rest.
 	 */
 	static void separateFromOverlapping(final CUnit self, final CSimulation game) {
@@ -108,10 +152,34 @@ final class CUnitPlacement {
 				|| (self.getMovementType() == MovementType.FLY)) {
 			return;
 		}
+		if (staysOnClosedGround(self, game)) {
+			return;
+		}
 		final float[] free = findFreePoint(self, self.getX(), self.getY(), game);
 		if ((free[0] != self.getX()) || (free[1] != self.getY())) {
 			setPointAndCheckUnstuck(self, free[0], free[1], game);
 		}
+	}
+
+	/** Puts a unit that starts to walk beside those it stands on, or off closed ground when that is near. */
+	static void placeToWalk(final CUnit self, final CSimulation game) {
+		if (!staysOnClosedGround(self, game)) {
+			setPointAndCheckUnstuck(self, self.getX(), self.getY(), game);
+		}
+	}
+
+	/**
+	 * Measured (1.29): from closed ground a unit goes only to a free place near. In the middle of 640x640 it stays, also
+	 * when it is told to walk; from the middle of 192x192 it goes 80 and 112 aside.
+	 */
+	private static boolean staysOnClosedGround(final CUnit self, final CSimulation game) {
+		if (game.getPathingGrid().isPathable(self.getX(), self.getY(), self.getMovementType(),
+				self.unitType.getCollisionSize())) {
+			return false;
+		}
+		final float[] free = findFreePoint(self, self.getX(), self.getY(), game);
+		return (Math.abs(free[0] - self.getX()) > MOST_OFF_CLOSED_GROUND)
+				|| (Math.abs(free[1] - self.getY()) > MOST_OFF_CLOSED_GROUND);
 	}
 
 	/**
@@ -399,9 +467,9 @@ final class CUnitPlacement {
 			regionManager.queueLateUnit(self);
 		}
 		if (self.regionEventsLate && enter) {
-			// the triggers the region has now are the ones that get the event, the latest registered first
-			self.pendingRegionEvents.add(0,
-					new PendingRegionEvent(region, true, new ArrayList<>(region.getEnterTriggers())));
+			// the triggers the region has now are the ones that get the event
+			self.pendingRegionEvents
+					.add(new PendingRegionEvent(region, true, new ArrayList<>(region.getEnterTriggers())));
 			return;
 		}
 		if (self.regionEventsSnapshot && enter) {
@@ -481,6 +549,8 @@ final class CUnitPlacement {
 				}
 			}
 		}
+		CRegion.sortForEvents(entered);
+		CRegion.sortForEvents(left);
 		if ((entered != null) || (left != null)) {
 			tellRegionEvents(self, regionManager, entered, left);
 		}
@@ -660,14 +730,39 @@ final class CUnitPlacement {
 		if (target.isBuilding()) {
 			return false;
 		}
-		final int selfCells = footprintCells(self);
-		final int targetCells = footprintCells(target);
-		final int gapX = cellGap(pathingGrid.getFootprintCellX(self.getX(), selfCells), selfCells,
-				pathingGrid.getFootprintCellX(target.getX(), targetCells), targetCells);
-		final int gapY = cellGap(pathingGrid.getFootprintCellY(self.getY(), selfCells), selfCells,
-				pathingGrid.getFootprintCellY(target.getY(), targetCells), targetCells);
+		final int gapX = cellGapX(self, target, pathingGrid);
+		final int gapY = cellGapY(self, target, pathingGrid);
 		final int reachCells = (int) Math.floor(range / 32f) + 1;
 		return ((gapX * gapX) + (gapY * gapY)) <= (reachCells * reachCells);
+	}
+
+	private static int cellGapX(final CUnit self, final CUnit target, final PathingGrid pathingGrid) {
+		final int selfCells = footprintCells(self);
+		final int targetCells = footprintCells(target);
+		return cellGap(pathingGrid.getFootprintCellX(self.getX(), selfCells), selfCells,
+				pathingGrid.getFootprintCellX(target.getX(), targetCells), targetCells);
+	}
+
+	private static int cellGapY(final CUnit self, final CUnit target, final PathingGrid pathingGrid) {
+		final int selfCells = footprintCells(self);
+		final int targetCells = footprintCells(target);
+		return cellGap(pathingGrid.getFootprintCellY(self.getY(), selfCells), selfCells,
+				pathingGrid.getFootprintCellY(target.getY(), targetCells), targetCells);
+	}
+
+	/** Whether the cells of the other one reach into the ring of cells round those the unit stands on. */
+	static boolean isFootprintBeside(final CUnit self, final CUnit other, final PathingGrid pathingGrid) {
+		if (other.isBuilding()) {
+			return isBesideBuilding(self, other);
+		}
+		return (cellGapX(self, other, pathingGrid) <= 1) && (cellGapY(self, other, pathingGrid) <= 1);
+	}
+
+	static boolean isFootprintBeside(final CUnit self, final CDestructable other) {
+		final ArgbImage pathingPixelMap = other.isDead() ? other.getDestType().getPathingDeathPixelMap()
+				: other.getDestType().getPathingPixelMap();
+		return (pathingPixelMap != null) && canReachToPathing(self, 0f, other.getPathingRotation(), pathingPixelMap,
+				other.getX(), other.getY(), 3f);
 	}
 
 	/** Cells between two runs of cells: 0 when they overlap, 1 when they touch. */

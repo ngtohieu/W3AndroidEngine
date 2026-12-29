@@ -31,6 +31,7 @@ import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -131,8 +132,11 @@ class TimedFormTest {
 	private AbilityBuilderAbility ability;
 	private final List<PrimaryTag> animations = new ArrayList<>();
 	private final List<Double> changes = new ArrayList<>();
+	private final EnumSet<SecondaryTag> tags = EnumSet.noneOf(SecondaryTag.class);
 	private boolean flyingForm;
 	private String heightSeconds = "0";
+	private String lifeBonus = "0";
+	private War3ID normalForm = BASE_ID;
 
 	static CUnitType type(final War3ID id, final int life) {
 		final CUnitType type = TestObjects.allocate(CUnitType.class);
@@ -191,6 +195,7 @@ class TimedFormTest {
 			throws IOException {
 		this.game = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(this.game, "gameTurnTick", 100);
+		TestObjects.set(this.game, "flyHeightChanges", new HashMap<>());
 		TestObjects.set(this.game, "timerFiringExactTime", Double.NaN);
 		TestObjects.set(this.game, "addedTimers", new ArrayList<>());
 		TestObjects.set(this.game, "timerQueue", new CTimerQueue());
@@ -244,6 +249,12 @@ class TimedFormTest {
 					if (method.getName().equals("playAnimation")) {
 						this.animations.add((PrimaryTag) args[1]);
 					}
+					else if (method.getName().equals("addSecondaryTag")) {
+						return this.tags.add((SecondaryTag) args[0]);
+					}
+					else if (method.getName().equals("removeSecondaryTag")) {
+						return this.tags.remove(args[0]);
+					}
 					return method.invoke(CUnitAnimationListener.NONE, args);
 				}));
 		this.hero.orders.currentBehavior = this.hero.stopBehavior;
@@ -252,7 +263,7 @@ class TimedFormTest {
 		final CAbilityTypeAbilityBuilderLevelData level = new CAbilityTypeAbilityBuilderLevelData(
 				EnumSet.noneOf(CTargetType.class), 0, 0, 0, 10, formSeconds, morphSeconds,
 				Collections.<War3ID>emptyList(), Collections.<War3ID>emptyList(), 0,
-				List.of(BASE_ID.asStringValue(), "0", this.heightSeconds, "0", "0", "0", "0", "0", "0"), FORM_ID, Collections.emptyList());
+				List.of(this.normalForm.asStringValue(), "0", this.heightSeconds, "0", this.lifeBonus, "0", "0", "0", "0"), FORM_ID, Collections.emptyList());
 		final War3ID id = War3ID.fromString(abilityId);
 		this.ability = (AbilityBuilderAbility) new CAbilityTypeAbilityBuilder(id, id,
 				new Element(abilityId, new DataTable(null)), Collections.singletonList(level),
@@ -308,6 +319,62 @@ class TimedFormTest {
 		cast();
 		until(70);
 		assertChanges(1.5, 63.0);
+	}
+
+	@Test
+	void aMorphCutShortByTheLossOfItsAbilityLeavesTheOldLook() throws IOException {
+		aHeroWith(METAMORPHOSIS, 1.5f, 60);
+		cast();
+		until(0.7);
+		assertTrue(this.tags.contains(SecondaryTag.ALTERNATE), "the morph is under way");
+		this.hero.remove(this.game, (CAbility) this.ability);
+		until(5);
+		assertChanges();
+		assertFalse(this.tags.contains(SecondaryTag.ALTERNATE), "drawn as the form it never got");
+		assertEquals(PrimaryTag.STAND, this.animations.get(this.animations.size() - 1));
+	}
+
+	@Test
+	void aHoveringFormRisesWithItsTypeAndNotBefore() throws IOException {
+		aHeroWith(METAMORPHOSIS, 1.5f, 60);
+		TestObjects.set(this.game.getUnitData().getUnitType(BASE_ID), "hero", true);
+		TestObjects.set(this.game.getUnitData().getUnitType(FORM_ID), "defaultFlyingHeight", 250f);
+		cast();
+		until(0.7);
+		assertEquals(0f, this.hero.getFlyHeight(), 0.01f);
+		until(2);
+		assertEquals(250f, this.hero.getFlyHeight(), 0.01f);
+	}
+
+	private void aHeroWhoseFormFlies() throws IOException {
+		this.flyingForm = true;
+		this.heightSeconds = "2";
+		aHeroWith(METAMORPHOSIS, 1.5f, 60);
+		TestObjects.set(this.game.getUnitData().getUnitType(FORM_ID), "defaultFlyingHeight", 300f);
+		this.hero.setMoveBehavior(new CBehaviorMove(this.hero));
+		cast();
+	}
+
+	@Test
+	void anotherTypeTakenWhileLandingDoesNotSinkIntoTheGround() throws IOException {
+		aHeroWhoseFormFlies();
+		until(62);
+		assertTrue((this.hero.getFlyHeight() < 299) && (this.hero.getFlyHeight() > 0),
+				"landing: " + this.hero.getFlyHeight());
+		CUnitTypes.setTypeId(this.hero, this.game, BASE_ID, true);
+		until(62.5);
+		assertEquals(0f, this.hero.getFlyHeight(), 0.01f);
+	}
+
+	@Test
+	void anotherTypeTakenWhileRisingStaysOnTheGround() throws IOException {
+		aHeroWhoseFormFlies();
+		until(1);
+		assertTrue((this.hero.getFlyHeight() < 299) && (this.hero.getFlyHeight() > 0),
+				"rising: " + this.hero.getFlyHeight());
+		CUnitTypes.setTypeId(this.hero, this.game, BASE_ID, true);
+		until(20);
+		assertEquals(0f, this.hero.getFlyHeight(), 0.01f);
 	}
 
 	@Test
@@ -518,7 +585,7 @@ class TimedFormTest {
 		until(1);
 		this.hero.kill(this.game);
 		assertTrue(this.hero.isHidden());
-		for (int step = 0; step <= PER_SECOND; step++) {
+		for (int step = 0; step <= 48; step++) {
 			assertTrue(this.hero.isUnitType(CUnitTypeJass.DEAD));
 			assertFalse(this.hero.isRemovalPending());
 			assertFalse(CUnitUpdate.update(this.hero, this.game), "gone at step " + step);
@@ -830,5 +897,98 @@ class TimedFormTest {
 				null, true, 0, 10, false);
 		until(20);
 		assertChanges(0, 14);
+	}
+
+	/** A hero the ability of another type was given to: Metamorphosis with 500 life. */
+	private void aHeroOfAnotherType() throws IOException {
+		this.normalForm = War3ID.fromString("Edem");
+		this.lifeBonus = "500";
+		TestObjects.set(this, "changes", new ArrayList<>());
+		aHeroWith(METAMORPHOSIS, 1.5f, 60);
+		readyToDie();
+	}
+
+	@Test
+	void aHeroOfAnotherTypeKeepsItAndGetsTheLife() throws IOException {
+		aHeroOfAnotherType();
+		cast();
+		until(1);
+		assertEquals(1150, this.hero.getMaximumLife());
+		until(2);
+		assertEquals(1650, this.hero.getMaximumLife());
+		until(60);
+		assertEquals(1650, this.hero.getMaximumLife());
+		until(70);
+		assertEquals(1150, this.hero.getMaximumLife());
+		assertChanges();
+		assertFalse(this.animations.contains(PrimaryTag.MORPH));
+		cast();
+		until(73);
+		assertEquals(1650, this.hero.getMaximumLife());
+		assertChanges();
+	}
+
+	@Test
+	void aHeroOfAnotherTypeLosesTheLifeWithTheBuffTheAbilityAndItsLife() throws IOException {
+		aHeroOfAnotherType();
+		cast();
+		until(10);
+		stripBuffs();
+		assertEquals(1150, this.hero.getMaximumLife());
+		until(80);
+		assertEquals(1150, this.hero.getMaximumLife());
+
+		for (final double lost : new double[] { 10, 62 }) {
+			aHeroOfAnotherType();
+			cast();
+			until(lost);
+			assertEquals(1650, this.hero.getMaximumLife());
+			this.hero.remove(this.game, (CAbility) this.ability);
+			assertEquals(1150, this.hero.getMaximumLife(), "lost after " + lost);
+			until(80);
+			assertEquals(1150, this.hero.getMaximumLife());
+			assertChanges();
+		}
+	}
+
+	@Test
+	void aHeroOfAnotherTypeIsRevivedWithoutTheLife() throws IOException {
+		for (final double death : new double[] { 1, 10, 62 }) {
+			aHeroOfAnotherType();
+			cast();
+			until(death);
+			die();
+			until(80);
+			this.hero.leaveFormOfDeath(this.game);
+			assertEquals(1150, this.hero.getMaximumLife(), "died after " + death);
+			assertChanges();
+		}
+	}
+
+	@Test
+	void anotherCastOfAHeroOfAnotherTypeTakesTheLifeAwayAgain() throws IOException {
+		aHeroOfAnotherType();
+		cast();
+		until(10);
+		cast();
+		until(12);
+		assertEquals(1150, this.hero.getMaximumLife());
+		until(80);
+		assertEquals(1150, this.hero.getMaximumLife());
+		assertChanges();
+	}
+
+	@Test
+	void aHeroOfTheNormalFormChangesAndGetsTheLife() throws IOException {
+		this.lifeBonus = "500";
+		aHeroWith(METAMORPHOSIS, 1.5f, 60);
+		readyToDie();
+		cast();
+		until(10);
+		assertEquals(FORM_ID, this.hero.getTypeId());
+		assertEquals(2150, this.hero.getMaximumLife());
+		until(70);
+		assertEquals(1150, this.hero.getMaximumLife());
+		assertChanges(1.5, 63.0);
 	}
 }

@@ -18,8 +18,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorPatrol;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CGenericDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 
 /** When a caster looks for a target of its autocast: 20 steps are a second, the units of the field are made at step 100. */
 class AutocastRhythmTest {
@@ -92,6 +95,56 @@ class AutocastRhythmTest {
 		this.rig.step(20);
 		wounded(100);
 		this.rig.step(100);
+		assertEquals(FIRST_LOOK + IDLE_PERIOD, steps(priest).get(0));
+	}
+
+	/**
+	 * Measured on 1.29: a blow that hits a wounded ally in range is healed 0.04 to 0.09 s later. A blow out of range, one
+	 * of a friend and one while the autocast is off leave the clock as it is.
+	 */
+	@Test
+	void aBlowOnAWoundedAllyInRangeIsHealedAtOnce() {
+		assertEquals(MADE + 22, firstHealAfterBlow(100, 1, true));
+		assertEquals(0, firstHealAfterBlow(700, 1, true));
+		assertEquals(FIRST_LOOK + IDLE_PERIOD, firstHealAfterBlow(100, 0, true));
+		assertEquals(FIRST_LOOK + IDLE_PERIOD, firstHealAfterBlow(100, 1, false));
+	}
+
+	/** These units have no armor and no damage tables, so the life the blow leaves is given. */
+	private static void blow(final AutocastRig field, final CUnit attacker, final CUnit ally, final float lifeLeft) {
+		ally.setLife(field.game, lifeLeft);
+		ally.damage(field.game, attacker, new CGenericDamageFlags(true, false), CAttackType.NORMAL, CDamageType.NORMAL, "", 0);
+	}
+
+	/** The step of the first heal on an ally hit in step 21 by a unit of that player. */
+	private static int firstHealAfterBlow(final float x, final int player, final boolean on) {
+		final AutocastRig field = new AutocastRig();
+		final AutocastRig.Unit priest = field.unit(0, 0, 0, AutocastRig.type(600, 0.4f, 0.67f));
+		final CAbilityAbilityBuilderGenericActive heal = field.heal(priest);
+		final AutocastRig.Unit ally = field.unit(0, x, 1);
+		final AutocastRig.Unit attacker = field.unit(player, x + 50, 1);
+		heal.setAutoCastOn(field.game, priest, on, true);
+		field.step(21);
+		blow(field, attacker, ally, 50);
+		field.step(5);
+		heal.setAutoCastOn(field.game, priest, true, true);
+		field.step(IDLE_PERIOD);
+		return priest.casts().isEmpty() ? 0 : steps(priest).get(0);
+	}
+
+	/** The clock goes on from where it was when the look at a blow finds nobody to heal. */
+	@Test
+	void aBlowThatLeavesNobodyToHealDoesNotMoveTheClock() {
+		final AutocastRig.Unit priest = priest(0);
+		spell(priest, 1);
+		final AutocastRig.Unit ally = this.rig.unit(0, 100, 1);
+		final AutocastRig.Unit attacker = this.rig.unit(1, 150, 1);
+		this.rig.step(21);
+		blow(this.rig, attacker, ally, 99.5f);
+		this.rig.step(10);
+		assertEquals(List.of(), steps(priest));
+		ally.setLife(this.rig.game, 50);
+		this.rig.step(IDLE_PERIOD);
 		assertEquals(FIRST_LOOK + IDLE_PERIOD, steps(priest).get(0));
 	}
 

@@ -38,6 +38,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityGoldMinable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CUpgradeClass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -108,6 +109,7 @@ public final class UiFrameWriter {
 	private final ItemPickupModel itemPickupFound = new ItemPickupModel();
 	private final List<CUnit> itemTakers = new ArrayList<>();
 	private int itemPickupAge;
+	private final WorkRate workRate = new WorkRate();
 
 	private long steps;
 	private long totalNanos;
@@ -362,6 +364,7 @@ public final class UiFrameWriter {
 
 	private void writeSelection(final CSimulation game, final UiFrameState ui, final long[] selected, final int local) {
 		ui.flags.clear();
+		ui.heroSystems.clear();
 		ui.selectionRoles = 0;
 		ui.selectionHarvests = false;
 		int count = 0;
@@ -398,6 +401,9 @@ public final class UiFrameWriter {
 		fillDetails(game, active, ui.active, local);
 		noteItemTexts(ui.active);
 		writeFlags(game, active, ui.flags);
+		if (active.isHero() && !active.isDead() && ((active.getPlayerIndex() == local) || ui.active.controlShared)) {
+			ui.heroSystems.write(active, this.abilityDataUI);
+		}
 		if (stampLayout(ui, stockVersion(active)) && !this.targeting) {
 			final CUnit cardUnit = active;
 			this.menuIcons.note(active.getTypeId().getValue(), ui.commandCard,
@@ -573,7 +579,7 @@ public final class UiFrameWriter {
 		hash = (hash * 31) + d.maxManaInt;
 		hash = (hash * 31) + ((d.hero ? 1 : 0) | (d.building ? 2 : 0) | (d.illusion ? 4 : 0) | (d.constructing ? 8 : 0)
 				| (d.inventoryShown ? 16 : 0) | (d.inventoryEnabled ? 32 : 0) | (d.queueShown ? 64 : 0)
-				| (d.timedLifeLabel != null ? 128 : 0));
+				| (d.timedLifeLabel != null ? 128 : 0) | (d.queueControlled ? 256 : 0));
 		hash = (hash * 31) + Objects.hashCode(d.armorText);
 		hash = (hash * 31) + d.armorType;
 		hash = (hash * 31) + d.armorUpgradeLevel;
@@ -592,6 +598,8 @@ public final class UiFrameWriter {
 		hash = (hash * 31) + Objects.hashCode(d.intelligenceText);
 		hash = (hash * 31) + d.rank;
 		hash = (hash * 31) + d.foodMade;
+		// The number itself goes down without the panel being laid out again.
+		hash = (hash * 31) + (d.mineGold >= 0 ? 1 : 0);
 		hash = (hash * 31) + d.buffCount;
 		for (int i = 0; i < d.buffCount; i++) {
 			hash = (hash * 31) + d.buffIds[i];
@@ -802,13 +810,15 @@ public final class UiFrameWriter {
 		d.mana = unit.getMana();
 		d.maxMana = unit.getMaximumMana();
 		d.maxManaInt = unit.getMaximumMana();
-		d.dead = unit.isDead();
+		d.dead = unit.isDead() && !unit.isMadeWithoutLife();
 		d.hidden = unit.isHidden();
 		d.visibleToLocal = unit.isVisible(game, local);
 		d.paused = unit.isPaused();
 		d.controlShared = game.getPlayer(unit.getPlayerIndex()).hasAlliance(local, CAllianceType.SHARED_CONTROL);
 		d.building = unit.isBuilding();
-		d.illusion = unit.isIllusion();
+		d.invulnerable = unit.isInvulnerable();
+		// Only the owner's side is told: to others the panel of an illusion is the hero's, experience bar and all.
+		d.illusion = unit.isIllusion() && game.getPlayer(local).hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE);
 		d.constructing = unit.isConstructingOrUpgrading();
 		d.upgrading = unit.isUpgrading();
 		final IconUI unitUI = this.abilityDataUI.getUnitUI(unit.getTypeId());
@@ -843,6 +853,8 @@ public final class UiFrameWriter {
 		d.weaponUpgradeLevel = weaponUpgrade == null ? -1
 				: game.getPlayer(unit.getPlayerIndex()).getTechtreeUnlocked(weaponUpgrade);
 		d.foodMade = unit.getUnitType().getFoodMade();
+		final CAbilityGoldMinable mine = unit.getGoldMineData();
+		d.mineGold = mine == null ? -1 : mine.getGold();
 		if (hero) {
 			final CGameplayConstants constants = game.getGameplayConstants();
 			final int heroLevel = heroData.getHeroLevel();
@@ -962,7 +974,16 @@ public final class UiFrameWriter {
 		}
 	}
 
+	private static boolean isControlled(final CUnit unit, final UnitDetailsModel d, final int local) {
+		if ((unit.getPlayerIndex() == local) || d.controlShared) {
+			return true;
+		}
+		final CAbilityNeutralBuilding neutralBuilding = unit.getNeutralBuildingData();
+		return (neutralBuilding != null) && (neutralBuilding.getSelectedPlayerUnit(local) != null);
+	}
+
 	private void writeQueue(final CSimulation game, final CUnit unit, final UnitDetailsModel d, final int local) {
+		d.queueControlled = isControlled(unit, d, local);
 		if (unit.isConstructingOrUpgrading()) {
 			final War3ID constructingTypeId = unit.isUpgrading() ? unit.getUpgradeIdType() : unit.getTypeId();
 			d.queueCount = 1;
@@ -974,7 +995,7 @@ public final class UiFrameWriter {
 				d.queueTips[0] = constructingUI.getToolTip();
 				d.queueUberTips[0] = constructingUI.getUberTip();
 			}
-			d.queueProgress = Math.min(unit.getConstructionProgress() / unit.getConstructionDuration(game), 0.99f);
+			writeProgress(game, unit, d, unit.getConstructionDuration(game));
 			final CUnit worker = unit.getWorker();
 			if ((worker != null) && !unit.isConstructionConsumesWorker() && !unit.isConstructingPaused()) {
 				final UnitIconUI workerUI = this.abilityDataUI.getUnitUI(worker.getTypeId());
@@ -986,6 +1007,7 @@ public final class UiFrameWriter {
 		final War3ID[] queue = unit.getBuildQueue();
 		final QueueItemType[] types = unit.getBuildQueueTypes();
 		if ((queue[0] == null) || ((unit.getPlayerIndex() != local)
+				&& !game.getPlayer(unit.getPlayerIndex()).hasAlliance(local, CAllianceType.PASSIVE)
 				&& !game.getGameplayConstants().isDisplayBuildingStatus())) {
 			return;
 		}
@@ -1034,7 +1056,13 @@ public final class UiFrameWriter {
 			d.queueTypeIds[count++] = id;
 		}
 		d.queueCount = count;
-		final float timeRemaining = unit.getBuildQueueTimeRemaining(game);
-		d.queueProgress = Math.min(unit.getConstructionProgress() / timeRemaining, 0.99f);
+		writeProgress(game, unit, d, unit.getBuildQueueTimeRemaining(game));
+	}
+
+	private void writeProgress(final CSimulation game, final CUnit unit, final UnitDetailsModel d, final float duration) {
+		final float progress = unit.getConstructionProgress();
+		d.queueProgress = Math.min(progress / duration, 0.99f);
+		d.queueSecondsLeft = this.workRate.secondsLeft(unitKey(unit.getHandleId(), unit.getCreationSerial()),
+				game.getGameTurnTick(), progress, duration);
 	}
 }

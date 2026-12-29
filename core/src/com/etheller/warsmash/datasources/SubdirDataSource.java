@@ -35,6 +35,35 @@ public class SubdirDataSource implements DataSource {
 		return this.dataSource;
 	}
 
+	/** Whether the folder is known to be missing, and the revision of the data that is true of. */
+	private static final class Presence {
+		private final boolean missing;
+		private final int revision;
+
+		private Presence(final boolean missing, final int revision) {
+			this.missing = missing;
+			this.revision = revision;
+		}
+	}
+
+	private volatile Presence presence;
+
+	/** A game asks each of its folders for every file, and most data have not all of the folders. */
+	private boolean isMissing() {
+		final int revision = this.dataSource.revision();
+		Presence known = this.presence;
+		if ((known == null) || (known.revision != revision)) {
+			known = new Presence(!this.dataSource.mayHaveFolder(this.subdir), revision);
+			this.presence = known;
+		}
+		return known.missing;
+	}
+
+	@Override
+	public boolean mayHaveFolder(final String folder) {
+		return !isMissing() && ((this.aliases != null) || this.dataSource.mayHaveFolder(this.subdir + folder));
+	}
+
 	/** The alias target of a path this folder does not have under its own name, or null. */
 	private String aliasOf(final String filepath) {
 		if ((this.aliases == null) || this.dataSource.has(this.subdir + filepath)) {
@@ -57,12 +86,12 @@ public class SubdirDataSource implements DataSource {
 
 	@Override
 	public File getFile(final String filepath) throws IOException {
-		return this.dataSource.getFile(resolved(filepath));
+		return isMissing() ? null : this.dataSource.getFile(resolved(filepath));
 	}
 
 	@Override
 	public File fileOnDisk(final String filepath) {
-		return this.dataSource.fileOnDisk(resolved(filepath));
+		return isMissing() ? null : this.dataSource.fileOnDisk(resolved(filepath));
 	}
 
 	@Override
@@ -72,31 +101,34 @@ public class SubdirDataSource implements DataSource {
 
 	@Override
 	public ByteBuffer read(final String path) throws IOException {
-		return this.dataSource.read(resolved(path));
+		return isMissing() ? null : this.dataSource.read(resolved(path));
 	}
 
 	@Override
 	public InputStream getResourceAsStream(final String filepath) throws IOException {
-		return this.dataSource.getResourceAsStream(resolved(filepath));
+		return isMissing() ? null : this.dataSource.getResourceAsStream(resolved(filepath));
 	}
 
 	@Override
 	public IndependentStream.Opener opener(final String filepath) {
-		return this.dataSource.opener(resolved(filepath));
+		return isMissing() ? null : this.dataSource.opener(resolved(filepath));
 	}
 
 	@Override
 	public String originOf(final String filepath) {
-		return this.dataSource.originOf(resolved(filepath));
+		return isMissing() ? null : this.dataSource.originOf(resolved(filepath));
 	}
 
 	@Override
 	public boolean has(final String filepath) {
-		return this.dataSource.has(this.subdir + filepath) || (aliasOf(filepath) != null);
+		return !isMissing() && (this.dataSource.has(this.subdir + filepath) || (aliasOf(filepath) != null));
 	}
 
 	@Override
 	public String findFirst(final String... filepaths) {
+		if (isMissing()) {
+			return null;
+		}
 		final String[] subdirPaths = new String[filepaths.length];
 		for (int i = 0; i < filepaths.length; i++) {
 			subdirPaths[i] = this.subdir + filepaths[i];

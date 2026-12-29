@@ -1,10 +1,14 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -89,7 +93,9 @@ class WorldFrameStateTest extends WorldFrameRig {
 			@Override
 			protected void drawn(final String call) {
 				super.drawn(call);
-				DrawState.forget();
+				if (DrawState.isTracking()) {
+					DrawState.begin();
+				}
 			}
 		} : new CountingDrawing();
 	}
@@ -106,6 +112,7 @@ class WorldFrameStateTest extends WorldFrameRig {
 				webGL.createShaderProgram(TerrainShaders.Water.vert(), TerrainShaders.Water.frag));
 		TestObjects.set(ground, "groundTextures", new ArrayList<>());
 		TestObjects.set(ground, "groundSlots", new int[64]);
+		TestObjects.set(ground, "shownTiles", new int[4]);
 		TestObjects.set(ground, "groundBanks", TestObjects.get(new Banks(), "banks"));
 		for (final String color : new String[] { "minShallowColorApplied", "maxShallowColorApplied", "minDeepColorApplied",
 				"maxDeepColorApplied", "shaderMapBounds" }) {
@@ -285,6 +292,28 @@ class WorldFrameStateTest extends WorldFrameRig {
 	}
 
 	@Test
+	void aHoleTileThatComesInLaterBringsItsGroundShader() throws Exception {
+		final Terrain ground = this.map.terrain;
+		final Object plain = TestObjects.get(ground, "groundShader");
+		final Map<String, Integer> tiles = new HashMap<>();
+		tiles.put("Ldrt", 0);
+		TestObjects.set(ground, "groundTextureToId", tiles);
+		TestObjects.set(ground, "groundShaderBanks", 3);
+		final Method find = Terrain.class.getDeclaredMethod("findHoleImage");
+		find.setAccessible(true);
+		find.invoke(ground);
+		assertSame(plain, TestObjects.get(ground, "groundShader"));
+		assertEquals(3, TestObjects.get(ground, "groundShaderBanks"));
+		tiles.put("Maph", 1);
+		find.invoke(ground);
+		final Object withHoles = TestObjects.get(ground, "groundShader");
+		assertNotSame(plain, withHoles);
+		assertEquals(0, TestObjects.get(ground, "groundShaderBanks"), "a new shader has none of its samplers set");
+		find.invoke(ground);
+		assertSame(withHoles, TestObjects.get(ground, "groundShader"));
+	}
+
+	@Test
 	void theModelsBindNothingThatIsBound() {
 		shadeAndPaint();
 		frame();
@@ -379,6 +408,19 @@ class WorldFrameStateTest extends WorldFrameRig {
 		for (int i = 0; i < draws.size(); i++) {
 			assertEquals(alone.get(i), draws.get(i));
 		}
+	}
+
+	/** The next frame may have another fog than the one the programs still hold. */
+	@Test
+	void theModelsOfTheNextFrameAreInItsFog() {
+		drawsOfAFrame();
+		this.map.worldScene.fogSettings.end = 4321;
+		counted.draws.clear();
+		counted.forgetCounts();
+		frame();
+		final int modelDraws = counted.passes.get(SOLID).calls(Kind.DRAW) + counted.passes.get(SEE_THROUGH).calls(Kind.DRAW);
+		assertTrue(modelDraws > 500, modelDraws + " draws");
+		assertTrue(counted.draws.stream().filter(draw -> draw.contains("4321.0")).count() >= modelDraws);
 	}
 
 	/** The shader knows eleven banks of ground images, and all of them need an array, also where the map has fewer. */

@@ -4,7 +4,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.DestructableFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.MineWorkers;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.WorldObjectFrameState;
@@ -26,7 +28,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 final class UnitFrameView {
 	private final War3MapViewer viewer;
 	private UnitFrameState units;
-	private WorldObjectFrameState trees;
+	private DestructableFrameState trees;
 	private int row;
 	private RenderUnit liveUnit;
 	private RenderWidget liveWidget;
@@ -106,9 +108,15 @@ final class UnitFrameView {
 			return (this.units.flags[this.row] & UnitFrameState.DEAD) != 0;
 		}
 		if (this.trees != null) {
-			return (this.trees.flags[this.row] & WorldObjectFrameState.DEAD) != 0;
+			return (this.trees.flags(this.row) & WorldObjectFrameState.DEAD) != 0;
 		}
-		return this.liveWidget.getSimulationWidget().isDead();
+		return this.liveUnit != null ? isShownDead(this.liveUnit.getSimulationUnit())
+				: this.liveWidget.getSimulationWidget().isDead();
+	}
+
+	/** As the frames say it, see {@link UnitFrameState#DEAD}. */
+	private static boolean isShownDead(final CUnit unit) {
+		return unit.isDead() && !unit.isMadeWithoutLife();
 	}
 
 	boolean isHidden() {
@@ -162,7 +170,7 @@ final class UnitFrameView {
 			return this.units.hpFraction[this.row];
 		}
 		if (this.trees != null) {
-			return this.trees.life[this.row];
+			return this.trees.life(this.row);
 		}
 		if (isFrameMode()) {
 			return 1f;
@@ -209,6 +217,15 @@ final class UnitFrameView {
 		return this.liveUnit.getSimulationUnit().getGoldMineData() != null;
 	}
 
+	/** The local player's workers at the gold mine; 0 for anything else. */
+	int mineWorkers() {
+		if (this.units != null) {
+			return this.units.mineWorkers[this.row];
+		}
+		return MineWorkers.count(this.viewer.simulation, this.liveUnit.getSimulationUnit(),
+				this.viewer.getLocalPlayerIndex());
+	}
+
 	/** The unit's type (static data, found by the frame's type id). */
 	CUnitType unitType() {
 		if (this.units != null) {
@@ -217,13 +234,15 @@ final class UnitFrameView {
 		return this.liveUnit.getSimulationUnit().getUnitType();
 	}
 
-	/** A hero that is no illusion: the new hero bars are drawn for it. */
+	/** A hero the local player sees as one: the new hero bars are drawn for it. */
 	boolean isHeroForBar() {
 		if (this.units != null) {
 			return (this.units.flags[this.row] & UnitFrameState.HERO_BAR) != 0;
 		}
 		final CUnit unit = this.liveUnit.getSimulationUnit();
-		return unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null);
+		return UnitFrameState.showsHeroBar(unit.isHero() && (unit.getHeroData() != null), unit.isIllusion(),
+				this.viewer.simulation.getPlayer(this.viewer.getLocalPlayerIndex())
+						.hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE));
 	}
 
 	int heroLevel() {

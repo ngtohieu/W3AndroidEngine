@@ -4,12 +4,12 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.util.UUID;
 
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
+import net.warsmash.util.FileReplace;
 
 /**
  * Game id plus a 128-bit slot token: whoever holds it may take the seat back. Kept on disk across app restarts, with
@@ -143,7 +143,7 @@ public final class RejoinKey {
 		boolean moved = false;
 		try {
 			Files.write(tmp.toPath(), serialize().getBytes(UTF8));
-			Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			FileReplace.replace(tmp, file);
 			moved = true;
 		}
 		finally {

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
@@ -24,6 +25,7 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.testing.NoDrawing;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.ModelViewer;
@@ -47,6 +49,11 @@ final class ModelBench implements AutoCloseable {
 	private final GL30 gl30 = Gdx.gl30;
 	private final Graphics graphics = Gdx.graphics;
 	final Map<String, byte[]> files = new TreeMap<>();
+	private int textures;
+	private int unit;
+	private final int[] bound = new int[32];
+	/** For each mesh drawn the textures on the units. */
+	final List<int[]> draws = new ArrayList<>();
 	final MdxViewer viewer;
 	final Scene scene;
 
@@ -56,6 +63,18 @@ final class ModelBench implements AutoCloseable {
 					if (method.getName().equals("glGetShaderiv") || method.getName().equals("glGetProgramiv")) {
 						final int what = (Integer) args[1];
 						((IntBuffer) args[2]).put(0, (what == GL_COMPILE_STATUS) || (what == GL_LINK_STATUS) ? 1 : 0);
+					}
+					else if (method.getName().equals("glGenTexture")) {
+						return ++this.textures;
+					}
+					else if (method.getName().equals("glActiveTexture")) {
+						this.unit = (Integer) args[0] - GL20.GL_TEXTURE0;
+					}
+					else if (method.getName().equals("glBindTexture")) {
+						this.bound[this.unit] = (Integer) args[1];
+					}
+					else if (method.getName().equals("glDrawElements")) {
+						this.draws.add(this.bound.clone());
 					}
 					else if (method.getName().equals("glGetIntegerv")) {
 						((IntBuffer) args[1]).put(0, 4096);
@@ -83,8 +102,11 @@ final class ModelBench implements AutoCloseable {
 		webGL.shaderPrograms = new HashMap<>();
 		TestObjects.set(webGL, "emptyTexture", TestObjects.allocate(Texture.class));
 		TestObjects.set(webGL, "transparentTexture", TestObjects.allocate(Texture.class));
-		TestObjects.set(webGL, "neutralNormalTexture", TestObjects.allocate(Texture.class));
-		TestObjects.set(webGL, "neutralOrmTexture", TestObjects.allocate(Texture.class));
+		final Texture[] standIns = new Texture[WebGL.StandIn.values().length];
+		for (final WebGL.StandIn standIn : WebGL.StandIn.values()) {
+			standIns[standIn.ordinal()] = standIn(standIn);
+		}
+		TestObjects.set(webGL, "standIns", standIns);
 		webGL.instancedArrays = (ANGLEInstancedArrays) Proxy.newProxyInstance(ModelBench.class.getClassLoader(),
 				new Class<?>[] { ANGLEInstancedArrays.class }, (proxy, method, args) -> null);
 
@@ -135,10 +157,23 @@ final class ModelBench implements AutoCloseable {
 			this.viewer.addHandler(new MdxHandler());
 		}
 		finally {
+			NoDrawing.forget(Gdx.app);
 			Gdx.app = app;
 		}
 		this.scene = this.viewer.addSimpleScene(this.viewer.createLightManager(true));
 		this.scene.camera.moveToAndFace(new Vector3(500, 0, 200), new Vector3(0, 0, 0), new Vector3(0, 0, 1));
+	}
+
+	private static Texture standIn(final WebGL.StandIn standIn) {
+		final Texture texture = TestObjects.allocate(Texture.class);
+		TestObjects.set(texture, "glTarget", GL20.GL_TEXTURE_2D);
+		TestObjects.set(texture, "glHandle", handle(standIn));
+		return texture;
+	}
+
+	/** The texture name a stand-in is bound by. */
+	static int handle(final WebGL.StandIn standIn) {
+		return -1 - standIn.ordinal();
 	}
 
 	private static Object missingSources() {

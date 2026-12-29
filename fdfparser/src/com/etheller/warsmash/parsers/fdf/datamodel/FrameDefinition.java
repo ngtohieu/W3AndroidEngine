@@ -42,7 +42,16 @@ public class FrameDefinition {
 
 	public void inheritFrom(final FrameDefinition other, final boolean withChildren) {
 		this.flags.addAll(other.flags);
-		this.nameToField.putAll(other.nameToField);
+		for (final Map.Entry<String, FrameDefinitionField> field : other.nameToField.entrySet()) {
+			FrameDefinitionField own = field.getValue();
+			if (own instanceof RepeatingFrameDefinitionField) {
+				// A list of its own: what this frame adds to it (the items of a menu) is not the template's.
+				final RepeatingFrameDefinitionField copy = new RepeatingFrameDefinitionField();
+				copy.getFields().addAll(((RepeatingFrameDefinitionField) own).getFields());
+				own = copy;
+			}
+			this.nameToField.put(field.getKey(), own);
+		}
 		if (withChildren) {
 			this.innerFrames.addAll(other.innerFrames);
 		}

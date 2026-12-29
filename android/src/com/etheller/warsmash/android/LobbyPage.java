@@ -26,6 +26,7 @@ import android.widget.TextView;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.launcher.lan.LanDelayMark;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
 import com.etheller.warsmash.launcher.lan.LanLobbyView;
 import com.etheller.warsmash.launcher.LauncherText;
@@ -414,12 +415,29 @@ final class LobbyPage extends LauncherViews {
 		}
 		// As in a player's row: the mark's touch box takes no height from the line under the name.
 		texts.addView(nameLine, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(rowH * 0.5f)));
-		texts.addView(text(LanText.watcherRole(w.role),
-				t ? 22 : 14, this.activity.art.gold()));
+		texts.addView(underName(w.pingMs, LanText.watcherRole(w.role), t ? 22 : 14));
 		final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
 		params.leftMargin = px(t ? 20 : 8);
 		row.addView(texts, params);
 		return row;
+	}
+
+	/** A player's delay with its mark, while it is known, and then the part the player has. */
+	private View underName(final int pingMs, final String part, final float size) {
+		final TextView who = text(part, size, this.activity.art.gold());
+		if (pingMs <= 0) {
+			return who;
+		}
+		final LinearLayout line = new LinearLayout(this.activity);
+		line.setGravity(Gravity.CENTER_VERTICAL);
+		final float markH = size * 0.7f;
+		line.addView(new DelayMark(this.activity, pingMs),
+				new LinearLayout.LayoutParams(px(markH * LanDelayMark.ASPECT), px(markH)));
+		final TextView delay = text(LanText.delay(pingMs), size, this.activity.art.text2());
+		delay.setPadding(px(size * 0.4f), 0, px(size * 0.8f), 0);
+		line.addView(delay);
+		line.addView(who);
+		return line;
 	}
 
 	/** Holding a player's portrait or name asks the host whether to remove that player. */
@@ -476,8 +494,6 @@ final class LobbyPage extends LauncherViews {
 		// The phone has no room for the full touch box beside a name; the tablet keeps it.
 		final float markW = t ? markTouch(36 * 1.5f, rowH) : (24 * 1.5f) + 4;
 		final String who = LanText.tag(row.host, row.you);
-		// The line under a name: the part the player has and the connection's delay, when it is known.
-		final String tag = (human && (row.pingMs > 0)) ? who + (who.isEmpty() ? "" : " · ") + row.pingMs + " ms" : who;
 		if (row.hostMenu) {
 			final String[] items;
 			final int selected;
@@ -548,8 +564,9 @@ final class LobbyPage extends LauncherViews {
 			block.setOrientation(LinearLayout.VERTICAL);
 			block.setGravity(Gravity.CENTER_VERTICAL);
 			block.addView(nameLine, new LinearLayout.LayoutParams(MATCH, px(rowH * 0.5f)));
-			if (!tag.isEmpty()) {
-				block.addView(text(tag, t ? 22 : 14, this.activity.art.gold()),
+			// The line under a name: the connection's delay, when it is known, and the part the player has.
+			if (!who.isEmpty() || (row.pingMs > 0)) {
+				block.addView(underName(row.pingMs, who, t ? 22 : 14),
 						new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 			}
 			place(cell, block, x1, 0, nameW - 8, rowH);
@@ -694,6 +711,28 @@ final class LobbyPage extends LauncherViews {
 		if (this.tooltip != null) {
 			this.activity.root.removeView(this.tooltip);
 			this.tooltip = null;
+		}
+	}
+
+	/** The three bars of a player's delay. */
+	private static final class DelayMark extends View {
+		private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+		private final int ms;
+
+		DelayMark(final Context context, final int ms) {
+			super(context);
+			this.ms = ms;
+		}
+
+		@Override
+		protected void onDraw(final Canvas canvas) {
+			final float w = getWidth();
+			final float h = getHeight();
+			for (int bar = 0; bar < LanDelayMark.BARS; bar++) {
+				this.fill.setColor(LanDelayMark.color(bar, this.ms));
+				final float left = w * LanDelayMark.left(bar);
+				canvas.drawRect(left, h * (1 - LanDelayMark.height(bar)), left + (w * LanDelayMark.BAR_WIDTH), h, this.fill);
+			}
 		}
 	}
 

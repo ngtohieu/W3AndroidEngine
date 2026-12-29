@@ -31,6 +31,14 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 	private static final String UNIT_PATHING = "pathTex"; // replaced from 'upat'
 	private static final String UNIT_SPECIAL = "Specialart"; // replaced from 'uspa'
 	private static final String UNIT_SHADOW = "unitShadow"; // replaced from 'ushu'
+	private static final String SHADOW_ON_WATER = "shadowOnWater"; // replaced from 'ushr'
+	private static final String MOVE_TYPE = "movetp"; // replaced from 'umvt'
+
+	/** A unit on foot wades with its shadow on the bottom; what flies, floats or swims casts it on the water. */
+	static boolean shadowOnWater(final boolean hasWaterShadow, final String moveType) {
+		return hasWaterShadow && (moveType != null) && !"foot".equalsIgnoreCase(moveType)
+				&& !"horse".equalsIgnoreCase(moveType);
+	}
 	private static final String UNIT_SHADOW_X = "shadowX"; // replaced from 'ushx'
 	private static final String UNIT_SHADOW_Y = "shadowY"; // replaced from 'ushy'
 	private static final String UNIT_SHADOW_W = "shadowW"; // replaced from 'ushw'
@@ -348,7 +356,8 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 			final float shadowHeight = row.getFieldAsFloat(UNIT_SHADOW_H, 0);
 			final String shadowTexture = findShadowTexture(unitShadow);
 			if (shadowTexture != null) {
-				renderShadowType = new RenderShadowType(shadowTexture, shadowX, shadowY, shadowWidth, shadowHeight);
+				renderShadowType = new RenderShadowType(shadowTexture, shadowX, shadowY, shadowWidth, shadowHeight,
+						shadowOnWater(row.getFieldAsBoolean(SHADOW_ON_WATER, 0), row.getFieldAsString(MOVE_TYPE, 0)));
 			}
 		}
 

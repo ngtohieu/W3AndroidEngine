@@ -37,6 +37,20 @@ class CBehaviorMoveChaseTest {
 		assertEquals(1, this.world.searches());
 	}
 
+	/** A few cells in the way of a target close by. */
+	private void chaseRoundAPost() throws IOException {
+		final short[] pathing = new short[CELLS * CELLS];
+		for (int row = 32; row < 34; row++) {
+			pathing[(row * CELLS) + 40] = (short) 0x000A;
+		}
+		this.world = new WalkingWorld(CELLS, pathing);
+		this.chaser = this.world.unit(1230f, TARGET_Y, 90f, 200, 16f, 0.5f, 1.05f);
+		this.target = this.world.unit(TARGET_X, TARGET_Y, 0f, 0, 16f, 0.5f, 1.05f);
+		this.world.order(this.chaser, this.target);
+		steps(1);
+		assertEquals(1, this.world.searches());
+	}
+
 	private void steps(final int steps) {
 		for (int i = 0; i < steps; i++) {
 			this.world.step();
@@ -65,6 +79,16 @@ class CBehaviorMoveChaseTest {
 		steps(1);
 		assertEquals(2, this.world.searches());
 		steps(20);
+		assertEquals(2, this.world.searches());
+	}
+
+	@Test
+	void afterACheapSearchATargetInAnotherSquareIsSearchedForAtOnce() throws IOException {
+		chaseRoundAPost();
+		moveTarget(TARGET_X + 64f);
+		steps(1);
+		assertEquals(2, this.world.searches());
+		steps(4);
 		assertEquals(2, this.world.searches());
 	}
 

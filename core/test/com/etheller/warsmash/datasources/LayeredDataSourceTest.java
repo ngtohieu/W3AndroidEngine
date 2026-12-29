@@ -18,6 +18,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.StringBundle;
 
 /**
@@ -113,6 +114,21 @@ class LayeredDataSourceTest {
 		assertEquals("_hd.w3mod\\_locales\\dede.w3mod\\sound\\ward.flac", text(hd, "Sound\\Ward.flac"));
 		assertEquals("war3map.j", text(hd, "war3map.j"));
 		assertEquals(GraphicsSet.REFORGED, LayeredDataSource.graphicsOf(hd));
+	}
+
+	@Test
+	void thePackageOnTopWinsWithAnySoundFormat() {
+		final String flac = "sound\\footman.flac";
+		final String ogg = "sound\\footman.ogg";
+		final DataSource data = new Files(FOOTMAN, "_hd.w3mod\\" + FOOTMAN, "_de.w3mod\\" + FOOTMAN, "_hd.w3mod\\" + ogg,
+				"_de.w3mod\\" + flac, "_hd.w3mod\\sound\\grunt.ogg", "_hd.w3mod\\sound\\grunt.flac");
+		final DataSource hd = LayeredDataSource.wrap(data, GraphicsSet.REFORGED, "enus");
+		final DataSource de = LayeredDataSource.wrap(data, GraphicsSet.DE, "enus");
+		assertEquals(ogg, DataSourceFileHandle.resolveSoundPath(hd, flac));
+		assertEquals(ogg, DataSourceFileHandle.resolveSoundPath(hd, ogg));
+		assertEquals(flac, DataSourceFileHandle.resolveSoundPath(de, ogg));
+		// The name the tables give decides within one package.
+		assertEquals("sound\\grunt.flac", DataSourceFileHandle.resolveSoundPath(hd, "sound\\grunt.flac"));
 	}
 
 	@Test

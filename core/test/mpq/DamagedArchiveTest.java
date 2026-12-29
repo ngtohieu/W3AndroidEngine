@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -422,6 +423,22 @@ class DamagedArchiveTest {
 			assertArrayEquals(file.getValue(), source.read(file.getKey()).array());
 		}
 		assertEquals(5000, source.getListfile().size());
+	}
+
+	@Test
+	void theChecksumsNobodyReadsAreToldOfOnceForAnArchive() throws Exception {
+		final List<Stored> files = files();
+		final Plain plain = archive(files, 0, 0);
+		final PrintStream before = System.err;
+		final ByteArrayOutputStream log = new ByteArrayOutputStream();
+		System.setErr(new PrintStream(log, true));
+		try {
+			readAll(plain.encrypted(plain.bytes), files);
+		}
+		finally {
+			System.setErr(before);
+		}
+		assertEquals(1, log.toString().lines().filter(line -> line.contains("CRC")).count());
 	}
 
 	@Test

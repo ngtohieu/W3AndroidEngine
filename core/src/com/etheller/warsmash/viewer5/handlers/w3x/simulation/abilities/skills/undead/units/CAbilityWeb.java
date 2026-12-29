@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.u
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -153,7 +154,8 @@ public class CAbilityWeb extends CAbilityTargetSpellBase implements CAutocastAbi
 	@Override
 	public void checkCanAutoTarget(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		if ((getCooldownRemaining(game, unit) > 0) || (unit.getMana() < getManaCost())
+		if ((getCooldownRemaining(game, unit) > 0)
+				|| (unit.getMana() < CReleaseCheats.manaCost(game, unit, getManaCost()))
 				|| !isRequirementsMet(game, unit)) {
 			receiver.orderIdNotAccepted();
 			return;

@@ -17,6 +17,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 /**
  * Battle Stations: the nearest workers in the area run into this burrow until it is full.
@@ -43,6 +45,19 @@ public class CAbilityBattleStations extends CAbilityNoTargetSpellBase {
 		return OrderIds.battlestations;
 	}
 
+	/** Measured on 1.29: with no worker around that would come, the order is refused. */
+	@Override
+	protected void innerCheckCanTargetNoTarget(final CSimulation game, final CUnit unit, final int orderId,
+			final AbilityTargetCheckReceiver<Void> receiver) {
+		final CAbilityCargoHoldBurrow burrow = unit.getFirstAbilityOfType(CAbilityCargoHoldBurrow.class);
+		if ((burrow == null) || workersToCall(game, unit, burrow, this.summonBusyUnits).isEmpty()) {
+			receiver.targetCheckFailed(CommandStringErrorKeys.NO_PEONS_COULD_BE_FOUND);
+		}
+		else {
+			receiver.targetOk(null);
+		}
+	}
+
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
@@ -60,6 +75,25 @@ public class CAbilityBattleStations extends CAbilityNoTargetSpellBase {
 			return false;
 		}
 		simulation.unitSoundEffectEvent(caster, getAlias());
+		summon(simulation, caster, burrow, this.summonBusyUnits);
+		return false;
+	}
+
+	/** Sends the nearest workers around into the burrow, the busy ones too if asked. */
+	public void summon(final CSimulation simulation, final CUnit caster, final CAbilityCargoHoldBurrow burrow,
+			final boolean busyToo) {
+		for (final CUnit worker : workersToCall(simulation, caster, burrow, busyToo)) {
+			// A script may have taken it in the order event of the worker before.
+			final CAbilityMove move = worker.getFirstAbilityOfType(CAbilityMove.class);
+			if (move != null) {
+				worker.order(simulation, new COrderTargetWidget(worker.getPlayerIndex(), move.getHandleId(),
+						OrderIds.smart, caster.getHandleId(), false), false);
+			}
+		}
+	}
+
+	private List<CUnit> workersToCall(final CSimulation simulation, final CUnit caster,
+			final CAbilityCargoHoldBurrow burrow, final boolean busyToo) {
 		final List<CUnit> candidates = new ArrayList<>();
 		final int[] slots = { burrow.getCargoCapacity() - burrow.getCargoCount() };
 		simulation.getWorldCollision().enumUnitsInRange(caster.getX(), caster.getY(), this.area, (worker) -> {
@@ -67,24 +101,14 @@ public class CAbilityBattleStations extends CAbilityNoTargetSpellBase {
 				slots[0]--;
 			}
 			else if (burrow.canBoard(simulation, caster, worker, true) && !isRunningToAnyBurrow(worker)
-					&& (this.summonBusyUnits || isIdle(worker))) {
+					&& (busyToo || isIdle(worker))) {
 				candidates.add(worker);
 			}
 			return false;
 		});
 		candidates.sort(Comparator.comparingDouble((worker) -> worker.distance(caster)));
-		for (final CUnit worker : candidates) {
-			if (slots[0] <= 0) {
-				break;
-			}
-			final CAbilityMove move = worker.getFirstAbilityOfType(CAbilityMove.class);
-			if (move != null) {
-				worker.order(simulation, new COrderTargetWidget(worker.getPlayerIndex(), move.getHandleId(),
-						OrderIds.smart, caster.getHandleId(), false), false);
-				slots[0]--;
-			}
-		}
-		return false;
+		candidates.removeIf((worker) -> worker.getFirstAbilityOfType(CAbilityMove.class) == null);
+		return candidates.subList(0, Math.max(0, Math.min(slots[0], candidates.size())));
 	}
 
 	public War3ID getAllowedUnitType() {
@@ -102,7 +126,7 @@ public class CAbilityBattleStations extends CAbilityNoTargetSpellBase {
 				&& (((CUnit) target).getFirstAbilityOfType(CAbilityCargoHoldBurrow.class) != null);
 	}
 
-	private static boolean isRunningTo(final CUnit worker, final CUnit burrow) {
+	public static boolean isRunningTo(final CUnit worker, final CUnit burrow) {
 		return boardingTarget(worker) == burrow;
 	}
 

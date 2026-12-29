@@ -11,6 +11,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.input.PointerHolder;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.SingleModelScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
@@ -109,7 +110,7 @@ public class TestUI {
 		this.cursorFrame.setSequence("Normal");
 		this.cursorFrame.setZDepth(-1.0f);
 		if (WarsmashConstants.CATCH_CURSOR) {
-			Gdx.input.setCursorCatched(true);
+			PointerHolder.hold(true);
 		}
 
 		// position all

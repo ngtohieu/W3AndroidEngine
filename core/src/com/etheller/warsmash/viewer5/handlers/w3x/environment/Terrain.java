@@ -2,7 +2,6 @@ package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -91,6 +90,7 @@ public class Terrain implements GroundShading, GroundFog {
 	public float waterIncreasePerFrame;
 	public float waterHeightOffset;
 	private MarkView markView;
+	private final int[] shownTiles = new int[4];
 	/** What the ground and the water reached to since there is a mark view. */
 	private float lowest;
 	private float highest;
@@ -111,6 +111,8 @@ public class Terrain implements GroundShading, GroundFog {
 	// Blight as the viewer last saw it, per corner: a change shows only once the viewer sees the place (measured on
 	// 1.29: blight spread under the black mask or in the fog is not drawn until seen).
 	private boolean[] shownBlight;
+	private int shownBlightChanges;
+	private String blightTexturePath;
 	private boolean[] blightPending;
 	// Corners blight turned into the blight ground type, drawn as such once the viewer sees them.
 	private boolean[] blightGroundPending;
@@ -123,6 +125,9 @@ public class Terrain implements GroundShading, GroundFog {
 	public float[] maxShallowColor = new float[4];
 	public float[] minShallowColor = new float[4];
 	public float[] maxDeepColorApplied = new float[4];
+	private float[] waterBaseColor;
+	/** Null while the water has the colors of the tileset. */
+	private int[] hdWater;
 	public float[] minDeepColorApplied = new float[4];
 	public float[] maxShallowColorApplied = new float[4];
 	public float[] minShallowColorApplied = new float[4];
@@ -154,6 +159,8 @@ public class Terrain implements GroundShading, GroundFog {
 	private final float[] groundHeights;
 	private final float[] groundCornerHeights;
 	private final short[] groundTextureList;
+	private boolean groundHasHoles;
+	private int holeImage;
 	private ByteBuffer groundTextureUploadBuffer;
 	private final float[] waterHeights;
 	private final byte[] waterExistsData;
@@ -183,6 +190,8 @@ public class Terrain implements GroundShading, GroundFog {
 	private final Map<String, SplatModel> uberSplatModels;
 	private final List<SplatModel> uberSplatModelsList;
 	private final Set<SplatModel> unitShadowSplatModels = Collections.newSetFromMap(new IdentityHashMap<>());
+	/** Those of the unit shadows that lie on water, and so are drawn after it. */
+	private final Set<SplatModel> waterShadowSplatModels = Collections.newSetFromMap(new IdentityHashMap<>());
 	private int shadowMap;
 	private int fogOfWarMap;
 	private boolean fogOfWarMapAllocated;
@@ -214,6 +223,8 @@ public class Terrain implements GroundShading, GroundFog {
 	private byte[] fogStateArray;
 	private final byte[] fogStateMapping = new byte[256];
 	private boolean fogSettled;
+	/** No frame has shown this fog of war: the drawn fog takes its shades at once instead of fading from a clear map. */
+	private boolean fogUnshown;
 	private int settledFogVersion;
 	private byte[] lastReloadStates;
 	private byte[] lastReloadMapping;
@@ -261,10 +272,10 @@ public class Terrain implements GroundShading, GroundFog {
 		loadWaterColor(this.maxShallowColor, "Smax", waterInfo);
 		loadWaterColor(this.minDeepColor, "Dmin", waterInfo);
 		loadWaterColor(this.maxDeepColor, "Dmax", waterInfo);
-		for (int i = 0; i < 3; i++) {
-			if (this.minDeepColor[i] > this.maxDeepColor[i]) {
-				this.maxDeepColor[i] = this.minDeepColor[i];
-			}
+		// The original Classic water darkens with depth to the table's Dmax even where that is below Dmin; the
+		// Reforged water is kept from getting darker than Dmin.
+		if (viewer.isPackageInterface()) {
+			raiseToShallower(this.minDeepColor, this.maxDeepColor);
 		}
 		setWaterBaseColor(1.0f, 1.0f, 1.0f, 1.0f);
 
@@ -305,10 +316,12 @@ public class Terrain implements GroundShading, GroundFog {
 			this.groundTextureToId.put(groundTile.asStringValue(), this.groundTextures.size() - 1);
 			this.groundTileIds.add(groundTile.getValue());
 		}
+		findHoleImage();
 
 		this.blightTextureIndex = this.groundTextures.size();
+		this.blightTexturePath = blightTexture(worldEditData, tileset);
 		this.groundTextures
-				.add(new GroundTexture(blightTexture(worldEditData, tileset), null, dataSource, Gdx.gl30, textureSizeLimit, this.groundBanks, pictures));
+				.add(new GroundTexture(this.blightTexturePath, null, dataSource, Gdx.gl30, textureSizeLimit, this.groundBanks, pictures));
 
 		loadCliffTextures(w3eFile.getCliffTiles(), pictures, textureSizeLimit, Gdx.gl30);
 
@@ -389,8 +402,9 @@ public class Terrain implements GroundShading, GroundFog {
 
 		int sub = 0;
 		for (final UnloadedTexture i : this.cliffTextures) {
-			gl.glTexSubImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, sub, i.width, i.height, 1, GL30.GL_RGBA,
-					GL30.GL_UNSIGNED_BYTE, i.data);
+			gl.glTexSubImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, sub, this.cliffTexturesSize, this.cliffTexturesSize, 1,
+					GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE,
+					CliffPictures.stretched(i.data, i.width, i.height, this.cliffTexturesSize));
 			// the list stays for the model directories; on a phone the pixels are heap, 6 MB of them for HD tiles
 			i.data = null;
 			sub += 1;
@@ -450,7 +464,7 @@ public class Terrain implements GroundShading, GroundFog {
 
 		updateGroundHeights(new Rectangle(0, 0, width - 1, height - 1));
 
-		this.groundShader = webGL.createShaderProgram(TerrainShaders.Terrain.vert(), TerrainShaders.Terrain.frag);
+		this.groundShader = createGroundShader();
 		this.cliffShader = webGL.createShaderProgram(TerrainShaders.Cliffs.vert(), TerrainShaders.Cliffs.frag);
 		this.waterShader = webGL.createShaderProgram(TerrainShaders.Water.vert(), TerrainShaders.Water.frag);
 
@@ -655,7 +669,8 @@ public class Terrain implements GroundShading, GroundFog {
 					textureSizeLimit);
 			this.cliffTextureFiles.add(texDir + "\\" + texFile);
 			this.cliffTextures.add(new UnloadedTexture(image.getWidth(), image.getHeight(), image.getPixels(),
-					cliffInfo.getField("cliffModelDir"), cliffInfo.getField("rampModelDir")));
+					cliffInfo.getField("cliffModelDir"), cliffInfo.getField("rampModelDir"),
+					CliffPictures.isInvisible(image)));
 			this.cliffTexturesSize = Math.max(this.cliffTexturesSize,
 					this.cliffTextures.get(this.cliffTextures.size() - 1).width);
 			this.cliffToGroundTexture.add(this.groundTextureToId.get(cliffInfo.getField("groundTile")));
@@ -673,7 +688,7 @@ public class Terrain implements GroundShading, GroundFog {
 		final RgbaImage image = flatPicture(4);
 		this.cliffTextureFiles.add(null);
 		this.cliffTextures.add(new UnloadedTexture(image.getWidth(), image.getHeight(), image.getPixels(), null,
-				rampModelDir));
+				rampModelDir, false));
 		this.cliffTexturesSize = Math.max(this.cliffTexturesSize, image.getWidth());
 		this.cliffToGroundTexture.add(ground);
 	}
@@ -704,7 +719,7 @@ public class Terrain implements GroundShading, GroundFog {
 				this.cliffMeshPlacer);
 		this.cliffs.clear();
 		for (final IVec3 placed : this.placedCliffs) {
-			if (placed != null) {
+			if ((placed != null) && !isInvisibleCliff(this.corners.getCliffTexture(placed.x, placed.y))) {
 				this.cliffMeshes.get(placed.z).load();
 				this.cliffs.add(placed);
 			}
@@ -712,6 +727,10 @@ public class Terrain implements GroundShading, GroundFog {
 		this.placedCliffs = null;
 		this.cliffLayoutCells = null;
 		this.cliffOfCell.clear(0);
+	}
+
+	private boolean isInvisibleCliff(final int cliffType) {
+		return (cliffType < this.cliffTextures.size()) && this.cliffTextures.get(cliffType).invisible;
 	}
 
 	private final CCliffLayout.CliffTypes cliffTypes = new CCliffLayout.CliffTypes() {
@@ -876,6 +895,7 @@ public class Terrain implements GroundShading, GroundFog {
 		final int index = this.blightTextureIndex++;
 		this.groundTileIds.add(tileType);
 		this.groundTextureToId.put(id, index);
+		findHoleImage();
 		return index;
 	}
 
@@ -967,6 +987,16 @@ public class Terrain implements GroundShading, GroundFog {
 		this.pendingBlight[this.pendingBlightCount++] = index;
 	}
 
+	/** Grows whenever the blight the viewer sees or remembers changes. */
+	public int getShownBlightChanges() {
+		return this.shownBlightChanges;
+	}
+
+	/** The picture blight is drawn with on the ground. */
+	public String getBlightTexturePath() {
+		return this.blightTexturePath;
+	}
+
 	/** Whether the corner shows blight, as the viewer last saw it. */
 	public boolean isBlightShown(final int x, final int y) {
 		return (this.shownBlight != null) ? this.shownBlight[(y * this.columns) + x] : this.corners.isBlighted(x, y);
@@ -1002,6 +1032,7 @@ public class Terrain implements GroundShading, GroundFog {
 		if ((ground == null) || (seen == null) || (ground.length * 8 < count) || (seen.length * 8 < count)) {
 			return;
 		}
+		this.shownBlightChanges++;
 		Arrays.fill(this.blightPending, false);
 		Arrays.fill(this.blightGroundPending, false);
 		this.pendingBlightCount = 0;
@@ -1052,6 +1083,7 @@ public class Terrain implements GroundShading, GroundFog {
 					}
 				}
 				this.shownBlight[index] = blighted;
+				this.shownBlightChanges++;
 				minX = Math.min(minX, x);
 				minY = Math.min(minY, y);
 				maxX = Math.max(maxX, x);
@@ -1175,6 +1207,12 @@ public class Terrain implements GroundShading, GroundFog {
 		return CCliffLayout.isCornerRampEntrance(this.corners, this.columns, this.rows, x, y);
 	}
 
+	static void raiseToShallower(final float[] minDeep, final float[] maxDeep) {
+		for (int i = 0; i < 3; i++) {
+			maxDeep[i] = Math.max(maxDeep[i], minDeep[i]);
+		}
+	}
+
 	private static void loadWaterColor(final float[] out, final String prefix, final Element waterInfo) {
 		for (int i = 0; i < colorTags.length; i++) {
 			final String colorTag = colorTags[i];
@@ -1217,6 +1255,21 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 	}
 
+	private void findHoleImage() {
+		this.holeImage = GroundBanks.holeImage(this.groundTextureToId);
+		final boolean hadHoles = this.groundHasHoles;
+		this.groundHasHoles = this.holeImage != -1;
+		if ((this.groundShader != null) && (this.groundHasHoles != hadHoles)) {
+			this.groundShader = createGroundShader();
+			this.groundShaderBanks = 0;
+		}
+	}
+
+	private ShaderProgram createGroundShader() {
+		return this.webGL.createShaderProgram(TerrainShaders.Terrain.vert(),
+				this.groundHasHoles ? TerrainShaders.Terrain.fragWithHoles : TerrainShaders.Terrain.frag);
+	}
+
 	public void renderGround(final DynamicShadowManager dynamicShadowManager) {
 		// Render tiles
 
@@ -1224,11 +1277,20 @@ public class Terrain implements GroundShading, GroundFog {
 
 		final GL30 gl = Gdx.gl30;
 		gl.glEnable(GL20.GL_CULL_FACE);
-		gl.glDisable(GL30.GL_BLEND);
+		if (this.groundHasHoles) {
+			gl.glEnable(GL30.GL_BLEND);
+			gl.glBlendEquation(GL30.GL_FUNC_ADD);
+		}
+		else {
+			gl.glDisable(GL30.GL_BLEND);
+		}
 		gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 		gl.glEnable(GL20.GL_DEPTH_TEST);
 		gl.glDepthMask(true);
 
+		if (this.groundHasHoles) {
+			this.groundShader.setUniformi("u_holeImage", this.holeImage);
+		}
 		this.groundShader.setUniformMatrix4fv("MVP", this.camera.viewProjectionMatrix.val, 0, 16);
 		this.groundShader.setUniformi("show_pathing_map", this.viewer.renderPathing);
 		this.groundShader.setUniformi("show_lighting", this.viewer.renderLighting);
@@ -1301,9 +1363,7 @@ public class Terrain implements GroundShading, GroundFog {
 		if (WIREFRAME_TERRAIN) {
 			Extensions.wireframeExtension.glPolygonMode(GL20.GL_FRONT_AND_BACK, Extensions.GL_LINE);
 		}
-		PerfStats.draw();
-		gl.glDrawElementsInstanced(GL30.GL_TRIANGLES, Shapes.INSTANCE.quadIndices.length * 3, GL30.GL_UNSIGNED_INT, 0,
-				(this.columns - 1) * (this.rows - 1));
+		drawShownTiles(this.groundShader);
 		if (WIREFRAME_TERRAIN) {
 			Extensions.wireframeExtension.glPolygonMode(GL20.GL_FRONT_AND_BACK, Extensions.GL_FILL);
 		}
@@ -1315,6 +1375,17 @@ public class Terrain implements GroundShading, GroundFog {
 	}
 
 	public void renderUberSplats(final boolean onTopLayer) {
+		renderSplats(onTopLayer, false);
+	}
+
+	/** The unit shadows that lie on water, which would cover them if they were drawn with the rest. */
+	public void renderWaterShadows() {
+		if (!this.waterShadowSplatModels.isEmpty()) {
+			renderSplats(false, true);
+		}
+	}
+
+	private void renderSplats(final boolean onTopLayer, final boolean waterShadows) {
 		final GL30 gl = Gdx.gl30;
 
 		gl.glDepthMask(false);
@@ -1328,6 +1399,7 @@ public class Terrain implements GroundShading, GroundFog {
 		for (int i = 0, n = this.uberSplatModelsList.size(); i < n; i++) {
 			final SplatModel splat = this.uberSplatModelsList.get(i);
 			if ((splat.isHighPriority() == onTopLayer)
+					&& (this.waterShadowSplatModels.contains(splat) == waterShadows)
 					&& (unitShadows || !this.unitShadowSplatModels.contains(splat)) && splat.prepare(gl, view)) {
 				if (!programReady) {
 					useUberSplatProgram(gl);
@@ -1415,11 +1487,16 @@ public class Terrain implements GroundShading, GroundFog {
 		this.waterShader.setUniform4fv("shallow_color_max", this.maxShallowColorApplied, 0, 4);
 		this.waterShader.setUniform4fv("deep_color_min", this.minDeepColorApplied, 0, 4);
 		this.waterShader.setUniform4fv("deep_color_max", this.maxDeepColorApplied, 0, 4);
+		this.waterShader.setUniformf("u_hdWater", this.hdWater != null ? 1f : 0f);
+		this.waterShader.setUniformf("u_hdWaterReflection", this.hdWater != null ? HdWater.reflection(this.hdWater) : 0f);
+		this.waterShader.setUniformf("u_hdWaterEmission", this.hdWater != null ? HdWater.emission(this.hdWater) : 0f);
+		this.waterShader.setUniformf("u_hdWaterOpacity", this.minShallowColorApplied[3], this.maxDeepColorApplied[3]);
 		this.waterShader.setUniformf("water_offset", this.waterHeightOffset);
 		this.waterShader.setUniformi("current_texture", (int) this.waterIndex);
 		this.waterShader.setUniformf("centerOffsetX", this.centerOffset[0]);
 		this.waterShader.setUniformf("centerOffsetY", this.centerOffset[1]);
 		this.waterShader.setUniform4fv("mapBounds", this.shaderMapBounds, 0, 4);
+		this.waterShader.setUniformf("u_worldFogBoundary", this.worldFogBoundary ? 1f : 0f);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) this.viewer.worldScene.getLightManager();
 		// The Classic water is lit and fogged like the units, not like the ground under it.
@@ -1467,11 +1544,23 @@ public class Terrain implements GroundShading, GroundFog {
 		gl.glVertexAttribPointer(this.waterShader.getAttributeLocation("vPosition"), 2, GL30.GL_FLOAT, false, 0, 0);
 
 		gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, this.quadIndexBuffer);
-		PerfStats.draw();
-		gl.glDrawElementsInstanced(GL30.GL_TRIANGLES, Shapes.INSTANCE.quadIndices.length * 3, GL30.GL_UNSIGNED_INT, 0,
-				(this.columns - 1) * (this.rows - 1));
+		drawShownTiles(this.waterShader);
 
 		gl.glEnable(GL30.GL_BLEND);
+	}
+
+	/** The ground and water meshes run a vertex shader for every tile drawn, so only the tiles in view are. */
+	private void drawShownTiles(final ShaderProgram shader) {
+		final int[] tiles = this.shownTiles;
+		markView().tilesInView(this.centerOffset[0], this.centerOffset[1], 128, this.columns - 1, this.rows - 1,
+				tiles);
+		if (tiles[2] == 0) {
+			return;
+		}
+		Gdx.gl30.glUniform3i(shader.fetchUniformLocation("u_tiles", false), tiles[0], tiles[1], tiles[2]);
+		PerfStats.draw();
+		Gdx.gl30.glDrawElementsInstanced(GL30.GL_TRIANGLES, Shapes.INSTANCE.quadIndices.length * 3,
+				GL30.GL_UNSIGNED_INT, 0, tiles[2] * tiles[3]);
 	}
 
 	public void renderCliffs() {
@@ -1502,7 +1591,7 @@ public class Terrain implements GroundShading, GroundFog {
 		tempMatrix.set(this.camera.viewProjectionMatrix);
 		this.cliffShader.setUniformMatrix4fv("MVP", tempMatrix.val, 0, 16);
 		this.cliffShader.setUniformi("show_lighting", this.viewer.renderLighting);
-		this.cliffShader.setUniformf("u_grade", this.viewer.isHdGraphics() ? 1f : 0f);
+		this.cliffShader.setUniformf("u_tileLips", this.viewer.isPackageInterface() ? 1f : 0f);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) this.viewer.worldScene.getLightManager();
 		final DataTexture unitLightsTexture = lightManager.getTerrainLightsTexture();
@@ -1566,6 +1655,17 @@ public class Terrain implements GroundShading, GroundFog {
 	 */
 	public BuildingShadow addShadow(final String file, final float shadowX, final float shadowY,
 			final boolean always) {
+		return addShadow(file, shadowX, shadowY, always, false);
+	}
+
+	/** The shadow image of a tree, gate or wall, which lies centred on it and not to the side as a building's does. */
+	public BuildingShadow addDestructableShadow(final String file, final float shadowX, final float shadowY,
+			final boolean always) {
+		return addShadow(file, shadowX, shadowY, always, !this.viewer.isPackageInterface());
+	}
+
+	private BuildingShadow addShadow(final String file, final float shadowX, final float shadowY, final boolean always,
+			final boolean centred) {
 		if (!always && this.viewer.getDynamicShadowManager().isSceneShadows()) {
 			return NO_SHADOW;
 		}
@@ -1579,17 +1679,17 @@ public class Terrain implements GroundShading, GroundFog {
 			this.shadowTextures.put(file, (Texture) this.viewer.load(path, PathSolver.DEFAULT, null));
 		}
 		final List<float[]> shadowList = this.shadows.get(file);
-		final float[] shadowPositionArray = new float[] { shadowX, shadowY };
+		final float[] shadowPositionArray = new float[] { shadowX, shadowY, centred ? 1 : 0 };
 		shadowList.add(shadowPositionArray);
 		if (this.initShadowsFinished) {
 			final Texture texture = this.shadowTextures.get(file);
 
 			final int columns = (this.columns - 1) * 4;
 			final int rows = (this.rows - 1) * 4;
-			blitShadowData(columns, rows, shadowX, shadowY, texture);
+			blitShadowData(columns, rows, shadowX, shadowY, texture, centred);
 			final int height = texture.getHeight();
 			final int topRow = (int) Math.floor((shadowY - this.centerOffset[1]) / 32.0)
-					+ (int) Math.round(height * 0.7);
+					+ shadowAnchorY(height, centred);
 			uploadShadowData(columns, Math.max(0, (topRow - height) + 1), Math.min(rows, topRow + 1));
 		}
 		return new BuildingShadow() {
@@ -1610,12 +1710,27 @@ public class Terrain implements GroundShading, GroundFog {
 
 	public void blitShadowData(final int columns, final int rows, final float shadowX, final float shadowY,
 			final Texture texture) {
+		blitShadowData(columns, rows, shadowX, shadowY, texture, false);
+	}
+
+	private void blitShadowData(final int columns, final int rows, final float shadowX, final float shadowY,
+			final Texture texture, final boolean centred) {
 		final int width = texture.getWidth();
 		final int height = texture.getHeight();
-		final int ox = (int) Math.round(width * 0.3);
-		final int oy = (int) Math.round(height * 0.7);
+		final int ox = shadowAnchorX(width, centred);
+		final int oy = shadowAnchorY(height, centred);
 		blitShadowDataLocation(columns, rows, (RawOpenGLTextureResource) texture, width, height, ox, oy,
 				this.centerOffset, shadowX, shadowY, this.shadowData);
+	}
+
+	/** The image column that lies on the object. */
+	static int shadowAnchorX(final int width, final boolean centred) {
+		return centred ? width / 2 : (int) Math.round(width * 0.3);
+	}
+
+	/** The image row that lies on the object, counted from the north edge. */
+	static int shadowAnchorY(final int height, final boolean centred) {
+		return centred ? height / 2 : (int) Math.round(height * 0.7);
 	}
 
 	public void initShadows() throws IOException {
@@ -1769,9 +1884,10 @@ public class Terrain implements GroundShading, GroundFog {
 
 			final int width = texture.getWidth();
 			final int height = texture.getHeight();
-			final int ox = (int) Math.round(width * 0.3);
-			final int oy = (int) Math.round(height * 0.7);
 			for (final float[] location : this.shadows.get(file)) {
+				final boolean centred = location[2] != 0;
+				final int ox = shadowAnchorX(width, centred);
+				final int oy = shadowAnchorY(height, centred);
 				blitShadowDataLocation(columns, rows, (RawOpenGLTextureResource) texture, width, height, ox, oy,
 						centerOffset, location[0], location[1], this.shadowData);
 			}
@@ -1830,18 +1946,20 @@ public class Terrain implements GroundShading, GroundFog {
 	private static final class UnloadedTexture {
 		private final int width;
 		private final int height;
-		private Buffer data;
+		private ByteBuffer data;
 		/** Null for a cliff type the data lacks, which has no models. */
 		private final String cliffModelDir;
 		private final String rampModelDir;
+		private final boolean invisible;
 
-		public UnloadedTexture(final int width, final int height, final Buffer data, final String cliffModelDir,
-				final String rampModelDir) {
+		public UnloadedTexture(final int width, final int height, final ByteBuffer data, final String cliffModelDir,
+				final String rampModelDir, final boolean invisible) {
 			this.width = width;
 			this.height = height;
 			this.data = data;
 			this.cliffModelDir = cliffModelDir;
 			this.rampModelDir = rampModelDir;
+			this.invisible = invisible;
 		}
 
 	}
@@ -2215,13 +2333,17 @@ public class Terrain implements GroundShading, GroundFog {
 
 	public SplatMover addUnitShadowSplat(final String texture, final float x, final float y, final float x2,
 			final float y2, final float zDepthUpward, final float[] color, final boolean aboveWater) {
-		SplatModel splatModel = this.uberSplatModels.get(texture);
+		final String key = aboveWater ? texture + ":water" : texture;
+		SplatModel splatModel = this.uberSplatModels.get(key);
 		if (splatModel == null) {
 			splatModel = new SplatModel(Gdx.gl30, (Texture) this.viewer.load(texture, PathSolver.DEFAULT, null),
 					new ArrayList<>(), this.centerOffset, new ArrayList<>(), false, false, false, aboveWater);
 			System.arraycopy(color, 0, splatModel.color, 0, color.length);
-			addSplatBatchModel(texture, splatModel);
+			addSplatBatchModel(key, splatModel);
 			this.unitShadowSplatModels.add(splatModel);
+			if (aboveWater) {
+				this.waterShadowSplatModels.add(splatModel);
+			}
 		}
 		return splatModel.add(x, y, x2, y2, zDepthUpward, this.centerOffset);
 	}
@@ -2516,6 +2638,9 @@ public class Terrain implements GroundShading, GroundFog {
 		this.fogOfWarMapAllocated = false;
 		this.fogSettled = false;
 		reloadFogOfWarDataToGPU(fogMaskSettings);
+		// The fog may still change before the first frame is drawn with it, so the next upload starts over.
+		this.fogSettled = false;
+		this.fogUnshown = true;
 	}
 
 	/**
@@ -2580,7 +2705,8 @@ public class Terrain implements GroundShading, GroundFog {
 		int lastChanged = -1;
 		for (int i = 0, n = Math.min(visual.length, states.length); i < n; i++) {
 			final byte previous = visual[i];
-			final byte next = War3MapViewer.fadeLineOfSightColor(previous, shadeByState[states[i] & 0xFF]);
+			final byte shade = shadeByState[states[i] & 0xFF];
+			final byte next = this.fogUnshown ? shade : War3MapViewer.fadeLineOfSightColor(previous, shade);
 			if (next != previous) {
 				visual[i] = next;
 				faded = true;
@@ -2591,6 +2717,7 @@ public class Terrain implements GroundShading, GroundFog {
 			}
 		}
 		changed |= faded;
+		this.fogUnshown = false;
 		this.fogSettled = !faded;
 		this.settledFogVersion = version;
 		// The fog fades for a moment after each fog of war update and then stays; sending the whole texture every
@@ -2637,8 +2764,10 @@ public class Terrain implements GroundShading, GroundFog {
 
 	/** The [FogOfWar] colours of objects in fog and under the mask, each with its fog map value as the fourth number. */
 	private float[] objectFogColors;
+	private float[] boundaryObjectColors;
 
-	private void uploadObjectFog(final ShaderProgram shader) {
+	/** What objects are multiplied with in fog (r, g, b, the ground's shade there) and under the mask (the same). */
+	private float[] getObjectFogColors() {
 		float[] colors = this.objectFogColors;
 		if (colors == null) {
 			final Element fog = this.viewer.miscData == null ? null : this.viewer.miscData.get("FogOfWar");
@@ -2649,16 +2778,83 @@ public class Terrain implements GroundShading, GroundFog {
 					dark ? 48 : 0, CFogState.MASKED);
 			this.objectFogColors = colors;
 		}
+		return colors;
+	}
+
+	/** What objects on a boundary tile are multiplied with in sight (r, g, b) and in fog (the same). */
+	private float[] getBoundaryObjectColors() {
+		float[] colors = this.boundaryObjectColors;
+		if (colors == null) {
+			final Element fog = this.viewer.miscData == null ? null : this.viewer.miscData.get("FogOfWar");
+			colors = new float[6];
+			readFogColor(colors, 0, fog, "BoundaryObject", 0, 0, 0);
+			readFogColor(colors, 3, fog, "FoggedBoundaryObject", 64, 64, 96);
+			this.boundaryObjectColors = colors;
+		}
+		return colors;
+	}
+
+	private void uploadObjectFog(final ShaderProgram shader) {
+		final float[] colors = getObjectFogColors();
 		shader.setUniform4fv("u_foggedObject", colors, 0, 4);
 		shader.setUniform4fv("u_maskedObject", colors, 4, 4);
 	}
 
-	private void readObjectFog(final float[] out, final int offset, final Element fog, final String field,
-			final int red, final int green, final int blue, final CFogState state) {
+	@Override
+	public int groundFogMode(final float x, final float y) {
+		if (this.worldFogBoundary && isOnBoundaryTile(x, y)) {
+			return this.groundFogColoured ? COLOURED_ON_BOUNDARY : DARKENED_ON_BOUNDARY;
+		}
+		return this.groundFogColoured ? COLOURED : DARKENED;
+	}
+
+	/** Past the end of the ground it is the last tile that counts, as its cell of the fog map does. */
+	private boolean isOnBoundaryTile(final float x, final float y) {
+		final int tileX = (int) Math.floor((x - this.centerOffset[0]) / 128f);
+		final int tileY = (int) Math.floor((y - this.centerOffset[1]) / 128f);
+		return this.corners.isBoundaryOrEdge(Math.max(0, Math.min(tileX, this.columns - 2)),
+				Math.max(0, Math.min(tileY, this.rows - 2)));
+	}
+
+	/** The {@link #groundFogMode} at a world position, for what takes its colour itself instead of in the shaders. */
+	public int objectFogMode(final float x, final float y) {
+		this.groundFogColoured = this.viewer.isHdGraphics();
+		return groundFogMode(x, y);
+	}
+
+	/** What a model at a world position is multiplied with (r, g, b) under a shade of the fog map, as in the shaders. */
+	public void readObjectFogColor(final int fogShade, final float x, final float y, final float[] out) {
+		final int mode = objectFogMode(x, y);
+		if (mode == DARKENED) {
+			Arrays.fill(out, 0, 3, (255 - fogShade) / 255f);
+			return;
+		}
+		if (mode == DARKENED_ON_BOUNDARY) {
+			Arrays.fill(out, 0, 3, (255 - Math.max(230 - (fogShade * (60 / 170f)), fogShade)) / 255f);
+			return;
+		}
+		final float[] colors = getObjectFogColors();
+		final float[] boundary = mode == COLOURED_ON_BOUNDARY ? getBoundaryObjectColors() : null;
+		final float shade = fogShade / 255f;
+		for (int i = 0; i < 3; i++) {
+			final float seen = boundary != null ? boundary[i] : 1;
+			final float fogged = boundary != null ? boundary[3 + i] : colors[i];
+			out[i] = shade <= colors[3] ? seen + ((fogged - seen) * (shade / colors[3]))
+					: fogged + ((colors[4 + i] - fogged) * ((shade - colors[3]) / (colors[7] - colors[3])));
+		}
+	}
+
+	private static void readFogColor(final float[] out, final int offset, final Element fog, final String field,
+			final int red, final int green, final int blue) {
 		final boolean given = (fog != null) && fog.hasField(field);
 		out[offset] = (given ? fog.getFieldValue(field, 1) : red) / 255f;
 		out[offset + 1] = (given ? fog.getFieldValue(field, 2) : green) / 255f;
 		out[offset + 2] = (given ? fog.getFieldValue(field, 3) : blue) / 255f;
+	}
+
+	private void readObjectFog(final float[] out, final int offset, final Element fog, final String field,
+			final int red, final int green, final int blue, final CFogState state) {
+		readFogColor(out, offset, fog, field, red, green, blue);
 		out[offset + 3] = (this.viewer.getFogShade(state.getMask()) & 0xFF) / 255f;
 	}
 
@@ -2672,6 +2868,9 @@ public class Terrain implements GroundShading, GroundFog {
 			shader.setUniformf("u_fogTexel", 0f, 0f);
 		}
 		shader.setUniformf("u_maskShade", (this.viewer.getFogShade(CFogState.MASKED.getMask()) & 0xFF) / 255f);
+		shader.setUniformf("u_fogOverlay", this.viewer.isHdGraphics() ? 1f : 0f);
+		shader.setUniformf("u_noMaskTint",
+				this.viewer.isPackageInterface() && !this.viewer.isHdGraphics() ? 1f : 0f);
 	}
 
 	public int getFogOfWarMap() {
@@ -2681,6 +2880,8 @@ public class Terrain implements GroundShading, GroundFog {
 	/** The ground fog placement uniforms (see {@link GroundFog#bindGroundFog(int)}) of the fog of war data now. */
 	private float[] groundFogPlacement;
 	private int groundFogBoundFrame = -1;
+	/** Whether the graphics of this frame give models in the fog the colours of objects. */
+	private boolean groundFogColoured;
 
 	@Override
 	public float[] bindGroundFog(final int fogOfWarMapUnit) {
@@ -2690,9 +2891,15 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 		float[] placement = this.groundFogPlacement;
 		if (placement == null) {
-			placement = new float[] { this.centerOffset[0], this.centerOffset[1], 1f / ((this.columns - 1) * 128f),
-					1f / ((this.rows - 1) * 128f), FOG_EDGE_SOFTNESS / data.getWidth(),
-					FOG_EDGE_SOFTNESS / data.getHeight() };
+			placement = new float[20];
+			placement[0] = this.centerOffset[0];
+			placement[1] = this.centerOffset[1];
+			placement[2] = 1f / ((this.columns - 1) * 128f);
+			placement[3] = 1f / ((this.rows - 1) * 128f);
+			placement[4] = FOG_EDGE_SOFTNESS / data.getWidth();
+			placement[5] = FOG_EDGE_SOFTNESS / data.getHeight();
+			System.arraycopy(getObjectFogColors(), 0, placement, 6, 8);
+			System.arraycopy(getBoundaryObjectColors(), 0, placement, 14, 6);
 			this.groundFogPlacement = placement;
 		}
 		// Only this map is ever bound to the unit, so one binding a frame serves every model drawn in it.
@@ -2704,6 +2911,7 @@ public class Terrain implements GroundShading, GroundFog {
 			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.fogOfWarMap);
 			gl.glActiveTexture(GL30.GL_TEXTURE0);
 			this.groundFogBoundFrame = frame;
+			this.groundFogColoured = this.viewer.isHdGraphics();
 		}
 		return placement;
 	}
@@ -2723,8 +2931,26 @@ public class Terrain implements GroundShading, GroundFog {
 				1f / ((this.columns - 1) * 128f), 1f / ((this.rows - 1) * 128f));
 	}
 
+	/** The water settings of a Reforged map, which only the water of a graphics package follows. */
+	public void setHdWater(final int[] water) {
+		this.hdWater = this.viewer.isPackageInterface() && HdWater.overrides(water) ? water.clone() : null;
+		applyWaterColor();
+	}
+
 	public void setWaterBaseColor(float red, float green, float blue, float alpha) {
-		final float[] rgba = { red, green, blue, alpha };
+		this.waterBaseColor = new float[] { red, green, blue, alpha };
+		applyWaterColor();
+	}
+
+	private void applyWaterColor() {
+		if (this.hdWater != null) {
+			HdWater.color(this.hdWater, false, this.minShallowColorApplied);
+			HdWater.color(this.hdWater, true, this.maxShallowColorApplied);
+			HdWater.color(this.hdWater, true, this.minDeepColorApplied);
+			HdWater.color(this.hdWater, true, this.maxDeepColorApplied);
+			return;
+		}
+		final float[] rgba = this.waterBaseColor;
 		for (int i = 0; i < 4; i++) {
 			this.maxDeepColorApplied[i] = this.maxDeepColor[i] * rgba[i];
 			this.minDeepColorApplied[i] = this.minDeepColor[i] * rgba[i];

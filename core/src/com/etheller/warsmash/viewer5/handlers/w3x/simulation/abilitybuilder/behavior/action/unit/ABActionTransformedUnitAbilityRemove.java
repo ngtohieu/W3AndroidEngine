@@ -42,6 +42,10 @@ public class ABActionTransformedUnitAbilityRemove implements ABAction {
 			War3ID altId = alternateUnitId.callback(game, caster, localStore, castId);
 			AbilityBuilderAbility abil = (AbilityBuilderAbility) localStore.get(ABLocalStoreKeys.ABILITY);
 
+			if (TransformationHandler.dropBonuses(game, localStore, u1, this.onUntransformActions, castId)) {
+				TransformationHandler.dropTimedForm(game, u1, abil);
+				return;
+			}
 			TransformationHandler.dropHeightChange(game, localStore, u1);
 			if (baseId == null || altId == null) {
 				return;

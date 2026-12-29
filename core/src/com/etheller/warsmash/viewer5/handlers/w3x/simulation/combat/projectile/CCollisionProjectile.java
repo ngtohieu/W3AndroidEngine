@@ -84,6 +84,16 @@ public class CCollisionProjectile extends CProjectile {
 
 	@Override
 	public boolean update(final CSimulation game) {
+		final boolean before = enterCast(game);
+		try {
+			return fly(game);
+		}
+		finally {
+			game.setInOrderlessCast(before);
+		}
+	}
+
+	private boolean fly(final CSimulation game) {
 		if (this.nextCollisionTick == 0) {
 			this.nextCollisionTick = game.getGameTurnTick();
 		}

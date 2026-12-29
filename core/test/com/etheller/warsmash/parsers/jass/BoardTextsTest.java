@@ -1,9 +1,8 @@
 package com.etheller.warsmash.parsers.jass;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -11,6 +10,7 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
+import com.etheller.warsmash.testing.OwnTime;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
@@ -110,11 +110,11 @@ class BoardTextsTest {
 			label.append("word").append(i % 7).append(' ');
 		}
 		boards.natives.callValue("LeaderboardSetItemLabel", boards.leaderboard, 3, label.toString());
-		assertTimeout(Duration.ofSeconds(4), () -> {
-			for (int i = 0; i < 5; i++) {
-				boards.natives.callValue("LeaderboardSetItemValue", boards.leaderboard, i % ROWS, i);
-				boards.stage.frame();
-			}
-		});
+		final long start = OwnTime.nanos();
+		for (int i = 0; i < 5; i++) {
+			boards.natives.callValue("LeaderboardSetItemValue", boards.leaderboard, i % ROWS, i);
+			boards.stage.frame();
+		}
+		assertTrue((OwnTime.nanos() - start) < 4_000_000_000L);
 	}
 }

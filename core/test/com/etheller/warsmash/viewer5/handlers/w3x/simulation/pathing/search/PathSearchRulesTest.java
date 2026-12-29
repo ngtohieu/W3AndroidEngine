@@ -448,6 +448,25 @@ class PathSearchRulesTest {
 		}
 	}
 
+	/** Units of an even number of cells as well, which stand on the corner of four cells. */
+	@Test
+	void theLocalWayStartsInTheCellOfTheUnitForEverySize() {
+		final short[] pathing = new short[32 * 32];
+		SearchMaps.fill(pathing, 32, 32, 14, 0, 2, 20, SearchMaps.WALL);
+		final PathingGrid grid = SearchMaps.grid(32, 32, pathing);
+		for (final float radius : new float[] { 8, 16, 32, 48 }) {
+			final TwoStageSearch search = new TwoStageSearch(grid);
+			search.findLocalWay(field(grid, radius), 193f, 223f, 800f, 200f);
+			assertTrue(search.getLocalSearch().isReached());
+			assertEquals("6,6", search.getLocalSearch().getWayX(0) + "," + search.getLocalSearch().getWayY(0));
+			final SearchPath way = search.getLocalWay();
+			for (int i = 1; i < (way.size() - 1); i++) {
+				assertEquals(16f, way.getX(i) % 32f);
+				assertEquals(16f, way.getY(i) % 32f);
+			}
+		}
+	}
+
 	@Test
 	void pointsBeforeTheFarthestInLineAreLeftOut() {
 		final PathingGrid grid = SearchMaps.drawn(

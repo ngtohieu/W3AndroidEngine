@@ -18,6 +18,7 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.launcher.ProjectInfo;
+import com.etheller.warsmash.launcher.SavedMaps;
 import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
@@ -80,6 +81,11 @@ final class MeleeGameMenu {
 			@Override
 			public SavedGame.Loadability loadability(final FileHandle file) {
 				return host.loadability(file);
+			}
+
+			@Override
+			public SavedMaps savedMaps() {
+				return host.savedMaps();
 			}
 
 			@Override

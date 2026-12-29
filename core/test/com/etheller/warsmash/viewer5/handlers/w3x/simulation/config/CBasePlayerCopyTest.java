@@ -17,6 +17,7 @@ public class CBasePlayerCopyTest {
 		original.setSlotState(CPlayerSlotState.PLAYING);
 		original.setAIDifficulty(AIDifficulty.INSANE);
 		original.setHandicap(0.75f);
+		original.setUnknownColor(30);
 
 		final War3MapConfigPlayer copy = new War3MapConfigPlayer(original);
 
@@ -26,5 +27,6 @@ public class CBasePlayerCopyTest {
 		assertEquals(CPlayerSlotState.PLAYING, copy.getSlotState());
 		assertEquals(AIDifficulty.INSANE, copy.getAIDifficulty());
 		assertEquals(0.75f, copy.getHandicap());
+		assertEquals(30, copy.getUnknownColor());
 	}
 }

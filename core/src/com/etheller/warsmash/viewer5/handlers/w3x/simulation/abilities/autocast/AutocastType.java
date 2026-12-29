@@ -17,7 +17,9 @@ public enum AutocastType implements CHandle {
 	NOAUTOCASTBEHAVIOR,
 
 	FARTHESTATTACKINGENEMY,
-	FARTHESTINFIGHT;
+	FARTHESTINFIGHT,
+	/** A unit an attack has just hit. */
+	BEINGATTACKED;
 
 	@Override
 	public int getHandleId() {

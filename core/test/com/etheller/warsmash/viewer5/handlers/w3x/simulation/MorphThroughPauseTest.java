@@ -130,6 +130,7 @@ class MorphThroughPauseTest {
 	void aHeroThatCanMorph() throws IOException {
 		this.game = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(this.game, "gameTurnTick", 100);
+		TestObjects.set(this.game, "flyHeightChanges", new HashMap<>());
 		TestObjects.set(this.game, "timerFiringExactTime", Double.NaN);
 		TestObjects.set(this.game, "addedTimers", new ArrayList<>());
 		TestObjects.set(this.game, "gameplayConstants", new CGameplayConstants(new DataTable(StringBundle.EMPTY) {
@@ -298,7 +299,7 @@ class MorphThroughPauseTest {
 	@Test
 	void anotherKindOfPauseHoldsTheMorph() {
 		orderMorph();
-		this.hero.setPaused(true);
+		this.hero.setPaused(true, this.game);
 		steps(THREE_SECONDS);
 		assertForm(BASE_ID, 1150);
 	}

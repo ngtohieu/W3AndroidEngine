@@ -25,7 +25,7 @@ public class CAbilityUltravision extends CAbilityPassiveSpellBase {
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		if (!this.active) {
 			this.active = true;
-			unit.addUltravision();
+			unit.addUltravision(game);
 		}
 	}
 
@@ -33,7 +33,7 @@ public class CAbilityUltravision extends CAbilityPassiveSpellBase {
 	public void onRemove(final CSimulation game, final CUnit unit) {
 		if (this.active) {
 			this.active = false;
-			unit.removeUltravision();
+			unit.removeUltravision(game);
 		}
 	}
 }

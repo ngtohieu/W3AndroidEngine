@@ -16,6 +16,7 @@ import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectDat
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
@@ -34,7 +35,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.WorldPeerData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWalkableState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDoodadTable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
 
 /**
@@ -95,8 +98,8 @@ final class MapViewerDoodads {
 		};
 		loader.addSlices(placed, doodad -> {
 			final float[] location = doodad.getLocation();
-			if (createDestructableOrDoodad(viewer, doodad.getId(), modifications, doodad.getVariation(), location,
-					doodad.getAngle(), doodad.getLife(), doodad.getScale())) {
+			if (createDestructableOrDoodad(viewer, doodad.getId(), doodad.getSkinId(), modifications,
+					doodad.getVariation(), location, doodad.getAngle(), doodad.getLife(), doodad.getScale())) {
 				tally.made();
 			}
 			else {
@@ -197,8 +200,9 @@ final class MapViewerDoodads {
 		viewer.terrainDoodads.add(new TerrainDoodad(viewer, model, file, row, doodad, pathingTextureImage));
 	}
 
-	static void createDoodad(final War3MapViewer viewer, final GameObject row, final int doodadVariation, final float[] location,
-			final float facingRadians, final float[] scale) {
+	/** @param row the data of what it looks like, which is the type itself but for a doodad with a skin */
+	static void createDoodad(final War3MapViewer viewer, final GameObject type, final GameObject row,
+			final int doodadVariation, final float[] location, final float facingRadians, final float[] scale) {
 		final MdxModel model = getDoodadModel(viewer, doodadVariation, row);
 		final float maxPitch = row.readSLKTagFloat("maxPitch");
 		final float maxRoll = row.readSLKTagFloat("maxRoll");
@@ -208,10 +212,13 @@ final class MapViewerDoodads {
 						doodadVariation)
 				: new RenderDoodad(viewer, model, row, location, scale, facingRadians, maxPitch, maxRoll, defScale,
 						doodadVariation);
-		renderDoodad.instance.uniformScale(defScale);
-		renderDoodad.enableLazyClock();
+		if (row != type) {
+			renderDoodad.setOwnType(type.getId());
+		}
 		viewer.doodads.add(renderDoodad);
 		if (!viewer.lazyDoodads) {
+			renderDoodad.getInstance().uniformScale(defScale);
+			renderDoodad.enableLazyClock();
 			viewer.pendingDoodads.add(renderDoodad);
 		}
 		viewer.decals.add(renderDoodad);
@@ -268,11 +275,13 @@ final class MapViewerDoodads {
 	}
 
 	static RenderDestructable createNewDestructable(final War3MapViewer viewer, final War3ID doodadId, final GameObject row,
-			final int doodadVariation, final float[] location, final float requestedFacingRadians,
+			final GameObject skin, final int doodadVariation, final float[] location, final float requestedFacingRadians,
 			final short lifePercent, final float[] scale) {
 		final CDestructable simulationDestructable = spawnDestructable(viewer, row, location, requestedFacingRadians,
 				lifePercent);
-		return buildDestructablePeer(viewer, row, doodadVariation, location, requestedFacingRadians, lifePercent, scale,
+		makeWalkable(viewer, row, simulationDestructable, doodadVariation, location[2], requestedFacingRadians,
+				lifePercent, scale);
+		return buildDestructablePeer(viewer, skin, doodadVariation, location, requestedFacingRadians, lifePercent, scale,
 				simulationDestructable);
 	}
 
@@ -312,6 +321,51 @@ final class MapViewerDoodads {
 		return simulationDestructable;
 	}
 
+	/**
+	 * The simulation's knowledge of a walkable destructable's surface, from the Classic data with any graphics.
+	 */
+	static void makeWalkable(final War3MapViewer viewer, final GameObject row, final CDestructable destructable,
+			final int variation, final float z,
+			final float requestedFacingRadians, final short lifePercent,
+			final float[] scale) {
+		if (!row.readSLKTagBoolean("walkable")) {
+			return;
+		}
+		final GameObject classic = row.getClassic();
+		String file = classic.readSLKTag("file");
+		if ((file == null) || MapViewerEffects.isNoModelPath(file)) {
+			return;
+		}
+		file = AssetPathFallback.withoutModelExtension(file);
+		final int numVar = classic.readSLKTagInt("numVar");
+		final WalkableSurfaces surfaces = viewer.getWalkableSurfaces();
+		final String model = surfaces.findModel(
+				file + (numVar > 1 ? Integer.toString(Math.min(variation, numVar - 1)) : "") + ".mdx", file + ".mdx");
+		if (model == null) {
+			return;
+		}
+		final CWalkableState state = new CWalkableState(model, z,
+				getDestructableFacing(row, requestedFacingRadians), scale[0], scale[1], scale[2]);
+		if (lifePercent <= 0) {
+			// it was already down when the game began
+			state.play("death", -1000000);
+		}
+		destructable.setWalkableState(state);
+		surfaces.add(destructable);
+	}
+
+	/**
+	 * The height a script's destructable is drawn at and walked on, NaN when the render side is to find it. Measured on
+	 * 1.29: a walkable one stands on the ground scripts read, not on the height fliers keep over it, at the place asked
+	 * for, not at the one it is snapped to.
+	 */
+	static float getScriptedHeight(final CSimulation simulation, final GameObject row, final float askedX,
+			final float askedY) {
+		return (row != null) && row.readSLKTagBoolean("walkable")
+				? simulation.getTerrainData().getLocationZ(askedX, askedY)
+				: Float.NaN;
+	}
+
 	/** The render side of {@link #spawnDestructable}: model, shadow and the peer. */
 	static RenderDestructable buildDestructablePeer(final War3MapViewer viewer, final GameObject row,
 			final int doodadVariation, final float[] location, final float requestedFacingRadians,
@@ -349,7 +403,7 @@ final class MapViewerDoodads {
 				lateShadow = shadowString;
 			}
 			else {
-				destructableShadow = viewer.terrain.addShadow(shadowString, location[0], location[1],
+				destructableShadow = viewer.terrain.addDestructableShadow(shadowString, location[0], location[1],
 						walkable || !viewer.dynamicShadowManager.castsSceneShadow(model, scale[2]));
 			}
 		}
@@ -370,7 +424,7 @@ final class MapViewerDoodads {
 				boundingBox = new BoundingBox(new Vector3(-10, -10, 0), new Vector3(10, 10, 0));
 			}
 			final Rectangle renderDestructableBounds = getRotatedBoundingBox(viewer, x, y, angle, boundingBox);
-			viewer.walkableObjectsTree.add((MdxComplexInstance) renderDestructable.instance, renderDestructableBounds);
+			viewer.walkableObjectsTree.add(renderDestructable.getInstance(), renderDestructableBounds);
 			renderDestructable.walkableBounds = renderDestructableBounds;
 		}
 		viewer.widgets.add(renderDestructable);
@@ -397,6 +451,9 @@ final class MapViewerDoodads {
 		final float y = snapRunTimeDestructableY(viewer, row, requestedY, facing);
 		final CDestructable simulationDestructable = spawnDestructable(viewer, row, new float[] { x, y, z },
 				(float) Math.toRadians(facing), (short) 100);
+		makeWalkable(viewer, row, simulationDestructable, variation, z,
+				(float) Math.toRadians(facing), (short) 100,
+				new float[] { scale, scale, scale });
 		return new WorldPeerData.Destructable(simulationDestructable, typeId, x, y, z, facing, scale, variation);
 	}
 
@@ -433,8 +490,37 @@ final class MapViewerDoodads {
 		return peer;
 	}
 
-	/** @return false if the map's data has neither a doodad nor a destructable of this type */
-	static boolean createDestructableOrDoodad(final War3MapViewer viewer, final War3ID doodadId, final Warcraft3MapRuntimeObjectData modifications,
+	static void removeDestructablePeer(final War3MapViewer viewer, final CDestructable destructable) {
+		final RenderDestructable peer = viewer.destructableToRenderPeer.remove(destructable);
+		if (peer == null) {
+			return;
+		}
+		viewer.worldScene.removeInstance(peer.getInstance());
+		if (peer.walkableBounds != null) {
+			viewer.walkableObjectsTree.remove(peer.getInstance(), peer.walkableBounds);
+		}
+		viewer.releaseDestructable(peer);
+	}
+
+	/** Shows a destructable made while the game runs as one of another type; the simulation's object stays as it is. */
+	static void setDestructableSkin(final War3MapViewer viewer, final CDestructable destructable, final War3ID skin) {
+		final CreatedDestructable created = viewer.createdDestructables.get(destructable);
+		final GameObject row = viewer.allObjectData.getDestructibles().get(skin);
+		if ((created == null) || (row == null)) {
+			return;
+		}
+		removeDestructablePeer(viewer, destructable);
+		buildDestructablePeer(viewer, row, created.variation, new float[] { created.x, created.y, created.z },
+				(float) Math.toRadians(created.facing), (short) 100,
+				new float[] { created.scale, created.scale, created.scale }, destructable);
+	}
+
+	/**
+	 * @param skinId the type it looks like; its own when the data has no such one
+	 * @return false if the map's data has neither a doodad nor a destructable of this type
+	 */
+	static boolean createDestructableOrDoodad(final War3MapViewer viewer, final War3ID doodadId, final War3ID skinId,
+			final Warcraft3MapRuntimeObjectData modifications,
 			final int doodadVariation, final float[] location, final float facingRadians, final short lifePercent,
 			final float[] scale) {
 		GameObject row = modifications.getDoodads().get(doodadId);
@@ -446,15 +532,22 @@ final class MapViewerDoodads {
 			// the map is loading: the render thread makes the simulation's objects
 			SimThreadGuard.renderOwnsSimulation(true);
 			try {
-				createNewDestructable(viewer, doodadId, row, doodadVariation, location, facingRadians, lifePercent, scale);
+				createNewDestructable(viewer, doodadId, row, skinOf(modifications.getDestructibles(), row, skinId),
+						doodadVariation, location, facingRadians, lifePercent, scale);
 			}
 			finally {
 				SimThreadGuard.renderOwnsSimulation(false);
 			}
 		} else {
-			createDoodad(viewer, row, doodadVariation, location, facingRadians, scale);
+			createDoodad(viewer, row, skinOf(modifications.getDoodads(), row, skinId), doodadVariation, location,
+					facingRadians, scale);
 		}
 		return true;
+	}
+
+	private static GameObject skinOf(final ObjectData types, final GameObject row, final War3ID skinId) {
+		final GameObject skin = skinId.asStringValue().equals(row.getId()) ? row : types.get(skinId);
+		return skin == null ? row : skin;
 	}
 
 	private static boolean hasModelFile(final War3MapViewer viewer, final String path) {

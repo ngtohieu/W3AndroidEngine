@@ -59,7 +59,15 @@ final class CComputerCasting {
 	private static final int BEAT_TICKS = CTimer.wholeSteps(0.5f);
 	private static final int EASY_SPACING_TICKS = CTimer.wholeSteps(3f);
 	private static final int NORMAL_SPACING_TICKS = CTimer.wholeSteps(1f);
+	private static final int EASY_ITEM_TICKS = CTimer.wholeSteps(3.0f);
+	private static final int NORMAL_ITEM_TICKS = CTimer.wholeSteps(1.0f);
 	private static final int BLINK_AFTER_HURT_TICKS = CTimer.wholeSteps(5f);
+	private static final int CLUSTER_ROCKETS_TARGETS = 3;
+	private static final int FORKED_LIGHTNING_TARGETS = 4;
+	// Monsoon and Stampede.
+	private static final int STORM_TARGETS = 5;
+	/** Measured on 1.29: two are too few for Silence. How many are enough is not known; three is a guess. */
+	private static final int SILENCE_TARGETS = 3;
 	private static final float LOW_LIFE = 400;
 	private static final float FLIGHT_LIFE = 300;
 	private static final float HALF = 0.5f;
@@ -148,6 +156,19 @@ final class CComputerCasting {
 		}
 	}
 
+	/** An item a hero is about to use. */
+	private static final class ItemUse {
+		private final CUnit hero;
+		private final CItem item;
+		private final int dueTick;
+
+		private ItemUse(final CUnit hero, final CItem item, final int dueTick) {
+			this.hero = hero;
+			this.item = item;
+			this.dueTick = dueTick;
+		}
+	}
+
 	/** What stands around a point, as the conditions of the area spells see it. */
 	private static final class Around {
 		private int allies;
@@ -163,6 +184,10 @@ final class CComputerCasting {
 
 	private final List<Hit> hits = new ArrayList<>();
 	private final List<Cast> waiting = new ArrayList<>();
+	// Autocast answers that wait for their cooldown only, and those ordered and under way.
+	private final List<Cast> cooling = new ArrayList<>();
+	private final List<Cast> sent = new ArrayList<>();
+	private final List<ItemUse> items = new ArrayList<>();
 	private int[] nextCastTick = new int[0];
 	private Cast[] lastCast = new Cast[0];
 	private int players;
@@ -241,6 +266,9 @@ final class CComputerCasting {
 		if (this.players == 0) {
 			this.hits.clear();
 			this.waiting.clear();
+			this.cooling.clear();
+			this.sent.clear();
+			this.items.clear();
 			return;
 		}
 		if (this.nextCastTick.length != playerCount) {
@@ -254,7 +282,9 @@ final class CComputerCasting {
 				answerHit(game, hit);
 			}
 		}
+		castCooled(game);
 		castWaiting(game);
+		useDueItems(game);
 	}
 
 	private void answerHit(final CSimulation game, final Hit hit) {
@@ -405,6 +435,8 @@ final class CComputerCasting {
 		case OrderIds.whirlwind:
 		case OrderIds.immolation:
 		case OrderIds.deathpact:
+		case OrderIds.unyieldingguard:
+		case OrderIds.heroicchallenge:
 			return true;
 		default:
 			return false;
@@ -420,6 +452,9 @@ final class CComputerCasting {
 		switch (orderId) {
 		case OrderIds.divineshield:
 			return hit.attack && !self.isInvulnerable();
+		case OrderIds.unyieldingguard:
+		case OrderIds.heroicchallenge:
+			return hit.attack;
 		case OrderIds.avatar:
 			return (life <= (self.getMaximumLife() * HALF)) && (attackTarget(self) != null);
 		case OrderIds.mirrorimage:
@@ -507,7 +542,7 @@ final class CComputerCasting {
 
 	// Items.
 
-	private static void useItemsOnHit(final CSimulation game, final Hit hit) {
+	private void useItemsOnHit(final CSimulation game, final Hit hit) {
 		final CUnit hero = hit.victim;
 		final CAbilityInventory inventory = hero.getInventoryData();
 		if ((inventory == null) || isBusyCasting(hero)) {
@@ -520,7 +555,45 @@ final class CComputerCasting {
 			}
 			for (final CAbility ability : inventory.getItemAbilities(item)) {
 				if (isItemWorth(game, hit, ability)) {
-					useItem(game, hero, slot, null);
+					useLater(game, hero, slot, item);
+					break;
+				}
+			}
+		}
+	}
+
+	/** The computer takes a moment over its items: the longer, the easier it is. */
+	private void useLater(final CSimulation game, final CUnit hero, final int slot, final CItem item) {
+		final AIDifficulty difficulty = game.getPlayer(hero.getPlayerIndex()).getAIDifficulty();
+		if (difficulty == AIDifficulty.INSANE) {
+			useItem(game, hero, slot, null);
+			return;
+		}
+		for (int i = 0; i < this.items.size(); i++) {
+			final ItemUse use = this.items.get(i);
+			if ((use.hero == hero) && (use.item == item)) {
+				return;
+			}
+		}
+		this.items.add(new ItemUse(hero, item, game.getGameTurnTick()
+				+ ((difficulty == AIDifficulty.NEWBIE) ? EASY_ITEM_TICKS : NORMAL_ITEM_TICKS)));
+	}
+
+	private void useDueItems(final CSimulation game) {
+		for (int i = 0; i < this.items.size(); i++) {
+			final ItemUse use = this.items.get(i);
+			if (game.getGameTurnTick() < use.dueTick) {
+				continue;
+			}
+			this.items.remove(i--);
+			final CAbilityInventory inventory = use.hero.getInventoryData();
+			if (!isCasting(use.hero.getPlayerIndex()) || (inventory == null) || !isAble(use.hero)
+					|| isBusyCasting(use.hero)) {
+				continue;
+			}
+			for (int slot = 0; slot < inventory.getItemCapacity(); slot++) {
+				if (inventory.getItemInSlot(slot) == use.item) {
+					useItem(game, use.hero, slot, null);
 					break;
 				}
 			}
@@ -627,13 +700,14 @@ final class CComputerCasting {
 				continue;
 			}
 			if (!checked) {
-				if (!answersHits(caster) || enemy.isUnitAlly(game.getPlayer(caster.getPlayerIndex()))
+				if (!(answersHits(caster) || hasJustOrdered(game, caster)) || enemy.isUnitAlly(game.getPlayer(caster.getPlayerIndex()))
 						|| !enemy.isVisible(game, caster.getPlayerIndex())) {
 					return;
 				}
 				checked = true;
 			}
-			if (!isUsable(game, caster, ability, orderId)) {
+			// An autocast spell is ordered while it cools down too.
+			if (!(autocast && isCoolingDown(game, caster, ability)) && !isUsable(game, caster, ability, orderId)) {
 				continue;
 			}
 			if ((victim == caster) && ((orderId == OrderIds.innerfire) || (orderId == OrderIds.bloodlust))) {
@@ -643,9 +717,10 @@ final class CComputerCasting {
 			else if (autocast && (orderId != OrderIds.carrionscarabs)) {
 				// 1.29 asks before the damage is taken, so the hit that wounds a healthy unit brings it no healing yet.
 				final boolean helps = !hit.fromFullLife || ((orderId != OrderIds.heal) && (orderId != OrderIds.creepheal));
-				if ((victim != caster) && !queueIf(hit, helps && !isBeingCast(game, caster, orderId, victim), game, caster,
-						ability, orderId, victim)) {
-					queueIf(hit, !isBeingCast(game, caster, orderId, enemy), game, caster, ability, orderId, enemy);
+				// It does not wait its turn among the player's spells.
+				if ((victim != caster) && !castAtOnce(hit, helps && !isBeingCast(game, caster, orderId, victim), game,
+						caster, ability, orderId, victim)) {
+					castAtOnce(hit, !isBeingCast(game, caster, orderId, enemy), game, caster, ability, orderId, enemy);
 				}
 			}
 			else if (answerWith(game, caster, hit, ability, orderId)) {
@@ -657,8 +732,94 @@ final class CComputerCasting {
 	/** Whether another caster of the player is on the way with the same spell for the same target. */
 	private boolean isBeingCast(final CSimulation game, final CUnit caster, final int orderId, final CUnit target) {
 		final Cast last = this.lastCast[caster.getPlayerIndex()];
-		return (last != null) && (last.caster != caster) && (last.orderId == orderId) && (last.target == target)
-				&& isStillCasting(game, last);
+		if ((last != null) && (last.caster != caster) && (last.orderId == orderId) && (last.target == target)
+				&& isStillCasting(game, last)) {
+			return true;
+		}
+		for (int i = 0; i < this.sent.size(); i++) {
+			final Cast cast = this.sent.get(i);
+			if ((cast.caster != caster) && (cast.caster.getPlayerIndex() == caster.getPlayerIndex())
+					&& (cast.orderId == orderId) && (cast.target == target) && isStillCasting(game, cast)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean castAtOnce(final Hit hit, final boolean condition, final CSimulation game, final CUnit caster,
+			final CAbility ability, final int orderId, final CUnit target) {
+		if (!condition || hit.hadBuffOf(ability, target) || !isTarget(game, caster, ability, orderId, target, hit)) {
+			return false;
+		}
+		final Cast cast = new Cast(caster, ability, orderId, target, hit, game.getGameTurnTick());
+		for (int i = this.cooling.size() - 1; i >= 0; i--) {
+			if (this.cooling.get(i).caster == caster) {
+				this.cooling.remove(i);
+			}
+		}
+		if (isCoolingDown(game, caster, ability)) {
+			this.cooling.add(cast);
+		}
+		else {
+			send(game, cast);
+		}
+		return true;
+	}
+
+	private void send(final CSimulation game, final Cast cast) {
+		if (!cast.caster.order(game, cast.orderId, cast.target, true)) {
+			return;
+		}
+		for (int i = this.sent.size() - 1; i >= 0; i--) {
+			final Cast earlier = this.sent.get(i);
+			if ((earlier.caster == cast.caster) || !isStillCasting(game, earlier)) {
+				this.sent.remove(i);
+			}
+		}
+		this.sent.add(cast);
+	}
+
+	private void castCooled(final CSimulation game) {
+		for (int i = 0; i < this.cooling.size(); i++) {
+			final Cast cast = this.cooling.get(i);
+			final CUnit caster = cast.caster;
+			if (!caster.isDead() && isCoolingDown(game, caster, cast.ability)) {
+				continue;
+			}
+			this.cooling.remove(i--);
+			if (isCasting(caster.getPlayerIndex()) && answersHits(caster) && canStillCast(game, cast)) {
+				send(game, cast);
+			}
+		}
+	}
+
+	private static boolean canStillCast(final CSimulation game, final Cast cast) {
+		final CUnit caster = cast.caster;
+		return !cast.ability.isDisabled() && caster.getAbilities().contains(cast.ability)
+				&& isUsable(game, caster, cast.ability, cast.orderId)
+				&& isTarget(game, caster, cast.ability, cast.orderId, cast.target, cast.hit);
+	}
+
+	/** A spell ordered in this very step has not begun: he answers the next hit as before. */
+	private boolean hasJustOrdered(final CSimulation game, final CUnit caster) {
+		for (int i = 0; i < this.sent.size(); i++) {
+			final Cast cast = this.sent.get(i);
+			if (cast.caster == caster) {
+				return (cast.queuedTick == game.getGameTurnTick()) && (caster.getCurrentOrderId() == cast.orderId);
+			}
+		}
+		return false;
+	}
+
+	/** The paced spell of a caster stays in the list while a spell that casts itself has him busy. */
+	private boolean isAutocasting(final CSimulation game, final CUnit caster) {
+		for (int i = 0; i < this.sent.size(); i++) {
+			final Cast cast = this.sent.get(i);
+			if (cast.caster == caster) {
+				return isBusyCasting(caster) && isStillCasting(game, cast);
+			}
+		}
+		return false;
 	}
 
 	private static boolean isAutocastOn(final CAbility ability) {
@@ -672,6 +833,18 @@ final class CComputerCasting {
 
 	private static boolean isAnswer(final int orderId) {
 		switch (orderId) {
+		case OrderIds.valiantcharge:
+		case OrderIds.batteringram:
+		case OrderIds.sweepingstrike:
+		case OrderIds.relentlesscleave:
+		case OrderIds.holywrath:
+		case OrderIds.heroicslash:
+		case OrderIds.witheringfire:
+		case OrderIds.apprehend:
+		case OrderIds.mindcontrol:
+		case OrderIds.headsplitter:
+		case OrderIds.inspirecourage:
+		case OrderIds.warcry:
 		case OrderIds.thunderbolt:
 		case OrderIds.firebolt:
 		case OrderIds.thunderclap:
@@ -740,6 +913,12 @@ final class CComputerCasting {
 		case OrderIds.unstableconcoction:
 		case OrderIds.berserk:
 		case OrderIds.healingward:
+		case OrderIds.acidbomb:
+		case OrderIds.soulburn:
+		case OrderIds.clusterrockets:
+		case OrderIds.forkedlightning:
+		case OrderIds.monsoon:
+		case OrderIds.stampede:
 		case OrderIds.innerfire:
 		case OrderIds.bloodlust:
 			return true;
@@ -765,6 +944,24 @@ final class CComputerCasting {
 		final float enemyLife = enemy.getLife();
 		final float dataA = data(game, ability, AbilityFields.DATA_A);
 		switch (orderId) {
+		case OrderIds.valiantcharge:
+		case OrderIds.batteringram:
+		case OrderIds.sweepingstrike:
+		case OrderIds.relentlesscleave:
+		case OrderIds.holywrath:
+		case OrderIds.heroicslash:
+		case OrderIds.witheringfire:
+		case OrderIds.apprehend:
+			queueIf(hit, !enemy.isBuilding(), game, caster, ability, orderId, enemy);
+			return false;
+		case OrderIds.mindcontrol:
+			queueIf(hit, !enemyHero && (enemyLife >= LOW_LIFE), game, caster, ability, orderId, enemy);
+			return false;
+		case OrderIds.headsplitter:
+			return (attackTarget(caster) != null) && caster.order(game, orderId, null, true);
+		case OrderIds.inspirecourage:
+		case OrderIds.warcry:
+			return (aroundSelf(game, caster, ability).attackers >= 2) && caster.order(game, orderId, null, true);
 		case OrderIds.thunderbolt:
 		case OrderIds.firebolt:
 			queueIf(hit, enemyHero || (own && (((enemyLife >= (50 + dataA)) && (enemyLife <= (150 + dataA)))
@@ -786,6 +983,16 @@ final class CComputerCasting {
 					enemy);
 			return false;
 		}
+		case OrderIds.acidbomb:
+		case OrderIds.soulburn:
+			queueIf(hit, own && enemyHero, game, caster, ability, orderId, enemy);
+			return false;
+		case OrderIds.clusterrockets:
+		case OrderIds.forkedlightning:
+		case OrderIds.monsoon:
+		case OrderIds.stampede:
+			queueIf(hit, own && isCrowdWorth(game, caster, enemy, ability, orderId), game, caster, ability, orderId, enemy);
+			return false;
 		case OrderIds.frostnova:
 			queueIf(hit, enemyHero || ((enemyLife >= dataA)
 					&& (aroundUnit(game, caster, enemy, ability).attackers >= (ownLow ? 1 : 3))), game, caster, ability,
@@ -928,8 +1135,10 @@ final class CComputerCasting {
 			queueIf(hit, !enemyHero && (enemyLife > 400), game, caster, ability, orderId, enemy);
 			return false;
 		case OrderIds.polymorph:
-			// Measured: not on units without mana, so a Sorceress keeps her own for Slow.
-			queueIf(hit, !enemyHero && (enemy.getMana() >= 100), game, caster, ability, orderId, enemy);
+			// Measured: not on a Footman, so a Sorceress keeps her own for Slow. Of the units without mana only the
+			// strong ones are worth it.
+			queueIf(hit, !enemyHero && ((enemy.getMana() >= 100)
+					|| ((enemy.getMaximumMana() <= 0) && (enemyLife > 450))), game, caster, ability, orderId, enemy);
 			return false;
 		case OrderIds.unholyfrenzy:
 			queueIf(hit, (damagePerSecond(victim) >= STRONG_DAMAGE_PER_SECOND)
@@ -1001,7 +1210,12 @@ final class CComputerCasting {
 			queueIf(hit, (enemyLife >= LOW_LIFE) || (own && (casterLife <= LOW_LIFE)), game, caster, ability, orderId,
 					enemy);
 			return false;
-		case OrderIds.silence:
+		case OrderIds.silence: {
+			final Around count = aroundUnit(game, caster, enemy, ability);
+			queueIf(hit, !enemyHero && (enemy.getMana() >= 75) && (enemyLife >= 100)
+					&& ((count.enemies - count.enemyStructures) >= SILENCE_TARGETS), game, caster, ability, orderId, enemy);
+			return false;
+		}
 		case OrderIds.drunkenhaze:
 			queueIf(hit, !enemyHero && (enemy.getMana() >= 75) && (enemyLife >= 100), game, caster, ability, orderId, enemy);
 			return false;
@@ -1026,7 +1240,7 @@ final class CComputerCasting {
 				&& queueIf(hit, isHurtBy(victim, hit.lifeOf(victim), healing, lastLife), game, caster, ability, orderId, victim)) {
 			return;
 		}
-		if ((victim == caster) || (caster.getMana() >= (3 * manaCost(game, ability)))) {
+		if ((victim == caster) || (caster.getMana() >= (3 * manaCost(game, caster, ability)))) {
 			final float damage = healing * HALF;
 			queueIf(hit, isHero(enemy) || (((enemy.getLife() - 50) < damage) && ((enemy.getLife() - 20) > damage)), game,
 					caster, ability, orderId, enemy);
@@ -1042,7 +1256,8 @@ final class CComputerCasting {
 	private static boolean keepsManaForNova(final CSimulation game, final CUnit caster, final CAbility armor) {
 		for (final CAbility ability : caster.getAbilities()) {
 			if (spellOrder(ability) == OrderIds.frostnova) {
-				return caster.getMana() >= (manaCost(game, armor) + manaCost(game, ability));
+				return caster.getMana() >= (manaCost(game, caster, armor)
+						+ manaCost(game, caster, ability));
 			}
 		}
 		return true;
@@ -1102,9 +1317,8 @@ final class CComputerCasting {
 		final CUnit victim = hit.victim;
 		final float victimLife = hit.lifeOf(victim);
 		final CAbility rejuvenation = usableSpell(game, caster, OrderIds.rejuvination);
-		final boolean rejuvenates = (rejuvenation != null) && (((victimLife <= 200)
-				&& (victim.getMaximumLife() >= 400) && (victim.getMaximumLife() <= 600))
-				|| ((victim.getMaximumLife() - victimLife) >= data(game, rejuvenation, AbilityFields.DATA_A)));
+		final boolean rejuvenates = (rejuvenation != null)
+				&& isRejuvenationDue(game, rejuvenation, victim, victimLife);
 		if (orderId == OrderIds.rejuvination) {
 			queueIf(hit, rejuvenates, game, caster, ability, orderId, victim);
 			return false;
@@ -1113,14 +1327,31 @@ final class CComputerCasting {
 			return false;
 		}
 		final CAbility roar = usableSpell(game, caster, OrderIds.roar);
-		final Around count = (roar == null) ? null : aroundSelf(game, caster, roar);
-		final boolean roars = (count != null) && (count.allies > 2) && (count.enemies > 0);
+		final boolean roars = (roar != null) && hasCompanyToRoar(game, caster, roar);
 		if (orderId == OrderIds.roar) {
 			return roars && (enemy.getLife() >= 200) && !CCreepCastAbility.hasSpellBuff(ability, caster)
 					&& !hit.hadBuffOf(ability, caster)
 					&& caster.order(game, orderId, null, true);
 		}
 		return (rejuvenation == null) && (roar == null) && !hasRicherDruidNear(game, caster) && caster.order(game, orderId, null, true);
+	}
+
+	/** Roar is for at least three allies with an enemy about. */
+	static boolean hasCompanyToRoar(final CSimulation game, final CUnit caster, final CAbility roar) {
+		final Around count = aroundSelf(game, caster, roar);
+		return (count.allies > 2) && (count.enemies > 0);
+	}
+
+	/** Whether the caster has a Rejuvenation it can cast and the hurt unit is one for it: that comes before Roar. */
+	static boolean hasRejuvenationDue(final CSimulation game, final CUnit caster, final CUnit victim) {
+		final CAbility rejuvenation = usableSpell(game, caster, OrderIds.rejuvination);
+		return (rejuvenation != null) && isRejuvenationDue(game, rejuvenation, victim, victim.getLife());
+	}
+
+	private static boolean isRejuvenationDue(final CSimulation game, final CAbility rejuvenation, final CUnit victim,
+			final float life) {
+		return ((life <= 200) && (victim.getMaximumLife() >= 400) && (victim.getMaximumLife() <= 600))
+				|| ((victim.getMaximumLife() - life) >= data(game, rejuvenation, AbilityFields.DATA_A));
 	}
 
 	private static CAbility usableSpell(final CSimulation game, final CUnit caster, final int orderId) {
@@ -1189,6 +1420,24 @@ final class CComputerCasting {
 			final CAbility ability) {
 		final Around count = aroundUnit(game, caster, enemy, ability);
 		return (count.standingEnemies >= 2) && ((2 * count.allies) <= count.enemies);
+	}
+
+	/**
+	 * Measured: how many enemy units it takes, those standing by included, and which spells count the flying ones.
+	 * Where they are counted is not: here within the spell's area around the attacker, like the other area spells.
+	 */
+	private static boolean isCrowdWorth(final CSimulation game, final CUnit caster, final CUnit enemy,
+			final CAbility ability, final int orderId) {
+		final Around count = aroundUnit(game, caster, enemy, ability);
+		final int groundUnits = count.groundEnemies - count.groundStructures;
+		switch (orderId) {
+		case OrderIds.clusterrockets:
+			return groundUnits >= CLUSTER_ROCKETS_TARGETS;
+		case OrderIds.forkedlightning:
+			return groundUnits >= FORKED_LIGHTNING_TARGETS;
+		default:
+			return (count.enemies - count.enemyStructures) >= STORM_TARGETS;
+		}
 	}
 
 	private static boolean isLandingWorth(final CSimulation game, final CUnit caster, final CUnit enemy,
@@ -1654,11 +1903,11 @@ final class CComputerCasting {
 			if ((cast.after != null) && isBusyCasting(caster) && (caster.getCurrentOrderId() == cast.after.orderId)) {
 				continue;
 			}
+			if (isAutocasting(game, caster)) {
+				continue;
+			}
 			this.waiting.remove(i--);
-			if (!isCasting(playerIndex) || !answersHits(caster) || cast.ability.isDisabled()
-					|| !caster.getAbilities().contains(cast.ability)
-					|| !isUsable(game, caster, cast.ability, cast.orderId)
-					|| !isTarget(game, caster, cast.ability, cast.orderId, cast.target, cast.hit)) {
+			if (!isCasting(playerIndex) || !answersHits(caster) || !canStillCast(game, cast)) {
 				continue;
 			}
 			// Measured on 1.29: the spells on the ground (Flame Strike, Blizzard, Inferno) are ordered on the unit as well.
@@ -1859,8 +2108,8 @@ final class CComputerCasting {
 				: AbilityFields.DURATION);
 	}
 
-	private static float manaCost(final CSimulation game, final CAbility ability) {
-		return data(game, ability, AbilityFields.MANA_COST);
+	private static int manaCost(final CSimulation game, final CUnit caster, final CAbility ability) {
+		return CReleaseCheats.manaCost(game, caster, (int) data(game, ability, AbilityFields.MANA_COST));
 	}
 
 	private static float area(final CSimulation game, final CAbility ability) {

@@ -9,7 +9,6 @@ import java.util.List;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.InputProcessor;
-import com.badlogic.gdx.graphics.Camera;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
@@ -109,6 +108,7 @@ final class GameFingers implements AutoCloseable {
 		TestObjects.set(this.ui, "meleeUIMinimap", new MeleeUIMinimap(new Rectangle(18.75f, 13.75f, 278.75f, 276.25f),
 				new Rectangle(-1000, -1000, 2000, 2000), null, new Texture[0], null));
 		TestObjects.set(this.ui, "musicPlayer", MusicPlayer.DO_NOTHING);
+		TestObjects.set(this.ui, "stickGate", new ArenaStickGate());
 		TestObjects.set(this.ui, "touchScrollRect", new Rectangle());
 		final BuffBarIcon[] buffs = new BuffBarIcon[MeleeUI.BUFF_DISPLAY_MAX];
 		for (int i = 0; i < buffs.length; i++) {
@@ -244,8 +244,7 @@ final class GameFingers implements AutoCloseable {
 		}
 		TestObjects.set(bar, "rowCount", TouchHudGeometry.GROUP_SLOTS);
 		bar.columnLeft();
-		TestObjects.set(bar, "rowSize", TestObjects.call(bar, "rowSize", new Class<?>[] { int.class },
-				TouchHudGeometry.GROUP_SLOTS));
+		TestObjects.call(bar, "arrange", new Class<?>[] { int.class }, TouchHudGeometry.GROUP_SLOTS);
 		TestObjects.set(this.ui.groups, "controlGroupBar", bar);
 	}
 
@@ -353,10 +352,7 @@ final class GameFingers implements AutoCloseable {
 	/** The stage's camera does not work out what it shows. */
 	private HudViewport look() {
 		final HudViewport viewport = this.windows.hud.stage.viewport;
-		final Camera camera = viewport.getCamera();
-		camera.combined.setToOrtho2D(camera.position.x - (viewport.getWorldWidth() / 2),
-				camera.position.y - (viewport.getWorldHeight() / 2), viewport.getWorldWidth(), viewport.getWorldHeight());
-		camera.invProjectionView.set(camera.combined).inv();
+		this.windows.hud.look();
 		return viewport;
 	}
 
@@ -367,8 +363,7 @@ final class GameFingers implements AutoCloseable {
 		if (this.ui.touchRing(stick)) {
 			final ThumbRing ring = new ThumbRing(0);
 			ring.place(stick[0], stick[1], stick[2]);
-			if (ring.contains(x, y)
-					&& (ring.isDrawnAt(x, y) || !this.ui.isOverClickableUi(Math.round(x), Math.round(y)))) {
+			if (ring.takes(x, y, TouchTarget.of(Gdx.input.getInputProcessor()))) {
 				return "the stick";
 			}
 		}

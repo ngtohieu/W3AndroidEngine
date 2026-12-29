@@ -507,11 +507,11 @@ class ItemCastingTimeTest {
 	void aPausedHeroUsesTheItemWhenItIsUnpaused() {
 		final Cast cast = noTargetItem(0.6f).use(true);
 		cast.step(5);
-		cast.unit.setPaused(true);
+		cast.unit.setPaused(true, cast.game);
 		cast.step(20);
 		cast.assertLog("CHANNEL@0");
 		cast.assertWaiting();
-		cast.unit.setPaused(false);
+		cast.unit.setPaused(false, cast.game);
 		cast.step(1);
 		cast.assertLog("CHANNEL@0", "CAST@26", "EFFECT@26", "action@26", "FINISH@26", "ENDCAST@26", "USE@26");
 		assertEquals(CHARGES - 1, cast.item.getCharges());
@@ -664,7 +664,7 @@ class ItemCastingTimeTest {
 		for (final Cast cast : Arrays.asList(noTargetItem(0), new Cast(0.6f, true, true, true), ignoresTime)) {
 			final CBehavior before = cast.unit.getCurrentBehavior();
 			cast.use(true);
-			cast.assertLog("action@0", "CHANNEL@0", "CAST@0", "EFFECT@0", "FINISH@0", "ENDCAST@0", "USE@0");
+			cast.assertLog("CHANNEL@0", "CAST@0", "EFFECT@0", "action@0", "FINISH@0", "ENDCAST@0", "USE@0");
 			assertSame(before, cast.unit.getCurrentBehavior());
 			assertEquals(0, cast.unit.getCurrentOrderId());
 			assertEquals(CHARGES - 1, cast.item.getCharges());
@@ -697,6 +697,20 @@ class ItemCastingTimeTest {
 			cast.use(false);
 			assertEquals(0, cast.ability.getCooldownRemainingTicks(cast.game, cast.unit), event.name());
 		}
+	}
+
+	@Test
+	void anItemTakenAwayInTheFinishEventCoolsDownOnce() {
+		final Cast cast = noTargetItem(0);
+		final float[] left = { 0 };
+		cast.unit.script.put(JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, () -> {
+			left[0] = cast.ability.getCooldownRemainingTicks(cast.game, cast.unit);
+			cast.ability.resetCooldown(cast.game, cast.unit);
+			cast.ability.setItemAbility(null, -1);
+		});
+		cast.use(false);
+		assertEquals(true, left[0] > 0);
+		assertEquals(0, cast.ability.getCooldownRemainingTicks(cast.game, cast.unit));
 	}
 
 	/** The cooldown that would refuse it has not started yet. */

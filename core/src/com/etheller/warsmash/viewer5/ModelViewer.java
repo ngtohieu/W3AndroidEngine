@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -17,6 +18,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,9 +36,12 @@ import com.etheller.warsmash.common.FetchDataTypeName;
 import com.etheller.warsmash.common.LoadGenericCallback;
 import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.GraphicsSet;
+import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.datasources.IndependentStream;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.handlers.w3x.DialogueLabels;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.gl.ClientBuffer;
@@ -57,6 +64,8 @@ public abstract class ModelViewer {
 	public Map<String, Resource> fetchCache;
 	private final Map<String, String> foundSources = new HashMap<>();
 	private DataSource foundSourcesData;
+	private DialogueLabels dialogueLabels;
+	private DataSource dialogueLabelsData;
 	private final MissingSources missingSources = new MissingSources();
 	public int frameTime;
 	public GL20 gl;
@@ -84,6 +93,7 @@ public abstract class ModelViewer {
 	private int textureSkippedLevels;
 	private boolean textureCompression;
 	private boolean blockTextures;
+	private boolean textureSizesOnly;
 	private long textureBytes;
 	/** The bytes of model textures above which those not drawn for a while are let go, 0 for no budget. */
 	private long textureBudget;
@@ -109,6 +119,28 @@ public abstract class ModelViewer {
 	private final Set<String> evictedModelKeys = new HashSet<>();
 	private final TextureLoadQueue deferredTextureLoads = new TextureLoadQueue(TextureWorkers.EXECUTOR,
 			TextureWorkers.THREADS, TextureWorkers.READY_BYTES);
+
+	/**
+	 * The helpers that read the textures back when the app returns: most of the seconds of that wait are decoding, which
+	 * a phone's cores share. Their threads end when there is nothing left for them.
+	 */
+	private static final class RestoreWorkers {
+		static final int THREADS = restoreThreads(TextureWorkers.THREADS, Runtime.getRuntime().availableProcessors());
+		static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(THREADS, THREADS, 10, TimeUnit.SECONDS,
+				new LinkedBlockingQueue<>(), runnable -> {
+					final Thread thread = new Thread(runnable, "texture-restore");
+					thread.setDaemon(true);
+					return thread;
+				});
+		static {
+			EXECUTOR.allowCoreThreadTimeOut(true);
+		}
+	}
+
+	/** Half the cores, four at most: more bring little and each holds a decoded texture. */
+	static int restoreThreads(final int loadThreads, final int cores) {
+		return Math.max(loadThreads, Math.min(4, cores / 2));
+	}
 
 	public ModelViewer(final DataSource dataSource, final CanvasProvider canvas) {
 		this.dataSource = dataSource;
@@ -549,6 +581,7 @@ public abstract class ModelViewer {
 		model.setUrgent(false);
 		model.preloadedInstances = new ArrayList<>();
 		model.waitingLoaded = 0;
+		model.placeUnmade();
 		final long nanos = model.buildNanos;
 		model.buildNanos = 0;
 		if (PerfStats.ENABLED) {
@@ -652,6 +685,17 @@ public abstract class ModelViewer {
 		return TextureWorkers.EXECUTOR.submit(decoder);
 	}
 
+	/**
+	 * Set where nothing of this viewer is ever drawn: of a texture file only the size is then read, not the picture.
+	 */
+	public final void setTextureSizesOnly(final boolean textureSizesOnly) {
+		this.textureSizesOnly = textureSizesOnly;
+	}
+
+	final boolean isTextureSizesOnly() {
+		return this.textureSizesOnly;
+	}
+
 	public boolean isTextureCompression() {
 		return this.textureCompression;
 	}
@@ -733,6 +777,11 @@ public abstract class ModelViewer {
 			}
 		}
 		this.restoring.addAll(wanted);
+		// Nothing else runs while the game waits for these, and what is let go leaves room for more of them at once. The
+		// queue still keeps to one helper while the heap is short.
+		if (!wanted.isEmpty()) {
+			this.deferredTextureLoads.setHelpers(RestoreWorkers.EXECUTOR, RestoreWorkers.THREADS);
+		}
 		// The ones drawn last are on the screen: they are read before the first frame, as far as the budget goes, and
 		// the rest on helper threads while their small stand-ins are drawn.
 		wanted.sort((a, b) -> Integer.compare(b.getLastUsedFrame(), a.getLastUsedFrame()));
@@ -749,7 +798,15 @@ public abstract class ModelViewer {
 	 */
 	public boolean isRestoringTextures() {
 		this.restoring.removeIf(RawOpenGLTextureResource::isBack);
+		if (this.restoring.isEmpty()) {
+			endRestoringTextures();
+		}
 		return !this.restoring.isEmpty();
+	}
+
+	/** Goes back to the helpers of a game that is drawn, whether or not all textures are back. */
+	public void endRestoringTextures() {
+		this.deferredTextureLoads.setHelpers(TextureWorkers.EXECUTOR, TextureWorkers.THREADS);
 	}
 
 	/** How many textures read again on the app's return are not back yet. */
@@ -793,6 +850,25 @@ public abstract class ModelViewer {
 
 	public void setDataSource(final DataSource dataSource) {
 		this.dataSource = dataSource;
+	}
+
+	/** Whether the models are those of the Reforged HD package (not Classic, not DE). */
+	public boolean isHdGraphics() {
+		return LayeredDataSource.graphicsOf(this.dataSource) == GraphicsSet.REFORGED;
+	}
+
+	/** The labels that newer sound tables name in place of files, read once for the data source. */
+	public DialogueLabels getDialogueLabels() {
+		if (this.dialogueLabelsData != this.dataSource) {
+			try {
+				this.dialogueLabels = new DialogueLabels(this.dataSource);
+			}
+			catch (final IOException e) {
+				throw new UncheckedIOException(e);
+			}
+			this.dialogueLabelsData = this.dataSource;
+		}
+		return this.dialogueLabels;
 	}
 
 	public boolean enableAudio() {

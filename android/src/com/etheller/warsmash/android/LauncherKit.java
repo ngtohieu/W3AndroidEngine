@@ -176,6 +176,10 @@ final class LauncherKit {
 				return;
 			}
 			this.source.set(column * s, row * s, (column + 1) * s, (row + 1) * s);
+			final float corner = Math.min(this.border, Math.min(getBounds().width(), getBounds().height()) / 2f);
+			if ((column == 1) && SkinArt.middleCut(getBounds().width(), corner)) {
+				this.source.set(s - 1, row * s, s, (row + 1) * s);
+			}
 			this.target.set(left, top, right, bottom);
 			canvas.drawBitmap(this.nine, this.source, this.target, this.paint);
 		}
@@ -352,7 +356,7 @@ final class LauncherKit {
 
 		/** The text of a button at rest: gold on the classic button, light parchment on the Reforged one. */
 		static int restText(final SkinCache.Art art) {
-			return SkinArt.Palette.of(art.reforged()).buttonText;
+			return art.palette().buttonText;
 		}
 
 		/**

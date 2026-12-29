@@ -13,6 +13,7 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.input.touch.TouchHudDivider;
 import com.etheller.warsmash.input.touch.TouchHudEditor;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
@@ -59,6 +60,11 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 		 */
 		default boolean abilitiesUsual(final float[] screen, final float[] out) {
 			return false;
+		}
+
+		/** Where those round buttons stop at the control groups. */
+		default TouchHudDivider abilitiesDivider() {
+			return null;
 		}
 	}
 
@@ -141,6 +147,7 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 			if (this.host.abilitiesUsual(this.screen, this.abilitiesRect)) {
 				this.editor.setUsual(Element.ABILITIES, this.abilitiesRect[0], this.abilitiesRect[1],
 						this.abilitiesRect[2], this.abilitiesRect[3]);
+				this.editor.setDivider(this.host.abilitiesDivider());
 				this.editor.restrictTo(Element.STICK, Element.ABILITIES);
 			}
 			else {

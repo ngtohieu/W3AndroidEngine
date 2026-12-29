@@ -8,6 +8,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.LongMap;
@@ -120,6 +121,7 @@ class ProductionTestGame extends CSimulation {
 		TestObjects.set(game, "sharedVisions", new LongMap<>());
 		TestObjects.set(game, "unitInRangeEvents", new ArrayList<>());
 		TestObjects.set(game, "gameTurnTick", 100);
+		TestObjects.set(game, "seededRandom", new Random(1));
 		TestObjects.set(game, "timerFiringExactTime", Double.NaN);
 		TestObjects.set(game, "cheatBuildSpeed", 1f);
 		final CGameplayConstants constants = TestObjects.allocate(CGameplayConstants.class);

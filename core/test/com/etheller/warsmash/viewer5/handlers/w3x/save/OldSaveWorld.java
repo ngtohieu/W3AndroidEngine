@@ -33,6 +33,7 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
+import com.etheller.warsmash.testing.BehaviorsAhead;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
@@ -269,6 +270,11 @@ public final class OldSaveWorld {
 	interface Ground {
 		short pathing(int cellX, int cellY);
 
+		/** How many cells the map is wide and high. */
+		default int cells() {
+			return CELLS;
+		}
+
 		default int layer(final int column, final int row) {
 			return 2;
 		}
@@ -279,26 +285,30 @@ public final class OldSaveWorld {
 	}
 
 	static final Ground FLAT = (cellX, cellY) -> 0;
+	private static byte[] flatTerrain;
 
 	static CSimulation createSimulation(final War3MapConfig config, final String misc, final String units,
 			final String items, final String destructables, final String abilities, final String upgrades,
 			final SimulationRenderController renderer, final Ground ground) throws IOException {
 		final War3MapWpm wpm = new War3MapWpm(null);
-		wpm.getSize()[0] = CELLS;
-		wpm.getSize()[1] = CELLS;
-		final short[] pathing = new short[CELLS * CELLS];
+		final int cells = ground.cells();
+		wpm.getSize()[0] = cells;
+		wpm.getSize()[1] = cells;
+		final short[] pathing = new short[cells * cells];
 		for (int i = 0; i < pathing.length; i++) {
-			pathing[i] = ground.pathing(i % CELLS, i / CELLS);
+			pathing[i] = ground.pathing(i % cells, i / cells);
 		}
 		wpm.setPathing(pathing);
 		final CPathingTextures textures = new CPathingTextures(null);
 		@SuppressWarnings("unchecked")
 		final Map<String, ArgbImage> known = (Map<String, ArgbImage>) TestObjects.get(textures, "textures");
 		known.put("own4", footprint(4));
+		known.put("yard12", yard(12, 2));
+		BehaviorsAhead.handToNextWorld();
 		return new CSimulation(config, 25, 1, gameData(), table(misc), objects(units), objects(items),
 				objects(destructables), objects(abilities), objects(upgrades), new DataTable(StringBundle.EMPTY),
 				renderer, textures, new PathingGrid(wpm, new float[] { 0, 0 }),
-				terrain(ground), new Rectangle(0, 0, CELLS * 32, CELLS * 32), new Random(7), proxy(
+				terrain(ground), new Rectangle(0, 0, cells * 32, cells * 32), new Random(7), proxy(
 						CommandErrorListener.class));
 	}
 
@@ -309,8 +319,27 @@ public final class OldSaveWorld {
 		return new ArgbImage(size, size, cells);
 	}
 
+	/** The same with a border that is walked on, but not built on. */
+	static ArgbImage yard(final int size, final int border) {
+		final int[] cells = new int[size * size];
+		for (int i = 0; i < cells.length; i++) {
+			final int inside = Math.min(Math.min(i % size, i / size),
+					size - 1 - Math.max(i % size, i / size));
+			cells[i] = inside < border ? 0xFF0000FF : 0xFFFF00FF;
+		}
+		return new ArgbImage(size, size, cells);
+	}
+
 	private static CTerrainData terrain(final Ground ground) throws IOException {
-		final int corners = (CELLS / 4) + 1;
+		if ((ground == FLAT) && (flatTerrain == null)) {
+			flatTerrain = terrainFile(FLAT);
+		}
+		return new CTerrainData(new War3MapW3e(new LittleEndianDataInputStream(
+				new ByteArrayInputStream(ground == FLAT ? flatTerrain : terrainFile(ground)))), 'L');
+	}
+
+	private static byte[] terrainFile(final Ground ground) throws IOException {
+		final int corners = (ground.cells() / 4) + 1;
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (LittleEndianDataOutputStream out = new LittleEndianDataOutputStream(bytes)) {
 			ParseUtils.writeWar3ID(out, War3ID.fromString("W3E!"));
@@ -332,8 +361,7 @@ public final class OldSaveWorld {
 				out.write(ground.layer(i % corners, i / corners));
 			}
 		}
-		return new CTerrainData(
-				new War3MapW3e(new LittleEndianDataInputStream(new ByteArrayInputStream(bytes.toByteArray()))), 'L');
+		return bytes.toByteArray();
 	}
 
 	/** Does nothing, whatever it is asked. */

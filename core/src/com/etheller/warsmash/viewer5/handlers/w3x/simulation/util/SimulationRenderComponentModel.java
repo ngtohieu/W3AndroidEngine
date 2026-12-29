@@ -12,4 +12,9 @@ public interface SimulationRenderComponentModel extends SimulationRenderComponen
 	};
 
 	void setHeight(float height);
+
+	/** Takes the model off the picture now, without its death animation and the particles it has out. */
+	default void removeAtOnce() {
+		remove();
+	}
 }

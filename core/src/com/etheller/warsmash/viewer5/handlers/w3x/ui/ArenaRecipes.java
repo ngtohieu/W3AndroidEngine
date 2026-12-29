@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.etheller.warsmash.util.KeyMarks;
+
 /**
  * What the shop window of the Hero Arena console reads from the tooltips of the goods. Warcraft III has no recipes:
  * maps join items by triggers, and a map like DotA names the parts in the tooltip under "Requires:", a part a line
@@ -59,7 +61,7 @@ final class ArenaRecipes {
 	 * ("Purchase", "Hire"), its hotkey and a price after a dash.
 	 */
 	static String name(final String tip) {
-		String name = plain(tip).trim();
+		String name = KeyMarks.without(plain(tip).trim());
 		final String lower = name.toLowerCase(Locale.ROOT);
 		for (final String verb : VERBS) {
 			if (lower.startsWith(verb)) {

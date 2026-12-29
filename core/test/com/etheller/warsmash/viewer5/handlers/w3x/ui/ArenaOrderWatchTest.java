@@ -22,6 +22,7 @@ class ArenaOrderWatchTest {
 	private final List<String> passed = new ArrayList<>();
 	private final List<Object[]> passedArguments = new ArrayList<>();
 	private final List<Integer> acted = new ArrayList<>();
+	private int actions;
 
 	private CPlayerUnitOrderListener watch() {
 		final CPlayerUnitOrderListener delegate = (CPlayerUnitOrderListener) Proxy.newProxyInstance(
@@ -31,7 +32,16 @@ class ArenaOrderWatchTest {
 					this.passedArguments.add(args == null ? new Object[0] : args);
 					return null;
 				});
-		return new ArenaOrderWatch(delegate, this.acted::add);
+		return new ArenaOrderWatch(delegate, this.acted::add, new ArenaOrderWatch.Orders() {
+			@Override
+			public void targetOrder(final int unitHandleId, final int abilityHandleId, final int orderId,
+					final int targetHandleId) {
+			}
+
+			@Override
+			public void otherOrder(final int unitHandleId, final int abilityHandleId, final int orderId) {
+			}
+		}, () -> this.actions++);
 	}
 
 	private static Object sample(final Class<?> type, final int index) {
@@ -90,6 +100,14 @@ class ArenaOrderWatchTest {
 		watch.issueGroupPointOrder(new int[] { 6, 7 }, new int[] { 0, 0 }, 0, new float[2], new float[2], false);
 		watch.selectUnits(new int[] { 95 }, new int[] { 8 });
 		assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), this.acted);
+		assertEquals(7, this.actions, "one for each order and selection, however many units");
+		watch.unitCancelTrainingItem(5, 0);
+		assertEquals(8, this.actions);
+		watch.chatMessage(0, 0, "hi");
+		watch.minimapSignal(1, 1);
+		watch.mouseEvent(1, 1, 1, 1);
+		watch.keyEvent(1, 1, true);
+		assertEquals(8, this.actions);
 	}
 
 	@Test
@@ -114,6 +132,7 @@ class ArenaOrderWatchTest {
 					public void otherOrder(final int unitHandleId, final int abilityHandleId, final int orderId) {
 						orders.add("other " + unitHandleId + " " + abilityHandleId + " " + orderId);
 					}
+				}, () -> {
 				});
 		watch.issueTargetOrder(1, 2, 3, 99, false);
 		watch.issuePointOrder(4, 5, 6, 0, 0, false);

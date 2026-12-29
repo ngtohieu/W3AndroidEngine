@@ -5,9 +5,6 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.UUID;
 
@@ -17,6 +14,7 @@ import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.transport.LanLoop;
 import net.warsmash.util.FileClaim;
+import net.warsmash.util.FileReplace;
 
 /**
  * One map download on the client. The data goes to {@code <name>.<hash>.part} in the download directory; the file is
@@ -281,13 +279,7 @@ public final class MapDownload {
 					return;
 				}
 				final File target = new File(this.dir, this.info.name);
-				try {
-					Files.move(this.part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
-							StandardCopyOption.REPLACE_EXISTING);
-				}
-				catch (final AtomicMoveNotSupportedException e) {
-					Files.move(this.part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-				}
+				FileReplace.replace(this.part, target);
 				giveBack();
 				this.loop.execute(new Runnable() {
 					@Override

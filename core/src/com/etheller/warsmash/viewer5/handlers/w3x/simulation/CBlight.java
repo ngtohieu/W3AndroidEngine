@@ -32,10 +32,10 @@ public final class CBlight {
 			final float radius, final boolean square, final boolean blighted) {
 		final PathingGrid pathingGrid = simulation.getPathingGrid();
 		final int tileRadius = Math.max(-1, Math.min(LARGEST_TILE_RADIUS, getBlightCornerRadius(radius)));
-		final int[] rows = square ? squareRows(tileRadius) : shapeRows(tileRadius);
+		final int[] rows = square ? squareRows(tileRadius) : blighted ? shapeRows(tileRadius) : clearedRows(tileRadius);
 		setRows(simulation, roundHalfAwayFromZero(insideMapX(pathingGrid, whichLocationX) / TILE) * TILE,
-				roundHalfAwayFromZero(insideMapY(pathingGrid, whichLocationY) / TILE) * TILE, rows, -(rows.length / 4),
-				tileRadius, blighted);
+				roundHalfAwayFromZero(insideMapY(pathingGrid, whichLocationY) / TILE) * TILE, rows,
+				-((rows.length + 2) / 4), tileRadius, blighted);
 	}
 
 	/**
@@ -263,6 +263,15 @@ public final class CBlight {
 			rows[(above * 2) + 1] = halfWidth - 1;
 		}
 		return rows;
+	}
+
+	/**
+	 * Measured on 1.29: taking blight away leaves out the topmost row of the circle; the shapes of up to two tiles are
+	 * taken away whole.
+	 */
+	static int[] clearedRows(final int tileRadius) {
+		final int[] rows = shapeRows(tileRadius);
+		return tileRadius > 2 ? Arrays.copyOf(rows, rows.length - 2) : rows;
 	}
 
 	private static int[] squareRows(final int tileRadius) {

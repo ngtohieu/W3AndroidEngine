@@ -23,6 +23,12 @@ public enum ArenaSetting {
 	DENY_BUTTON("ArenaDenyButton", true, null),
 	/** A drag from a skill or item with a target aims it: the way and length of the drag are those on the ground. */
 	CAST_WHEEL("ArenaCastWheel", true, null),
+	/** While a skill is aimed the camera leans toward the spot, and a finger back on its button calls it off. */
+	DRAG_AIM("ArenaDragAim", false, CAST_WHEEL),
+	/** The button that attacks an enemy one hit kills. */
+	LAST_HIT_BUTTON("ArenaLastHitButton", false, null),
+	/** The button that keeps the Attack button and aimed skills to enemy heroes while it is on. */
+	HEROES_ONLY_BUTTON("ArenaHeroesOnlyButton", false, null),
 	/** Scales how far past its attack range the Attack button looks for a target. */
 	ATTACK_REACH_PCT("ArenaAttackReachPct", 100, 50, 200, 10, null),
 	/** One time for every double tap of the scheme's buttons (Attack, minions). */
@@ -38,7 +44,9 @@ public enum ArenaSetting {
 	MULTIBOARD("ArenaMultiboard", false, null),
 	RESELECT_HERO("ArenaReselectHero", true, null),
 	/** The round button that stands over an item on the ground and sends the hero to pick it up. */
-	ITEM_PICKUP("ArenaItemPickup", true, null);
+	ITEM_PICKUP("ArenaItemPickup", true, null),
+	/** The mark on the locked target shines over the picture under it. */
+	BRIGHT_MARKER("ArenaBrightMarker", false, TARGET_MARKER);
 
 	public final String key;
 	public final boolean check;

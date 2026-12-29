@@ -282,11 +282,13 @@ class ChangedWalkTest {
 	}
 
 	/**
-	 * A unit that grows between others or beside closed ground stays there until its next order, and one that takes root
+	 * A unit that grows between others or beside closed ground stays there until its next order, in a gap too narrow for
+	 * it with no free place near until it is small again, and one that takes root
 	 * goes to its place before what is there has made room.
 	 */
-	private static boolean mayOverlap(final Mover mover, final int step) {
-		return (mover == Mover.GROWS) && (step > CHANGE) && (step <= (CHANGE + 30))
+	private static boolean mayOverlap(final Where where, final Mover mover, final int step) {
+		final boolean inGap = (where == Where.LAKE) || (where == Where.ROCK);
+		return (mover == Mover.GROWS) && (step > CHANGE) && (step <= (inGap ? BACK + 20 : CHANGE + 30))
 				|| (mover == Mover.UPROOTS) && (step > BACK) && (step <= (BACK + 24));
 	}
 
@@ -304,7 +306,7 @@ class ChangedWalkTest {
 				if (!held.isEmpty()) {
 					wrong.add(what + held);
 				}
-				if (onGround(unit) && !mayOverlap(mover, step)) {
+				if (onGround(unit) && !mayOverlap(where, mover, step)) {
 					if (!stands(game, unit)) {
 						wrong.add(what + " stands on closed ground at " + unit.getX() + "," + unit.getY() + " as "
 								+ unit.getTypeId());
@@ -316,7 +318,7 @@ class ChangedWalkTest {
 						}
 					}
 				}
-				if ((mover == Mover.UPROOTS) && !mayOverlap(mover, step)) {
+				if ((mover == Mover.UPROOTS) && !mayOverlap(where, mover, step)) {
 					final int closed = closedCells(game, mover) - (where == Where.TREES ? 48 : 0);
 					if (closed != (unit.isBuilding() ? 16 : 0)) {
 						wrong.add(what + " closes " + closed + " cells, building " + unit.isBuilding());

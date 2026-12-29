@@ -1,6 +1,6 @@
 {
 	"abilityList": [{
-		"ids": [{"id":"AUts"}],
+		"ids": [{"id":"AUts"},{"id":"AUss"}],
 		"type": "PASSIVE",
 		"onAddAbility": [{
 				"type": "createPassiveBuff",
@@ -2098,6 +2098,10 @@
 									"type": "rawString",
 									"value": "target"
 								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
+								},
 								"valueToStore": {
 									"type": "getNewBehaviorTarget"
 								}
@@ -2115,6 +2119,10 @@
 											"key": {
 												"type": "rawString",
 												"value": "target"
+											},
+											"instanceValue": {
+												"type": "rawBoolean",
+												"value": "false"
 											}
 										}
 									},
@@ -2135,6 +2143,10 @@
 												"key": {
 													"type": "rawString",
 													"value": "target"
+												},
+												"instanceValue": {
+													"type": "rawBoolean",
+													"value": "false"
 												}
 											}
 										},
@@ -2158,6 +2170,10 @@
 														"key": {
 															"type": "rawString",
 															"value": "target"
+														},
+														"instanceValue": {
+															"type": "rawBoolean",
+															"value": "false"
 														}
 													}
 												}
@@ -2178,6 +2194,10 @@
 									"key": {
 										"type": "rawString",
 										"value": "target"
+									},
+									"instanceValue": {
+										"type": "rawBoolean",
+										"value": "false"
 									}
 								}]
 						}],
@@ -2193,6 +2213,16 @@
 				}
 		}],
 		"onRemoveAbility": [{
+				"type": "deleteStoredValue",
+				"key": {
+					"type": "rawString",
+					"value": "target"
+				},
+				"instanceValue": {
+					"type": "rawBoolean",
+					"value": "false"
+				}
+			},{
 				"type": "for",
 				"times": {
 					"type": "getAbilityTargetAttachmentPoints"

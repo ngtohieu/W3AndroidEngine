@@ -19,6 +19,7 @@ import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.HdWater;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -51,6 +52,58 @@ final class WorldNatives extends CommonNatives {
 		registerGameState();
 		registerTimeOfDay();
 		registerFog();
+		registerHdWater();
+	}
+
+	private void registerHdWater() {
+		// the older native ends before the strength of the mirrored sky
+		for (final String name : new String[] { "SetHDWaterParams", "SetHDWaterParamsEx" }) {
+			final int count = name.endsWith("Ex") ? HdWater.COUNT : HdWater.ENV_MAP_STRENGTH;
+			jassProgramVisitor.getJassNativeManager().createNative(name, (arguments, globalScope, triggerScope) -> {
+				final int[] water = HdWater.defaults();
+				for (int i = 0; i < count; i++) {
+					water[i] = i == HdWater.OVERRIDE
+							? (arguments.get(i).visit(BooleanJassValueVisitor.getInstance()) ? 1 : 0)
+							: arguments.get(i).visit(IntegerJassValueVisitor.getInstance());
+				}
+				render.post(RenderSide.WORLD, () -> war3MapViewer.setHdWater(water));
+				return null;
+			});
+		}
+		jassProgramVisitor.getJassNativeManager().createNative("BlzSetHDWaterColor",
+				(arguments, globalScope, triggerScope) -> {
+					final int red = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+					final int green = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+					final int blue = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
+					render.post(RenderSide.WORLD, () -> {
+						war3MapViewer.setHdWaterValue(HdWater.RED, red);
+						war3MapViewer.setHdWaterValue(HdWater.GREEN, green);
+						war3MapViewer.setHdWaterValue(HdWater.BLUE, blue);
+					});
+					return null;
+				});
+		jassProgramVisitor.getJassNativeManager().createNative("BlzSetHDWaterColorOverride",
+				(arguments, globalScope, triggerScope) -> {
+					final int override = arguments.get(0).visit(BooleanJassValueVisitor.getInstance()) ? 1 : 0;
+					render.post(RenderSide.WORLD, () -> war3MapViewer.setHdWaterValue(HdWater.OVERRIDE, override));
+					return null;
+				});
+		addHdWaterValue("BlzSetHDWaterVertexDisplacement", HdWater.VERTEX_DISPLACEMENT);
+		addHdWaterValue("BlzSetHDWaterMinOpacity", HdWater.MIN_OPACITY);
+		addHdWaterValue("BlzSetHDWaterMaxOpacity", HdWater.MAX_OPACITY);
+		addHdWaterValue("BlzSetHDWaterReflectivity", HdWater.REFLECTIVITY);
+		addHdWaterValue("BlzSetHDWaterEmissivity", HdWater.EMISSIVITY);
+		addHdWaterValue("BlzSetHDWaterEdgeSoftness", HdWater.EDGE_SOFTNESS);
+		addHdWaterValue("BlzSetHDWaterWaveStrength", HdWater.WAVE_STRENGTH);
+		addHdWaterValue("BlzSetHDWaterEnvMapStrength", HdWater.ENV_MAP_STRENGTH);
+	}
+
+	private void addHdWaterValue(final String name, final int index) {
+		jassProgramVisitor.getJassNativeManager().createNative(name, (arguments, globalScope, triggerScope) -> {
+			final int value = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+			render.post(RenderSide.WORLD, () -> war3MapViewer.setHdWaterValue(index, value));
+			return null;
+		});
 	}
 
 	private void registerGameState() {
@@ -437,6 +490,7 @@ final class WorldNatives extends CommonNatives {
 					// Measured on 1.29: a modifier belongs to its own player; allies get it through shared vision at each
 					// fog update, and only when the modifier is made with the shared vision flag.
 					fogModifier.setSharedVision(sharedVision);
+					fogModifier.setScripted();
 					player.addFogModifer(this.simulation, fogModifier, afterUnits);
 					return newFogModifier(fogmodifierType, new CFogModifierJassSingle(player.getId(), fogModifier));
 				});
@@ -467,6 +521,7 @@ final class WorldNatives extends CommonNatives {
 					// Measured on 1.29: a modifier belongs to its own player; allies get it through shared vision at each
 					// fog update, and only when the modifier is made with the shared vision flag.
 					fogModifier.setSharedVision(sharedVision);
+					fogModifier.setScripted();
 					player.addFogModifer(this.simulation, fogModifier, afterUnits);
 					return newFogModifier(fogmodifierType, new CFogModifierJassSingle(player.getId(), fogModifier));
 				});
@@ -502,6 +557,7 @@ final class WorldNatives extends CommonNatives {
 					// Measured on 1.29: a modifier belongs to its own player; allies get it through shared vision at each
 					// fog update, and only when the modifier is made with the shared vision flag.
 					fogModifier.setSharedVision(sharedVision);
+					fogModifier.setScripted();
 					player.addFogModifer(this.simulation, fogModifier, afterUnits);
 					return newFogModifier(fogmodifierType, new CFogModifierJassSingle(player.getId(), fogModifier));
 				});

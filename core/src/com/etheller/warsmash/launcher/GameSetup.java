@@ -39,6 +39,8 @@ public final class GameSetup {
 		NOT_DOWNLOADED,
 		/** Files the engine cannot run without are missing. */
 		REQUIRED_MISSING,
+		/** Archives the indexes of the game point at are not there; the message names them. */
+		INCOMPLETE,
 		/** A version or layout the launcher does not read yet. */
 		UNSUPPORTED_VERSION,
 		/** Damaged files. */
@@ -168,10 +170,16 @@ public final class GameSetup {
 		private static final long serialVersionUID = 1L;
 		/** True when the folder holds no Warcraft III at all (as opposed to a game that could not be read). */
 		public final boolean notAGame;
+		public final GameImport.Failure failure;
 
 		public Failed(final boolean notAGame, final String message, final Throwable cause) {
+			this(notAGame ? GameImport.Failure.NOT_A_GAME : GameImport.Failure.SOURCE_UNREADABLE, message, cause);
+		}
+
+		public Failed(final GameImport.Failure failure, final String message, final Throwable cause) {
 			super(message, cause);
-			this.notAGame = notAGame;
+			this.notAGame = failure == GameImport.Failure.NOT_A_GAME;
+			this.failure = failure;
 		}
 	}
 
@@ -206,7 +214,7 @@ public final class GameSetup {
 	private Phase phase = Phase.IDLE;
 	private Found found;
 	private List<Problem> problems = Collections.emptyList();
-	private boolean notAGame;
+	private GameImport.Failure failure = GameImport.Failure.NONE;
 	private String error = "";
 	private Thread thread;
 	private int generation;
@@ -244,7 +252,14 @@ public final class GameSetup {
 	/** Whether the folder held no Warcraft III at all. */
 	public boolean notAGame() {
 		synchronized (this.lock) {
-			return this.notAGame;
+			return this.failure == GameImport.Failure.NOT_A_GAME;
+		}
+	}
+
+	/** Why the phase is {@link Phase#FAILED}. */
+	public GameImport.Failure failure() {
+		synchronized (this.lock) {
+			return this.failure;
 		}
 	}
 
@@ -264,7 +279,7 @@ public final class GameSetup {
 			this.phase = Phase.INSPECTING;
 			this.found = null;
 			this.problems = Collections.emptyList();
-			this.notAGame = false;
+			this.failure = GameImport.Failure.NONE;
 			this.error = "";
 		}
 		start(() -> {
@@ -296,7 +311,7 @@ public final class GameSetup {
 			if (mine != this.generation) {
 				return;
 			}
-			this.notAGame = e.notAGame;
+			this.failure = e.failure;
 			this.error = String.valueOf(e.getMessage());
 			this.phase = Phase.FAILED;
 		}
@@ -339,7 +354,7 @@ public final class GameSetup {
 			this.clock.reset();
 			this.phase = Phase.CHECKING;
 			this.problems = Collections.emptyList();
-			this.notAGame = false;
+			this.failure = GameImport.Failure.NONE;
 		}
 		start(() -> {
 			try {
@@ -388,7 +403,7 @@ public final class GameSetup {
 			this.phase = Phase.IDLE;
 			this.found = null;
 			this.problems = Collections.emptyList();
-			this.notAGame = false;
+			this.failure = GameImport.Failure.NONE;
 			this.error = "";
 		}
 	}

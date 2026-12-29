@@ -132,4 +132,38 @@ class ArenaAttackPickTest {
 		assertEquals(600f + (ArenaAttackPick.ACQUIRE_MARGIN * 2), ArenaAttackPick.radius(600f, 2f), 0.001f);
 		assertEquals(600f + (ArenaAttackPick.ACQUIRE_MARGIN / 2), ArenaAttackPick.radius(600f, 0.5f), 0.001f);
 	}
+
+	@Test
+	void withHeroesOnlyTheSearchSkipsCreepsAndStructures() {
+		final ArenaAttackPick.Candidates mixed = units(new float[] { 1, 50, 0, 0, 0 }, new float[] { 3, 20, 0, 0, 1 });
+		assertEquals(1, ArenaAttackPick.pick(0, false, 0, 0, 800, mixed, false));
+		assertEquals(0, ArenaAttackPick.pick(0, false, 0, 0, 800, mixed, true));
+		final ArenaAttackPick.Candidates withHero = units(new float[] { 1, 50, 0, 0, 0 },
+				new float[] { 2, 700, 0, 1, 0 });
+		assertEquals(2, ArenaAttackPick.pick(0, false, 0, 0, 800, withHero, true));
+	}
+
+	@Test
+	void armorTakesTheGamesShareOfADamage() {
+		assertEquals(1f, ArenaAttackPick.armorShare(0, 0.06f), 1e-6f);
+		assertEquals(1f - ((5 * 0.06f) / (1 + (0.06f * 5))), ArenaAttackPick.armorShare(5, 0.06f), 1e-6f);
+		assertTrue(ArenaAttackPick.armorShare(-3, 0.06f) > 1f, "negative armor takes more");
+	}
+
+	@Test
+	void aUnitIsKillableByTheWeakestHitThatTakesAllItsLife() {
+		assertTrue(ArenaAttackPick.killable(40, 50, 0.8f));
+		assertTrue(ArenaAttackPick.killable(40, 50, 0.8f + 0f), "exactly the damage kills");
+		assertFalse(ArenaAttackPick.killable(41, 50, 0.8f));
+		assertFalse(ArenaAttackPick.killable(0, 50, 1f), "nothing left to kill");
+		assertFalse(ArenaAttackPick.killable(10, 0, 1f), "a hit that does nothing");
+	}
+
+	@Test
+	void lastHitTakesTheClosestOfTheUnitsOneHitKills() {
+		final ArenaAttackPick.Candidates killable = units(new float[] { 4, 300, 0, 0, 0 },
+				new float[] { 2, 100, 0, 0, 0 }, new float[] { 9, 900, 0, 0, 0 });
+		assertEquals(2, ArenaAttackPick.pickLastHit(0, 0, 800, killable));
+		assertEquals(0, ArenaAttackPick.pickLastHit(0, 0, 50, killable));
+	}
 }

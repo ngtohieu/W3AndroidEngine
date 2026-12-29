@@ -14,7 +14,6 @@ import com.etheller.interpreter.ast.scope.variableevent.CLimitOp;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
@@ -99,12 +98,23 @@ final class CUnitStats {
 	 * Measured on 1.29: the first event of a Footman being hexed is its order undefend. It comes with Defend on or off,
 	 * researched or not, but not from a Defend already disabled for another reason.
 	 */
-	private static List<COrderNoTarget> offOrdersOfPolymorph(final CUnit self, final CSimulation game) {
+	/**
+	 * Measured on 1.29: a Footman that dies, is raised from the dead or is paused by a script gives itself undefend as
+	 * well, which scripts that watch for deaths use.
+	 */
+	static void orderAbilitiesOff(final CUnit self, final CSimulation game) {
+		final List<COrderNoTarget> orders = offOrders(self, game, false);
+		for (int i = 0, n = orders.size(); i < n; i++) {
+			self.fireOrderEvents(game, orders.get(i));
+		}
+	}
+
+	private static List<COrderNoTarget> offOrders(final CUnit self, final CSimulation game, final boolean polymorph) {
 		final List<COrderNoTarget> orders = new ArrayList<>();
 		for (final CAbility ability : self.abilities) {
 			if ((ability instanceof CAbilityAbilityBuilderGenericActive)
 					&& !((CAbilityAbilityBuilderGenericActive) ability).isSwitchedOffByEffect()
-					&& !keptThroughPolymorph(self, game.getGameplayConstants(), ability)) {
+					&& !(polymorph && keptThroughPolymorph(self, game.getGameplayConstants(), ability))) {
 				final int orderId = ((CAbilityAbilityBuilderGenericActive) ability).getOrderWhenDisabled(game, self);
 				if (orderId != 0) {
 					orders.add(new COrderNoTarget(self.playerIndex, ability.getHandleId(), orderId, false));
@@ -215,7 +225,7 @@ final class CUnitStats {
 //			if (attack != null) {
 //				attack.setDisabled(isDisableAttack, CAbilityDisableType.ATTACKDISABLED);
 //			}
-			final List<COrderNoTarget> offOrders = isPolymorphed && !self.isDead() ? offOrdersOfPolymorph(self, game)
+			final List<COrderNoTarget> offOrders = isPolymorphed && !self.isDead() ? offOrders(self, game, true)
 					: Collections.emptyList();
 			for (final CAbility ability : self.abilities) {
 				if (((isDisableAttack || isEthereal) && (ability.getAbilityCategory() == CAbilityCategory.ATTACK))
@@ -308,11 +318,11 @@ final class CUnitStats {
 				if (!self.damageTakenModificationListeners.contains(CUnitDefaultEtherealDamageModListener.INSTANCE)) {
 					self.addDamageTakenModificationListener(CUnitDefaultEtherealDamageModListener.INSTANCE);
 				}
-				game.changeUnitVertexColor(self, RenderUnit.ETHEREAL);
+				game.setUnitEtherealTint(self, true);
 			} else {
 				if (self.damageTakenModificationListeners.contains(CUnitDefaultEtherealDamageModListener.INSTANCE)) {
 					self.removeDamageTakenModificationListener(CUnitDefaultEtherealDamageModListener.INSTANCE);
-					game.changeUnitVertexColor(self, RenderUnit.DEFAULT);
+					game.setUnitEtherealTint(self, false);
 				}
 			}
 			break;
@@ -424,8 +434,9 @@ final class CUnitStats {
 						|| (self.orders.currentBehavior.getHighlightOrderId() != OrderIds.stunned)) {
 					if (self.orders.currentBehavior != null) {
 						self.orders.interruptedBehavior = self.orders.currentBehavior;
-						self.orders.interruptedDefaultBehavior = self.orders.defaultBehavior;
 					}
+					// Also of a dead one, which may be back when the stun ends.
+					self.orders.interruptedDefaultBehavior = self.orders.defaultBehavior;
 					self.orders.currentBehavior = new CBehaviorStun(self, updateAnim);
 					self.orders.currentBehavior.begin(game);
 					self.setDefaultBehavior(self.orders.currentBehavior);
@@ -603,7 +614,11 @@ final class CUnitStats {
 					}
 				}
 			}
+			final boolean wasInvisible = (self.visibility.invisLevels & 1) != 0;
 			self.visibility.invisLevels = invisLevels;
+			if (wasInvisible != ((invisLevels & 1) != 0)) {
+				game.resetUnitAlpha(self);
+			}
 
 			long detections = 0;
 			for (final StateModBuff buff : self.stateModBuffs) {

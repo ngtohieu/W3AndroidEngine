@@ -46,7 +46,9 @@ public class CAbilityDecouple extends CAbilityNoTargetSpellBase {
 		if (rider != null) {
 			simulation.unitPreferredSelectionReplacement(caster, rider);
 		}
-		simulation.removeUnit(caster);
+		// Measured on 1.29: the unit dies, and scripts are told so and of the end of its cast; it does not just go.
+		caster.setHidden(true);
+		caster.kill(simulation);
 		return false;
 	}
 

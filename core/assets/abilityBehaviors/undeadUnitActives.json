@@ -11,6 +11,18 @@
 		"extraCastConditions": [{
 			"type": "setCantUseReasonOnFailure",
 			"condition": {
+				"type": "not",
+				"condition": {
+					"type": "isUnitMaxHp",
+					"unit": {
+						"type": "getCastingUnit"
+					}
+				}
+			},
+			"reason": "ALREADY_AT_FULL_HEALTH"
+		},{
+			"type": "setCantUseReasonOnFailure",
+			"condition": {
 				"type": "matchingCorpseExistsInRangeOfUnit",
 				"originUnit": {
 					"type": "getCastingUnit"
@@ -319,6 +331,10 @@
 			"autoTargetPartner": {
 				"type": "rawBoolean",
 				"value": "false"
+			},
+			"takesSmartOrder": {
+				"type": "rawBoolean",
+				"value": "true"
 			}
 		},
 		"onEndCasting": [{

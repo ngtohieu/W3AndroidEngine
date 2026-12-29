@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Predicate;
 
+import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.util.DataSourceFileHandle;
 
 /**
@@ -111,8 +112,11 @@ public final class LayeredDataSource implements DataSource {
 		return this.data.graphicsIndependent();
 	}
 
-	/** The graphics a data source shows: its own when it is layered, else Classic. */
+	/** The graphics a data source shows: its own when it is layered or a map over layered data, else Classic. */
 	public static GraphicsSet graphicsOf(final DataSource data) {
+		if (data instanceof War3Map) {
+			return ((War3Map) data).getGraphics();
+		}
 		return data instanceof LayeredDataSource ? ((LayeredDataSource) data).graphics : GraphicsSet.CLASSIC;
 	}
 
@@ -145,11 +149,7 @@ public final class LayeredDataSource implements DataSource {
 		if (filepath == null) {
 			return null;
 		}
-		int found = this.resolved.get(filepath, UNKNOWN);
-		if (found == UNKNOWN) {
-			found = findLayered(filepath);
-			this.resolved.put(filepath, found);
-		}
+		final int found = foundLayer(filepath);
 		if (found == NOT_LAYERED) {
 			return filepath;
 		}
@@ -215,15 +215,20 @@ public final class LayeredDataSource implements DataSource {
 	}
 
 	private boolean isLayered(final String filepath) {
+		return foundLayer(filepath) != NOT_LAYERED;
+	}
+
+	/** What {@link #findLayered} says of the path, looked up once. */
+	private int foundLayer(final String filepath) {
 		if (filepath == null) {
-			return false;
+			return NOT_LAYERED;
 		}
 		int found = this.resolved.get(filepath, UNKNOWN);
 		if (found == UNKNOWN) {
 			found = findLayered(filepath);
 			this.resolved.put(filepath, found);
 		}
-		return found != NOT_LAYERED;
+		return found;
 	}
 
 	@Override
@@ -267,19 +272,36 @@ public final class LayeredDataSource implements DataSource {
 	}
 
 	@Override
+	public boolean mayHaveFolder(final String folder) {
+		for (final String layer : this.layers) {
+			if (this.data.mayHaveFolder(layer + folder)) {
+				return true;
+			}
+		}
+		return this.data.mayHaveFolder(folder);
+	}
+
+	@Override
 	public boolean has(final String filepath) {
 		return isLayered(filepath) || this.data.has(filepath);
 	}
 
-	/** A path a package has wins over the Classic files, whatever its place in the list. */
+	/**
+	 * The topmost package with any of the paths decides, whatever the path's place in the list, and the Classic files
+	 * come last: a sound the HD package has as .ogg wins over the .flac of the DE package below it.
+	 */
 	@Override
 	public String findFirst(final String... filepaths) {
+		int topmost = Integer.MAX_VALUE;
+		String topmostPath = null;
 		for (final String filepath : filepaths) {
-			if (isLayered(filepath)) {
-				return filepath;
+			final int found = foundLayer(filepath);
+			if ((found != NOT_LAYERED) && ((found >> 1) < topmost)) {
+				topmost = found >> 1;
+				topmostPath = filepath;
 			}
 		}
-		return this.data.findFirst(filepaths);
+		return topmostPath != null ? topmostPath : this.data.findFirst(filepaths);
 	}
 
 	@Override

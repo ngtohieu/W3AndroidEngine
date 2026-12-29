@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notch_config" translatable="false">none</string>
+    <bool name="notch_support">false</bool>
+</resources>

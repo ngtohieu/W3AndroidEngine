@@ -31,6 +31,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -76,7 +77,7 @@ public class CascDataSource implements DataSource {
 		try {
 			if (this.has("filealiases.json")) {
 				try (InputStream stream = this.getResourceAsStream("filealiases.json")) {
-					this.fileAliases = cachedFileAliases(stream);
+					this.fileAliases = cachedFileAliases(stream).aliases;
 					this.aliasHashes = new IntSet(this.fileAliases.size());
 					for (final String source : this.fileAliases.keySet()) {
 						this.aliasHashes.add(source.hashCode());
@@ -98,8 +99,8 @@ public class CascDataSource implements DataSource {
 	 * The folders of the storage a path is looked for in, in that order; the prefixes are given in it too.
 	 * <p>
 	 * 1.30 keeps the Classic files in folders named like its old archives ("war3.mpq", "enus-war3local.mpq") instead of
-	 * "war3.w3mod". When the prefixes name the w3mod layout and the storage has only the archive one, the same layers
-	 * are read from the archive folders.
+	 * "war3.w3mod", and the textures kept for old maps in "deprecated.mpq". When the prefixes name the w3mod layout and
+	 * the storage has only the archive one, the same layers are read from the archive folders.
 	 */
 	static PathIndex.Prefix[] layers(final String[] prefixes, final PathIndex index) {
 		final String probe = "units\\unitdata.slk";
@@ -109,9 +110,11 @@ public class CascDataSource implements DataSource {
 		// The chosen language comes first, then the one the storage is configured with.
 		final List<String> archives = new ArrayList<>();
 		boolean w3mod = false;
+		boolean deprecated = false;
 		for (final String prefix : prefixes) {
 			final String lower = prefix.toLowerCase(Locale.ROOT);
 			w3mod |= lower.startsWith("war3.w3mod");
+			deprecated |= lower.endsWith("_deprecated.w3mod");
 			final int at = lower.indexOf("_locales\\");
 			if ((at >= 0) && lower.endsWith(".w3mod")) {
 				archives.add(lower.substring(at + "_locales\\".length(), lower.length() - ".w3mod".length())
@@ -122,6 +125,9 @@ public class CascDataSource implements DataSource {
 			return prefixesOf(Arrays.asList(prefixes));
 		}
 		archives.add("war3.mpq");
+		if (deprecated) {
+			archives.add("deprecated.mpq");
+		}
 		return prefixesOf(archives);
 	}
 
@@ -177,13 +183,24 @@ public class CascDataSource implements DataSource {
 	private static final int STREAM_BUFFER_BYTES = 1 << 14;
 	private static final LinkedList<ParsedAliases> PARSED_ALIASES = new LinkedList<>();
 
-	private static final class ParsedAliases {
+	static final class ParsedAliases {
 		private final byte[] json;
-		private final Map<String, String> aliases;
+		final Map<String, String> aliases;
+		private volatile Set<String> folders;
 
-		private ParsedAliases(final byte[] json, final Map<String, String> aliases) {
+		ParsedAliases(final byte[] json, final Map<String, String> aliases) {
 			this.json = json;
 			this.aliases = aliases;
+		}
+
+		/** The folders of the paths that have an alias; see {@link DataSource#foldersOf}. */
+		Set<String> folders() {
+			Set<String> made = this.folders;
+			if (made == null) {
+				made = DataSource.foldersOf(this.aliases.keySet());
+				this.folders = made;
+			}
+			return made;
 		}
 	}
 
@@ -191,7 +208,7 @@ public class CascDataSource implements DataSource {
 	 * The aliases of a filealiases.json, read only. Every map opened builds a data source of its own over the game
 	 * data, and parsing the same file for each took longer than reading the map.
 	 */
-	static Map<String, String> cachedFileAliases(final InputStream stream) throws IOException {
+	static ParsedAliases cachedFileAliases(final InputStream stream) throws IOException {
 		final byte[] bytes = StreamBytes.readAll(stream);
 		synchronized (PARSED_ALIASES) {
 			for (final Iterator<ParsedAliases> iterator = PARSED_ALIASES.iterator(); iterator.hasNext();) {
@@ -199,20 +216,20 @@ public class CascDataSource implements DataSource {
 				if (Arrays.equals(parsed.json, bytes)) {
 					iterator.remove();
 					PARSED_ALIASES.addFirst(parsed);
-					return parsed.aliases;
+					return parsed;
 				}
 			}
 		}
 		final Map<String, String> aliases = new HashMap<>();
 		readFileAliases(new ByteArrayInputStream(bytes), aliases);
-		final Map<String, String> readOnly = Collections.unmodifiableMap(aliases);
+		final ParsedAliases made = new ParsedAliases(bytes, Collections.unmodifiableMap(aliases));
 		synchronized (PARSED_ALIASES) {
-			PARSED_ALIASES.addFirst(new ParsedAliases(bytes, readOnly));
+			PARSED_ALIASES.addFirst(made);
 			while (PARSED_ALIASES.size() > PARSED_ALIASES_KEPT) {
 				PARSED_ALIASES.removeLast();
 			}
 		}
-		return readOnly;
+		return made;
 	}
 
 	@Override
@@ -590,7 +607,6 @@ public class CascDataSource implements DataSource {
 		private int users;
 		/** The listed paths of each extension asked for, in the order of the list; the list does not change. */
 		private final Map<String, List<String>> pathsByExtension = new ConcurrentHashMap<>();
-
 		List<String> pathsEndingWith(final String extension) {
 			return this.pathsByExtension.computeIfAbsent(extension.toLowerCase(Locale.ROOT), (key) -> {
 				final DataSource.PathFilter filter = DataSource.PathFilter.endingWith(extension);

@@ -126,4 +126,12 @@ public final class TooltipText {
 	public static String learnTip(final String tip, final int level) {
 		return tip.replace("%d", Integer.toString(level)).replace("%%", "%");
 	}
+
+	/**
+	 * The learn title standing in for a skill that has no text of its own: it names the level the hero has, not the one
+	 * learning would give, which a skill at its last level does not have.
+	 */
+	public static String learnedTip(final String tip, final int level) {
+		return learnTip(tip, Math.max(level, 1));
+	}
 }

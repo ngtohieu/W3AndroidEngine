@@ -359,7 +359,7 @@ class DamageLifeTest extends BuildingTestWorld {
 			run(1);
 		}
 		if (!isGone(at(this.source))) {
-			at(this.source).setPaused(true);
+			at(this.source).setPaused(true, this.game);
 		}
 		run(2 * SECOND);
 		this.log.append("END ");
@@ -436,7 +436,7 @@ class DamageLifeTest extends BuildingTestWorld {
 			run(Moment.FLIGHT.step);
 			at(this.target).setPoint(SITE_X + DISTANCE + aside, SITE_Y + aside, this.game.getWorldCollision(),
 					this.game.getRegionManager());
-			at(this.source).setPaused(true);
+			at(this.source).setPaused(true, this.game);
 			run(SECOND);
 			told.add(aside + " lost " + (1000 - at(this.target).getLife()) + " told " + hit);
 		}

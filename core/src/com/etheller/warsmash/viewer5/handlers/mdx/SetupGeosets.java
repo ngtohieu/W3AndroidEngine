@@ -85,6 +85,15 @@ public class SetupGeosets {
 
 	public static Prepared prepare(final List<MdlxGeoset> geosets, final List<MdlxMaterial> materials,
 			final boolean bigNodeSpace) {
+		return prepare(geosets, materials, bigNodeSpace, false);
+	}
+
+	/**
+	 * @param boneless whether the model has no bones: its vertices then hang on the one matrix such an instance is drawn
+	 *                 with, its own place
+	 */
+	public static Prepared prepare(final List<MdlxGeoset> geosets, final List<MdlxMaterial> materials,
+			final boolean bigNodeSpace, final boolean boneless) {
 		final Prepared prepared = new Prepared(bigNodeSpace, geosets.size());
 		final int extendedBatchStride = bigNodeSpace ? 36 : 9;
 		final int normalBatchStride = bigNodeSpace ? 20 : 5;
@@ -101,15 +110,20 @@ public class SetupGeosets {
 				prepared.normalBytes += vertices * 12;
 				prepared.uvBytes += geoset.getUvSets().length * vertices * 8;
 
-				if (geoset.tangents != null) {
-					prepared.tangentBytes += vertices * 16;
-				}
-
 				final long materialId = geoset.getMaterialId();
 				final MdlxMaterial material = (materialId >= 0) && (materialId < materials.size())
 						? materials.get((int) materialId)
 						: null;
-				if ((material != null) && drawnAsHd(geoset, material.shader, material.layers.size())) {
+				final boolean hd = (material != null) && drawnAsHd(geoset, material.shader, material.layers.size());
+				if (hd && ((geoset.tangents == null) || (geoset.tangents.length != (vertices * 4)))) {
+					// the program reads them, and makes its own of zeros
+					geoset.tangents = new float[vertices * 4];
+				}
+				if (geoset.tangents != null) {
+					prepared.tangentBytes += vertices * 16;
+				}
+
+				if (hd) {
 					prepared.skinBytes += vertices * (needsWideSkin(geoset) ? WIDE_SKIN_STRIDE : 8);
 
 					out.batchType = SkinningType.Skin;
@@ -140,7 +154,7 @@ public class SetupGeosets {
 
 				prepared.faceBytes += geoset.getFaces().length * 2;
 
-				prepareSkin(out, geoset, vertices, bigNodeSpace);
+				prepareSkin(out, geoset, vertices, bigNodeSpace, boneless);
 				out.faces = geoset.getFaces();
 				out.topPoints = ModelTop.prepare(geoset);
 				if (geoset.getSelectionFlags() != 4) {
@@ -156,7 +170,7 @@ public class SetupGeosets {
 	 * group size beyond the indices (some exported effects store 0xFFFFFFFF for their one group) takes the indices
 	 * that are left, so its vertices keep their bones.
 	 */
-	static int[] matrixGroupStarts(final MdlxGeoset geoset) {
+	public static int[] matrixGroupStarts(final MdlxGeoset geoset) {
 		final long[] sizes = geoset.getMatrixGroups();
 		final int indices = geoset.getMatrixIndices().length;
 		final int[] starts = new int[sizes.length + 1];
@@ -167,11 +181,15 @@ public class SetupGeosets {
 	}
 
 	private static void prepareSkin(final PreparedGeoset out, final MdlxGeoset geoset, final int vertices,
-			final boolean bigNodeSpace) {
+			final boolean bigNodeSpace, final boolean boneless) {
 		final int maxBones = (out.batchType == SkinningType.ExtendedVertexGroups) ? 8 : 4;
 		final int[] skin;
 
-		if (out.batchType == SkinningType.Skin) {
+		if (boneless) {
+			skin = skinOfOneBone(out.batchType, vertices, maxBones);
+			out.wideSkin = (out.batchType == SkinningType.Skin) && needsWideSkin(geoset);
+		}
+		else if (out.batchType == SkinningType.Skin) {
 			skin = new int[geoset.skin.length];
 			for (int j = 0; j < geoset.skin.length; j++) {
 				skin[j] = geoset.skin[j] & 0xFFFF;
@@ -238,6 +256,22 @@ public class SetupGeosets {
 				out.skin[j] = (byte) skin[j];
 			}
 		}
+	}
+
+	private static int[] skinOfOneBone(final SkinningType batchType, final int vertices, final int maxBones) {
+		final boolean weighted = batchType == SkinningType.Skin;
+		final int stride = weighted ? 8 : maxBones + 1;
+		final int[] skin = new int[vertices * stride];
+		for (int i = 0; i < skin.length; i += stride) {
+			if (weighted) {
+				skin[i + 4] = 255;
+			}
+			else {
+				skin[i] = 1;
+				skin[i + maxBones] = 1;
+			}
+		}
+		return skin;
 	}
 
 	/** Uploads a prepared model's geometry to its GPU buffers, a geoset at a time. */

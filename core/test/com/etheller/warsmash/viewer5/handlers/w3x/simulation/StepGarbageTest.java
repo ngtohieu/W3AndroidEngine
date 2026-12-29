@@ -140,7 +140,7 @@ class StepGarbageTest {
 		final List<CUnit> found = new ArrayList<>();
 		final Rectangle area = new Rectangle(100, 100, 200, 200);
 		assertEquals(0,
-				AllocatedBytes.perRun(() -> collision.collectFootprintCandidates(area, true, 1, found)));
+				AllocatedBytes.perRun(() -> collision.collectFootprintCandidates(area, true, 1, null, found)));
 	}
 
 	@Test

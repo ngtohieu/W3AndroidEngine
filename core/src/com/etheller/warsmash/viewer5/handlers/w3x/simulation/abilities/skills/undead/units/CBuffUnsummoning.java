@@ -38,7 +38,7 @@ public class CBuffUnsummoning extends CBuffTimed implements CPausedTickingBuff {
 
 	@Override
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
-		unit.setPaused(true);
+		unit.setPaused(true, game);
 		this.nextStepTick = game.getGameTurnTick() + (this.firstStepAtOnce ? 0 : TICKS_PER_SECOND);
 		game.unitLoopSoundEffectEvent(unit, getAlias());
 	}
@@ -47,7 +47,7 @@ public class CBuffUnsummoning extends CBuffTimed implements CPausedTickingBuff {
 	protected void onBuffRemove(final CSimulation game, final CUnit unit) {
 		game.unitStopSoundEffectEvent(unit, getAlias());
 		if (!unit.isDead()) {
-			unit.setPaused(false);
+			unit.setPaused(false, game);
 		}
 	}
 

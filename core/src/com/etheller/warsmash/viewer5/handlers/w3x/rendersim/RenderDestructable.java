@@ -16,6 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel.SplatMover;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.BuildingShadow;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.DestructableFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.Extrapolator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.WorldObjectFrameState;
@@ -44,15 +45,15 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	private boolean blighted = false;
 	private boolean changedOutOfSight;
 	private final int replaceableTextureId;
-	private String replaceableTextureFile;
-	private String plainTextureFile;
-	private final War3MapViewer map;
+	/** As the data names it, whose text all of the type share; null for a type without one. */
+	private final String replaceableTextureFile;
 	private boolean active;
 	// With a presentation clock the state is read from the frames of the game, by the handle.
 	private final int handleId;
 	private final int serial;
 	private final float maxLife;
-	private final Extrapolator.ObjectPose pose = new Extrapolator.ObjectPose();
+	/** Made when the frames are first asked for it: most trees of a map never change. */
+	private Extrapolator.TreePose pose;
 	private boolean frameDead;
 	private boolean frameBlighted;
 	private float frameLife;
@@ -102,7 +103,6 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			final boolean lazy, final CDestructable simulationDestructable, final int doodadVariation) {
 		super(map, model, row, location3D, scale3D, facingRadians, maxPitch, maxRoll, selectionScale, doodadVariation,
 				waitForModel, lazy);
-		this.map = map;
 		this.shadowFile = shadowFile;
 		this.walkable = row.readSLKTagBoolean("walkable");
 		this.portraitModel = portraitModel;
@@ -112,19 +112,10 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		this.maxLife = simulationDestructable.getMaxLife();
 		this.destructableShadow = destructableShadow;
 		this.simulationDestructable = simulationDestructable;
-		this.replaceableTextureFile = row.getFieldAsString(TEX_FILE, 0);
+		final String textureFile = row.getFieldAsString(TEX_FILE, 0);
+		this.replaceableTextureFile = (textureFile != null) && (textureFile.length() > 1) ? textureFile : null;
 		this.replaceableTextureId = row.getFieldAsInteger(TEX_ID, 0);
-		if ((this.replaceableTextureFile != null) && (this.replaceableTextureFile.length() > 1)) {
-			final int dotIndex = this.replaceableTextureFile.lastIndexOf('.');
-			if (dotIndex != -1) {
-				this.replaceableTextureFile = this.replaceableTextureFile.substring(0, dotIndex);
-			}
-			this.plainTextureFile = this.replaceableTextureFile;
-			if (simulationDestructable.isBlighted()) {
-				this.blighted = true;
-				this.replaceableTextureFile = blightTextureFile(map, this.replaceableTextureFile);
-			}
-		}
+		this.blighted = (this.replaceableTextureFile != null) && simulationDestructable.isBlighted();
 		final boolean waiting = this.instance.isWaiting();
 		if (!waiting) {
 			modelBuilt(false);
@@ -132,18 +123,16 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		this.selectionScale *= row.getFieldAsFloat(SEL_CIRCLE_SIZE, 0);
 		final boolean deferred = getInstance().isLazyLoad();
 		this.selectable = row.readSLKTagBoolean("selectable");
-		((MdxComplexInstance) this.instance).sequenceEndObserver = this::wake;
-		if (deferred && !map.hasSimulationThread()) {
-			// with a simulation thread its events find the listener by the handle, so it is made at once
-			simulationDestructable.setUnitAnimationListenerSource(this::animationListener);
-		}
-		else {
-			animationListener();
-		}
 		if (deferred) {
+			simulationDestructable.setUnitAnimationListenerSource(this::animationListener);
+			// with a simulation thread its events find the destructable, and so the listener, by the handle
+			map.destructablePeerCreated(simulationDestructable);
 			getInstance().modelLoadedObserver = this::lazyLoaded;
+			return;
 		}
-		else if (waiting) {
+		getInstance().sequenceEndObserver = this::wake;
+		animationListener();
+		if (waiting) {
 			// the animation the listener keeps is started by its own observer, after the model's part is done here
 			final Runnable animationStart = getInstance().modelLoadedObserver;
 			getInstance().modelLoadedObserver = () -> {
@@ -162,6 +151,9 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	}
 
 	private void lazyLoaded() {
+		if (!this.released) {
+			getInstance().sequenceEndObserver = this::wake;
+		}
 		final boolean made = this.unitAnimationListenerImpl != null;
 		modelBuilt(true);
 		if (made) {
@@ -212,10 +204,11 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		// model reaches far below its foot and would throw a shadow over the shore.
 		mdxInstance.sceneryShadow = !this.walkable
 				&& this.map.getDynamicShadowManager().castsSceneShadow(model, getScaleZ());
-		if ((this.replaceableTextureFile != null) && (this.replaceableTextureFile.length() > 1)) {
-			this.instance.setReplaceableTexture(this.replaceableTextureId, this.replaceableTextureFile + ".blp");
+		final String textureFile = shownTextureFile(this.blighted);
+		if ((textureFile != null) && (textureFile.length() > 1)) {
+			this.instance.setReplaceableTexture(this.replaceableTextureId, textureFile + ".blp");
 			if (model.hd) {
-				this.instance.setReplaceableTextureHD(this.replaceableTextureId, this.replaceableTextureFile);
+				this.instance.setReplaceableTextureHD(this.replaceableTextureId, textureFile);
 			}
 		}
 		final PresentationClock clock = this.map.getPresentation();
@@ -224,7 +217,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 				: (readFrame(clock) ? this.frameDead : this.life <= 0);
 		if ((this.shadowFile != null) && !mdxInstance.sceneryShadow && !this.dead && !gameDead
 				&& (!late || (this.map.getRenderPeer(this.simulationDestructable) == this))) {
-			this.destructableShadow = this.map.terrain.addShadow(this.shadowFile, this.x, this.y, true);
+			this.destructableShadow = this.map.terrain.addDestructableShadow(this.shadowFile, this.x, this.y, true);
 		}
 	}
 
@@ -388,15 +381,28 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 
 	/** Takes the state the frames give at the presentation time; false when no frame has this destructable. */
 	private boolean readFrame(final PresentationClock clock) {
-		if (!Extrapolator.sampleObject(clock, Extrapolator.TREES, this.handleId, this.serial, this.pose)) {
+		if (this.pose == null) {
+			this.pose = new Extrapolator.TreePose();
+		}
+		if (!Extrapolator.sampleTree(clock, this.handleId, this.serial, this.pose)) {
 			return false;
 		}
-		final WorldObjectFrameState state = this.pose.state;
-		final int flags = state.flags[this.pose.row];
+		final DestructableFrameState state = this.pose.state;
+		final int flags = state.flags(this.pose.row);
 		this.frameDead = (flags & WorldObjectFrameState.DEAD) != 0;
 		this.frameBlighted = (flags & WorldObjectFrameState.BLIGHTED) != 0;
-		this.frameLife = state.life[this.pose.row] * this.maxLife;
+		this.frameLife = state.life(this.pose.row) * this.maxLife;
 		return true;
+	}
+
+	private String shownTextureFile(final boolean blighted) {
+		if (this.replaceableTextureFile == null) {
+			return null;
+		}
+		final int dotIndex = this.replaceableTextureFile.lastIndexOf('.');
+		final String file = dotIndex == -1 ? this.replaceableTextureFile
+				: this.replaceableTextureFile.substring(0, dotIndex);
+		return blighted ? blightTextureFile(this.map, file) : file;
 	}
 
 	// Only trees have blight art (AshenTreeBlight); other replaceable textures such as Cliff\Cliff0 keep their own.
@@ -503,13 +509,9 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		this.dead = dead;
 		if (blighted != this.blighted) {
 			this.blighted = blighted;
-			if (this.plainTextureFile != null) {
-				final String shownFile = blighted ? blightTextureFile(war3MapViewer, this.plainTextureFile)
-						: this.plainTextureFile;
-				if (!shownFile.equals(this.replaceableTextureFile)) {
-					this.replaceableTextureFile = shownFile;
-					this.instance.setReplaceableTexture(this.replaceableTextureId, shownFile + ".blp");
-				}
+			final String shownFile = shownTextureFile(blighted);
+			if ((shownFile != null) && !shownFile.equals(shownTextureFile(!blighted))) {
+				this.instance.setReplaceableTexture(this.replaceableTextureId, shownFile + ".blp");
 			}
 		}
 		animationListener().update();

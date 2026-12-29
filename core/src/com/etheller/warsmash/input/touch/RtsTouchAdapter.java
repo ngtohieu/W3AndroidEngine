@@ -1,5 +1,7 @@
 package com.etheller.warsmash.input.touch;
 
+import java.lang.ref.WeakReference;
+
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.InputProcessor;
@@ -8,7 +10,7 @@ import com.badlogic.gdx.InputProcessor;
  * Gives gestures their mouse meaning on whichever screen owns input: tap is a left click, a long press on the world is
  * a right click (an order) the moment it is recognized when the layout gives orders that way, one finger drag is a left drag (selection box), two finger drag is a
  * middle drag (camera) and pinch steps are wheel steps. On an interface button a long press shows the tooltip, and on
- * a button with autocast it is the right click that toggles it. A two finger tap cancels an active command.
+ * a button with autocast it is the right click that toggles it, on a trade amount the one that lowers it. A two finger tap cancels an active command.
  * <p>
  * While a command waits for a target, a one finger drag aims instead of drawing a box: the cursor follows the finger
  * (raised above it for a building, so the ghost is not hidden under the finger) and releasing casts. A building ghost
@@ -46,6 +48,8 @@ public final class RtsTouchAdapter implements GestureListener {
 	private int aimStartCursorX;
 	private int aimStartCursorY;
 	private boolean ghostPlaced;
+	/** The pointer was moved for a finger, a pen or the ghost since the last hover ended. */
+	private boolean hovers;
 	private float ghostX;
 	private float ghostY;
 	private final float[] ghostWorld = new float[3];
@@ -56,7 +60,8 @@ public final class RtsTouchAdapter implements GestureListener {
 	private float pressX;
 	private float pressY;
 	private boolean pressedInterface;
-	private Object pressedButton;
+	/** Weak: the button of a finished gesture may be that of a game since left, which it would keep whole. */
+	private WeakReference<Object> pressedButton;
 	/** Two fingers of which the first came down on the interface: the camera does not follow them. */
 	private boolean inertPan;
 	/** Whether the screen has been given the press of a drag and not yet its end. */
@@ -179,7 +184,8 @@ public final class RtsTouchAdapter implements GestureListener {
 		return TouchTarget.of(processor());
 	}
 
-	private static void moveTo(final InputProcessor processor, final float x, final float y) {
+	private void moveTo(final InputProcessor processor, final float x, final float y) {
+		this.hovers = true;
 		VirtualCursor.moveTo(Math.round(x), Math.round(y));
 		processor.mouseMoved(Math.round(x), Math.round(y));
 	}
@@ -189,7 +195,15 @@ public final class RtsTouchAdapter implements GestureListener {
 		processor.touchUp(Math.round(x), Math.round(y), 0, button);
 	}
 
-	/** A pen goes on hovering where it lifts, as the mouse does; a finger is gone and leaves no button lit and no tip. */
+	/** Called once a frame while nothing touches the screen: whatever the gesture came to, its hover ends with it. */
+	void endHover() {
+		if (this.hovers) {
+			this.hovers = false;
+			endFingerHover(target());
+		}
+	}
+
+	/** A pen goes on hovering where it lifts, as the mouse does; a finger is gone and leaves nothing lit and no tip. */
 	private static void endFingerHover(final TouchTarget target) {
 		if ((target != null) && VirtualCursor.isFingerInput()) {
 			target.endTouchHover();
@@ -202,7 +216,8 @@ public final class RtsTouchAdapter implements GestureListener {
 		this.pressY = y;
 		final TouchTarget target = target();
 		this.pressedInterface = (target != null) && target.isOverInterface(Math.round(x), Math.round(y));
-		this.pressedButton = target == null ? null : target.touchedButtonAt(Math.round(x), Math.round(y));
+		final Object button = target == null ? null : target.touchedButtonAt(Math.round(x), Math.round(y));
+		this.pressedButton = button == null ? null : new WeakReference<>(button);
 	}
 
 	/**
@@ -217,7 +232,7 @@ public final class RtsTouchAdapter implements GestureListener {
 		final int y = Math.round(this.pressY);
 		final Object button = target.touchedButtonAt(x, y);
 		if ((target.isOverInterface(x, y) != this.pressedInterface)
-				|| ((this.pressedButton != null) && (button != null) && (button != this.pressedButton))) {
+				|| ((this.pressedButton != null) && (button != null) && (button != this.pressedButton.get()))) {
 			log("the interface changed under the finger");
 			return true;
 		}
@@ -346,9 +361,9 @@ public final class RtsTouchAdapter implements GestureListener {
 		if (slot == SHIFT_SLOT) {
 			return;
 		}
-		if ((target != null) && target.isOverAutocastButton(Math.round(x), Math.round(y))) {
+		if ((target != null) && hasRightClickOfItsOwn(target, Math.round(x), Math.round(y))) {
 			click(processor, x, y, Input.Buttons.RIGHT);
-			log("long press on autocast button -> right click");
+			log("long press on autocast button or amount field -> right click");
 			return;
 		}
 		if ((target != null) && target.isOverClickableUi(Math.round(x), Math.round(y))) {
@@ -363,6 +378,11 @@ public final class RtsTouchAdapter implements GestureListener {
 		}
 		click(processor, x, y, Input.Buttons.RIGHT);
 		log("long press " + (int) x + "," + (int) y + " -> right click");
+	}
+
+	/** The buttons of the interface whose right click does something of its own, which a long press gives. */
+	private static boolean hasRightClickOfItsOwn(final TouchTarget target, final int x, final int y) {
+		return target.isOverAutocastButton(x, y) || target.isOverAmountField(x, y);
 	}
 
 	@Override
@@ -407,10 +427,10 @@ public final class RtsTouchAdapter implements GestureListener {
 	public void holdTap(final float heldX, final float heldY) {
 		final InputProcessor processor = processor();
 		final TouchTarget target = target();
-		// The hold itself has already toggled autocast; a second right click would only undo it.
+		// The hold itself has already toggled autocast or lowered an amount; another right click would do it again.
 		if ((processor != null) && (target != null)
 				&& target.isOverClickableUi(Math.round(heldX), Math.round(heldY))
-				&& !target.isOverAutocastButton(Math.round(heldX), Math.round(heldY))) {
+				&& !hasRightClickOfItsOwn(target, Math.round(heldX), Math.round(heldY))) {
 			click(processor, heldX, heldY, Input.Buttons.RIGHT);
 			log("hold and tap -> right click on button (item pick up)");
 		}

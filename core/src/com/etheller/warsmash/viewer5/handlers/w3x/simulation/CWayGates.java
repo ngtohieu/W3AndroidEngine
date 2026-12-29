@@ -155,8 +155,28 @@ public final class CWayGates {
 		return this.gates.get(index).ability;
 	}
 
-	public int getNumber(final int index) {
-		return this.gates.get(index).number;
+	/** Whether an open gate, whichever way it leads, joins two units by less than the straight line between them. */
+	public boolean areJoined(final PathingGrid grid, final CUnit unit, final CUnit other) {
+		final float straight = length(unit.getX() - other.getX(), unit.getY() - other.getY());
+		for (final Gate gate : this.gates) {
+			if (gate.ability.isOpenTo(grid, gate.unit, unit.getMovementType())
+					&& ((distanceThrough(gate, unit, other) < straight)
+							|| (distanceThrough(gate, other, unit) < straight))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static float distanceThrough(final Gate gate, final CUnit from, final CUnit to) {
+		final float dx = Math.abs(from.getX() - gate.unit.getX()) - (gate.ability.getTeleportAreaWidth() / 2);
+		final float dy = Math.abs(from.getY() - gate.unit.getY()) - (gate.ability.getTeleportAreaHeight() / 2);
+		return length(Math.max(0, dx), Math.max(0, dy)) + length(to.getX() - gate.ability.getDestination().x,
+				to.getY() - gate.ability.getDestination().y);
+	}
+
+	private static float length(final float dx, final float dy) {
+		return (float) Math.sqrt((dx * dx) + (dy * dy));
 	}
 
 	/** The number of the gate whose rectangle the cell lies in, 0 for none. */

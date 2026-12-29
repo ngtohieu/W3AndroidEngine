@@ -1,6 +1,8 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -72,5 +74,55 @@ class TextAreaWithoutBarTest {
 		this.area.setWidth(5 * LetterFont.LETTER);
 		this.area.positionBounds(this.gameUI, null);
 		assertEquals(Arrays.asList("ab cd", "ef gh", "x"), shown());
+	}
+
+	/** The game's own template for a text area names no number of lines. */
+	@Test
+	void anAreaWithoutALimitKeepsEveryTextAddedAndBreaksIt() {
+		this.area.setText("a", this.gameUI, null);
+		this.area.addItem("ab cd ef gh ij", this.gameUI, null);
+		assertEquals(Arrays.asList("a", "ab cd ef", "gh ij"), shown());
+		this.area.addItem("k", this.gameUI, null);
+		assertEquals("a|nab cd ef gh ij|nk", this.area.getText());
+		assertEquals(Arrays.asList("ab cd ef gh ij", "k"), this.area.getAddedLines());
+	}
+
+	@Test
+	void addedTextIsBrokenAgainForAnotherWidth() {
+		this.area.setParent(new SimpleFrame("Parent", null));
+		this.area.setHeight(3.5f * LetterFont.LINE);
+		this.area.getRenderBounds().width = 0;
+		this.area.addItem("ab cd ef", this.gameUI, null);
+		this.area.setWidth(5 * LetterFont.LETTER);
+		this.area.positionBounds(this.gameUI, null);
+		assertEquals(Arrays.asList("ab cd", "ef", ""), shown());
+	}
+
+	@Test
+	void theBarFollowsTheTextAddedAndTheLinesShownStay() {
+		final ScrollBarFrame bar = new ScrollBarFrame("Bar", this.area, true);
+		this.area.setScrollBarFrame(bar);
+		for (int i = 0; i < 3; i++) {
+			this.area.addItem("l" + i, this.gameUI, null);
+		}
+		assertFalse(bar.isVisible());
+		for (int i = 3; i < 300; i++) {
+			this.area.addItem("l" + i, this.gameUI, null);
+		}
+		assertTrue(bar.isVisible());
+		assertEquals(Arrays.asList("l0", "l1", "l2"), shown());
+		assertEquals(100, bar.getValue());
+		this.area.scrollLines(this.gameUI, null, 100);
+		assertEquals(Arrays.asList("l100", "l101", "l102"), shown());
+		for (int i = 300; i < 400; i++) {
+			this.area.addItem("l" + i, this.gameUI, null);
+		}
+		assertEquals(Arrays.asList("l100", "l101", "l102"), shown());
+		assertEquals(75, bar.getValue());
+		bar.setValue(this.gameUI, null, 0);
+		assertEquals(Arrays.asList("l397", "l398", "l399"), shown());
+		this.area.setAutoScroll(true);
+		this.area.addItem("last", this.gameUI, null);
+		assertEquals(Arrays.asList("l398", "l399", "last"), shown());
 	}
 }

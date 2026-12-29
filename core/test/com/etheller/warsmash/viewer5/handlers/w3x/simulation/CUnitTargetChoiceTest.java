@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -255,21 +256,17 @@ class CUnitTargetChoiceTest {
 	}
 
 	@Test
-	void aBusyFighterComesBeforeAnythingHarmless() {
-		building(ENEMY, 50, null);
-		peasant(ENEMY, 60);
-		footman(ENEMY, 70).setPaused(true);
-		final CUnit busy = footman(ENEMY, 400);
-		attack(busy, footman(OTHER, 1500));
-		assertTakes(busy);
+	void aPausedUnitComesBeforeABusyFighter() {
+		attack(footman(ENEMY, 100), footman(OTHER, 1500));
+		final CUnit paused = footman(ENEMY, 400);
+		paused.setPaused(true, this.game);
+		assertTakes(paused);
 	}
 
 	@Test
-	void aFighterBusyWithACreepComesBeforeAFarm() {
-		building(ENEMY, 100, null);
-		final CUnit busy = footman(ENEMY, 400);
-		attack(busy, footman(NEUTRAL_HOSTILE, 1500));
-		assertTakes(busy);
+	void aFarmComesBeforeAFighterBusyWithACreep() {
+		attack(footman(ENEMY, 100), footman(NEUTRAL_HOSTILE, 1500));
+		assertTakes(building(ENEMY, 400, null));
 	}
 
 	@Test
@@ -291,7 +288,7 @@ class CUnitTargetChoiceTest {
 
 	@Test
 	void aWorkerComesBeforeAPausedFighter() {
-		footman(ENEMY, 100).setPaused(true);
+		footman(ENEMY, 100).setPaused(true, this.game);
 		assertTakes(peasant(ENEMY, 400));
 	}
 
@@ -302,10 +299,16 @@ class CUnitTargetChoiceTest {
 	}
 
 	@Test
-	void aPausedFighterComesBeforeAnArmedTower() {
-		building(ENEMY, 100, weapon(700, ALL));
+	void anArmedTowerComesBeforeAPausedFighter() {
+		footman(ENEMY, 100).setPaused(true, this.game);
+		assertTakes(building(ENEMY, 400, weapon(700, ALL)));
+	}
+
+	@Test
+	void aPausedFighterComesBeforeAFarm() {
+		building(ENEMY, 100, null);
 		final CUnit paused = footman(ENEMY, 400);
-		paused.setPaused(true);
+		paused.setPaused(true, this.game);
 		assertTakes(paused);
 	}
 
@@ -406,6 +409,46 @@ class CUnitTargetChoiceTest {
 		assertTakes(idle);
 	}
 
+	private CUnit targetOfOneHitFrom700Away(final int owner, final float otherDistance) {
+		this.chooser.setHidden(true);
+		this.chooser = unitAt(owner, X, Y, CTargetType.GROUND, weapon(90, GROUND_ONLY), true);
+		if (owner == NEUTRAL_HOSTILE) {
+			this.chooser.setGuardPosition(X, Y);
+		}
+		final CUnit attacker = footman(ENEMY, 700);
+		final CUnit other = footman(ENEMY, otherDistance);
+		peasant(ENEMY, 60);
+		this.chooser.aggro.lastHitterId = attacker.getHandleId();
+		assertTrue(CUnitAggro.attackBack(this.chooser, this.game, attacker));
+		// its reaction is over
+		this.chooser.beginBehavior(this.game,
+				this.chooser.getMoveBehavior().reset(attacker, this.chooser.getAttackBehavior(), false));
+		CUnitAggro.updateGuard(this.chooser, this.game);
+		final CUnit taken = targetOf(this.chooser);
+		assertTrue((taken == other) || (taken == attacker));
+		return taken == other ? other : null;
+	}
+
+	@Test
+	void aCreepLeavesAnAttackerFarAwayForAnotherEnemyBesideIt() {
+		assertNotNull(targetOfOneHitFrom700Away(NEUTRAL_HOSTILE, 100));
+	}
+
+	@Test
+	void aCreepLeavesAnAttackerFarAwayForAnotherEnemyThatIsNear() {
+		assertNotNull(targetOfOneHitFrom700Away(NEUTRAL_HOSTILE, 200));
+	}
+
+	@Test
+	void aCreepFollowsItsAttackerPastAnEnemyFartherOff() {
+		assertNull(targetOfOneHitFrom700Away(NEUTRAL_HOSTILE, 400));
+	}
+
+	@Test
+	void anotherUnitFollowsItsAttackerPastANearEnemy() {
+		assertNull(targetOfOneHitFrom700Away(OWN, 100));
+	}
+
 	@Test
 	void aUnitThatCannotWalkTakesOnlyWhatItHitsFromItsPlace() {
 		this.chooser = building(OWN, 0, weapon(200, GROUND_ONLY));
@@ -433,12 +476,11 @@ class CUnitTargetChoiceTest {
 	}
 
 	@Test
-	void aHeldBusyFighterIsNotLeftForAnythingHarmless() {
+	void aHeldBusyFighterIsLeftForAFarm() {
 		final CUnit held = footman(ENEMY, 200);
 		attack(held, footman(OTHER, 1500));
-		building(ENEMY, 100, null);
-		peasant(ENEMY, 100);
-		assertSame(held, lookAgainHolding(held));
+		final CUnit farm = building(ENEMY, 100, null);
+		assertSame(farm, lookAgainHolding(held));
 	}
 
 	@Test
@@ -448,6 +490,17 @@ class CUnitTargetChoiceTest {
 		assertSame(held, lookAgainHolding(held));
 		final CUnit near = footman(ENEMY, 300);
 		assertSame(near, lookAgainHolding(held));
+	}
+
+	@Test
+	void aUnitThatHoldsItsPositionIsNotDrawnAwayFromIt() {
+		final CUnit worker = peasant(ENEMY, 100);
+		footman(ENEMY, 250);
+		this.chooser.setDefaultBehavior(this.chooser.getHoldPositionBehavior());
+		assertEquals(worker, lookAgainHolding(worker));
+		assertEquals(false, this.chooser.getCurrentBehavior() == this.chooser.getMoveBehavior());
+		final CUnit inReach = footman(ENEMY, 110);
+		assertEquals(inReach, lookAgainHolding(worker));
 	}
 
 	@Test

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,9 +26,14 @@ import com.badlogic.gdx.graphics.g2d.Gdx2DPixmap;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderFogGhost;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.Extrapolator;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
@@ -60,18 +68,47 @@ class MeleeUIMinimapIconsTest {
 	private final List<RenderUnit> units = new ArrayList<>();
 	private final List<RenderFogGhost> ghosts = new ArrayList<>();
 	private MeleeUIMinimap minimap;
+	private Field currentOptions;
+	private Object optionsBefore;
+
+	/** The minimap asks for the colours of heroes; the options as they are without a file. */
+	@BeforeEach
+	void setOptions() throws ReflectiveOperationException {
+		final Constructor<GameOptions> options = GameOptions.class.getDeclaredConstructor();
+		options.setAccessible(true);
+		this.currentOptions = GameOptions.class.getDeclaredField("current");
+		this.currentOptions.setAccessible(true);
+		this.optionsBefore = this.currentOptions.get(null);
+		this.currentOptions.set(null, options.newInstance());
+	}
+
+	@AfterEach
+	void restoreOptions() throws IllegalAccessException {
+		this.currentOptions.set(null, this.optionsBefore);
+	}
 
 	private static Texture texture() {
 		return TestObjects.allocate(Texture.class);
 	}
 
 	private static final class Drawing {
+		private Drawing() {
+		}
+
+		private Drawing(final Rectangle place) {
+			this.x = place.x;
+			this.y = place.y;
+			this.width = place.width;
+			this.height = place.height;
+		}
+
 		private Texture texture;
 		private float x;
 		private float y;
 		private float width;
 		private float height;
 		private float[] color;
+		private float[] part;
 	}
 
 	/** The fog's picture on the graphics card: counts how often it is sent there. */
@@ -113,6 +150,13 @@ class MeleeUIMinimapIconsTest {
 			drawing.height = height;
 			drawing.color = this.now;
 			this.made.add(drawing);
+		}
+
+		@Override
+		public void draw(final Texture texture, final float x, final float y, final float width, final float height,
+				final float u, final float v, final float u2, final float v2) {
+			draw(texture, x, y, width, height);
+			this.made.get(this.made.size() - 1).part = new float[] { u, v, u2, v2 };
 		}
 
 		@Override
@@ -173,6 +217,11 @@ class MeleeUIMinimapIconsTest {
 		TestObjects.set(unit, "creationSerial", 7);
 		final RenderUnit peer = TestObjects.allocate(RenderUnit.class);
 		TestObjects.set(peer, "simulationUnit", unit);
+		TestObjects.set(peer, "handleId", row + 1);
+		TestObjects.set(peer, "serial", 7);
+		final Extrapolator.UnitPose pose = new Extrapolator.UnitPose();
+		pose.row = row;
+		TestObjects.set(peer, "pose", pose);
 		TestObjects.set(peer, "frameMode", true);
 		TestObjects.set(peer, "frameLandmark", landmark);
 		TestObjects.set(peer, "location", new float[] { x, y, 0 });
@@ -222,6 +271,77 @@ class MeleeUIMinimapIconsTest {
 	private static void assertSize(final float share, final Drawing drawing) {
 		assertEquals(MINIMAP.width * share, drawing.width, 1e-3f);
 		assertEquals(MINIMAP.height * share, drawing.height, 1e-3f);
+	}
+
+	private static Terrain ground(final int corners, final boolean[] blight) {
+		final Terrain ground = TestObjects.allocate(Terrain.class);
+		TestObjects.set(ground, "columns", corners);
+		TestObjects.set(ground, "rows", corners);
+		TestObjects.set(ground, "shownBlight", blight);
+		ground.centerOffset = new float[] { -256, -128 };
+		return ground;
+	}
+
+	@Test
+	void blightThePlayerSawIsPaintedUnderTheUnitsAndTheFog() {
+		map(4, 4);
+		final int corners = 8;
+		final boolean[] blight = new boolean[corners * corners];
+		final Terrain ground = ground(corners, blight);
+		this.minimap.setBlight(ground, new float[] { 0.25f, 0.5f, 0.75f });
+		final SentTexture picture = TestObjects.allocate(SentTexture.class);
+		final ByteBuffer bytes = ByteBuffer.allocate(corners * corners * 4);
+		final Gdx2DPixmap pixels = TestObjects.allocate(Gdx2DPixmap.class);
+		TestObjects.set(pixels, "pixelPtr", bytes);
+		final Pixmap pixmap = TestObjects.allocate(Pixmap.class);
+		TestObjects.set(pixmap, "pixmap", pixels);
+		TestObjects.set(this.minimap, "blightPixmap", pixmap);
+		TestObjects.set(this.minimap, "blightTexture", picture);
+		unit(VISIBLE, LOCAL_PLAYER, RenderUnit.LANDMARK_NONE, 200, 200);
+		render();
+		assertEquals(0, picture.sent);
+		for (final Drawing drawing : this.drawings.made) {
+			assertTrue(drawing.texture != picture, "no blight, nothing painted");
+		}
+
+		blight[(1 * corners) + 2] = true;
+		TestObjects.set(ground, "shownBlightChanges", 1);
+		render();
+		assertEquals(0, picture.sent, "not painted again at once, as units walking over blight uncover it bit by bit");
+		TestObjects.set(this.minimap, "blightRefreshedMillis", 0L);
+		render();
+		render();
+		assertEquals(1, picture.sent, "sent only after a change");
+		this.drawings.made.clear();
+		render();
+		final Drawing painted = only(picture);
+		assertArrayEquals(new float[] { 0.25f, 0.5f, 0.75f, 1f }, painted.color);
+		// The map begins at the corner 2, 1 and ends at 6, 5; the picture's rows run top down.
+		assertArrayEquals(new float[] { 2.5f / 8, 6.5f / 8, 6.5f / 8, 2.5f / 8 }, painted.part, 1e-6f);
+		assertEquals(MINIMAP, new Rectangle(painted.x, painted.y, painted.width, painted.height));
+		for (int row = 0; row < corners; row++) {
+			for (int column = 0; column < corners; column++) {
+				assertEquals((row == 6) && (column == 2) ? 255 : 0,
+						bytes.get((((row * corners) + column) * 4) + 3) & 0xFF, column + " " + row);
+			}
+		}
+		assertTrue(place(this.terrain) < place(picture));
+		assertTrue(place(picture) < place(this.plain));
+		assertTrue(place(picture) < place(this.fog));
+
+		this.minimap.setTerrainVisible(false);
+		this.drawings.made.clear();
+		render();
+		for (final Drawing drawing : this.drawings.made) {
+			assertTrue(drawing.texture != picture, "the ground is not shown");
+		}
+	}
+
+	@Test
+	void theColorOfAPictureIsItsMeanByWhatIsCovered() {
+		final ByteBuffer pixels = ByteBuffer.wrap(new byte[] { (byte) 255, 0, 0, (byte) 255, 0, 0, (byte) 255,
+				(byte) 255, (byte) 255, (byte) 255, (byte) 255, 0 });
+		assertArrayEquals(new float[] { 0.5f, 0f, 0.5f }, ImageUtils.meanColor(pixels, 3), 1e-6f);
 	}
 
 	@Test
@@ -342,6 +462,37 @@ class MeleeUIMinimapIconsTest {
 		assertEquals(drawn.x, only(this.plain).x, "it stays where the unit was last");
 	}
 
+	/** Every unit of the map is drawn every frame, and none is searched for: here a search would find nothing. */
+	@Test
+	void aUnitIsTakenFromTheRowItWasPlacedFrom() {
+		map(128, 128);
+		for (int i = 0; i < 5; i++) {
+			unit(VISIBLE, OTHER_PLAYER, RenderUnit.LANDMARK_NONE, i * 1000, 0);
+		}
+		final int[] handles = this.frame.units.handle;
+		for (int i = 0; i < 5; i++) {
+			handles[i] = 100 - i;
+			TestObjects.set(this.units.get(i), "handleId", 100 - i);
+			TestObjects.set(this.units.get(i).getSimulationUnit(), "handleId", 100 - i);
+		}
+		render();
+		assertEquals(5, this.drawings.made.stream().filter(drawing -> drawing.texture == this.teamColors[1]).count());
+	}
+
+	/** The units after one that is gone move up a row. */
+	@Test
+	void aUnitWhoseRowChangedIsStillFoundAndOneThatIsGoneIsNot() {
+		map(128, 128);
+		for (int i = 0; i < 5; i++) {
+			unit(VISIBLE, OTHER_PLAYER, RenderUnit.LANDMARK_NONE, i * 1000, 0);
+		}
+		final int[] handles = this.frame.units.handle;
+		System.arraycopy(handles, 2, handles, 1, 3);
+		this.frame.units.count = 4;
+		render();
+		assertEquals(4, this.drawings.made.stream().filter(drawing -> drawing.texture == this.teamColors[1]).count());
+	}
+
 	@Test
 	void aPictureAScriptComesBackToIsLoadedOnce() {
 		map(128, 128);
@@ -443,6 +594,92 @@ class MeleeUIMinimapIconsTest {
 		assertEquals(0, borderLines(128, 128, color));
 		assertEquals(0, borderLines(128, 125, color));
 		assertEquals(0, borderLines(128, 64, null));
+	}
+
+	private static void assertPlace(final float x, final float y, final float width, final float height,
+			final Drawing drawing) {
+		assertArrayEquals(new float[] { x, y, width, height },
+				new float[] { drawing.x, drawing.y, drawing.width, drawing.height }, 1e-3f);
+	}
+
+	@Test
+	void theMinimapShowsWhatTheBoundsOfTheCameraAndTheirMarginsTakeIn() {
+		map(128, 128);
+		// 512 more at the sides and 256 above and below: the middle quarter of the map.
+		this.minimap.setCameraBounds(new Rectangle(4096 + 512, 4096 + 256, 8192 - 1024, 8192 - 512));
+		unit(VISIBLE, OTHER_PLAYER, RenderUnit.LANDMARK_NONE, 4096 + 64, 12288 - 64);
+		unit(VISIBLE | HERO, OTHER_PLAYER, RenderUnit.LANDMARK_NONE, 4000, 8192);
+		render();
+		assertPlace(10, 20, 512, 256, only(this.terrain));
+		assertArrayEquals(new float[] { 0.25f, 0.75f, 0.75f, 0.25f }, only(this.terrain).part, 1e-6f);
+		assertPlace(10, 20, 512, 256, only(this.fog));
+		assertArrayEquals(new float[] { 0.25f, 0.75f, 0.75f, 0.25f }, only(this.fog).part, 1e-6f);
+		assertEquals(10, only(this.teamColors[1]).x, 1e-3f);
+		assertEquals(20 + 256, only(this.teamColors[1]).y + only(this.teamColors[1]).height, 1e-3f);
+		assertTrue(this.drawings.made.stream().noneMatch((drawing) -> drawing.texture == this.hero));
+		assertEquals(8192, this.minimap.getWorldPointFromScreen(10 + 256, 20 + 128).x, 1e-2f);
+	}
+
+	@Test
+	void besideBoundsThatAreNotSquareTheRestOfTheMapStaysUnderTheFog() {
+		map(128, 128);
+		// The upper half of the map: what is shown reaches a quarter of the map above it, where there is nothing.
+		this.minimap.setCameraBounds(new Rectangle(512, 8192 + 256, 16384 - 1024, 8192 - 512));
+		render();
+		assertPlace(10, 20 + 64, 512, 128, new Drawing(this.minimap.getFilledArea()));
+		assertPlace(10, 20, 512, 192, only(this.terrain));
+		assertPlace(10, 20, 512, 192, only(this.fog));
+		assertArrayEquals(new float[] { 0, 0.75f, 1, 0 }, only(this.fog).part, 1e-6f);
+	}
+
+	@Test
+	void boundsOfNoSizeShowTheirMargins() {
+		map(128, 128);
+		this.minimap.setCameraBounds(new Rectangle(8192, 8192, 0, 0));
+		unit(VISIBLE, OTHER_PLAYER, RenderUnit.LANDMARK_NONE, 8192 + 64, 8192 + 64);
+		render();
+		assertPlace(10, 20 + 64, 512, 128, new Drawing(this.minimap.getFilledArea()));
+		assertArrayEquals(new float[] { 0.46875f, 0.53125f, 0.53125f, 0.46875f }, only(this.terrain).part, 1e-6f);
+		assertEquals(10 + (512 * 0.5625f), only(this.teamColors[1]).x + (only(this.teamColors[1]).width / 2), 1e-3f);
+	}
+
+	@Test
+	void movingBoundsAndAMovedMinimapMakeNoNewPictures() {
+		map(128, 128);
+		final Object fogPicture = TestObjects.get(this.minimap, "fogTexture");
+		final Object fogPixels = TestObjects.get(this.minimap, "fogPixmap");
+		final Rectangle bounds = new Rectangle(0, 0, 3072, 3584);
+		for (int i = 0; i < 100; i++) {
+			this.minimap.setCameraBounds(bounds.setPosition(512 + (i * 32), 256));
+			render();
+		}
+		this.drawings.made.clear();
+		this.minimap.setDisplayArea(0, 0, 100, 100);
+		render();
+		assertEquals(fogPicture, TestObjects.get(this.minimap, "fogTexture"));
+		assertEquals(fogPixels, TestObjects.get(this.minimap, "fogPixmap"));
+		assertPlace(0, 0, 100, 100, only(this.fog));
+		assertEquals(99 * 32 / 16384f, only(this.fog).part[0], 1e-6f);
+		assertEquals(0.25f, only(this.fog).part[2] - only(this.fog).part[0], 1e-6f);
+	}
+
+	@Test
+	void theMapsOwnBoundsChangeNothing() {
+		map(128, 64);
+		this.minimap.setCameraBounds(new Rectangle(512, 256, 16384 - 1024, 8192 - 512));
+		render();
+		assertNull(only(this.terrain).part);
+		assertNull(only(this.fog).part);
+	}
+
+	@Test
+	void theReforgedGraphicsHaveNoLinesBesideTheMap() {
+		final DataTable data = new DataTable(null);
+		final Element section = new Element("Minimap", data);
+		section.setField("MinimapColorBorder", "255,60,60,70");
+		data.put("Minimap", section);
+		assertEquals(60 / 255f, MeleeUIMinimapPanel.minimapBorderColor(data, false).r, 1e-6f);
+		assertNull(MeleeUIMinimapPanel.minimapBorderColor(data, true));
 	}
 
 	@Test

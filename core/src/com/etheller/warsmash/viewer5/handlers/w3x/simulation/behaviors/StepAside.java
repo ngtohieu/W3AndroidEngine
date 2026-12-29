@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -29,7 +30,9 @@ final class StepAside {
 
 	/**
 	 * Null when there is no such place near. Among units on their way that leave no free one it is a place such a unit
-	 * stands on, further from the given point: that one goes out of the way in turn, and none back towards the first.
+	 * stands on, further from the given point: that one goes out of the way in turn, and none back towards the first. The
+	 * place of a unit that goes out of the way already is none: each would wait for the place of the next one, round to
+	 * the first.
 	 */
 	static List<CPathPoint> find(final CSimulation simulation, final CUnit unit, final CUnit other,
 			final List<CPathPoint> wayOfOther, final float awayFromX, final float awayFromY) {
@@ -39,14 +42,15 @@ final class StepAside {
 		final int firstY = grid.getFootprintCellY(unit.getY(), cells) - REACH;
 		final boolean[] needed = cellsOnTheWay(grid, other, wayOfOther, firstX, firstY, SIZE + cells);
 		final CWorldCollision worldCollision = simulation.getWorldCollision();
-		final List<CPathPoint> way = find(simulation, unit, other, cells, firstX, firstY, needed, NOT_A_TICK,
+		final List<CPathPoint> way = find(simulation, unit, other, cells, firstX, firstY, needed, null, NOT_A_TICK,
 				0, 0, 0);
 		if (way != null) {
 			return way;
 		}
 		worldCollision.leaveOutHeldUpUnits(true);
 		try {
-			return find(simulation, unit, other, cells, firstX, firstY, needed, simulation.getGameTurnTick(),
+			return find(simulation, unit, other, cells, firstX, firstY, needed,
+					cellsOfUnitsSteppingAside(simulation, unit, firstX, firstY, SIZE + cells), simulation.getGameTurnTick(),
 					awayFromX, awayFromY, 16 + StrictMath.hypot(unit.getX() - awayFromX, unit.getY() - awayFromY));
 		}
 		finally {
@@ -55,8 +59,8 @@ final class StepAside {
 	}
 
 	private static List<CPathPoint> find(final CSimulation simulation, final CUnit unit, final CUnit other,
-			final int cells, final int firstX, final int firstY, final boolean[] needed, final int walkingTick,
-			final float awayFromX, final float awayFromY, final double leastAway) {
+			final int cells, final int firstX, final int firstY, final boolean[] needed, final boolean[] closed,
+			final int walkingTick, final float awayFromX, final float awayFromY, final double leastAway) {
 		final PathingGrid grid = simulation.getPathingGrid();
 		final CWorldCollision worldCollision = simulation.getWorldCollision();
 		final MovementType movementType = unit.getMovementType();
@@ -86,7 +90,8 @@ final class StepAside {
 					continue;
 				}
 				final int neighbor = (y * SIZE) + x;
-				if ((from[neighbor] == 0) && grid.isFootprintPathable(firstX + x, firstY + y, cells, movementType)
+				if ((from[neighbor] == 0) && ((closed == null) || isClear(closed, x, y, cells))
+						&& grid.isFootprintPathable(firstX + x, firstY + y, cells, movementType)
 						&& !worldCollision.intersectsFootprintOtherThan(grid, middleX(grid, firstX + x, cells),
 								middleY(grid, firstY + y, cells), cells, unit, null, movementType, walkingTick)) {
 					from[neighbor] = current + 1;
@@ -137,6 +142,24 @@ final class StepAside {
 			y = point.y;
 		}
 		return needed;
+	}
+
+	private static boolean[] cellsOfUnitsSteppingAside(final CSimulation simulation, final CUnit unit,
+			final int firstX, final int firstY, final int size) {
+		final PathingGrid grid = simulation.getPathingGrid();
+		final boolean[] closed = new boolean[size * size];
+		final float width = size * 32f;
+		simulation.getWorldCollision().enumUnitsInRect(
+				new Rectangle(grid.getWorldX(firstX) - 16f, grid.getWorldY(firstY) - 16f, width, width), found -> {
+					if ((found != unit) && (found.getCurrentBehavior() instanceof CBehaviorMove)
+							&& ((CBehaviorMove) found.getCurrentBehavior()).isSteppingAside()) {
+						final int cells = PathingGrid.getFootprintCells(found.getUnitType().getCollisionSize());
+						mark(closed, size, grid.getFootprintCellX(found.getX(), cells) - firstX,
+								grid.getFootprintCellY(found.getY(), cells) - firstY, cells);
+					}
+					return false;
+				});
+		return closed;
 	}
 
 	private static void mark(final boolean[] needed, final int size, final int column, final int row, final int cells) {

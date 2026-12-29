@@ -19,16 +19,20 @@ public final class HandleIdAsIntegerInstruction implements JassInstruction {
 		final JassValue value = thread.stackFrame.peek();
 		if (value instanceof HandleJassValue) {
 			thread.stackFrame.pop();
-			final Object handle = ((HandleJassValue) value).getJavaValue();
-			thread.stackFrame.push(IntegerJassValue.of(
-					(handle == null) || (thread.globalScope.getHandleIdSource() == null) ? 0
-							: thread.globalScope.getHandleIdSource().handleIdOf(handle)));
+			thread.stackFrame.push(IntegerJassValue.of(idOf((HandleJassValue) value, thread)));
 		}
 		else if (value instanceof RealJassValue) {
 			thread.stackFrame.pop();
 			thread.stackFrame.push(
 					IntegerJassValue.of(Float.floatToRawIntBits((float) ((RealJassValue) value).getValue())));
 		}
+	}
+
+	/** The id of the handle, 0 for none. */
+	static int idOf(final HandleJassValue value, final JassThread thread) {
+		final Object handle = value.getJavaValue();
+		return (handle == null) || (thread.globalScope.getHandleIdSource() == null) ? 0
+				: thread.globalScope.getHandleIdSource().handleIdOf(handle);
 	}
 
 	@Override

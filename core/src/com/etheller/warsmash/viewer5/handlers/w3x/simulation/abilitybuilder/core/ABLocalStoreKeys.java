@@ -3,6 +3,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.cor
 import java.util.Map;
 
 public class ABLocalStoreKeys {
+	/** There while a unit that keeps its type has what the form of the ability gives. */
+	public static final String FORMWITHOUTTYPE = "FORMWITHOUTTYPE";
 	/** A value nothing stored yet reads as 0 / false, as GetLocalStoreReal and the other JASS getters do. */
 	public static float storedFloat(final Object stored) {
 		return (stored instanceof Number) ? ((Number) stored).floatValue() : 0f;

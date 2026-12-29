@@ -33,6 +33,8 @@ import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
@@ -51,6 +53,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CDestructableData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
@@ -99,6 +102,8 @@ class StoredValuesOfACastTest {
 		TestObjects.set(game, "spellEffectListeners", new ArrayList<>());
 		TestObjects.set(game, "handleIdAllocator", new HandleIdAllocator());
 		TestObjects.set(game, "handleIdToUnit", new HashMap<Integer, CUnit>());
+		TestObjects.set(game, "units", new ArrayList<CUnit>());
+		TestObjects.set(game, "newUnits", new ArrayList<CUnit>());
 		TestObjects.set(game, "timerFiringExactTime", Double.NaN);
 		TestObjects.set(game, "simulationRenderController", silent(SimulationRenderController.class));
 		final TimedFormTest.Forms types = TestObjects.allocate(TimedFormTest.Forms.class);
@@ -110,6 +115,9 @@ class StoredValuesOfACastTest {
 		TestObjects.set(abilities, "abilityData", silent(ObjectData.class));
 		TestObjects.set(abilities, "aliasToAbilityType", new HashMap<>());
 		TestObjects.set(game, "abilityData", abilities);
+		final CDestructableData destructables = TestObjects.allocate(CDestructableData.class);
+		TestObjects.set(destructables, "unitData", silent(ObjectData.class));
+		TestObjects.set(game, "destructableData", destructables);
 		TestObjects.set(game, "terrainDeformations", new CTerrainDeformations());
 		TestObjects.set(game, "commandErrorListener", silent(CommandErrorListener.class));
 		TestObjects.set(game, "playableMapArea", new Rectangle(0, 0, 4096, 4096));
@@ -373,14 +381,14 @@ class StoredValuesOfACastTest {
 
 	/** Venom of 7 a second for 3 seconds on the enemy, without the damage of the hit that brings it. */
 	private void poison() {
-		this.caster.setPaused(false);
+		this.caster.setPaused(false, this.game);
 		final long before = poisons();
 		this.caster.order(this.game, OrderIds.attack, this.enemy);
 		while (poisons() == before) {
 			steps(1);
 		}
 		// it does not answer the blows of the enemy
-		this.caster.setPaused(true);
+		this.caster.setPaused(true, this.game);
 	}
 
 	@Test
@@ -392,7 +400,7 @@ class StoredValuesOfACastTest {
 		final float before = this.enemy.getLife();
 		poison();
 		steps(15);
-		assertEquals(11, before - this.enemy.getLife(), 1e-3, "the blow alone");
+		assertEquals(18, before - this.enemy.getLife(), 1e-3, "the blow and the first period");
 		assertEquals(14, lifeLostIn(100), 1e-3);
 		assertEquals(Set.of(), periodicTicks());
 	}
@@ -452,5 +460,182 @@ class StoredValuesOfACastTest {
 
 	private static List<?> behaviorListeners(final CUnit unit) {
 		return (List<?>) TestObjects.get(unit, "behaviorChangeListeners");
+	}
+
+	/**
+	 * What each ability with periodic actions is cast at, and whether they belong to a channel or to a buff. Two are
+	 * missing: Cannibalize (Acan), which needs a corpse, and the poison of an item (AIpb), which needs the data of another
+	 * ability.
+	 */
+	private static final String[][] PERIODIC = { { "ANrc", "point", "channel" }, { "ANto", "point", "channel" },
+			{ "AHfs", "point", "channel" }, { "AOeq", "point", "channel" }, { "ANvc", "point", "channel" },
+			{ "Amls", "enemy", "channel" }, { "ANdo", "enemy", "buff" },
+			{ "ANpa", "enemy", "buff" }, { "Aprg", "enemy", "buff" }, { "Auhf", "enemy", "buff" },
+			{ "ANso", "enemy", "buff" }, { "AEsh", "enemy", "buff" }, { "AIrg", "friend", "buff" },
+			{ "Aven", "attack", "buff" }, { "Aliq", "attack", "buff" }, { "AEpa", "attack", "buff" } };
+
+	private void castAt(final String target) {
+		switch (target) {
+		case "enemy":
+			cast(this.enemy);
+			break;
+		case "friend":
+			cast(this.friend);
+			break;
+		case "point":
+			cast(new AbilityPointTarget(X - 200, Y));
+			break;
+		case "none":
+			cast(null);
+			break;
+		default:
+			if (this.ability instanceof CAutocastAbility) {
+				((CAutocastAbility) this.ability).setAutoCastOn(this.game, this.caster, true, false);
+			}
+			this.caster.order(this.game, OrderIds.attack, this.enemy);
+			break;
+		}
+	}
+
+	/** Waits for the first periodic action of the cast. */
+	private boolean begins() {
+		for (int i = 0; (i < 200) && periodicTicks().isEmpty(); i++) {
+			steps(1);
+		}
+		return !periodicTicks().isEmpty();
+	}
+
+	@Test
+	void periodicActionsEndWithTheirChannelOrBuff() throws IOException {
+		final Map<String, String> wrong = new TreeMap<>();
+		for (final String[] ability : PERIODIC) {
+			for (final String end : new String[] { "stop", "death", "time" }) {
+				setUp();
+				learn(ability[0], 3, "2", "2", "2", "2", "0", "0");
+				castAt(ability[1]);
+				if (!begins()) {
+					wrong.put(ability[0] + " " + end, "never began");
+					continue;
+				}
+				final CUnit owner = ability[2].equals("channel") ? this.caster
+						: ability[1].equals("friend") ? this.friend : this.enemy;
+				if (end.equals("death")) {
+					owner.kill(this.game);
+				}
+				else if (ability[2].equals("channel")) {
+					if (end.equals("stop")) {
+						this.caster.order(this.game, OrderIds.stop, null);
+					}
+				}
+				else {
+					this.caster.setPaused(true, this.game);
+					if (end.equals("stop")) {
+						for (final CAbility buff : new ArrayList<>(owner.getAbilities())) {
+							if (buff instanceof CBuff) {
+								owner.remove(this.game, (CBuff) buff);
+							}
+						}
+					}
+				}
+				steps(end.equals("time") ? 1300 : 3);
+				if (!periodicTicks().isEmpty()) {
+					wrong.put(ability[0] + " " + end, periodicTicks().toString());
+				}
+			}
+		}
+		assertEquals(Map.of(), wrong);
+	}
+
+	/** The next beat of each periodic action, without the number of its cast. */
+	private Map<String, Object> beats() {
+		final Map<String, Object> beats = new TreeMap<>();
+		for (final String key : periodicTicks()) {
+			final int unique = key.indexOf('$');
+			assertEquals(null, beats.put(unique < 0 ? "" : key.substring(unique),
+					this.ability.getLocalStore().get(key)), this.ability.getCode() + " twice: " + periodicTicks());
+		}
+		return beats;
+	}
+
+	@Test
+	void anotherCastDoesNotStartItsPeriodicActionsTwice() throws IOException {
+		for (final String[] ability : PERIODIC) {
+			if (ability[0].equals("Aprg") || ability[0].equals("AEsh")) {
+				// each of their slowings is one of its own, of which only the strongest counts
+				continue;
+			}
+			setUp();
+			// the fourth number lets the buffs of a parasite stack
+			learn(ability[0], 3, "2", "2", "2", ability[0].equals("ANpa") ? "0" : "2", "0", "0");
+			castAt(ability[1]);
+			assertTrue(begins(), ability[0]);
+			steps(5);
+			final Set<String> first = beats().keySet();
+			if (!ability[1].equals("attack")) {
+				castAt(ability[1]);
+			}
+			for (int i = 0; i < 50; i++) {
+				steps(1);
+				assertTrue(first.containsAll(beats().keySet()) || ability[0].equals("ANvc"),
+						ability[0] + ": " + first + " and then " + beats());
+			}
+		}
+	}
+
+	private Object nextBeatOn(final CUnit unit) {
+		return this.ability.getLocalStore().get(periodicTicks().stream()
+				.filter(key -> key.endsWith("$" + unit.getHandleId())).findFirst().orElseThrow());
+	}
+
+	private static double later(final Object beat, final int steps) {
+		return ((Number) beat).doubleValue() + steps;
+	}
+
+	/** What a pause holds up is measured: the next period comes as late as the pause was long. */
+	@Test
+	void aPauseHoldsUpThePoisonOfItsOwnUnitAlone() throws IOException {
+		learn("Aven", 30, "7", "0", "0", "8");
+		poison();
+		final CUnit first = this.enemy;
+		first.setPaused(true, this.game);
+		steps(1);
+		final Object beat = nextBeatOn(first);
+		this.enemy = this.friend;
+		this.friend = first;
+		this.enemy.setPlayerIndex(this.game, CUnitTargetChoiceTest.ENEMY, false);
+		poison();
+		final Object other = nextBeatOn(this.enemy);
+		first.setPaused(false, this.game);
+		steps(1);
+		assertEquals(other, nextBeatOn(this.enemy));
+		assertTrue(((Number) nextBeatOn(first)).doubleValue() > ((Number) beat).doubleValue());
+	}
+
+	@Test
+	void aPauseHoldsUpStackedPoisonsOnce() throws IOException {
+		learn("Aven", 30, "7", "0", "0", "9");
+		poison();
+		poison();
+		assertEquals(2, poisons());
+		final Object beat = nextBeatOn(this.enemy);
+		this.enemy.setPaused(true, this.game);
+		steps(10);
+		this.enemy.setPaused(false, this.game);
+		steps(1);
+		assertEquals(later(beat, 10), nextBeatOn(this.enemy));
+	}
+
+	@Test
+	void aPauseHoldsUpTheSlowingOfAShadowStrikeOnce() throws IOException {
+		learn("AEsh", 30, "7", "0", "0", "3", "0");
+		cast(this.enemy);
+		assertTrue(begins());
+		steps(2);
+		final Object beat = beats().get("$slow");
+		this.enemy.setPaused(true, this.game);
+		steps(10);
+		this.enemy.setPaused(false, this.game);
+		steps(1);
+		assertEquals(later(beat, 10), beats().get("$slow"));
 	}
 }

@@ -23,6 +23,7 @@ public class AbilityBuilderSpecialDisplayFields {
 	private ABBooleanCallback noSpellEvents;
 	private ABBooleanCallback noFinishEvent;
 	private ABBooleanCallback effectAtCastStart;
+	private ABFloatCallback castBackswing;
 
 	private ABBooleanCallback toggleable;
 	private ABBooleanCallback castToggleOff;
@@ -63,6 +64,8 @@ public class AbilityBuilderSpecialDisplayFields {
 			this.noFinishEvent = parent.noFinishEvent;
 		if (this.effectAtCastStart == null)
 			this.effectAtCastStart = parent.effectAtCastStart;
+		if (this.castBackswing == null)
+			this.castBackswing = parent.castBackswing;
 
 		if (this.toggleable == null)
 			this.toggleable = parent.toggleable;
@@ -138,6 +141,11 @@ public class AbilityBuilderSpecialDisplayFields {
 	}
 	public ABBooleanCallback getEffectAtCastStart() {
 		return effectAtCastStart;
+	}
+
+	/** Seconds the caster is held after the effect, in place of its own backswing. */
+	public ABFloatCallback getCastBackswing() {
+		return castBackswing;
 	}
 	public ABBooleanCallback getToggleable() {
 		return toggleable;

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 
 /** What a frame carries of the timer windows and of the flags of the active unit survives the copy to the reader. */
@@ -48,6 +50,18 @@ class FrameTimersAndFlagsTest {
 		assertEquals(written.signature, read.signature);
 		assertEquals(written.signature, flags(10, 20).signature);
 		assertNotEquals(written.signature, flags(11, 20).signature);
+	}
+
+	@Test
+	void theFlagOnAFelledTreeStandsOnTheGround() {
+		final CDestructable tree = TestObjects.allocate(CDestructable.class);
+		TestObjects.set(tree, "life", 50f);
+		final FlagsModel flags = new FlagsModel();
+		flags.setRally(tree, 0);
+		assertEquals(FlagsModel.KIND_DESTRUCTABLE, flags.rallyKind);
+		TestObjects.set(tree, "life", 0f);
+		flags.setRally(tree, 0);
+		assertEquals(FlagsModel.KIND_POINT, flags.rallyKind);
 	}
 
 	@Test

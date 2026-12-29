@@ -12,9 +12,69 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 
 public abstract class AbstractUIFrame extends AbstractRenderableFrame implements UIFrame {
 	private final List<UIFrame> childFrames = new ArrayList<>();
+	/** The children that scripts know by a number, at that number, and the frame each is held by; null without any. */
+	private List<UIFrame> scriptNumbers;
+	private List<AbstractUIFrame> scriptNumberHolders;
+	/** The pictures and texts of the frame's own definition, which scripts do not count; null when they do. */
+	private List<UIFrame> uncounted;
 
 	public List<UIFrame> getChildFrames() {
 		return this.childFrames;
+	}
+
+	/**
+	 * Gives a child the number by which the scripts of released maps reach it, whatever order the engine keeps its
+	 * frames in.
+	 *
+	 * @param holder the frame that holds the child here, this one or another
+	 */
+	public void setScriptNumber(final int number, final UIFrame child, final AbstractUIFrame holder) {
+		if (this.scriptNumbers == null) {
+			this.scriptNumbers = new ArrayList<>();
+			this.scriptNumberHolders = new ArrayList<>();
+		}
+		while (this.scriptNumbers.size() <= number) {
+			this.scriptNumbers.add(null);
+			this.scriptNumberHolders.add(null);
+		}
+		this.scriptNumbers.set(number, child);
+		this.scriptNumberHolders.set(number, holder);
+		notifyWatcher();
+	}
+
+	/** Scripts count only the frames among the children there are now, not the pictures and texts of the definition. */
+	public void uncountPicturesAndTexts() {
+		this.uncounted = new ArrayList<>();
+		for (final UIFrame child : this.childFrames) {
+			if ((child instanceof TextureFrame) || (child instanceof StringFrame)) {
+				this.uncounted.add(child);
+			}
+		}
+		notifyWatcher();
+	}
+
+	/**
+	 * The children as scripts count them. Where some have a number of their own, the numbers below that belong to no
+	 * known frame hold null, so that a script does not take another frame for the one it means; the rest follow.
+	 */
+	public List<UIFrame> getScriptChildren() {
+		if ((this.scriptNumbers == null) && (this.uncounted == null)) {
+			return this.childFrames;
+		}
+		final List<UIFrame> children = new ArrayList<>();
+		if (this.scriptNumbers != null) {
+			for (int i = 0; i < this.scriptNumbers.size(); i++) {
+				final UIFrame child = this.scriptNumbers.get(i);
+				// One a script destroyed or gave another parent is no child any more.
+				children.add((child != null) && this.scriptNumberHolders.get(i).childFrames.contains(child) ? child : null);
+			}
+		}
+		for (final UIFrame child : this.childFrames) {
+			if (!children.contains(child) && ((this.uncounted == null) || !this.uncounted.contains(child))) {
+				children.add(child);
+			}
+		}
+		return children;
 	}
 
 	/** Over the children of its level and lower ones, under the children of a higher level (BlzFrameSetLevel). */
@@ -34,7 +94,7 @@ public abstract class AbstractUIFrame extends AbstractRenderableFrame implements
 		}
 	}
 
-	private int levelIndex(final int level) {
+	protected int levelIndex(final int level) {
 		int index = this.childFrames.size();
 		while ((index > 0) && (levelOf(this.childFrames.get(index - 1)) > level)) {
 			index--;
@@ -42,8 +102,20 @@ public abstract class AbstractUIFrame extends AbstractRenderableFrame implements
 		return index;
 	}
 
-	private static int levelOf(final UIFrame frame) {
+	protected static int levelOf(final UIFrame frame) {
 		return frame instanceof AbstractRenderableFrame ? ((AbstractRenderableFrame) frame).getLevel() : 0;
+	}
+
+	/** Puts a child under its siblings, over only those of the name that are lowest already. */
+	public void placeLowest(final UIFrame childFrame, final String over) {
+		if (this.childFrames.remove(childFrame)) {
+			int index = 0;
+			while ((index < this.childFrames.size()) && over.equals(this.childFrames.get(index).getName())) {
+				index++;
+			}
+			this.childFrames.add(index, childFrame);
+			notifyWatcher();
+		}
 	}
 
 	public void add(final int index, final UIFrame childFrame) {

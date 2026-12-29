@@ -19,11 +19,13 @@ import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.launcher.lan.LanDelayMark;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
 import com.etheller.warsmash.launcher.lan.LanLobbyView;
 import com.etheller.warsmash.launcher.lan.LanPortraitId;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.lan.LanText;
+import com.etheller.warsmash.util.ArgbImage;
 
 import net.warsmash.lan.FileRejoinStore;
 import net.warsmash.lan.RejoinStore;
@@ -180,6 +182,16 @@ final class LanPages {
 		}
 
 		@Override
+		public void mapPicture(final File map, final java.util.function.Consumer<ArgbImage> done) {
+			if (LanPages.this.s.catalog == null) {
+				done.accept(null);
+				return;
+			}
+			LanPages.this.s.catalog.mapDetails(map.getAbsolutePath(),
+					details -> done.accept(details == null ? null : details.minimap));
+		}
+
+		@Override
 		public boolean hasMapNamed(final String name) {
 			final List<GameCatalog.MapEntry> maps = LanPages.this.s.maps;
 			if (maps == null) {
@@ -207,6 +219,24 @@ final class LanPages {
 		public boolean hostMigration() {
 			return true;
 		}
+	}
+
+	/** The picture of the chosen game's map, as the model has it and as it is drawn. */
+	private ArgbImage pictureShown;
+	private TextureRegion pictureRegion;
+	private LauncherArt pictureArt;
+
+	private TextureRegion pictureOf(final LanLauncherModel.GameRow row) {
+		final ArgbImage picture = this.model.picture(row);
+		if ((picture != this.pictureShown) || (this.pictureArt != this.s.art)) {
+			if (this.pictureArt == this.s.art) {
+				this.s.art.release(this.pictureRegion);
+			}
+			this.pictureArt = this.s.art;
+			this.pictureShown = picture;
+			this.pictureRegion = picture == null ? null : this.s.art.region(picture);
+		}
+		return this.pictureRegion;
 	}
 
 	// ------------------------------------------------------------- page state
@@ -460,7 +490,8 @@ final class LanPages {
 			final float my = top + pf + (t ? 8 : 2);
 			g.fill(mx - 3, my - 3, ms + 6, ms + 6, 0xFF555555);
 			g.fill(mx, my, ms, ms, 0xFF000000);
-			g.image(SkinArt.MINIMAP_UNKNOWN, mx, my, ms, ms);
+			final TextureRegion picture = pictureOf(chosen);
+			g.image(picture != null ? picture : this.s.art.image(SkinArt.MINIMAP_UNKNOWN), mx, my, ms, ms);
 			final float ix = mx + ms + (t ? 36 : 14);
 			final float iw = (rx + rw) - ix - pf;
 			final LanData.GameInfo info = chosen.found.info;
@@ -474,7 +505,7 @@ final class LanPages {
 			for (int i = 0; i < (sized ? facts.length : facts.length - 1); i++) {
 				final float fy = my + (t ? 60 : 32) + (i * fs * 1.5f);
 				g.text(facts[i][0], ix, fy, kx, fs * 1.4f, fs, g.palette.gold, Align.left);
-				g.text(facts[i][1], ix + kx, fy, iw - kx, fs * 1.4f, fs, g.palette.text, Align.left);
+				g.fittedLine(facts[i][1], ix + kx, fy, iw - kx, fs * 1.4f, fs, g.palette.text, Align.left);
 			}
 			final float ay = top + th + gap;
 			final float ah = (t ? 220 : 120);
@@ -590,7 +621,7 @@ final class LanPages {
 			for (int i = 0; i < facts.length; i++) {
 				final float fy = my + (t ? 60 : 32) + (i * fs * 1.5f);
 				g.text(facts[i][0], ix, fy, kx, fs * 1.4f, fs, g.palette.gold, Align.left);
-				g.text(facts[i][1], ix + kx, fy, iw - kx, fs * 1.4f, fs, g.palette.text, Align.left);
+				g.fittedLine(facts[i][1], ix + kx, fy, iw - kx, fs * 1.4f, fs, g.palette.text, Align.left);
 			}
 			if (t) {
 				g.lines(details.description, mx, my + ms + 24, rw - (2 * pf) - 16, 150, 26, g.palette.text2, Align.left);
@@ -718,13 +749,13 @@ final class LanPages {
 		final float ph = t ? 84 : 72;
 		final float pp = t ? 84 : 66;
 		final float raceW = t ? 300 : 150;
-		final float teamW = t ? 130 : 76;
+		final float teamW = teamWidth(t);
 		final float colW = t ? 100 : 62;
 		final float hcW = t ? 180 : 0;
 		final float rdW = t ? 60 : 34;
 		final float x0 = x + pf + 8;
 		final float x1 = x0 + pp + (t ? 20 : 8);
-		final float nameW = t ? 260 : 150;
+		final float nameW = nameWidth(t, leftW);
 		final float xr = x1 + nameW;
 		final float listTop = top + pf + (t ? 96 : 28);
 		final float listH = b.contentH - pf - (listTop - top) - pf;
@@ -772,14 +803,15 @@ final class LanPages {
 							});
 				}
 				else {
-					g.text(LanText.watcherName(w.name, w.you), x1, y + (rowH * 0.1f), nameW * 2, rowH * 0.4f,
+					g.name(LanText.watcherName(w.name, w.you), x1, y + (rowH * 0.1f), nameW * 2, rowH * 0.4f,
 							t ? 34 : 19, g.palette.text, Align.left);
 				}
 				if (w.keyboardAndMouse) {
 					kbm(g, w.kickable ? x1 + nameW : x1 + Math.min(nameW * 1.8f, g.width(w.name, t ? 34 : 19) + kbmGap(t ? 36 : 24)),
 							y + (rowH * 0.12f), t ? 36 : 24, "lanKbmW" + w.participantId);
 				}
-				g.text(LanText.watcherRole(w.role), x1, y + (rowH * 0.52f), nameW * 3, rowH * 0.36f, t ? 22 : 14, g.palette.gold, Align.left);
+				final float delayW = delay(g, w.pingMs, x1, y + (rowH * 0.52f), rowH * 0.36f, t ? 22 : 14);
+				g.text(LanText.watcherRole(w.role), x1 + delayW, y + (rowH * 0.52f), nameW * 3, rowH * 0.36f, t ? 22 : 14, g.palette.gold, Align.left);
 				y += rowH + gp;
 			}
 			if (view.canWatch && (view.myRole == LanProtocol.ROLE_PLAYER)) {
@@ -821,7 +853,7 @@ final class LanPages {
 		for (int i = 0; i < 4; i++) {
 			final float fy = my + (t ? 56 : 28) + (i * fs * 1.55f);
 			g.text(facts[i][0], fx, fy, kx, fs * 1.5f, fs, g.palette.gold, Align.left);
-			g.text(facts[i][1], fx + kx, fy, fw - kx, fs * 1.5f, fs, g.palette.text, Align.left);
+			g.fittedLine(facts[i][1], fx + kx, fy, fw - kx, fs * 1.5f, fs, g.palette.text, Align.left);
 		}
 		final float cy = top + th + gap;
 		final float ch = b.contentH - th - gap;
@@ -905,6 +937,19 @@ final class LanPages {
 		}
 	}
 
+	/**
+	 * The column of a slot's name or of the menu of who plays it, which is to name a computer's level in every language:
+	 * what the columns after it and the marks at the end of the row leave, within limits.
+	 */
+	static float nameWidth(final boolean tablet, final float leftW) {
+		return tablet ? Math.max(270, Math.min(340, leftW - 1146)) : Math.max(150, Math.min(240, leftW - 500));
+	}
+
+	/** The column of the team, which holds a number of two digits beside the menu's rim and arrow. */
+	static float teamWidth(final boolean tablet) {
+		return tablet ? 130 : 104;
+	}
+
 	private void drawSlot(final Gui g, final LanLobbyView view, final LanLobbyView.Row row, final float x0,
 			final float x1, final float xr, final float y, final float ry, final float rowH, final float ph,
 			final float pp, final float nameW, final float raceW, final float teamW, final float colW, final float hcW,
@@ -985,15 +1030,17 @@ final class LanPages {
 			final float nameMax = nameW - 8 - (kbmShown ? (markSize * 1.5f) + kbmGap(markSize) : 0);
 			final String tag = LanText.tag(row.host, row.you);
 			// Without the line under it the name stands in the middle of the portrait.
-			final float ny = tag.isEmpty() ? (rowH * 0.27f) : (rowH * 0.08f);
-			g.text(row.name, x1, y + ny, nameMax, rowH * 0.46f, t ? 34 : 19,
+			final float ny = tag.isEmpty() && (row.pingMs == 0) ? (rowH * 0.27f) : (rowH * 0.08f);
+			g.name(row.name, x1, y + ny, nameMax, rowH * 0.46f, t ? 34 : 19,
 					player ? g.palette.text : g.palette.text2, Align.left);
 			if (kbmShown) {
-				final float kx = x1 + Math.min(nameMax, g.width(row.name, t ? 34 : 19)) + kbmGap(markSize);
+				final float kx = x1 + Math.min(nameMax, g.width(row.name, Gui.nameSize(g, row.name, nameMax, t ? 34 : 19))) + kbmGap(markSize);
 				kbm(g, kx, y + ny + (rowH * 0.04f), markSize, "lanKbm" + slot);
 			}
+			final float delayW = delay(g, row.pingMs, x1, y + (rowH * 0.56f), rowH * 0.34f, t ? 22 : 14);
 			if (!tag.isEmpty()) {
-				g.fittedText(tag, x1, y + (rowH * 0.56f), nameMax, rowH * 0.34f, t ? 22 : 14, g.palette.gold, Align.left);
+				g.fittedText(tag, x1 + delayW, y + (rowH * 0.56f), nameMax - delayW, rowH * 0.34f, t ? 22 : 14,
+						g.palette.gold, Align.left);
 			}
 		}
 		if (!player) {
@@ -1039,9 +1086,6 @@ final class LanPages {
 					g.image(SkinArt.CHECKBOX_CHECK, cx, y + ((rowH - box) / 2), box, box);
 				}
 			}
-			if (t && (row.pingMs > 0)) {
-				g.text(row.pingMs + " ms", cx + rdW + gp, y, 150, rowH, 24, g.palette.text2, Align.left);
-			}
 		}
 	}
 
@@ -1049,6 +1093,26 @@ final class LanPages {
 	private void sendMine(final LanLobbyView view, final LanLobbyView.Row row, final int race, final int team,
 			final int color, final int handicap) {
 		view.choose(this.model, row, race, team, color, handicap);
+	}
+
+	/** A player's delay and its mark at the start of the line under the name; returns the room they take, 0 while it is not known. */
+	private static float delay(final Gui g, final int ms, final float x, final float y, final float h, final float size) {
+		if (ms <= 0) {
+			return 0;
+		}
+		final float markH = size * 0.7f;
+		final float markW = markH * LanDelayMark.ASPECT;
+		final float bottom = y + ((h + markH) / 2);
+		for (int bar = 0; bar < LanDelayMark.BARS; bar++) {
+			final float tall = markH * LanDelayMark.height(bar);
+			g.fill(x + (markW * LanDelayMark.left(bar)), bottom - tall, markW * LanDelayMark.BAR_WIDTH, tall,
+					LanDelayMark.color(bar, ms));
+		}
+		final String text = LanText.delay(ms);
+		final float textX = x + markW + (size * 0.4f);
+		final float textW = g.width(text, size);
+		g.text(text, textX, y, textW + size, h, size, g.palette.text2, Align.left);
+		return (textX - x) + textW + (size * 0.8f);
 	}
 
 	/** The room between a name and its keyboard and mouse mark, so the mark does not read as part of the name. */
@@ -1191,7 +1255,7 @@ final class LanPages {
 				for (int i = 0; i < facts.length; i++) {
 					final float fy = top + ms + 14 + (fs * 2) + (i * fs * 1.5f);
 					g.text(facts[i][0], rx, fy, rw * 0.45f, fs * 1.4f, fs, g.palette.gold, Align.left);
-					g.text(facts[i][1], rx + (rw * 0.45f), fy, rw * 0.55f, fs * 1.4f, fs, g.palette.text, Align.left);
+					g.fittedLine(facts[i][1], rx + (rw * 0.45f), fy, rw * 0.55f, fs * 1.4f, fs, g.palette.text, Align.left);
 				}
 			}
 		}

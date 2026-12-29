@@ -27,7 +27,9 @@ public final class SdSequence<TYPE> {
 	// them (first, count); otherwise the sequence's own. A constant sequence keeps only its first key; one without keys has none and shows the
 	// timeline's default value.
 	// Per sequence: the index of its first key, then its number of keys shifted up one with a set bit when constant.
-	private int[] runs;
+	private char[] runs;
+	// Those of a timeline with a number too large for the narrow array, which is null then; else null.
+	private int[] wideRuns;
 	// The keys of each sequence; null when they are the same holder in all that have keys.
 	private final SharedKeys[] keys;
 	private final SharedKeys sameKeys;
@@ -50,13 +52,18 @@ public final class SdSequence<TYPE> {
 	}
 
 	public boolean isConstant(final int sequence) {
-		final int run = this.runs[(sequence * 2) + 1];
+		final int run = run((sequence * 2) + 1);
 		return ((run & 1) != 0) || (run == 0);
 	}
 
 	/** Whether the timeline has a key in the sequence; one without shows the default value all the time. */
 	boolean hasKeys(final int sequence) {
-		return this.runs[(sequence * 2) + 1] != 0;
+		return run((sequence * 2) + 1) != 0;
+	}
+
+	private int run(final int index) {
+		final char[] runs = this.runs;
+		return runs != null ? runs[index] : this.wideRuns[index];
 	}
 
 	/**
@@ -68,7 +75,7 @@ public final class SdSequence<TYPE> {
 		this.starts = starts;
 		this.ends = ends;
 		final int sequences = starts.length;
-		this.runs = new int[sequences * 2];
+		this.wideRuns = new int[sequences * 2];
 		final SharedKeys[] runKeys = new SharedKeys[sequences];
 		final long[] frames = timeline.getFrames();
 		SharedKeys same = null;
@@ -89,12 +96,25 @@ public final class SdSequence<TYPE> {
 			}
 		}
 		final ArrayPool pool = sd.model.arrayPool;
-		if (pool != null) {
+		final char[] narrow = narrow(this.wideRuns);
+		if (narrow != null) {
 			// Timelines of a model mostly put their keys alike, and many have none in any sequence.
-			this.runs = pool.intern(this.runs);
+			this.runs = pool == null ? narrow : pool.intern(narrow);
+			this.wideRuns = null;
 		}
 		this.sameKeys = allSame ? same : null;
 		this.keys = allSame ? null : runKeys;
+	}
+
+	private static char[] narrow(final int[] runs) {
+		final char[] narrow = new char[runs.length];
+		for (int i = 0; i < runs.length; i++) {
+			narrow[i] = (char) runs[i];
+			if (narrow[i] != runs[i]) {
+				return null;
+			}
+		}
+		return narrow;
 	}
 
 	private static boolean hasKeyIn(final long[] frames, final long start, final long end) {
@@ -147,8 +167,8 @@ public final class SdSequence<TYPE> {
 		// Sequences that use the keys the same way share one holder; the others of the timeline hold the tangents of
 		// their own use.
 		runKeys[index] = tans ? shared : shared.withoutTans();
-		this.runs[index * 2] = first;
-		this.runs[(index * 2) + 1] = ((constant ? 1 : count) << 1) | (constant ? 1 : 0);
+		this.wideRuns[index * 2] = first;
+		this.wideRuns[(index * 2) + 1] = ((constant ? 1 : count) << 1) | (constant ? 1 : 0);
 		return true;
 	}
 
@@ -263,7 +283,7 @@ public final class SdSequence<TYPE> {
 		}
 		final int keyCount = constant ? 1 : framesBuilder.size();
 		final int tans = constant ? 0 : inTansBuilder.size();
-		this.runs[index * 2 + 1] = (keyCount << 1) | (constant ? 1 : 0);
+		this.wideRuns[index * 2 + 1] = (keyCount << 1) | (constant ? 1 : 0);
 		final int[] keyFrames = new int[keyCount];
 		for (int i = 0; i < keyCount; i++) {
 			keyFrames[i] = framesBuilder.get(i).intValue();
@@ -446,7 +466,7 @@ public final class SdSequence<TYPE> {
 
 	@SuppressWarnings("unchecked")
 	public int getValue(final Sd<TYPE> sd, final TYPE out, final int sequence, final long frame) {
-		final int run = this.runs[(sequence * 2) + 1];
+		final int run = run((sequence * 2) + 1);
 		if (run == 0) {
 			sd.copy(out, sd.defval);
 
@@ -664,7 +684,7 @@ public final class SdSequence<TYPE> {
 		}
 		Played played = all[sequence];
 		if (played == null) {
-			played = new Played(keys, this.runs[sequence * 2], length);
+			played = new Played(keys, run(sequence * 2), length);
 			all[sequence] = played;
 		}
 		return played;
@@ -679,7 +699,7 @@ public final class SdSequence<TYPE> {
 		}
 		float[] setups = all.get(sequence);
 		if (setups == null) {
-			final int count = this.runs[(sequence * 2) + 1] >>> 1;
+			final int count = run((sequence * 2) + 1) >>> 1;
 			setups = new float[count * 2 * RenderMathUtils.SLERP_SETUP_SIZE];
 			for (int segment = 0; segment < count; segment++) {
 				final int start = segment;

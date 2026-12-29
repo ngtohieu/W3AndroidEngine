@@ -50,6 +50,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaSteal;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaRegain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemPermanentLifeGain;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemRitualDagger;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTalentPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWander;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWayGate;
@@ -59,6 +61,27 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.bloodmage.CAbilitySiphonMana;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.keeper.CAbilityEntanglingRoots;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilitySoulTrap;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityChallenge;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityConeStrike;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityDashStrike;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityEmpoweredAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityEncourage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityGrowingArmor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityGuardStance;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityHeavyStrike;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityHolyFire;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityInspiringPresence;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityLendAbilities;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityLifeForPower;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityMarkingShot;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityMindControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilitySpellWeakness;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityStackingStrikes;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilitySurgeOfHealing;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.champion.CAbilityTether;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityUnitBonus;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityWandOfIllusion;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.cryptlord.CAbilityLocustSwarm;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster.CAbilityMirrorImage;
@@ -145,6 +168,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionBlightedGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionCargoHold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityBattleStations;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityBackpack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityEquipment;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CAbilityAncestralSpirit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CAbilityDevour;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CAbilityDevourCargo;
@@ -198,6 +223,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionShopSharing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionStandDown;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionTalents;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.CAbilityTypeDefinitionWispHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.jass.CAbilityTypeJassDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderConfiguration;
@@ -444,12 +470,30 @@ public class CAbilityData {
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityTaunt(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Assk"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityHardenedSkin(handleId, alias, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHss"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityHardenedSkin(handleId, alias, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Ault"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityUltravision(handleId, alias, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Atol"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityTreeOfLifeArt(handleId, alias, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Amgi"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityBouncingMissileFilter(handleId, alias, alias)));
+
+		// Bonuses of items and heroes
+		registerCastOnEvent("Aoas", CAbilityCastOnEvent.Event.ATTACK_HITS);
+		registerCastOnEvent("Asas", CAbilityCastOnEvent.Event.SPELL_CAST);
+		registerCastOnEvent("Atds", CAbilityCastOnEvent.Event.DAMAGE_TAKEN);
+		registerUnitBonus("AIap", CAbilityUnitBonus.Data.POINTS_OR_SHARE, CUnitBonus.SPELL_DAMAGE, CUnitBonus.SPELL_DAMAGE_SHARE);
+		registerUnitBonus("AIcr", CAbilityUnitBonus.Data.VALUE, CUnitBonus.COOLDOWN_SHARE, null);
+		registerUnitBonus("AIlv", CAbilityUnitBonus.Data.VALUE, CUnitBonus.BAD_BUFF_TIME_SHARE, null);
+		registerUnitBonus("AIme", CAbilityUnitBonus.Data.POINTS_OR_SHARE, CUnitBonus.MANA_COST, CUnitBonus.MANA_COST_SHARE);
+		registerUnitBonus("AIsc", CAbilityUnitBonus.Data.TWO_VALUES, CUnitBonus.SPELL_CRITICAL_CHANCE, CUnitBonus.SPELL_CRITICAL_DAMAGE);
+		registerUnitBonus("AIxr", CAbilityUnitBonus.Data.TWO_VALUES, CUnitBonus.ATTACK_CRITICAL_CHANCE, CUnitBonus.ATTACK_CRITICAL_DAMAGE);
+		registerUnitBonus("AIss", CAbilityUnitBonus.Data.VALUE, CUnitBonus.SPELL_DAMAGE_TAKEN_SHARE, null);
+		registerUnitBonus("AIsv", CAbilityUnitBonus.Data.VALUE, CUnitBonus.SPELL_LIFE_STEAL_SHARE, null);
+		registerUnitBonus("AIvx", CAbilityUnitBonus.Data.VALUE, CUnitBonus.ATTACK_LIFE_STEAL_SHARE, null);
+		registerUnitBonus("AHes", CAbilityUnitBonus.Data.VALUE, CUnitBonus.EVASION_SHARE, null);
+		registerUnitBonus("Ahem", CAbilityUnitBonus.Data.FACTOR, CUnitBonus.HEALING_RECEIVED_SHARE, null);
 
 		// ----Undead----
 		// Lich
@@ -461,6 +505,49 @@ public class CAbilityData {
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.forsakenpaladin.CAbilityRighteousFury(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHas"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.forsakenpaladin.CAbilitySacredAura(handleId, War3ID.fromString("AHas"), alias)));
+		// Heroes of the newest campaign
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHch"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityDashStrike(handleId, alias, OrderIds.valiantcharge)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUbr"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityDashStrike(handleId, alias, OrderIds.batteringram)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHsw"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityConeStrike(handleId, alias, OrderIds.sweepingstrike, false)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHpb"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityConeStrike(handleId, alias, OrderIds.holywrath, true)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHhs"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityHeavyStrike(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHic"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityEncourage(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHbd"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityGuardStance(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHwc"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityLendAbilities(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHsf"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityHolyFire(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHmc"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityMindControl(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHsl"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilitySurgeOfHealing(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUvg"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityLifeForPower(handleId, alias, OrderIds.grimconviction)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUwf"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityMarkingShot(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUla"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityTether(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUdb"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityStackingStrikes(handleId, War3ID.fromString("AUdb"), alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Amda"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilitySpellWeakness(handleId, War3ID.fromString("Amda"), alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUwc"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityLocustSwarm(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHhr"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityEmpoweredAttack(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHhc"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityChallenge(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHgr"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityGrowingArmor(handleId, War3ID.fromString("AHgr"), alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AHgh"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityInspiringPresence(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUdd"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityDeathAndDecay(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AUfn"),
@@ -564,6 +651,9 @@ public class CAbilityData {
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANfy"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityFactory(handleId, alias, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANeg"), new CAbilityTypeDefinitionEngineeringUpgrade());
+		for (final String talents : new String[] { "ATal", "AThg", "AThi", "AThl", "ATua", "ATug", "ATul" }) {
+			this.codeToAbilityTypeDefinition.put(War3ID.fromString(talents), new CAbilityTypeDefinitionTalents());
+		}
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANde"), new CAbilityTypeDefinitionSpellBase(
 				(handleId, alias) -> new CAbilityDemolish(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ANsy"),
@@ -740,6 +830,16 @@ public class CAbilityData {
 				(handleId, alias) -> new CAbilityItemBundleOfLumber(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AIlm"),
 				new CAbilityTypeDefinitionSpellBase((handleId, alias) -> new CAbilityItemLevelGain(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AEqu"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityEquipment(handleId, alias, alias)));
+		for (final String backpack : new String[] { "AInx", "AIni" }) {
+			this.codeToAbilityTypeDefinition.put(War3ID.fromString(backpack), new CAbilityTypeDefinitionSpellBase(
+					(handleId, alias) -> new CAbilityBackpack(handleId, alias, alias)));
+		}
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("AIdg"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityItemRitualDagger(handleId, alias)));
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString("ATap"), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityItemTalentPoint(handleId, alias)));
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Acar"), new CAbilityTypeDefinitionCargoHold());
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Aloa"), new CAbilityTypeDefinitionLoad());
 		this.codeToAbilityTypeDefinition.put(War3ID.fromString("Adro"), new CAbilityTypeDefinitionDrop());
@@ -908,6 +1008,17 @@ public class CAbilityData {
 
 	public GameObject getEditorData(final String id) {
 		return this.abilityData.get(id);
+	}
+
+	private void registerCastOnEvent(final String code, final CAbilityCastOnEvent.Event event) {
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString(code), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityCastOnEvent(handleId, alias, event)));
+	}
+
+	private void registerUnitBonus(final String code, final CAbilityUnitBonus.Data data, final CUnitBonus first,
+			final CUnitBonus second) {
+		this.codeToAbilityTypeDefinition.put(War3ID.fromString(code), new CAbilityTypeDefinitionSpellBase(
+				(handleId, alias) -> new CAbilityUnitBonus(handleId, alias, data, first, second)));
 	}
 
 	public CAbilityType<?> getAbilityType(final War3ID alias) {

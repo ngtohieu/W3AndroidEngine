@@ -455,6 +455,11 @@ public class War3MapW3i {
 		return this.campaignBackground;
 	}
 
+	/** The race whose interface the map is played with, as a race preference; 0 or "selectable" for that of the player. */
+	public int getRaceHud() {
+		return this.raceHud;
+	}
+
 	public String getLoadingScreenModel() {
 		return this.loadingScreenModel;
 	}

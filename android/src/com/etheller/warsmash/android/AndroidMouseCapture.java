@@ -73,7 +73,14 @@ final class AndroidMouseCapture {
 		if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
 			this.pressed.run();
 		}
-		CapturedMouse.post(event.getX(), event.getY(), event.getButtonState() & 7,
+		// Moves that came between two frames are delivered in one event; each of them is a distance of its own.
+		float dx = event.getX();
+		float dy = event.getY();
+		for (int i = 0; i < event.getHistorySize(); i++) {
+			dx += event.getHistoricalX(i);
+			dy += event.getHistoricalY(i);
+		}
+		CapturedMouse.post(dx, dy, event.getButtonState() & 7,
 				event.getAxisValue(MotionEvent.AXIS_HSCROLL), event.getAxisValue(MotionEvent.AXIS_VSCROLL));
 		return true;
 	}

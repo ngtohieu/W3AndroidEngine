@@ -31,6 +31,10 @@ final class CUnitAggroState {
 	float guardY;
 	int lastCombatTick;
 	int lastHurtTick = Integer.MIN_VALUE / 2;
+	/** The step an attack last hit the unit, 0 for never. */
+	int lastAttackHitTick;
+	/** Handle of the other unit that hurt this one last, 0 for none; not the unit, which may leave the game. */
+	int lastHitterId;
 	CUnit hitCastSource;
 	int hitCastTick = Integer.MIN_VALUE / 2;
 	int guardReturn = CUnit.GUARD_RETURN_NONE;
@@ -38,6 +42,10 @@ final class CUnitAggroState {
 	int guardAwayTick = -1;
 	boolean wanderer;
 	boolean postSet;
+	/** A script moved the unit off its post with SetUnitX or SetUnitY, to the place below; the post stayed. */
+	boolean postLeft;
+	float postLeftX;
+	float postLeftY;
 	boolean postFight;
 	boolean postFightFromArea;
 	int nextSpellHelpTick;
@@ -59,6 +67,7 @@ final class CUnitAggroState {
 		this.spellMissileSource = null;
 		this.hitCastSource = null;
 		this.pendingFlightSource = null;
+		this.lastHitterId = 0;
 	}
 
 	void addSpellRange(final CAbility ability) {

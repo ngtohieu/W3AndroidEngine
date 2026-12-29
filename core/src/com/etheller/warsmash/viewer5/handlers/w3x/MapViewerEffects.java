@@ -6,9 +6,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
-import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.datasources.DataSource;
-import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -51,20 +49,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
  */
 final class MapViewerEffects {
 	private MapViewerEffects() {
-	}
-
-	/**
-	 * The weather of the map's properties covers the whole map from the start. The w3i stores the id as four
-	 * characters, which read as a little endian int are the reverse of a script rawcode.
-	 */
-	static void applyMapGlobalWeather(final War3MapViewer viewer, final War3MapW3i mapInfo) {
-		final int stored = mapInfo.getGlobalWeather();
-		if (stored == 0) {
-			return;
-		}
-		final Rectangle map = viewer.terrain.getEntireMap();
-		createWeatherEffect(viewer, new War3ID(Integer.reverseBytes(stored)), map.x, map.y, map.x + map.width,
-				map.y + map.height).setEnabled(true);
 	}
 
 	static SimulationRenderComponentWeather createWeatherEffect(final War3MapViewer viewer, final War3ID weatherId, final float minX,
@@ -521,6 +505,7 @@ final class MapViewerEffects {
 				renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0)
 						.setEveryAttachPoint(everyName);
 				if (renderUnit != null) {
+					renderAttackInstant.setHostUnit(renderUnit);
 					attachWhenBuilt(renderAttackInstant, modelInstance, renderUnit.instance, attachPointNames,
 							everyName);
 				}

@@ -16,7 +16,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 	private static final float AURA_PERIODIC_CHECK_TIME = 2.00f;
 	private static final int AURA_PERIODIC_CHECK_TIME_TICKS = CTimer.ceilSteps(AURA_PERIODIC_CHECK_TIME);
-	private static final int FIRST_AREA_CHECK_TICKS = CTimer.wholeSteps(0.5f) - 1;
+	/** Measured on 1.29: 0.60 s after the aura is gained. */
+	private static final int FIRST_AREA_CHECK_TICKS = CTimer.wholeSteps(0.6f) - 1;
 	private War3ID buffId;
 	private SimulationRenderComponent fx;
 	/** 0 until the first tick that the aura works on. */
@@ -35,6 +36,10 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.fx = game.createPersistentSpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET, 0);
+		// Measured: only the unit that has the aura is in it from the first moment.
+		if (!unit.isDead() && unit.bestowsAuras(game)) {
+			takeIn(game, unit, unit);
+		}
 	}
 
 	@Override
@@ -71,41 +76,52 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 		}
 		final int gameTurnTick = game.getGameTurnTick();
 		if (this.nextAreaCheck == 0) {
-			// Like the auras of the ability templates: the first units join half a second after the aura is gained.
+			// Like the auras of the ability templates: the first units join 0.6 s after the aura is gained.
 			this.nextAreaCheck = gameTurnTick + FIRST_AREA_CHECK_TICKS;
 		}
 		if (gameTurnTick >= nextAreaCheck) {
 			game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), getAreaOfEffect(), (enumUnit) -> {
-				if (enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, getTargetsAllowed())) {
-					// TODO: the below system of adding an ability instead leveling it should maybe
-					// be standardized
-					final CLevelingAbility existingBuff = enumUnit
-							.getAbility(GetAbilityByRawcodeVisitor.getInstance().reset(getBuffId()));
-					boolean addNewBuff = false;
-					final int level = getLevel();
-					if (existingBuff == null) {
-						addNewBuff = true;
-					}
-					else {
-						if ((existingBuff.getLevel() < level) || ((existingBuff.getLevel() > level)
-								&& (existingBuff instanceof CBuffAuraBase)
-								&& ((CBuffAuraBase) existingBuff).isFrom(this))) {
-							enumUnit.remove(game, existingBuff);
-							addNewBuff = true;
-						}
-					}
-					if (addNewBuff) {
-						final CBuffAuraBase buff = createBuff(game.getHandleIdAllocator().createId(), source, enumUnit);
-						buff.setAuraSourceUnit(source);
-						buff.setAuraSourceAbility(this);
-						buff.setLevel(game, source, level);
-						enumUnit.add(game, buff);
-					}
-				}
+				takeIn(game, source, enumUnit);
 				return false;
 			});
 			nextAreaCheck = gameTurnTick + AURA_PERIODIC_CHECK_TIME_TICKS;
 		}
+	}
+
+	private void takeIn(final CSimulation game, final CUnit source, final CUnit enumUnit) {
+		if (enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, getTargetsAllowed())) {
+			// TODO: the below system of adding an ability instead leveling it should maybe
+			// be standardized
+			final CLevelingAbility existingBuff = enumUnit
+					.getAbility(GetAbilityByRawcodeVisitor.getInstance().reset(getBuffId()));
+			boolean addNewBuff = false;
+			final int level = getLevel();
+			if (existingBuff == null) {
+				addNewBuff = true;
+			}
+			else {
+				if ((existingBuff.getLevel() < level) || ((existingBuff.getLevel() > level)
+						&& (existingBuff instanceof CBuffAuraBase)
+						&& ((CBuffAuraBase) existingBuff).isFrom(this))) {
+					enumUnit.remove(game, existingBuff);
+					addNewBuff = true;
+				}
+			}
+			if (addNewBuff) {
+				final CBuffAuraBase buff = createBuff(game, game.getHandleIdAllocator().createId(), source,
+						enumUnit);
+				buff.setAuraSourceUnit(source);
+				buff.setAuraSourceAbility(this);
+				buff.setLevel(game, source, level);
+				enumUnit.add(game, buff);
+			}
+		}
+	}
+
+	/** For an aura that gives friends and enemies something else. */
+	protected CBuffAuraBase createBuff(final CSimulation game, final int handleId, final CUnit source,
+			final CUnit enumUnit) {
+		return createBuff(handleId, source, enumUnit);
 	}
 
 	protected abstract CBuffAuraBase createBuff(int handleId, CUnit source, CUnit enumUnit);

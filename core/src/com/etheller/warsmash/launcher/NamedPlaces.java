@@ -34,7 +34,7 @@ public final class NamedPlaces {
 	 */
 	public static String captureButton(final BinaryOperator<String> strings) {
 		final String english = strings.apply(CAPTURE_KEY, "Capture a Bug");
-		return GlueText.plain(strings.apply(CAPTURE_KEY + "_" + GameLanguage.inGame().toUpperCase(Locale.ROOT), english));
+		return GlueText.plain(strings.apply(CAPTURE_KEY + "_" + GameLanguage.ofOwnWords().toUpperCase(Locale.ROOT), english));
 	}
 
 	/** @param options the rail's Options entry as it is shown, which the game data may word */
@@ -45,6 +45,19 @@ public final class NamedPlaces {
 
 	public static String gameNotStarted() {
 		return LauncherText.get("game_not_started_plain", tab(), gameData());
+	}
+
+	/**
+	 * What a game that did not start is told with, beside the button of the bug report: what to do in plain words, and
+	 * the technical line below it. Null for a map the engine refuses, whose own text says all there is to do.
+	 *
+	 * @param options the rail's Options entry as it is shown, which the game data may word
+	 */
+	public static String failedStart(final GameResult failed, final String options) {
+		if ((failed.issue != MapIssue.NONE) && (failed.issue != MapIssue.MISSING)) {
+			return null;
+		}
+		return (failed.dataFilesProblem() ? gameFilesNotFound(options) : gameNotStarted()) + "\n\n" + failed.failureText();
 	}
 
 	public static String needsReforged() {

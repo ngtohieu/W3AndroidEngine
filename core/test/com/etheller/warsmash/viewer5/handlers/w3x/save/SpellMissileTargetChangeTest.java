@@ -292,7 +292,7 @@ class SpellMissileTargetChangeTest {
 	private void load() {
 		this.target.setLoadedIn(this.beside);
 		this.target.setHidden(true);
-		this.target.setPaused(true);
+		this.target.setPaused(true, this.world.game);
 	}
 
 	@Test

@@ -45,7 +45,7 @@ class OutsideQuestionsWriteTest {
 			"CPlayerFogOfWar.firstChanged", "CPlayerFogOfWar.lastChanged", "CPlayerFogOfWar.fogOfWar",
 			"CPlayerFogOfWar.fogOfWarBuffer", "in CPlayerFogOfWar.fogOfWarBuffer", "in CPlayerFogOfWar.bitsOf", "in CPlayerFogOfWar.detectedByOf",
 			"in CPlayerFogOfWar.detection", "in CPlayerFogOfWar.fogOfWar", "in CPlayerFogOfWar.writtenExplored",
-			"in CPlayerFogOfWar.writtenVisible",
+			"in CPlayerFogOfWar.writtenVisible", "CPlayerFogOfWar.cellsVersion",
 			// made at the first question, and only the interface reads them
 			"CSimulation.playerCommandLog", "CSimulation.revivalProbe", "CSimulation.revivalWatch",
 			// the types as the game's data has them; a loading map makes them all, in one order
@@ -58,9 +58,9 @@ class OutsideQuestionsWriteTest {
 		boolean changed = false;
 		for (final String field : this.state.changes()) {
 			changed = true;
-			// the checksum keeps the lines it wrote last, apart from the game
+			// the checksum keeps the lines it wrote last
 			if (!NOTES.contains(field) && !SAME_WHENEVER_ASKED.contains(field)
-					&& !field.contains("SimulationChecksum")) {
+					&& !field.contains("SimulationChecksum") && !field.equals("CSimulation.checksumLines")) {
 				this.written.putIfAbsent(field, question);
 			}
 		}

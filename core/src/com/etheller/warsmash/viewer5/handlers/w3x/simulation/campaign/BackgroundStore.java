@@ -30,6 +30,8 @@ final class BackgroundStore {
 		private boolean isKnown;
 		/** What is still to be written, or null. */
 		private byte[] own;
+		/** Counts the writes that got to the disk. */
+		private int writes;
 
 		private Content(final File file) {
 			this.file = file;
@@ -57,17 +59,25 @@ final class BackgroundStore {
 	/** What the file holds, with this program's changes that are not written yet; null when there is neither. */
 	byte[] read() {
 		final Content content;
+		int writes;
 		synchronized (this) {
 			content = content();
+			writes = content.writes;
 		}
-		final byte[] current = KeptFile.read(content.file, this.reader);
-		synchronized (this) {
-			if (content.own != null) {
-				content.own = merged(content, content.own, current);
+		while (true) {
+			final byte[] current = KeptFile.read(content.file, this.reader);
+			synchronized (this) {
+				if (content.writes == writes) {
+					if (content.own != null) {
+						content.own = merged(content, content.own, current);
+					}
+					content.known = current;
+					content.isKnown = true;
+					return content.own != null ? content.own : current;
+				}
+				// What was read may be from before the write that ended meanwhile, whose changes are no longer in own.
+				writes = content.writes;
 			}
-			content.known = current;
-			content.isKnown = true;
-			return content.own != null ? content.own : current;
 		}
 	}
 
@@ -116,6 +126,7 @@ final class BackgroundStore {
 			synchronized (this) {
 				content.known = own;
 				content.isKnown = true;
+				content.writes++;
 				if (content.own == own) {
 					content.own = null;
 				}

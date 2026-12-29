@@ -89,9 +89,9 @@ public class War3Map implements DataSource {
 
 			// A mission of the custom campaign being played is in the campaign's own archive.
 			final DataSource campaign = War3Campaign.playingContents();
-			this.campaignContentsDataSource = campaign;
+			this.campaignContentsDataSource = campaignLayer(campaign, dataSource);
 			final DataSource holder = (campaign != null) && campaign.has(mapFileName) ? campaign : dataSource;
-			if (!holder.has(mapFileName) && isUnpackedMap(holder, mapFileName)) {
+			if (isKeptUnpacked(holder, mapFileName)) {
 				open(dataSource, new UnpackedMapDataSource(holder, mapFileName));
 				return;
 			}
@@ -106,7 +106,7 @@ public class War3Map implements DataSource {
 			this.mapContentsDataSource = LayeredDataSource.overMap(
 					localizedFiles(),
 					LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
-			this.baseDataSource = layered(dataSource, campaign, this.mapContentsDataSource);
+			this.baseDataSource = layered(dataSource, this.campaignContentsDataSource, this.mapContentsDataSource);
 			this.baseDataSource.setLeftOut(this.leftOutFiles);
 			this.dataSource = this.baseDataSource;
 			this.graphics = LayeredDataSource.graphicsOf(dataSource);
@@ -140,7 +140,7 @@ public class War3Map implements DataSource {
 		this.mapContentsDataSource = LayeredDataSource.overMap(
 				localizedFiles(),
 				LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
-		this.campaignContentsDataSource = War3Campaign.playingContents();
+		this.campaignContentsDataSource = campaignLayer(War3Campaign.playingContents(), dataSource);
 		this.baseDataSource = layered(dataSource, this.campaignContentsDataSource, this.mapContentsDataSource);
 		this.baseDataSource.setLeftOut(this.leftOutFiles);
 		this.dataSource = this.baseDataSource;
@@ -154,6 +154,27 @@ public class War3Map implements DataSource {
 	 */
 	public static boolean isUnpackedMap(final DataSource data, final String mapPath) {
 		return (mapPath != null) && isMapFileName(mapPath) && data.has(mapPath + "\\war3map.w3i");
+	}
+
+	/**
+	 * Whether the data has the map only as a folder of its files. The storage of 1.30 also answers for the folder's own
+	 * name, with its index of the files ("TVFS"), which is no archive.
+	 */
+	public static boolean isKeptUnpacked(final DataSource data, final String mapPath) throws IOException {
+		if (!isUnpackedMap(data, mapPath)) {
+			return false;
+		}
+		if (!data.has(mapPath)) {
+			return true;
+		}
+		return isStorageIndex(data.read(mapPath));
+	}
+
+	/** Whether what the storage of 1.30 gave for a name is its index of the folder of that name, not a file. */
+	public static boolean isStorageIndex(final ByteBuffer entry) {
+		final int start = entry.position();
+		return (entry.remaining() >= 4) && (entry.get(start) == 'T') && (entry.get(start + 1) == 'V')
+				&& (entry.get(start + 2) == 'F') && (entry.get(start + 3) == 'S');
 	}
 
 	/** Whether the data has the map as an archive or as a folder of its files. */
@@ -181,6 +202,12 @@ public class War3Map implements DataSource {
 	private static boolean isMapFileName(final String path) {
 		final String lower = path.toLowerCase(Locale.ROOT);
 		return lower.endsWith(".w3x") || lower.endsWith(".w3m");
+	}
+
+	/** The campaign's files as a map's own are read: with the graphics packages in its archive over them. */
+	private static DataSource campaignLayer(final DataSource campaign, final DataSource game) {
+		return campaign == null ? null
+				: LayeredDataSource.overMap(campaign, LayeredDataSource.graphicsOf(game), GameLanguage.inGame());
 	}
 
 	/**
@@ -344,6 +371,11 @@ public class War3Map implements DataSource {
 		return readModifications(Warcraft3MapRuntimeObjectData.loadWTS(this.dataSource));
 	}
 
+	/** The graphics of the game data under the map. */
+	public GraphicsSet getGraphics() {
+		return this.graphics;
+	}
+
 	/** The map's object data over the standard data of the graphics the game data shows. */
 	public Warcraft3MapRuntimeObjectData readModifications(final WTS preloadedWTS) throws IOException {
 		final Warcraft3MapRuntimeObjectData changes = Warcraft3MapRuntimeObjectData.load(this.dataSource, true,
@@ -392,6 +424,11 @@ public class War3Map implements DataSource {
 	@Override
 	public String originOf(final String filepath) {
 		return this.dataSource.originOf(filepath);
+	}
+
+	@Override
+	public boolean mayHaveFolder(final String folder) {
+		return this.dataSource.mayHaveFolder(folder);
 	}
 
 	@Override

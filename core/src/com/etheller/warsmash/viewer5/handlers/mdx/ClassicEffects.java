@@ -56,6 +56,16 @@ final class ClassicEffects {
 	private static final String GLOW_TEXTURE = "Textures\\Genericglow64.blp";
 	private static final String GLOW_TEXTURE_ALT = "Textures\\GenericGlow64.blp";
 	private static final int MAX_FALLBACK_EMITTERS = 4;
+	private static final int MODEL_SPACE = 0x80000;
+	private static final int XY_QUAD = 0x100000;
+	private static final int TEAM_GLOW = 2;
+	// Fitted to pictures of the 3.0 game: about two and a half selection circles wide.
+	private static final float GROUND_GLOW_SIZE = 210;
+	private static final int GROUND_GLOW_ALPHA = 190;
+	private static final float GROUND_GLOW_HEIGHT = 8;
+	private static final float BODY_GLOW_SIZE = 120;
+	private static final int BODY_GLOW_ALPHA = 70;
+	private static final float BODY_GLOW_HEIGHT = 50;
 	private static final int DDS_MAGIC = 0x20534444;
 	private static final int DXT5 = 0x35545844;
 
@@ -94,6 +104,7 @@ final class ClassicEffects {
 			return classic;
 		}
 		if (emissionScale > 0) {
+			addHeroGlow(model);
 			final boolean grafted = (classic != null) && graft(model, classic);
 			if (!grafted) {
 				synthesize(viewer, model);
@@ -225,12 +236,98 @@ final class ClassicEffects {
 		return null;
 	}
 
-	/** Adds the particle emitters and ribbons of the Classic model to the model; whether there were any. */
-	private static boolean graft(final MdlxModel model, final MdlxModel classic) {
-		if (classic.particleEmitters.isEmpty() && classic.particleEmitters2.isEmpty()
-				&& classic.ribbonEmitters.isEmpty()) {
-			return false;
+	private static boolean isHeroGlow(final MdlxParticleEmitterPopcorn popcorn) {
+		final String path = popcorn.path.replace('\\', '/').toLowerCase(Locale.ROOT);
+		return path.endsWith("/hero_glow.pkfx") || path.endsWith("/hero_glow.pkb");
+	}
+
+	/**
+	 * The glow in the player's color around a hero. The Classic model has it as a mesh, which is not taken over with
+	 * the emitters, and heroes new in the 3.0 data have no Classic model at all. The effect is a flare that lies on the
+	 * ground and a weaker one that faces the viewer.
+	 */
+	static void addHeroGlow(final MdlxModel model) {
+		MdlxParticleEmitterPopcorn glow = null;
+		for (final MdlxParticleEmitterPopcorn popcorn : model.particleEmittersPopcorn) {
+			if (isHeroGlow(popcorn)) {
+				glow = popcorn;
+				break;
+			}
 		}
+		if (glow == null) {
+			return;
+		}
+		final List<MdlxSequence> off = new ArrayList<>();
+		for (final MdlxSequence sequence : model.sequences) {
+			if (!shownByGuide(glow.animationVisiblityGuide, sequence.name)) {
+				off.add(sequence);
+			}
+		}
+		addGlow(model, glow, off, GROUND_GLOW_SIZE, GROUND_GLOW_ALPHA, GROUND_GLOW_HEIGHT, true);
+		addGlow(model, glow, off, BODY_GLOW_SIZE, BODY_GLOW_ALPHA, BODY_GLOW_HEIGHT, false);
+	}
+
+	private static void addGlow(final MdlxModel model, final MdlxParticleEmitterPopcorn glow,
+			final List<MdlxSequence> off, final float size, final int alpha, final float height, final boolean flat) {
+		final MdlxParticleEmitter2 emitter = new MdlxParticleEmitter2();
+		emitter.name = glow.name + (flat ? " (ground)" : " (body)");
+		emitter.objectId = nextObjectId(model);
+		emitter.parentId = glow.parentId;
+		emitter.flags |= MODEL_SPACE | (flat ? XY_QUAD : 0);
+		// Four particles live at a time, each fading in and out evenly, so that together they shine steadily.
+		emitter.lifeSpan = 2;
+		emitter.emissionRate = 2;
+		emitter.timeMiddle = 0.5f;
+		emitter.segmentAlphas = new short[] { 0, (short) alpha, 0 };
+		emitter.segmentScaling = new float[] { size, size, size };
+		for (final float[] color : emitter.segmentColors) {
+			java.util.Arrays.fill(color, 1);
+		}
+		emitter.filterMode = MdlxParticleEmitter2.FilterMode.ADDITIVE;
+		emitter.rows = 1;
+		emitter.columns = 1;
+		emitter.headIntervals = new long[][] { { 0, 0, 1 }, { 0, 0, 1 } };
+		emitter.tailIntervals = new long[][] { { 0, 0, 1 }, { 0, 0, 1 } };
+		emitter.replaceableId = TEAM_GLOW;
+		final float[] pivot = new float[3];
+		if (glow.objectId < model.pivotPoints.size()) {
+			System.arraycopy(model.pivotPoints.get(glow.objectId), 0, pivot, 0, 3);
+		}
+		pivot[2] += height;
+		while (model.pivotPoints.size() <= emitter.objectId) {
+			model.pivotPoints.add(new float[3]);
+		}
+		model.pivotPoints.set(emitter.objectId, pivot);
+		SequenceMap.putOut(emitter, AnimationMap.KP2V.getWar3id(), off);
+		model.particleEmitters2.add(emitter);
+	}
+
+	/** Whether the "Always=On,Death=Off" text of a popcorn emitter shows it in a sequence; the later entry counts. */
+	static boolean shownByGuide(final String guide, final String sequenceName) {
+		final String name = sequenceName.trim().toLowerCase(Locale.ROOT);
+		boolean shown = true;
+		for (final String entry : guide.toLowerCase(Locale.ROOT).split(",")) {
+			final int equals = entry.indexOf('=');
+			if (equals == -1) {
+				continue;
+			}
+			final String key = entry.substring(0, equals).trim();
+			if (key.equals("always") || name.equals(key) || name.startsWith(key + " ")) {
+				shown = entry.substring(equals + 1).trim().equals("on");
+			}
+		}
+		return shown;
+	}
+
+	private static int nextObjectId(final MdlxModel model) {
+		int nextId = 0;
+		for (final MdlxGenericObject node : nodes(model)) {
+			nextId = Math.max(nextId, node.objectId + 1);
+		}
+		return Math.max(nextId, model.pivotPoints.size());
+	}
+
+	private static List<MdlxGenericObject> nodes(final MdlxModel model) {
 		final List<MdlxGenericObject> nodes = new ArrayList<>();
 		nodes.addAll(model.bones);
 		nodes.addAll(model.lights);
@@ -242,6 +339,16 @@ final class ClassicEffects {
 		nodes.addAll(model.ribbonEmitters);
 		nodes.addAll(model.eventObjects);
 		nodes.addAll(model.collisionShapes);
+		return nodes;
+	}
+
+	/** Adds the particle emitters and ribbons of the Classic model to the model; whether there were any. */
+	static boolean graft(final MdlxModel model, final MdlxModel classic) {
+		if (classic.particleEmitters.isEmpty() && classic.particleEmitters2.isEmpty()
+				&& classic.ribbonEmitters.isEmpty()) {
+			return false;
+		}
+		final List<MdlxGenericObject> nodes = nodes(model);
 		int nextId = nodes.size();
 		for (final MdlxGenericObject node : nodes) {
 			nextId = Math.max(nextId, node.objectId + 1);
@@ -360,6 +467,9 @@ final class ClassicEffects {
 			if (count == MAX_FALLBACK_EMITTERS) {
 				break;
 			}
+			if (isHeroGlow(popcorn)) {
+				continue;
+			}
 			final MdlxTimeline<?> rate = findTimeline(popcorn, AnimationMap.KPPE.getWar3id());
 			if ((popcorn.emissionRate <= 0) && (rate == null)) {
 				continue;
@@ -463,14 +573,19 @@ final class ClassicEffects {
 			}
 			parent = node.parentId;
 		}
+		final float[] pivot = classicId < classic.pivotPoints.size() ? classic.pivotPoints.get(classicId).clone()
+				: new float[3];
+		// The bone of a Reforged model can stand far from where the Classic bone of that name does (a taller body, a
+		// head held higher): the emitter keeps its place relative to its own bone, not its place in the Classic model.
+		if ((parentId != -1) && (parent == emitter.parentId) && (parentId < model.pivotPoints.size())
+				&& (parent < classic.pivotPoints.size())) {
+			for (int i = 0; i < 3; i++) {
+				pivot[i] += model.pivotPoints.get(parentId)[i] - classic.pivotPoints.get(parent)[i];
+			}
+		}
 		emitter.objectId = id;
 		emitter.parentId = parentId;
-		if (classicId < classic.pivotPoints.size()) {
-			model.pivotPoints.add(classic.pivotPoints.get(classicId));
-		}
-		else {
-			model.pivotPoints.add(new float[3]);
-		}
+		model.pivotPoints.add(pivot);
 		sequences.remap(emitter);
 	}
 

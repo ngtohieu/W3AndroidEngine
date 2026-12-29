@@ -107,6 +107,17 @@ class CBehaviorMoveStepTest {
 	}
 
 	@Test
+	void anOrderPastTheEdgeEndsInsideTheMap() {
+		final CUnit unit = unit(SPEED, 3f, 3.2f);
+		this.world.order(unit, new AbilityPointTarget(5000f, START));
+		for (int i = 0; (i < 600) && this.world.isWalking(unit); i++) {
+			this.world.step();
+		}
+		assertFalse(this.world.isWalking(unit));
+		assertEquals((96 * 32) - 128, unit.getX(), 16f);
+	}
+
+	@Test
 	void turnRateIsPerTick() {
 		assertEquals(Math.toDegrees(0.3) * (0.05 / 0.03), CBehaviorMove.getTurnStep(unit(SPEED, 0.3f, 1.05f)), 0.001);
 	}

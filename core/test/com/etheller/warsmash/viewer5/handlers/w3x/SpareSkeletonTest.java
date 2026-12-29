@@ -221,6 +221,10 @@ class SpareSkeletonTest extends WorldFrameRig {
 				assertNull(field.get(fresh));
 				continue;
 			}
+			if ((fresh instanceof MdxComplexInstance) && field.getName().equals("nodesPlace")) {
+				// each has a place of its own in the list of its scene
+				continue;
+			}
 			if ((fresh instanceof ParticleEmitter2) && field.getName().equals("objects")) {
 				// The one thing a reused one has over a new one: particles made already, each as good as new.
 				assertEquals(0, ((ParticleEmitter2) fresh).objects.size());

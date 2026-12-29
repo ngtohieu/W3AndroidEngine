@@ -40,14 +40,21 @@ final class SoundNatives extends CommonNatives {
 	/**
 	 * A script gives its voices the length they have in one language. Where one person plays, a longer file (the voice in
 	 * another language) is waited out, so that the next line does not start over it. Several people may each have files
-	 * of another length, and for them only what the script says is the same.
+	 * of another length, and for them only what the script says is the same; somebody who watches a network game holds
+	 * no slot. A replay may be played in another language than its game was, and waits as the game did.
 	 */
-	static float scriptDuration(final CSound sound, final float given, final boolean oneHuman) {
-		return oneHuman && (sound instanceof AbstractCSound)
-				? Math.max(given, ((AbstractCSound) sound).getFileDuration()) : given;
+	private float scriptDuration(final CSound sound, final float given) {
+		if (!(sound instanceof AbstractCSound) || !hasOneHuman(this.simulation.getPlayers())) {
+			return given;
+		}
+		final float fileDuration = ((AbstractCSound) sound).getFileDuration();
+		if (this.war3MapViewer == null) {
+			return Math.max(given, fileDuration);
+		}
+		return this.war3MapViewer.playsNetworkGame() ? given
+				: Math.max(given, this.war3MapViewer.replayedLocalValue(fileDuration));
 	}
 
-	/** Told from the slots, not from the connection, so that the replay of a game waits as the game did. */
 	static boolean hasOneHuman(final List<? extends CPlayerJass> players) {
 		int humans = 0;
 		for (final CPlayerJass player : players) {
@@ -140,7 +147,7 @@ final class SoundNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final String musicName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					this.link.send(RenderEvent.FRAME_COMMAND,
-							() -> meleeUI.playMusic(musicField(musicName), true, 0));
+							() -> meleeUI.playThematicMusic(musicField(musicName), 0));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PlayThematicMusicEx",
@@ -148,15 +155,12 @@ final class SoundNatives extends CommonNatives {
 					final String musicName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					final int frommsecs = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					this.link.send(RenderEvent.FRAME_COMMAND,
-							() -> meleeUI.playMusicEx(musicField(musicName), true, 0, frommsecs, -1));
+							() -> meleeUI.playThematicMusic(musicField(musicName), frommsecs));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("EndThematicMusic",
 				(arguments, globalScope, triggerScope) -> {
-					this.link.send(RenderEvent.FRAME_COMMAND, () -> {
-						meleeUI.stopMusic(false);
-						meleeUI.playMapMusic();
-					});
+					this.link.send(RenderEvent.FRAME_COMMAND, () -> meleeUI.endThematicMusic());
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetMusicVolume",
@@ -228,7 +232,7 @@ final class SoundNatives extends CommonNatives {
 					final CSound sound = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final float given = arguments.get(1).visit(IntegerJassValueVisitor.getInstance()) / 1000f;
 					if (sound != null) {
-						final float seconds = scriptDuration(sound, given, hasOneHuman(this.simulation.getPlayers()));
+						final float seconds = scriptDuration(sound, given);
 						this.voices.apply(sound, target -> target.setDuration(seconds));
 					}
 					return null;

@@ -63,6 +63,23 @@ class MapFoldersTest {
 	}
 
 	@Test
+	void theChosenMapStaysWhenAnotherIsDeletedAndIsItsNeighbourWhenItIsDeletedItself() {
+		final List<GameCatalog.MapEntry> maps = Arrays.asList(entry("Maps\\Top.w3x", 2), entry("Maps\\Custom\\a.w3x", 2),
+				entry("Maps\\Custom\\Dota\\Dota.w3x", 10), entry("Maps\\Custom\\b.w3x", 2),
+				new GameCatalog.MapEntry("Maps\\Custom\\broken.w3x", 2, "broken", false, MapIssue.MISSING),
+				entry("Maps\\Custom\\c.w3x", 2));
+		assertEquals("Maps\\Top.w3x", MapFolders.chosenAfter(maps, "Maps\\Custom\\b.w3x", "Maps\\Top.w3x"));
+		assertNull(MapFolders.chosenAfter(maps, "Maps\\Custom\\b.w3x", null));
+		assertEquals("Maps\\Custom\\b.w3x",
+				MapFolders.chosenAfter(maps, "Maps\\Custom\\a.w3x", "Maps\\Custom\\a.w3x"));
+		assertEquals("Maps\\Custom\\c.w3x",
+				MapFolders.chosenAfter(maps, "Maps\\Custom\\b.w3x", "Maps\\Custom\\b.w3x"));
+		assertEquals("Maps\\Custom\\b.w3x",
+				MapFolders.chosenAfter(maps, "Maps\\Custom\\c.w3x", "Maps\\Custom\\c.w3x"));
+		assertNull(MapFolders.chosenAfter(maps, "Maps\\Custom\\Dota\\Dota.w3x", "Maps\\Custom\\Dota\\Dota.w3x"));
+	}
+
+	@Test
 	void theOpenFolderShowsItsWayUpFoldersThenMaps() {
 		final MapFolders.Folder top = MapFolders.build(sample(), null);
 		assertEquals(Arrays.asList("path 0 Maps", "up ", "folder Download 1 d/download",
@@ -127,6 +144,13 @@ class MapFoldersTest {
 		assertEquals(1 + MapFolders.MAX_DEPTH, levels);
 		assertEquals(1, folder.maps.size());
 		assertEquals(folder.id, MapFolders.idOf(deep + "\\deep.w3x"));
+	}
+
+	@Test
+	void aFolderThatIsGoneOpensTheOneItLayIn() {
+		final MapFolders.Folder top = MapFolders.build(sample(), null);
+		assertEquals("o/custom", MapFolders.open(top, "o/custom/downloaded", null).id);
+		assertEquals("o/custom", MapFolders.open(top, "o/custom/downloaded/pack", null).id);
 	}
 
 	@Test

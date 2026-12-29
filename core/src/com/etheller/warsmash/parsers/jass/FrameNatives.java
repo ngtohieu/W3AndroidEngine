@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -42,13 +43,16 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.FieldViewport;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.BackdropFrame;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ControlFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.MenuFrame;
 import com.etheller.warsmash.parsers.fdf.frames.PopupMenuFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ScriptPoint;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
@@ -58,6 +62,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StatusBarSpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame2;
+import com.etheller.warsmash.parsers.fdf.frames.StandAloneBackdrop;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
@@ -130,6 +135,8 @@ public final class FrameNatives implements FrameEventSink {
 	private volatile FrameReadCache.Fresh fresh;
 	/** The names the frame being made gave its frames (render thread). */
 	private Map<String, UIFrame> madeNames;
+	/** The calls of BlzDestroyFrame the render side has not done yet. */
+	private final AtomicInteger waitingDestructions = new AtomicInteger();
 	private UIFrame lastClicked;
 	private long lastClickMillis;
 	private UIFrame worldFrame;
@@ -225,6 +232,9 @@ public final class FrameNatives implements FrameEventSink {
 			return function;
 		}
 		final JassFunction journaled = (arguments, globalScope, triggerScope) -> {
+			if (isIgnored(setting, arguments)) {
+				return null;
+			}
 			function.call(arguments, globalScope, triggerScope);
 			final UIFrame frame = object(arguments, 0);
 			if ((frame != null) && (this.keep.knownId(frame) != null)) {
@@ -234,6 +244,23 @@ public final class FrameNatives implements FrameEventSink {
 		};
 		this.keep.journal.setters.put(setting, journaled);
 		return journaled;
+	}
+
+	/** Whether the call changes nothing, so that the one before it still counts. */
+	private boolean isIgnored(final FrameJournal.Setting setting, final List<JassValue> arguments) {
+		switch (setting) {
+		case PARENT:
+			return object(arguments, 0) == ownerOrRoot(arguments, 1);
+		case TEXTURE:
+		case MODEL:
+			return string(arguments, 1) == null;
+		case SCALE:
+			return !(real(arguments, 1) > 0);
+		case FONT:
+			return !(real(arguments, 2) > 0);
+		default:
+			return false;
+		}
 	}
 
 	/** A native that changes a frame and returns nothing: it runs on the render side in the frame's order. */
@@ -533,7 +560,8 @@ public final class FrameNatives implements FrameEventSink {
 	/**
 	 * The children of a frame as scripts count them: a button's are the frames its definition gives it (its backdrops,
 	 * highlight and text), which the engine keeps apart from the frames laid out in it, and so are those of an edit
-	 * box, a scroll bar and a control (a list box and a text area among them).
+	 * box, a scroll bar and a control (a list box and a text area among them). Null stands at a number whose frame of
+	 * the original interface is not known here.
 	 */
 	static List<UIFrame> scriptChildren(final UIFrame frame) {
 		if (frame instanceof GlueButtonFrame) {
@@ -549,7 +577,7 @@ public final class FrameNatives implements FrameEventSink {
 			return ((ControlFrame) frame).getScriptChildren();
 		}
 		if (frame instanceof AbstractUIFrame) {
-			return ((AbstractUIFrame) frame).getChildFrames();
+			return ((AbstractUIFrame) frame).getScriptChildren();
 		}
 		return Collections.emptyList();
 	}
@@ -601,19 +629,16 @@ public final class FrameNatives implements FrameEventSink {
 
 	/** The frame goes with every frame under it: nothing of them stays kept, and the models they showed are let go. */
 	void destroyFrame(final UIFrame frame) {
-		this.keep.journal.destroyed(frame);
-		final Set<UIFrame> gone = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+		final Set<UIFrame> gone = new LinkedHashSet<>();
 		FrameKeep.collect(frame, gone);
 		for (final UIFrame held : gameUI().takeHeldUnder(frame)) {
 			FrameKeep.collect(held, gone);
 		}
+		this.keep.journal.destroyed(frame, gone);
 		frame.setVisible(false);
-		final UIFrame parent = frame.getParent();
-		if (parent instanceof AbstractUIFrame) {
-			((AbstractUIFrame) parent).remove(frame);
-		}
-		else {
-			gameUI().remove(frame);
+		final AbstractUIFrame holder = gameUI().holderOf(frame);
+		if (holder != null) {
+			holder.remove(frame);
 		}
 		for (final UIFrame destroyed : gone) {
 			gameUI().releaseSprite(destroyed);
@@ -624,6 +649,29 @@ public final class FrameNatives implements FrameEventSink {
 			}
 		}
 		this.keep.forget(gone);
+	}
+
+	private void sendDestruction(final Runnable command) {
+		this.waitingDestructions.incrementAndGet();
+		this.commands.sendFrame(() -> {
+			try {
+				command.run();
+			}
+			finally {
+				this.waitingDestructions.decrementAndGet();
+			}
+		});
+	}
+
+	/**
+	 * The render side takes a destroyed frame out of what is kept some time after the script destroyed it, sooner on one
+	 * machine than on another. Where the game goes by the number of a frame or by who listens to it, every machine has
+	 * to be past that.
+	 */
+	private void finishDestructions() {
+		if (this.waitingDestructions.get() > 0) {
+			this.commands.call("BlzDestroyFrame", () -> null);
+		}
 	}
 
 	private int idOf(final UIFrame frame) {
@@ -648,7 +696,9 @@ public final class FrameNatives implements FrameEventSink {
 			return designX;
 		}
 		final float designWidth = ((ExtendViewport) this.uiViewport).getMinWorldWidth();
-		final float width = Math.max(designWidth, this.uiViewport.getWorldWidth());
+		final float zoom = this.uiViewport instanceof FieldViewport ? ((FieldViewport) this.uiViewport).getFieldZoom()
+				: 1;
+		final float width = Math.max(designWidth, this.uiViewport.getWorldWidth() * zoom);
 		return ((designWidth - width) / 2) + ((designX * width) / designWidth);
 	}
 
@@ -700,10 +750,10 @@ public final class FrameNatives implements FrameEventSink {
 		}
 	}
 
-	/** A frame the script made, or one inside such a frame; the others are the game's own. */
+	/** A frame the script made with all its template gave it, or one inside such a frame; the others are the game's own. */
 	boolean isScriptOwned(final UIFrame frame) {
 		for (UIFrame owner = frame; owner != null; owner = owner.getParent()) {
-			if (this.keep.scriptFrames.contains(owner)) {
+			if (this.keep.scriptFrames.contains(owner) || this.keep.journal.partOf.containsKey(owner)) {
 				return true;
 			}
 		}
@@ -739,7 +789,7 @@ public final class FrameNatives implements FrameEventSink {
 		});
 		if (frame != null) {
 			made.parts = partsOf(frame);
-			this.keep.journal.made.put(frame, made);
+			this.keep.journal.made(made);
 		}
 		created(frame, createContext);
 		return frame;
@@ -762,6 +812,9 @@ public final class FrameNatives implements FrameEventSink {
 				((StringFrame) frame).setWrapToAnchors(true);
 			}
 			this.keep.scriptFrames.add(frame);
+			if (frame instanceof AbstractRenderableFrame) {
+				((AbstractRenderableFrame) frame).setScriptMade();
+			}
 			showChosenItems(frame);
 			raiseModels(frame);
 			if (this.viewer.scriptUiState.isOriginFramesHidden()) {
@@ -805,13 +858,26 @@ public final class FrameNatives implements FrameEventSink {
 		if (frame instanceof PopupMenuFrame) {
 			final PopupMenuFrame popup = (PopupMenuFrame) frame;
 			popup.setMenuClickListener((button, index) -> popup.setSelectedIndex(gameUI(), index));
+			popup.keepTitleInside(this.uiViewport);
+			popup.setClosesOthers(true);
 			popup.setSelectedIndex(gameUI(), 0);
+			final StringFrame title = textFrame(popup);
+			if ((title != null) && !hasItems(popup) && (title.getText().equals(title.getName())
+					|| (gameUI().getTemplates().getFrame(title.getText()) != null))) {
+				// The templates name themselves in the place of the text; without items there is none to put there.
+				gameUI().setText(title, "");
+			}
 		}
 		if (frame instanceof AbstractUIFrame) {
 			for (final UIFrame child : ((AbstractUIFrame) frame).getChildFrames()) {
 				showChosenItems(child);
 			}
 		}
+	}
+
+	private static boolean hasItems(final PopupMenuFrame popup) {
+		return (popup.getPopupMenuFrame() instanceof MenuFrame)
+				&& (((MenuFrame) popup.getPopupMenuFrame()).getMenuItemCount() > 0);
 	}
 
 	private UIFrame ownerOrRoot(final List<JassValue> arguments, final int index) {
@@ -857,6 +923,8 @@ public final class FrameNatives implements FrameEventSink {
 				this.worldFrame = gameUI().createSimpleFrame("WorldFrame", gameUI(), 0);
 				this.worldFrame.setSetAllPoints(true);
 				this.worldFrame.setVisible(true);
+				// The frames a script hangs on the world are under the console and everything else of the interface
+				gameUI().placeLowest(this.worldFrame, "SmashWorldBars");
 				this.viewer.scriptUiState.setWorldFrame(this.worldFrame);
 			}
 			return this.worldFrame;
@@ -880,7 +948,10 @@ public final class FrameNatives implements FrameEventSink {
 				}
 			}
 			for (final UIFrame child : new ArrayList<>(gameUI().getChildFrames())) {
-				if (!this.keep.scriptFrames.contains(child) && child.isVisible() && (child != this.worldFrame)) {
+				// A dialog of a script is none of the game's own frames: out of sight it would still hold the game up.
+				if (!this.keep.scriptFrames.contains(child) && child.isVisible() && (child != this.worldFrame)
+						&& !(child instanceof StandAloneBackdrop)
+						&& !"ScriptDialog".equals(child.getName())) {
 					this.keep.hiddenByScript.add(child);
 					child.setVisible(false);
 				}
@@ -891,6 +962,10 @@ public final class FrameNatives implements FrameEventSink {
 				child.setVisible(true);
 			}
 			this.keep.hiddenByScript.clear();
+			if (this.ui != null) {
+				// A cinematic may have begun or ended since they were hidden.
+				this.ui.originFramesShown();
+			}
 		}
 	}
 
@@ -957,13 +1032,13 @@ public final class FrameNatives implements FrameEventSink {
 			final FrameReadCache.State state = stateOf("BlzFrameGetName", object(arguments, 0), false);
 			return new StringJassValue(state == null || state.name == null ? "" : state.name);
 		});
-		addCommand("BlzDestroyFrame", (arguments, globalScope, triggerScope) -> {
+		addSent("BlzDestroyFrame", 0, journaled("BlzDestroyFrame", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if ((frame != null) && (frame != gameUI())) {
 				destroyFrame(frame);
 			}
 			return null;
-		});
+		}), this::sendDestruction);
 		addRead("BlzGetOriginFrame", (arguments, globalScope, triggerScope) -> {
 			final int type = constant(arguments, 0);
 			return handle(globalScope, originFrame(type, originIndex(type, arguments)));
@@ -1007,16 +1082,21 @@ public final class FrameNatives implements FrameEventSink {
 	}
 
 	/** A point on the screen, whose left end is not the interface's on a wide screen. */
-	static final class ScreenPoint extends SetPoint {
+	static final class ScreenPoint extends ScriptPoint {
 		final float screenX;
 		final float screenY;
 
 		private ScreenPoint(final FramePoint point, final GameUI gameUI, final float x, final float y) {
-			super(point, gameUI, FramePoint.BOTTOMLEFT, x - gameUI.getFramePointX(FramePoint.LEFT),
-					y - gameUI.getFramePointY(FramePoint.BOTTOM));
+			super(point, gameUI, FramePoint.BOTTOMLEFT, x - gameUI.getFieldPointX(FramePoint.LEFT),
+					y - gameUI.getFieldPointY(FramePoint.BOTTOM));
 			this.screenX = x;
 			this.screenY = y;
 		}
+	}
+
+	/** From the first point a script sets, frames may stand on the field. */
+	void placedOnScreen() {
+		gameUI().getFieldSpace().use();
 	}
 
 	ScreenPoint pointOfScreen(final FramePoint point, final float x, final float y) {
@@ -1030,8 +1110,9 @@ public final class FrameNatives implements FrameEventSink {
 			final UIFrame relative = ownerOrRoot(arguments, 2);
 			final FramePoint relativePoint = framePoint(arguments, 3);
 			if ((frame != null) && (point != null) && (relativePoint != null)) {
-				frame.addSetPoint(new SetPoint(point, relative, relativePoint, frameX(real(arguments, 4)),
+				frame.addSetPoint(new ScriptPoint(point, relative, relativePoint, frameX(real(arguments, 4)),
 						frameY(real(arguments, 5))));
+				placedOnScreen();
 				anchorsDecideSize(frame);
 				placed(frame);
 			}
@@ -1043,6 +1124,7 @@ public final class FrameNatives implements FrameEventSink {
 			if ((frame != null) && (point != null)) {
 				// Kept as a point of the screen's corner, so that laying the frame out again keeps it there.
 				frame.addSetPoint(pointOfScreen(point, screenX(frame, real(arguments, 2)), frameY(real(arguments, 3))));
+				placedOnScreen();
 				anchorsDecideSize(frame);
 				placed(frame);
 			}
@@ -1062,8 +1144,9 @@ public final class FrameNatives implements FrameEventSink {
 			final UIFrame relative = ownerOrRoot(arguments, 1);
 			// A missing frame to follow leaves the frame where it is instead of stretching it over the screen.
 			if ((frame != null) && (object(arguments, 1) != null)) {
-				frame.addSetPoint(new SetPoint(FramePoint.TOPLEFT, relative, FramePoint.TOPLEFT, 0, 0));
-				frame.addSetPoint(new SetPoint(FramePoint.BOTTOMRIGHT, relative, FramePoint.BOTTOMRIGHT, 0, 0));
+				frame.addSetPoint(new ScriptPoint(FramePoint.TOPLEFT, relative, FramePoint.TOPLEFT, 0, 0));
+				frame.addSetPoint(new ScriptPoint(FramePoint.BOTTOMRIGHT, relative, FramePoint.BOTTOMRIGHT, 0, 0));
+				placedOnScreen();
 				// Opposite corners decide the size; a size set before them no longer applies.
 				frame.setWidth(0);
 				frame.setHeight(0);
@@ -1100,7 +1183,8 @@ public final class FrameNatives implements FrameEventSink {
 		addCommand("BlzFrameSetParent", 1, (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final UIFrame parent = ownerOrRoot(arguments, 1);
-			if ((frame != null) && (frame != parent)) {
+			if (frame != null) {
+				this.keep.journal.moving(frame, parent);
 				final List<UIFrame> heldUnder = gameUI().takeHeldUnder(frame);
 				final AbstractUIFrame holder = gameUI().holderOf(frame);
 				if (holder != null) {
@@ -1156,6 +1240,7 @@ public final class FrameNatives implements FrameEventSink {
 		addCommand("BlzFrameSetLevel", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			if (frame instanceof AbstractRenderableFrame) {
+				this.keep.journal.leavingPlace(frame);
 				((AbstractRenderableFrame) frame).setLevel(integer(arguments, 1));
 				if (frame.getParent() instanceof AbstractUIFrame) {
 					((AbstractUIFrame) frame.getParent()).placeByLevel(frame);
@@ -1230,6 +1315,9 @@ public final class FrameNatives implements FrameEventSink {
 				if (target != null) {
 					gameUI().setText(target, text);
 				}
+				if (frame instanceof PopupMenuFrame) {
+					((PopupMenuFrame) frame).fitTitle(gameUI());
+				}
 			}
 			return null;
 		});
@@ -1293,9 +1381,6 @@ public final class FrameNatives implements FrameEventSink {
 		addQuiet("BlzFrameSetTexture", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final String file = string(arguments, 1);
-			if (file == null) {
-				return null;
-			}
 			final TextureFrame texture = textureOf(frame);
 			if (texture != null) {
 				texture.setTexture(file, gameUI());
@@ -1308,10 +1393,10 @@ public final class FrameNatives implements FrameEventSink {
 		addCommand("BlzFrameSetModel", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final String file = string(arguments, 1);
-			if ((frame instanceof SpriteFrame) && (file != null)) {
+			if (frame instanceof SpriteFrame) {
 				gameUI().setSpriteFrameModel((SpriteFrame) frame, file);
 			}
-			else if ((frame instanceof SpriteFrame2) && (file != null)) {
+			else if (frame instanceof SpriteFrame2) {
 				gameUI().setSpriteFrameModel((SpriteFrame2) frame, file);
 			}
 			return null;
@@ -1450,6 +1535,10 @@ public final class FrameNatives implements FrameEventSink {
 		}
 		else {
 			frame.setVisible(shown);
+			if (shown && (frame instanceof AbstractRenderableFrame)) {
+				// Hidden while it was a frame of the game, before the script took it into its own.
+				((AbstractRenderableFrame) frame).setScriptHidden(false);
+			}
 		}
 	}
 
@@ -1577,6 +1666,7 @@ public final class FrameNatives implements FrameEventSink {
 			if ((trigger == null) || (frame == null) || (eventType < 0)) {
 				return new HandleJassValue(eventHandleType, null);
 			}
+			finishDestructions();
 			final int frameId = idOf(frame);
 			final Registration registration = new Registration(this, globalScope, trigger, frameId, eventType);
 			this.keep.registrations.computeIfAbsent(frameId, key -> new java.util.concurrent.CopyOnWriteArrayList<>())
@@ -1588,7 +1678,8 @@ public final class FrameNatives implements FrameEventSink {
 			final CommonTriggerExecutionScope scope = triggerScope instanceof CommonTriggerExecutionScope
 					? (CommonTriggerExecutionScope) triggerScope
 					: null;
-			return handle(globalScope, scope == null ? null : (UIFrame) scope.getFrame());
+			// It had its number when the event came; one destroyed since then gets no other.
+			return new HandleJassValue(globalScope.getHandleType("framehandle"), scope == null ? null : scope.getFrame());
 		});
 		add("BlzGetTriggerFrameEvent", (arguments, globalScope, triggerScope) -> {
 			final CommonTriggerExecutionScope scope = triggerScope instanceof CommonTriggerExecutionScope
@@ -1617,7 +1708,7 @@ public final class FrameNatives implements FrameEventSink {
 		addQuiet("BlzFrameSetScale", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final float scale = real(arguments, 1);
-			if ((frame instanceof AbstractRenderableFrame) && (scale > 0)) {
+			if (frame instanceof AbstractRenderableFrame) {
 				((AbstractRenderableFrame) frame).setRenderScale(scale);
 			}
 			return null;
@@ -1625,7 +1716,7 @@ public final class FrameNatives implements FrameEventSink {
 		// The font file of the data at the height of the script (in the 0.6 high screen), for the frame's text.
 		addCommand("BlzFrameSetFont", (arguments, globalScope, triggerScope) -> {
 			final StringFrame target = textFrame(object(arguments, 0));
-			if ((target != null) && (real(arguments, 2) > 0)) {
+			if (target != null) {
 				target.setFrameFont(gameUI().generateFont(string(arguments, 1), real(arguments, 2)));
 				gameUI().setText(target, target.getText());
 			}
@@ -1817,6 +1908,7 @@ public final class FrameNatives implements FrameEventSink {
 	/** The command of a frame event came: the triggers registered for that frame and event run. */
 	private void onFrameEvent(final CPlayer player, final int frameId, final int eventType, final float value,
 			final String text) {
+		finishDestructions();
 		final List<Registration> list = this.keep.registrations.get(frameId);
 		final UIFrame frame = list == null ? null : this.keep.frameOf(frameId);
 		if (frame == null) {

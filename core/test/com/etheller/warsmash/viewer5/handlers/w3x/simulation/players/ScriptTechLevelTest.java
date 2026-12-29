@@ -79,6 +79,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUpgradeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CWidgetEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectTechMaxAllowed;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemGlyph;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectSpikedBarricades;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
@@ -492,6 +494,64 @@ class ScriptTechLevelTest {
 		setMaximum(UPGRADE, -1);
 		add(1);
 		assertEquals(3, level());
+	}
+
+	@Test
+	void anUpgradeThatRaisesTheMaximumOfATechWithoutLimitLeavesItWithout() {
+		final CUpgradeEffectTechMaxAllowed oneMore = new CUpgradeEffectTechMaxAllowed(1, UPGRADE);
+		setMaximum(UPGRADE, -1);
+		oneMore.apply(this.simulation, 0, 1);
+		assertEquals(-1, this.player.getTechtreeMaxAllowed(UPGRADE));
+		oneMore.unapply(this.simulation, 0, 1);
+		assertEquals(-1, this.player.getTechtreeMaxAllowed(UPGRADE));
+		setMaximum(UPGRADE, 1);
+		oneMore.apply(this.simulation, 0, 1);
+		assertEquals(2, this.player.getTechtreeMaxAllowed(UPGRADE));
+		oneMore.unapply(this.simulation, 0, 1);
+		assertEquals(1, this.player.getTechtreeMaxAllowed(UPGRADE));
+	}
+
+	@Test
+	void aResearchCancelledAfterItsLevelChangedPaysBackItsPrice() {
+		setLevel(1);
+		final int gold = this.player.getGold();
+		final int lumber = this.player.getLumber();
+		this.unit.queueResearch(this.simulation, UPGRADE);
+		assertTrue(this.player.getGold() < gold);
+		lower(1);
+		this.unit.cancelBuildQueueItem(this.simulation, 0);
+		assertEquals(gold, this.player.getGold());
+		assertEquals(lumber, this.player.getLumber());
+	}
+
+	@Test
+	void eachQueuedResearchKeepsItsOwnPrice() {
+		final int gold = this.player.getGold();
+		this.unit.queueResearch(this.simulation, COUNTER);
+		setLevel(1);
+		final int before = this.player.getGold();
+		this.unit.queueResearch(this.simulation, UPGRADE);
+		lower(1);
+		this.unit.cancelBuildQueueItem(this.simulation, 0);
+		assertEquals(gold - (before - priceLeft(before)), this.player.getGold());
+		this.unit.cancelBuildQueueItem(this.simulation, 0);
+		assertEquals(gold, this.player.getGold());
+	}
+
+	/** What is left of the gold after the second level of the upgrade is paid. */
+	private int priceLeft(final int gold) {
+		return gold - this.simulation.getUpgradeData().getType(UPGRADE).getGoldCost(1);
+	}
+
+	@Test
+	void anItemRaisesAnUpgradeToItsLastLevelAtMost() throws ReflectiveOperationException {
+		final CAbilityItemGlyph glyph = TestObjects.allocate(CAbilityItemGlyph.class);
+		TestObjects.set(glyph, "upgrades", List.of(UPGRADE));
+		TestObjects.set(glyph, "upgradeLevels", List.of(LEVELS + 2));
+		final Method apply = CAbilityItemGlyph.class.getDeclaredMethod("applyUpgrades", CSimulation.class, CUnit.class);
+		apply.setAccessible(true);
+		apply.invoke(glyph, this.simulation, this.unit);
+		assertEquals(LEVELS, level());
 	}
 
 	@Test

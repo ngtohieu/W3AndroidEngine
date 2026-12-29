@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notch_config" translatable="false">portrait|landscape</string>
+    <bool name="notch_support">true</bool>
+</resources>

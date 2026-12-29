@@ -1,18 +1,36 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.region;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 
 public class CRegion extends AllocatedHandle {
+	private static final Comparator<CRegion> LATEST_FIRST = (a, b) -> Integer.compare(b.madeAs, a.madeAs);
+
+	/** Counts the regions of the game as they are made; 0 for one of a save from before this was kept. */
+	@SavedDefault("0")
+	private int madeAs;
 	private Rectangle currentBounds;
 	private boolean complexRegion;
 	private final List<CRegionTriggerEnter> enterTriggers = new ArrayList<>();
 	private final List<CRegionTriggerLeave> leaveTriggers = new ArrayList<>();
+
+	void setMadeAs(final int madeAs) {
+		this.madeAs = madeAs;
+	}
+
+	/** Measured on 1.29: of the regions a unit enters or leaves by one move, the one made last has its event first. */
+	public static void sortForEvents(final List<CRegion> regions) {
+		if ((regions != null) && (regions.size() > 1)) {
+			regions.sort(LATEST_FIRST);
+		}
+	}
 
 	public void addRect(final Rectangle rect, final CRegionManager regionManager) {
 		final Rectangle cells = regionManager.snapToCells(rect);

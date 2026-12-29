@@ -216,7 +216,7 @@ public class PathingGrid implements SavedAddedFields {
 	}
 
 	private void blitPathingOverlayTexture(final float positionX, final float positionY, final int rotationInput,
-			final ArgbImage pathingTextureTga, boolean blocksVision, final int minX, final int minY, final int maxX,
+			final ArgbImage pathingTextureTga, final boolean blocksVision, final boolean open, final int minX, final int minY, final int maxX,
 			final int maxY) {
 		final int rotation = (rotationInput + 450) % 360;
 		final int divW = ((rotation % 180) != 0) ? pathingTextureTga.getHeight() : pathingTextureTga.getWidth();
@@ -244,6 +244,9 @@ public class PathingGrid implements SavedAddedFields {
 				if (textureBlocksWalking(rgb)) {
 					data |= PathingFlags.UNWALKABLE | PathingFlags.UNSWIMABLE
 							| (blocksVision ? PathingFlags.BLOCKVISION : 0);
+				}
+				if (open) {
+					data &= PathingFlags.BLOCKVISION;
 				}
 				this.dynamicPathingOverlay[(yy * this.pathingGridSizes[0]) + xx] |= data;
 			}
@@ -286,6 +289,17 @@ public class PathingGrid implements SavedAddedFields {
 		if ((minX > maxX) || (minY > maxY)) {
 			return;
 		}
+		for (int by = minY >> BLOCK_SHIFT; by <= (maxY >> BLOCK_SHIFT); by++) {
+			for (int bx = minX >> BLOCK_SHIFT; bx <= (maxX >> BLOCK_SHIFT); bx++) {
+				final int block = blockIndex(bx, by);
+				this.blockInstances[block] = without(this.blockInstances[block], removed);
+			}
+		}
+		layDownAnew(minX, minY, maxX, maxY);
+	}
+
+	/** The cells of a box inside the grid get what the instances of the index put there. */
+	private void layDownAnew(final int minX, final int minY, final int maxX, final int maxY) {
 		for (int y = minY; y <= maxY; y++) {
 			final int row = y * this.pathingGridSizes[0];
 			Arrays.fill(this.dynamicPathingOverlay, row + minX, row + maxX + 1, (byte) 0);
@@ -293,9 +307,7 @@ public class PathingGrid implements SavedAddedFields {
 		this.refreshStamp++;
 		for (int by = minY >> BLOCK_SHIFT; by <= (maxY >> BLOCK_SHIFT); by++) {
 			for (int bx = minX >> BLOCK_SHIFT; bx <= (maxX >> BLOCK_SHIFT); bx++) {
-				final int block = blockIndex(bx, by);
-				final RemovablePathingMapInstance[] inBlock = without(this.blockInstances[block], removed);
-				this.blockInstances[block] = inBlock;
+				final RemovablePathingMapInstance[] inBlock = this.blockInstances[blockIndex(bx, by)];
 				if (inBlock == null) {
 					continue;
 				}
@@ -909,6 +921,15 @@ public class PathingGrid implements SavedAddedFields {
 		return true;
 	}
 
+	/** For each cell, row after row, the flags set there that the movement type looks at. */
+	public byte[] getMovementCells(final MovementType pathingType) {
+		final byte[] cells = new byte[this.pathingGrid.length];
+		for (int i = 0; i < cells.length; i++) {
+			cells[i] = (byte) ((this.pathingGrid[i] | this.dynamicPathingOverlay[i]) & pathingType.blockingFlags);
+		}
+		return cells;
+	}
+
 	public boolean isCellPathable(final int x, final int y, final MovementType pathingType, final float collisionSize) {
 		return isPathable(getWorldX(x), getWorldY(y), pathingType, collisionSize);
 	}
@@ -1099,6 +1120,8 @@ public class PathingGrid implements SavedAddedFields {
 		/** It raises only the cell its centre is in, not every one its footprint reaches into. */
 		private boolean occludesAtCentre;
 		private boolean added = false;
+		/** It blocks sight as ever, but neither ways nor building. */
+		private boolean open;
 
 		public RemovablePathingMapInstance(final float positionX, final float positionY, final int rotationInput,
 				final ArgbImage pathingTextureTga) {
@@ -1211,7 +1234,7 @@ public class PathingGrid implements SavedAddedFields {
 		/** Its cells inside the box go into the overlay, which its readers are not told. */
 		private void layDown(final int minX, final int minY, final int maxX, final int maxY) {
 			blitPathingOverlayTexture(this.positionX, this.positionY, this.rotationInput, this.pathingTextureTga,
-					this.blocksVision, minX, minY, maxX, maxY);
+					this.blocksVision, this.open, minX, minY, maxX, maxY);
 		}
 
 		public void remove() {
@@ -1233,6 +1256,25 @@ public class PathingGrid implements SavedAddedFields {
 			PathingGrid.this.dynamicPathingInstances.add(this);
 			PathingGrid.this.indexInstance(this);
 			blit();
+		}
+
+		public void setOpen(final boolean open) {
+			if (this.open == open) {
+				return;
+			}
+			this.open = open;
+			if (this.added) {
+				final int[] cells = cells();
+				final int minX = Math.max(cells[0], 0);
+				final int minY = Math.max(cells[1], 0);
+				final int maxX = Math.min(cells[2], PathingGrid.this.pathingGridSizes[0] - 1);
+				final int maxY = Math.min(cells[3], PathingGrid.this.pathingGridSizes[1] - 1);
+				if ((minX <= maxX) && (minY <= maxY)) {
+					layDownAnew(minX, minY, maxX, maxY);
+				}
+				PathingGrid.this.overlayVersion++;
+				logChange();
+			}
 		}
 
 		public int getRotationInput() {

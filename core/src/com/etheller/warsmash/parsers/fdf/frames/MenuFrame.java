@@ -75,6 +75,11 @@ public class MenuFrame extends AbstractUIFrame {
 		}
 	}
 
+	/** Whether this is the list of a popup, which alone listens to the items, and no menu that stands by itself. */
+	public boolean isPopupList() {
+		return this.onClick != null;
+	}
+
 	public void setOnClick(final MenuClickListener onClick) {
 		this.onClick = onClick;
 	}

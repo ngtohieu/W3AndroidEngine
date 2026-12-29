@@ -30,6 +30,7 @@ import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CPathingTextures;
 
@@ -47,6 +48,8 @@ class LeftOutFilesTest {
 
 	@BeforeEach
 	void mapFolder() throws IOException {
+		// what another test logged counts as logged until its game ends
+		DataErrors.clear();
 		this.folder = Files.createDirectories(this.temp.resolve("Test.w3x")).toFile();
 	}
 

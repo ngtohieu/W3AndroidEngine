@@ -39,7 +39,7 @@ class RenderSpellEffectLoopTest {
 	private static final int LOOPING = 0;
 	private static final int NON_LOOPING = 1;
 	private static final int LENGTH = 1000;
-	private static final int LAST_FRAME = LENGTH - 1;
+	private static final int LAST_FRAME = LENGTH;
 
 	private final List<Sequence> sequences = new ArrayList<>();
 	private MdxComplexInstance instance;
@@ -96,6 +96,19 @@ class RenderSpellEffectLoopTest {
 		assertEquals(sequence, this.instance.sequence);
 		assertTrue(this.instance.sequenceEnded);
 		assertEquals((sequence * LENGTH) + LAST_FRAME, this.instance.frame);
+	}
+
+	@Test
+	void theEndItselfIsHeldOnlyAfterNothingHasTakenOver() {
+		sequence("Birth", NON_LOOPING);
+		this.instance.sequence = 0;
+		this.instance.advanceClock(2f);
+		assertTrue(this.instance.sequenceEnded);
+		assertEquals(LENGTH - 1, this.instance.frame);
+		this.instance.advanceClock(0.1f);
+		assertEquals(LENGTH, this.instance.frame);
+		this.instance.advanceClock(0.1f);
+		assertEquals(LENGTH, this.instance.frame);
 	}
 
 	@Test

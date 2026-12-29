@@ -36,6 +36,16 @@ public final class HeldTouchTarget implements TouchTarget {
 	}
 
 	@Override
+	public Object followTargetAt(final int screenX, final int screenY) {
+		return this.game.followTargetAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean isWayGateAt(final int screenX, final int screenY) {
+		return this.game.isWayGateAt(screenX, screenY);
+	}
+
+	@Override
 	public void selectControlGroupSlot(final int slot) {
 		this.hold.accept(() -> this.game.selectControlGroupSlot(slot));
 	}
@@ -93,6 +103,11 @@ public final class HeldTouchTarget implements TouchTarget {
 	@Override
 	public boolean isOverAutocastButton(final int screenX, final int screenY) {
 		return this.game.isOverAutocastButton(screenX, screenY);
+	}
+
+	@Override
+	public boolean isOverAmountField(final int screenX, final int screenY) {
+		return this.game.isOverAmountField(screenX, screenY);
 	}
 
 	@Override
@@ -158,6 +173,11 @@ public final class HeldTouchTarget implements TouchTarget {
 	}
 
 	@Override
+	public boolean touchMinimapBox(final float[] out) {
+		return this.game.touchMinimapBox(out);
+	}
+
+	@Override
 	public boolean touchCameraAwayFromHero() {
 		return this.game.touchCameraAwayFromHero();
 	}
@@ -170,6 +190,11 @@ public final class HeldTouchTarget implements TouchTarget {
 	@Override
 	public int touchArenaSlotAt(final int screenX, final int screenY) {
 		return this.game.touchArenaSlotAt(screenX, screenY);
+	}
+
+	@Override
+	public void touchShown(final float screenX, final float screenY, final float radius) {
+		this.game.touchShown(screenX, screenY, radius);
 	}
 
 	@Override

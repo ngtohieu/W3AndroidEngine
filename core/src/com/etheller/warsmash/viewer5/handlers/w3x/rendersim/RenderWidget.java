@@ -23,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAnimationListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -95,15 +96,18 @@ public interface RenderWidget {
 		private LockTarget headFacingLock;
 		// The bones are looked up when a lock first turns one: the lookup makes the instance's nodes, and most units on a
 		// big map are never seen. Until then no bone is turned, so none has to be put back either.
-		private boolean bonesToFind;
+		private boolean turretBoneToFind;
+		private boolean headBoneToFind;
 		private Runnable activityObserver;
+		private War3MapViewer map;
 
 		public UnitAnimationListenerImpl(final MdxComplexInstance instance, final float animationWalkSpeed,
 				final float animationRunSpeed) {
 			this.instance = instance;
 			this.animationWalkSpeed = animationWalkSpeed;
 			this.animationRunSpeed = animationRunSpeed;
-			this.bonesToFind = this.instance.hasNodes();
+			this.turretBoneToFind = this.instance.hasNodes();
+			this.headBoneToFind = this.turretBoneToFind;
 			if (isWaiting()) {
 				instance.modelLoadedObserver = this::modelLoaded;
 			}
@@ -133,7 +137,8 @@ public interface RenderWidget {
 		void modelLoaded() {
 			this.turretBone = null;
 			this.headBone = null;
-			this.bonesToFind = this.instance.hasNodes();
+			this.turretBoneToFind = this.instance.hasNodes();
+			this.headBoneToFind = this.turretBoneToFind;
 			final List<QueuedAnimation> queued = new ArrayList<>(this.animationQueue);
 			final float duration = this.waitingDuration;
 			this.waitingDuration = 0;
@@ -250,6 +255,17 @@ public interface RenderWidget {
 		 */
 		public void setActivityObserver(final Runnable activityObserver) {
 			this.activityObserver = activityObserver;
+		}
+
+		/** The map whose units the turret and the head can follow. */
+		void setMap(final War3MapViewer map) {
+			this.map = map;
+		}
+
+		private LockTarget lockOn(final AbilityTarget target) {
+			return new LockTargetGame(target, (this.map != null) && (target instanceof CUnit)
+					? this.map.getRenderPeer((CUnit) target)
+					: null);
 		}
 
 		public void wake() {
@@ -543,13 +559,25 @@ public interface RenderWidget {
 					}
 				}
 			}
-			if (this.bonesToFind && ((this.turretFacingLock != null) || (this.headFacingLock != null))) {
-				this.bonesToFind = false;
+			if (this.turretBoneToFind && (this.turretFacingLock != null)) {
+				this.turretBoneToFind = false;
 				this.turretBone = this.instance.inefficientlyGetNodeByNameSearch("bone_turret");
+			}
+			if (this.headBoneToFind && (this.headFacingLock != null)) {
+				this.headBoneToFind = false;
 				this.headBone = this.instance.inefficientlyGetNodeByNameSearch("bone_head");
 			}
 			applyLock(this.turretBone, this.turretFacingLock);
 			applyLock(this.headBone, this.headFacingLock);
+			// The instance may give a node nothing turns to another one while it is out of view.
+			if ((this.turretFacingLock == null) && (this.turretBone != null)) {
+				this.turretBone = null;
+				this.turretBoneToFind = true;
+			}
+			if ((this.headFacingLock == null) && (this.headBone != null)) {
+				this.headBone = null;
+				this.headBoneToFind = true;
+			}
 		}
 
 		private static void applyLock(final MdxNode turretBone, final LockTarget turretFacingLock) {
@@ -568,12 +596,21 @@ public interface RenderWidget {
 			}
 		}
 
+		/** Whether {@link #update()} does nothing until {@link #wake()} is called or the sequence ends. */
+		boolean isAtRest() {
+			return !this.walking && (this.turretFacingLock == null) && (this.turretBone == null)
+					&& (this.headFacingLock == null) && (this.headBone == null) && !this.instance.sequenceEnded
+					&& ((this.instance.sequence != -1) || this.animationQueue.isEmpty());
+		}
+
 		@Override
 		public void lockTurretFacing(final AbilityTarget target) {
-			this.turretFacingLock = new LockTargetGame(target);
+			wake();
+			this.turretFacingLock = lockOn(target);
 		}
 
 		public void lockTurretFacing(final RenderUnit target, final Vector3 offset) {
+			wake();
 			this.turretFacingLock = new LockTargetRenderGeometry(target, offset);
 		}
 
@@ -584,10 +621,12 @@ public interface RenderWidget {
 
 		@Override
 		public void lockHeadFacing(final AbilityTarget target) {
-			this.headFacingLock = new LockTargetGame(target);
+			wake();
+			this.headFacingLock = lockOn(target);
 		}
 
 		public void lockHeadFacing(final RenderUnit target, final Vector3 offset) {
+			wake();
 			this.headFacingLock = new LockTargetRenderGeometry(target, offset);
 		}
 

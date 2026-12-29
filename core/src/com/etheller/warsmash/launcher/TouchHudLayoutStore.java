@@ -17,6 +17,14 @@ public interface TouchHudLayoutStore {
 	default void saveTouchLayout(final TouchLayout layout) {
 	}
 
+	/** Keeps the size of the control group buttons, in percent of the usual one. */
+	default void saveGroupButtons(final int percent) {
+	}
+
+	/** Keeps whether the captured mouse's pointer goes against the mouse, across and up and down. */
+	default void saveMouseInverted(final boolean x, final boolean y) {
+	}
+
 	/** Whether the Hero Arena scheme shows the multiboards; they are hidden there until the player turns them on. */
 	default boolean arenaMultiboard() {
 		return false;

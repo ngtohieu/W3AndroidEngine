@@ -67,6 +67,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void showStructureCompleteAlert(final int playerIndex, final War3ID typeId) {
+		this.meleeUI.showStructureCompleteAlert(playerIndex, typeId);
+	}
+
+	@Override
 	public void showUpgradeCompleteAlert(final int playerIndex, final War3ID queuedRawcode, final int level) {
 		this.meleeUI.showUpgradeCompleteAlert(playerIndex, queuedRawcode, level);
 	}
@@ -123,6 +128,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void quitByButton(final boolean showScoreScreen) {
+		this.meleeUI.quitByButton(showScoreScreen);
+	}
+
+	@Override
 	public void endGame(final boolean showScoreScreen) {
 		this.meleeUI.endGame(showScoreScreen);
 	}
@@ -149,6 +159,16 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public void render(final SpriteBatch batch, final GlyphLayout glyphLayout) {
 		this.currentUI.render(batch, glyphLayout);
+	}
+
+	@Override
+	public boolean isCineFilterShown() {
+		return this.currentUI.isCineFilterShown();
+	}
+
+	@Override
+	public void renderCineFilter(final SpriteBatch batch) {
+		this.currentUI.renderCineFilter(batch);
 	}
 
 	@Override
@@ -274,6 +294,16 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void playThematicMusic(final String musicField, final int fromMSecs) {
+		this.meleeUI.playThematicMusic(musicField, fromMSecs);
+	}
+
+	@Override
+	public void endThematicMusic() {
+		this.meleeUI.endThematicMusic();
+	}
+
+	@Override
 	public Music playMusicEx(String musicField, boolean random, int index, int fromMSecs, int fadeInMSecs) {
 		return this.meleeUI.playMusicEx(musicField, random, index, fromMSecs, fadeInMSecs);
 	}
@@ -349,6 +379,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public boolean isOverAmountField(final int screenX, final int screenY) {
+		return this.meleeUI.isOverAmountField(screenX, screenY);
+	}
+
+	@Override
 	public int inventorySlotAt(final int screenX, final int screenY) {
 		return this.meleeUI.inventorySlotAt(screenX, screenY);
 	}
@@ -401,6 +436,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public CPlayerUnitOrderListener getUnitOrderListener() {
 		return this.meleeUI.getUnitOrderListener();
+	}
+
+	@Override
+	public CUnit getMouseFocusUnit() {
+		return this.meleeUI.getMouseFocusUnit();
 	}
 
 	@Override
@@ -459,6 +499,16 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public Object followTargetAt(final int screenX, final int screenY) {
+		return this.meleeUI.followTargetAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean isWayGateAt(final int screenX, final int screenY) {
+		return this.meleeUI.isWayGateAt(screenX, screenY);
+	}
+
+	@Override
 	public boolean touchScrollBounds(final float[] out) {
 		return this.meleeUI.touchScrollBounds(out);
 	}
@@ -479,6 +529,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public boolean touchMinimapBox(final float[] out) {
+		return this.meleeUI.touchMinimapBox(out);
+	}
+
+	@Override
 	public boolean touchCameraAwayFromHero() {
 		return this.meleeUI.touchCameraAwayFromHero();
 	}
@@ -491,6 +546,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public int touchArenaSlotAt(final int screenX, final int screenY) {
 		return this.meleeUI.touchArenaSlotAt(screenX, screenY);
+	}
+
+	@Override
+	public void touchShown(final float screenX, final float screenY, final float radius) {
+		this.meleeUI.touchShown(screenX, screenY, radius);
 	}
 
 	@Override
@@ -568,6 +628,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public void showInterface(boolean show, float fadeDuration) {
 		this.meleeUI.showInterface(show, fadeDuration);
+	}
+
+	@Override
+	public void originFramesShown() {
+		this.meleeUI.originFramesShown();
 	}
 
 	@Override

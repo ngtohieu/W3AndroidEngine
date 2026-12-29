@@ -39,6 +39,8 @@ final class ProfileStorageAndroid {
 	private static final String KEY_PRELOAD_MOVED = "profilesPreloadMoved";
 	/** Set when the private CustomKeys.txt of an earlier version has been copied to the shared folder. */
 	private static final String KEY_KEYS_MOVED = "profilesKeysMoved";
+	/** Set when the choice is turned on again after the private files were in use: their keys are the latest. */
+	private static final String KEY_KEYS_PRIVATE = "profilesKeysPrivate";
 
 	private static File active;
 	private static boolean moving;
@@ -72,6 +74,7 @@ final class ProfileStorageAndroid {
 		active = null;
 		StorageRoot.set(null);
 		CustomKeys.setEarlierFile(null);
+		CustomKeys.setTwinFile(null);
 		try {
 			final boolean access = allFilesAccess(context);
 			if (!wanted) {
@@ -170,8 +173,11 @@ final class ProfileStorageAndroid {
 			preferences.edit().putBoolean(KEY_MOVED_OUT, true).commit();
 			return;
 		}
-		if (copyFolders(folder, context.getFilesDir()) && copyKeys(new File(folder, CustomKeys.FILE),
-				new File(context.getFilesDir(), CustomKeys.FILE), new File(folder, ProfileStorage.CONFLICTS))) {
+		final File shared = new File(folder, CustomKeys.FILE);
+		final File own = new File(context.getFilesDir(), CustomKeys.FILE);
+		final File conflicts = new File(folder, ProfileStorage.CONFLICTS);
+		if (copyFolders(folder, context.getFilesDir()) && (preferences.getBoolean(KEY_KEYS_MOVED, false)
+				? CustomKeys.takeOver(shared, own, stamped(conflicts)) : copyKeys(shared, own, conflicts))) {
 			final Profiles profiles = new Profiles(context, preferences);
 			ProfileMirror.restore(profiles, folder);
 			preferences.edit().putBoolean(KEY_MOVED_OUT, true).commit();
@@ -199,20 +205,34 @@ final class ProfileStorageAndroid {
 
 	/**
 	 * The player's keys that the hotkey editor kept in the private storage, copied once to the shared folder, where the
-	 * player sees them and an uninstall leaves them. The private file stays. When the copy fails, the engine and the
-	 * editor read the private file until it works.
+	 * player sees them and an uninstall leaves them. From then on the private file follows the shared one, a reset
+	 * included, so that it never brings older keys back. When the copy fails, the engine and the editor read the private
+	 * file until it works.
 	 */
 	private static void moveCustomKeys(final Context context, final SharedPreferences preferences, final File folder) {
-		if (preferences.getBoolean(KEY_KEYS_MOVED, false)) {
-			return;
-		}
 		final File own = new File(context.getFilesDir(), CustomKeys.FILE);
-		if (copyKeys(own, new File(folder, CustomKeys.FILE), new File(folder, ProfileStorage.CONFLICTS))) {
+		final File shared = new File(folder, CustomKeys.FILE);
+		final File conflicts = new File(folder, ProfileStorage.CONFLICTS);
+		if (preferences.getBoolean(KEY_KEYS_PRIVATE, false)) {
+			if (!CustomKeys.takeOver(own, shared, stamped(conflicts))) {
+				CustomKeys.setEarlierFile(own);
+				return;
+			}
+			preferences.edit().putBoolean(KEY_KEYS_PRIVATE, false).putBoolean(KEY_KEYS_MOVED, true).commit();
+		}
+		else if (!preferences.getBoolean(KEY_KEYS_MOVED, false)) {
+			if (!copyKeys(own, shared, conflicts)) {
+				CustomKeys.setEarlierFile(own);
+				return;
+			}
 			preferences.edit().putBoolean(KEY_KEYS_MOVED, true).commit();
 		}
-		else {
-			CustomKeys.setEarlierFile(own);
-		}
+		CustomKeys.takeOver(shared, own, stamped(conflicts));
+		CustomKeys.setTwinFile(own);
+	}
+
+	private static File stamped(final File conflicts) {
+		return new File(conflicts, new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()));
 	}
 
 	/** The keys and the layout file that sits beside them. */
@@ -274,7 +294,9 @@ final class ProfileStorageAndroid {
 	}
 
 	static void setWanted(final Context context, final boolean wanted) {
-		context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(KEY_PROFILES_SHARED, wanted)
+		final SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+		final boolean keysPrivate = wanted && preferences.getBoolean(KEY_MOVED_OUT, false);
+		preferences.edit().putBoolean(KEY_KEYS_PRIVATE, keysPrivate).putBoolean(KEY_PROFILES_SHARED, wanted)
 				.putBoolean(KEY_MOVED_IN, false).putBoolean(KEY_MOVE_PENDING, false).putBoolean(KEY_MOVED_OUT, false).commit();
 	}
 

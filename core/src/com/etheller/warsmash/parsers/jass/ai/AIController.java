@@ -15,6 +15,7 @@ import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -22,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
 /**
@@ -35,6 +37,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 public class AIController {
 	public static final int ATTACK_CAPTAIN = 1;
 	public static final int DEFENSE_CAPTAIN = 2;
+	/** The captains do their work once a second, as those of 1.29 do. */
+	private static final int CAPTAIN_TICKS = CTimer.wholeSteps(1);
 	private static final int MEGA_TARGET_INTERVAL = 200;
 
 	final CSimulation simulation;
@@ -52,6 +56,8 @@ public class AIController {
 	boolean harvestPassPending;
 	int harvestCallTick;
 	final Set<CUnit> harvestUnsent = new LinkedHashSet<>();
+	/** The burrows with an enemy nearby and since when all is quiet there; null until the first one. */
+	Map<CUnit, int[]> alarmedBurrows;
 	final Map<CUnit, int[]> harvestLeftoverWisps = new LinkedHashMap<>();
 	CUnit harvestStarter;
 	boolean harvestStarterChosen;
@@ -104,14 +110,18 @@ public class AIController {
 	CUnit threat;
 	/** The enemy whose hit on the town the captains were last sent against; null once that is over. */
 	CUnit hitThreat;
+	/** When the defenders set out against the threat that is only seen, 0 once they have; -1 without one. */
+	@SavedDefault("-1")
+	int threatAnswerTick = -1;
 	/** The defense has answered a hit and answers the next one only after the coming pulse. */
 	boolean defenseSpent;
 	/** This step's calls for help. */
 	private final List<CallForHelp> callsForHelp = new ArrayList<>();
 	int retreatTick;
 	int fightGeneration = -1;
-	/** The player a SuicidePlayer wave goes on against after each target it kills; null for any other attack. */
+	/** The player a SuicidePlayer wave was sent against; null for any other attack. */
 	CPlayer suicideTarget;
+	/** No longer used; games saved before have it. */
 	boolean suicideBuildings;
 	int departTick = Integer.MIN_VALUE;
 	int goalProgressGeneration = -1;
@@ -128,10 +138,13 @@ public class AIController {
 	final Set<CUnit> withoutPlace = new LinkedHashSet<>();
 	/** How far from home each defender was when it was last sent back there. */
 	final Map<CUnit, Float> defenderReturns = new LinkedHashMap<>();
-	/** When a member of the attack group that stood idle was last sent home. */
+	/** For units that stay home: where each stood when it was last sent, to where, when it was last on its way, and how many further tries that makes. */
+	final Map<CUnit, float[]> sentFromStand = new LinkedHashMap<>();
+	/** When a member of the attack group or an injured unit that stood idle was last sent home, to a well or on to the goal. */
 	final Map<CUnit, Integer> homeWalks = new LinkedHashMap<>();
 	int ringGeneration = -1;
 	int ticks;
+	final Set<CUnit> wellsTurnedOn = new LinkedHashSet<>();
 	@SavedTransient
 	private final AITrace trace = new AITrace();
 
@@ -309,13 +322,23 @@ public class AIController {
 		}
 		if ((this.ticks % 10) == 0) {
 			AIConstruction.updateBuildJobs(this);
+			AIMoonWells.turnOnReplenish(this);
 			AIProduction.updateHeroSkills(this);
+			if (this.heroLevelsFunction != null) {
+				AIHeroSystems.chooseTalents(this);
+			}
 			AIDefense.placeNewUnits(this);
 			AIZeppelins.updateZepWaves(this);
 			AIDefense.settleItemFetchers(this);
-			AIAttack.updateCaptains(this);
-			traceCaptains();
+			if ((this.ticks % CAPTAIN_TICKS) == 0) {
+				AIAttack.updateCaptains(this);
+				traceCaptains();
+			}
+			else {
+				AIDefense.lookForNewThreat(this);
+			}
 			if (this.heroesTakeItems) {
+				AIHeroSystems.useCarriedItems(this);
 				AIDefense.takeItems(this);
 			}
 		}
@@ -468,6 +491,14 @@ public class AIController {
 	 * into water.
 	 */
 	public void setAmphibious() {
+		this.amphibious = true;
+	}
+
+	/**
+	 * From now on the attack captain plans its way as a flyer does, so no water keeps it from a target: all its plans
+	 * ask of the flag SetAmphibious sets.
+	 */
+	public void disablePathing() {
 		this.amphibious = true;
 	}
 
@@ -708,6 +739,9 @@ public class AIController {
 	public void createCaptains() {
 		if (this.towns.isEmpty()) {
 			AITowns.initTowns(this);
+		}
+		else {
+			AITowns.refreshTownsNow(this);
 		}
 		resetCaptainLocations();
 	}

@@ -1,6 +1,8 @@
 package com.etheller.warsmash.desktop.launcher;
 
 import java.nio.IntBuffer;
+import java.util.EnumMap;
+import java.util.Map;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Cursor;
@@ -13,7 +15,10 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.etheller.warsmash.datasources.BorrowedDataSource;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.launcher.MenuScene;
+import com.etheller.warsmash.parsers.fdf.GameSkin;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.CanvasProvider;
@@ -28,8 +33,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
 /**
- * The game's cursor over the launcher, as the engine's menu draws it: the menu skin's cursor model playing its Normal
- * sequence at the mouse, in a scene where the window's height is the 0.6 high frame space of the menus. The system
+ * The game's cursor over the launcher, as the engine's menu draws it: the cursor model of the race that belongs to the
+ * menu picture, else the menu skin's, playing its Normal sequence at the mouse, in a scene where the window's height is the 0.6 high frame space of the menus. The system
  * arrow is hidden only while the model is drawn, so a game data without it keeps the arrow.
  */
 final class LauncherCursor implements CanvasProvider {
@@ -39,7 +44,9 @@ final class LauncherCursor implements CanvasProvider {
 	private final DataSource data;
 	private MdxViewer viewer;
 	private Scene scene;
+	private final Map<MenuScene, MdxComplexInstance> instances = new EnumMap<>(MenuScene.class);
 	private MdxComplexInstance instance;
+	private GameSkin skin;
 	private boolean failed;
 	private int vertexArray;
 	private Cursor hiddenArrow;
@@ -61,8 +68,8 @@ final class LauncherCursor implements CanvasProvider {
 	}
 
 	/** Draws the cursor over what the window shows; mouse coordinates as the input has them (from the top). */
-	void render(final int mouseX, final int mouseY) {
-		if (this.failed || !load()) {
+	void render(final int mouseX, final int mouseY, final MenuScene menuScene) {
+		if (this.failed || !load(menuScene)) {
 			return;
 		}
 		final int width = Math.max(1, Gdx.graphics.getWidth());
@@ -90,37 +97,66 @@ final class LauncherCursor implements CanvasProvider {
 		}
 	}
 
-	private boolean load() {
-		if (this.instance != null) {
+	private boolean load(final MenuScene menuScene) {
+		final MdxComplexInstance loaded = this.instances.get(menuScene);
+		if (loaded != null) {
+			if (loaded != this.instance) {
+				show(loaded);
+			}
 			return true;
 		}
 		try {
-			final String path = GameUI.loadSkin(this.data, WarsmashConstants.GAME_VERSION).getSkin()
-					.getField("Cursor");
-			final IntBuffer temp = BufferUtils.newIntBuffer(1);
-			Gdx.gl30.glGenVertexArrays(1, temp);
-			this.vertexArray = temp.get(0);
-			this.viewer = new MdxViewer(this.data, this);
-			this.viewer.addHandler(new MdxHandler());
-			this.scene = this.viewer.addSimpleScene();
-			this.scene.alpha = true;
-			final MdxModel model = (path == null) || path.isEmpty() ? null
-					: War3MapViewer.loadModelMdx(this.data, this.viewer, path, PathSolver.DEFAULT, null);
+			if (this.viewer == null) {
+				this.skin = GameUI.loadSkin(this.data, WarsmashConstants.GAME_VERSION);
+				final IntBuffer temp = BufferUtils.newIntBuffer(1);
+				Gdx.gl30.glGenVertexArrays(1, temp);
+				this.vertexArray = temp.get(0);
+				this.viewer = new MdxViewer(this.data, this);
+				this.viewer.addHandler(new MdxHandler());
+				this.scene = this.viewer.addSimpleScene();
+				this.scene.alpha = true;
+			}
+			MdxModel model = null;
+			for (final String race : menuScene.cursorSkins()) {
+				if (model == null) {
+					model = model(this.skin.getSkinsTable().get(race));
+				}
+			}
+			if (model == null) {
+				model = model(this.skin.getSkin());
+			}
 			if (model == null) {
 				this.failed = true;
+				showArrow();
 				return false;
 			}
-			this.instance = (MdxComplexInstance) model.addInstance(0);
-			this.instance.setScene(this.scene);
-			this.instance.setSequenceLoopMode(SequenceLoopMode.MODEL_LOOP);
-			SequenceUtils.randomSequence(this.instance, "normal");
+			final MdxComplexInstance made = (MdxComplexInstance) model.addInstance(0);
+			made.setSequenceLoopMode(SequenceLoopMode.MODEL_LOOP);
+			this.instances.put(menuScene, made);
+			show(made);
 			return true;
 		}
 		catch (final RuntimeException e) {
 			Log.error(e);
 			this.failed = true;
+			showArrow();
 			return false;
 		}
+	}
+
+	private MdxModel model(final Element skinSection) {
+		final String path = skinSection == null ? null : skinSection.getField("Cursor");
+		return (path == null) || path.isEmpty() ? null
+				: War3MapViewer.loadModelMdx(this.data, this.viewer, path, PathSolver.DEFAULT, null);
+	}
+
+	private void show(final MdxComplexInstance next) {
+		if (this.instance != null) {
+			this.instance.detach();
+		}
+		this.instance = next;
+		next.setScene(this.scene);
+		SequenceUtils.randomSequence(next, "normal");
 	}
 
 	private void hideArrow() {
@@ -168,6 +204,7 @@ final class LauncherCursor implements CanvasProvider {
 			Gdx.gl30.glDeleteVertexArrays(1, arrays);
 			this.vertexArray = 0;
 		}
+		this.instances.clear();
 		this.instance = null;
 		this.scene = null;
 	}

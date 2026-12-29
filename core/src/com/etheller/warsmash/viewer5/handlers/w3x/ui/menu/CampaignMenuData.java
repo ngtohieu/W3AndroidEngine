@@ -35,6 +35,7 @@ public class CampaignMenuData {
 		this.backgroundFogSettings.density = element.getFieldFloatValue("BackgroundFogDensity");
 		this.backgroundFogSettings.start = element.getFieldFloatValue("BackgroundFogStart");
 		this.backgroundFogSettings.end = element.getFieldFloatValue("BackgroundFogEnd");
+		this.backgroundFogSettings.readSceneFields(element, "BackgroundFog", 0);
 		this.cursor = element.getFieldValue("Cursor");
 		this.ambientSound = element.getField("AmbientSound");
 		this.introCinematic = readMission(element, "IntroCinematic");

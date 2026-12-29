@@ -97,15 +97,15 @@ class BehaviorCastsTest {
 		private void heard(final String what) {
 			look();
 			final String[] words = what.split(" ");
-			this.effect |= what.startsWith("event 274 ");
+			this.effect |= what.startsWith("event " + SpellStage.EFFECT + " ");
 			if (words[0].equals("event") && words[3].equals(String.valueOf(this.caster.getHandleId()))) {
 				final int event = Integer.parseInt(words[1]);
-				if ((event >= 272) && (event <= 276)) {
+				if (SpellStage.OF_A_CAST.contains(event)) {
 					this.events.merge(event, 1, Integer::sum);
 				}
-				if (((event == 272) && (this.phase == Phase.CHANNEL_EVENT))
-						|| ((event == 273) && (this.phase == Phase.CAST_EVENT))
-						|| ((event == 274) && (this.phase == Phase.EFFECT_EVENT))) {
+				if (((event == SpellStage.CHANNEL) && (this.phase == Phase.CHANNEL_EVENT))
+						|| ((event == SpellStage.CAST) && (this.phase == Phase.CAST_EVENT))
+						|| ((event == SpellStage.EFFECT) && (this.phase == Phase.EFFECT_EVENT))) {
 					happen();
 				}
 			}
@@ -223,7 +223,7 @@ class BehaviorCastsTest {
 				for (int step = ORDER + 1; step < END; step++) {
 					this.game.playTo(step);
 					look();
-					final int stage = this.events.containsKey(274) ? 3 : this.events.containsKey(272) ? 2 : 1;
+					final int stage = this.events.containsKey(SpellStage.EFFECT) ? 3 : this.events.containsKey(SpellStage.CHANNEL) ? 2 : 1;
 					since = stage == seen ? since + 1 : 0;
 					seen = stage;
 					if (((stage == 1) && (since == 1) && (this.phase == Phase.TURNING))
@@ -264,7 +264,7 @@ class BehaviorCastsTest {
 			if (SWITCHES.contains(this.id)) {
 				return;
 			}
-			final boolean effect = this.events.containsKey(274);
+			final boolean effect = this.events.containsKey(SpellStage.EFFECT);
 			if (this.paid != effect) {
 				this.wrong.add(this.paid ? "paid without an effect" : "an effect without paying");
 			}
@@ -283,7 +283,7 @@ class BehaviorCastsTest {
 			if (!this.victim.isDead() && !this.victim.isRemovedFromGame()) {
 				compare("target", victimBefore, BehaviorSpells.state(this.victim));
 			}
-			for (int event = 272; event <= 276; event++) {
+			for (final int event : SpellStage.OF_A_CAST) {
 				// A form is cast once more to change back.
 				if (!BehaviorSpells.FORMS.contains(this.id) && !REPEATED.contains(this.id)
 						&& (this.events.getOrDefault(event, 0) > 1)) {
@@ -358,7 +358,7 @@ class BehaviorCastsTest {
 				final List<String> said = new ArrayList<>();
 				game.listener = what -> {
 					// It is taken out in the course of the step.
-					if (caster.isRemovedFromGame() && what.matches("event 27[234] .*")) {
+					if (caster.isRemovedFromGame() && SpellStage.OF_A_CAST.subList(0, 3).stream().anyMatch(event -> what.startsWith("event " + event + " "))) {
 						said.add(what);
 					}
 				};

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -108,7 +109,7 @@ class BehaviorSavesTest {
 	private static final int[] HANDLES = new int[5];
 
 	private static Map<String, String> look(final ContinuedGame game) {
-		final Map<String, String> look = new TreeMap<>();
+		final Map<String, String> look = new HashMap<>();
 		for (final CUnit unit : game.game.getUnits()) {
 			final String name = unit.getTypeId() + " " + unit.getHandleId() + " ";
 			BehaviorSpells.state(unit).forEach((key, value) -> look.put(name + key, value));
@@ -172,13 +173,13 @@ class BehaviorSavesTest {
 					final Map<String, String> expected = looks.get(step - ORDER);
 					if (!look.equals(expected)) {
 						final StringBuilder text = new StringBuilder();
-						for (final Map.Entry<String, String> entry : expected.entrySet()) {
+						for (final Map.Entry<String, String> entry : new TreeMap<>(expected).entrySet()) {
 							if (!entry.getValue().equals(look.get(entry.getKey()))) {
 								text.append(entry).append(" -> ").append(look.get(entry.getKey())).append("; ");
 							}
 						}
 						look.keySet().removeAll(expected.keySet());
-						difference = text.append(look).toString();
+						difference = text.append(new TreeMap<>(look)).toString();
 					}
 					else if (loaded.checksum() != checksums[step]) {
 						difference = "checksum";

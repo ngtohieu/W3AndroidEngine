@@ -70,6 +70,28 @@ class CustomCampaignsTest {
 		assertNull(CustomCampaigns.find(ini(), "Other.w3n"));
 	}
 
+	@Test
+	void onlyACampaignTheLauncherBroughtInIsDeleted() throws IOException {
+		final File imported = campaign("Tale.w3n");
+		final File sorted = campaign("Mine/Tale.w3n");
+		final File other = campaign("notes.txt");
+		final File elsewhere = new File(this.content, "Tale.w3n");
+		Files.write(elsewhere.toPath(), new byte[] { 1 });
+		final GameCatalog.Campaigns campaigns = new GameCatalog.Campaigns(null, CCampaignProgress.emptySnapshot(), null,
+				null, Arrays.asList(entry(imported), entry(sorted)), null,
+				java.util.Collections.singletonMap(sorted, "Mine"));
+		assertTrue(campaigns.isImported(campaigns.custom.get(0)));
+		assertFalse(campaigns.isImported(campaigns.custom.get(1)), "the player's own folder");
+		for (final File kept : new File[] { sorted, other, elsewhere,
+			new File(this.content, CustomCampaigns.FOLDER + "/../Tale.w3n") }) {
+			assertFalse(CustomCampaigns.delete(this.content, kept), kept.getPath());
+			assertTrue(kept.isFile(), kept.getPath());
+		}
+		assertFalse(CustomCampaigns.delete(null, imported));
+		assertTrue(CustomCampaigns.delete(this.content, imported));
+		assertFalse(imported.exists());
+	}
+
 	private static CampaignCatalog.Entry entry(final File file) {
 		return CampaignCatalog.customEntry(new CampaignMenuData("", file.getName(), null, new ArrayList<>()), "", file,
 				new boolean[0], CCampaignProgress.emptySnapshot());

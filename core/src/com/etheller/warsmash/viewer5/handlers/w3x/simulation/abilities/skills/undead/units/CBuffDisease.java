@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.u
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
@@ -16,17 +17,28 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  */
 public class CBuffDisease extends CBuffTimed {
 	private static final CSpellDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
+	/** 1.29: a unit runs from the disease it catches once, the damage of the following seconds moves no one. */
+	private static final CSpellDamageFlags LATER_FLAGS = new CSpellDamageFlags() {
+		@Override
+		public boolean isUnanswered() {
+			return true;
+		}
+	};
 	private static final int TICKS_PER_SECOND = CTimer.wholeSteps(1.0f);
 
 	static {
 		DAMAGE_FLAGS.setNonlethal(true);
+		LATER_FLAGS.setNonlethal(true);
 	}
 
+	/** Only what the ability gives; the unit may have it for a shorter time. */
 	private final float duration;
 	private CUnit source;
 	private float damagePerSecond;
 	private int expireTick;
 	private int nextDamageTick;
+	@SavedDefault("false")
+	private boolean hurt;
 
 	public CBuffDisease(final int handleId, final War3ID alias, final float duration, final CUnit source,
 			final float damagePerSecond) {
@@ -38,8 +50,9 @@ public class CBuffDisease extends CBuffTimed {
 
 	@Override
 	protected void onBuffAdd(final CSimulation game, final CUnit unit) {
-		this.expireTick = game.getGameTurnTick() + CTimer.wholeSteps(this.duration);
-		this.nextDamageTick = game.getGameTurnTick() + TICKS_PER_SECOND;
+		this.expireTick = game.getGameTurnTick() + CTimer.wholeSteps(getDurationMax());
+		// Measured on 1.29: it hurts at once and then every second.
+		this.nextDamageTick = game.getGameTurnTick();
 	}
 
 	@Override
@@ -49,7 +62,7 @@ public class CBuffDisease extends CBuffTimed {
 	public void refresh(final CSimulation game, final CUnit source, final float damagePerSecond) {
 		this.source = source;
 		this.damagePerSecond = Math.max(this.damagePerSecond, damagePerSecond);
-		this.expireTick = game.getGameTurnTick() + CTimer.wholeSteps(this.duration);
+		this.expireTick = game.getGameTurnTick() + CTimer.wholeSteps(getDurationMax());
 	}
 
 	@Override
@@ -68,7 +81,9 @@ public class CBuffDisease extends CBuffTimed {
 		if (tick >= this.nextDamageTick) {
 			this.nextDamageTick += TICKS_PER_SECOND;
 			if (unit.getLife() > 1) {
-				unit.damage(game, this.source, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.DISEASE,
+				final CSpellDamageFlags flags = this.hurt ? LATER_FLAGS : DAMAGE_FLAGS;
+				this.hurt = true;
+				unit.damage(game, this.source, flags, CAttackType.SPELLS, CDamageType.DISEASE,
 						CWeaponSoundTypeJass.WHOKNOWS.name(), this.damagePerSecond);
 			}
 		}

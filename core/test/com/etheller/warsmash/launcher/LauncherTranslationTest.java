@@ -107,6 +107,24 @@ class LauncherTranslationTest {
 		assertTrue(translated > 600, "the Spanish texts: " + translated);
 	}
 
+	/** Two versions of one text joined into it. */
+	@Test
+	void noTextSaysASentenceTwice() throws IOException {
+		for (final File folder : new File(RESOURCES).listFiles((parent, name) -> name.startsWith("values"))) {
+			final File file = new File(folder, "strings.xml");
+			if (!file.isFile()) {
+				continue;
+			}
+			for (final Map.Entry<String, String> text : texts(file).entrySet()) {
+				final Set<String> said = new HashSet<>();
+				for (final String sentence : text.getValue().split("[.;\u3002\uff1b]")) {
+					assertTrue((sentence.trim().length() < 12) || said.add(sentence.trim()),
+							folder.getName() + " " + text.getKey() + " says twice: " + sentence);
+				}
+			}
+		}
+	}
+
 	/** Names, units and bare numbers, which every language writes as English does. */
 	private static final Set<String> SAME_IN_ALL = names("app_name lan_tab_ip launcher_reforged options_reforged_locked "
 			+ "options_graphics_hd options_graphics_hd_locked options_packer options_license_value options_vsync "
@@ -119,7 +137,7 @@ class LauncherTranslationTest {
 	/** The game's names where its own translation keeps them, and the words a language shares with English. */
 	private static final Map<String, Set<String>> SAME_IN = new HashMap<>();
 	static {
-		final String latin = "options_ms options_source_mpq import_source setup_name setup_name_reforged "
+		final String latin = "options_ms lan_delay options_source_mpq import_source setup_name setup_name_reforged "
 				+ "setup_name_unknown import_seconds import_minutes options_ui_auto lan_load_ready "
 				+ "lan_wait_row lan_wait_count ";
 		final String names = "profile_reign profile_frozen launcher_edition_tip map_folder_reign map_folder_frozen "
@@ -172,7 +190,8 @@ class LauncherTranslationTest {
 	private static Map<String, String> texts(final File file) throws IOException {
 		final String xml = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
 		final Map<String, String> texts = new LinkedHashMap<>();
-		final Matcher matcher = Pattern.compile("<string name=\"([^\"]+)\"[^>]*>(.*?)</string>", Pattern.DOTALL)
+		// A name that is not translated stands in the English table alone.
+		final Matcher matcher = Pattern.compile("<string name=\"([^\"]+)\"(?![^>]*translatable=\"false\")[^>]*>(.*?)</string>", Pattern.DOTALL)
 				.matcher(xml);
 		while (matcher.find()) {
 			assertNull(texts.put(matcher.group(1), matcher.group(2)), file + " has two texts of " + matcher.group(1));

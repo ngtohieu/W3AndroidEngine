@@ -2,14 +2,29 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search;
 
 /** The four search queues of a player, a human one's and a computer's alike. */
 public final class PlayerSearches<T> {
+	/**
+	 * The nodes the searches of a kind may use up before the next ones wait, and after how many walk ticks of 0.03
+	 * seconds they are counted from zero again. Assumed: which numbers belong to which kind.
+	 */
 	public enum Kind {
-		LOCAL, CHEAP_LONG, LONG, LONG_TO_UNIT;
+		LOCAL(1100, 1),
+		CHEAP_LONG(900, 2),
+		LONG_TO_UNIT(300, 2),
+		LONG(800, 3);
+
+		private final int budget;
+		private final int resetTicks;
+
+		Kind(final int budget, final int resetTicks) {
+			this.budget = budget;
+			this.resetTicks = resetTicks;
+		}
 	}
 
-	private final SearchPot<T> local = new SearchPot<>(PathSearchConstants.LOCAL_BUDGET);
-	private final SearchPot<T> cheapLong = new SearchPot<>(PathSearchConstants.CHEAP_LONG_BUDGET);
-	private final SearchPot<T> longToPoint = new SearchPot<>(PathSearchConstants.LONG_BUDGET);
-	private final SearchPot<T> longToUnit = new SearchPot<>(PathSearchConstants.LONG_TARGET_BUDGET);
+	private final SearchPot<T> local = new SearchPot<>(Kind.LOCAL.budget);
+	private final SearchPot<T> cheapLong = new SearchPot<>(Kind.CHEAP_LONG.budget);
+	private final SearchPot<T> longToPoint = new SearchPot<>(Kind.LONG.budget);
+	private final SearchPot<T> longToUnit = new SearchPot<>(Kind.LONG_TO_UNIT.budget);
 
 	public static Kind longKind(final int nodeLimit, final boolean toUnit) {
 		if (nodeLimit <= PathSearchConstants.CHEAP_LONG_LIMIT) {
@@ -46,19 +61,29 @@ public final class PlayerSearches<T> {
 		pot.put(owner, search);
 	}
 
-	public void withdrawLong(final Object owner) {
+	public void withdraw(final Object owner) {
+		this.local.withdraw(owner);
 		this.cheapLong.withdraw(owner);
 		this.longToPoint.withdraw(owner);
 		this.longToUnit.withdraw(owner);
 	}
 
+	/** The searches waiting in all four. */
+	public int size() {
+		return this.local.size() + this.cheapLong.size() + this.longToPoint.size() + this.longToUnit.size();
+	}
+
 	/** Called once for each walk tick, before its searches. */
 	public void beginTick(final int tick) {
-		if ((tick % PathSearchConstants.BUDGET_RESET_TICKS) == 0) {
-			this.local.reset();
-			this.cheapLong.reset();
-			this.longToPoint.reset();
-			this.longToUnit.reset();
+		reset(this.local, Kind.LOCAL, tick);
+		reset(this.cheapLong, Kind.CHEAP_LONG, tick);
+		reset(this.longToPoint, Kind.LONG, tick);
+		reset(this.longToUnit, Kind.LONG_TO_UNIT, tick);
+	}
+
+	private void reset(final SearchPot<T> pot, final Kind kind, final int tick) {
+		if ((tick % kind.resetTicks) == 0) {
+			pot.reset();
 		}
 	}
 }

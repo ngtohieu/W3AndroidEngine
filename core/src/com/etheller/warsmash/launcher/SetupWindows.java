@@ -67,6 +67,22 @@ public final class SetupWindows {
 				.right(Act.CHOOSE_FOLDER, texts.get("setup_choose_other"));
 	}
 
+	/** Why the chosen folder could not be looked at or used. */
+	public static SetupWindow failed(final GameSetup setup, final String place, final GameSetupText.Texts texts) {
+		switch (setup.failure()) {
+		case NOT_A_GAME:
+			return noFiles(texts, place);
+		case TARGET_BUSY:
+		case WRITE_FAILED:
+			return new SetupWindow(texts.get("import_failed_title"), Art.INSTALLED).icon()
+					.line(Row.TEXT, failure(setup.failure(), texts))
+					.left(Act.CANCEL, texts.get("data_folder_import_cancel"))
+					.right(Act.CHOOSE_FOLDER, texts.get("setup_choose_other"));
+		default:
+			return unreadable(texts);
+		}
+	}
+
 	/** A game that cannot be used: an old game without The Frozen Throne, or files it cannot run without. */
 	public static SetupWindow blocked(final GameSetup.Found found, final List<GameSetup.Problem> problems,
 			final GameSetupText.Texts texts) {
@@ -282,28 +298,40 @@ public final class SetupWindows {
 	/** The sentence of a failed build. */
 	public static String failure(final GameImport flow, final GameSetupText.Texts texts) {
 		switch (flow.failure()) {
+		case BLOCKED: {
+			final List<String> reasons = GameSetupText.blockedLines(flow.problems(), texts);
+			return reasons.isEmpty() ? texts.get("setup_blocked_title") : String.join(" ", reasons);
+		}
+		case LOW_MEMORY:
+			return texts.get("import_memory_low", LauncherStrings.size(flow.freeMemoryBytes()));
+		case READ_FAILED:
+			return texts.get("import_fail_read", flow.failedFile());
+		default:
+			return failure(flow.failure(), texts);
+		}
+	}
+
+	/** The sentence of a failure that needs nothing beside it. */
+	private static String failure(final GameImport.Failure failure, final GameSetupText.Texts texts) {
+		switch (failure) {
 		case NOT_A_GAME:
 			return texts.get("import_fail_not_a_game");
 		case INSTALLED_GAME:
 			return texts.get("import_fail_installed");
 		case TFT_REQUIRED:
 			return texts.get("setup_tft_line");
-		case BLOCKED:
-			return texts.get("setup_blocked_title");
 		case NO_CLASSIC_FILES:
 			return texts.get("import_fail_no_classic");
 		case NO_SPACE:
 			return texts.get("import_fail_space");
-		case LOW_MEMORY:
-			return texts.get("import_memory_low", LauncherStrings.size(flow.freeMemoryBytes()));
-		case READ_FAILED:
-			return texts.get("import_fail_read", flow.failedFile());
 		case WRITE_FAILED:
 			return texts.get("import_fail_write");
 		case NO_GAME_DATA:
 			return texts.get("import_fail_no_game_data");
 		case SOURCE_CHANGED:
 			return texts.get("import_fail_changed");
+		case TARGET_BUSY:
+			return texts.get("import_fail_busy");
 		case SOURCE_UNREADABLE:
 			return texts.get("import_fail_unreadable");
 		default:

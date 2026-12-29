@@ -22,8 +22,8 @@ import java.util.function.LongSupplier;
 public final class TextureLoadQueue implements AutoCloseable {
 	private static final long TIGHT_HEAP_BYTES = 96L << 20;
 	private static final int TIGHT_READY_DIVISOR = 4;
-	private final ExecutorService executor;
-	private final int threads;
+	private ExecutorService executor;
+	private int threads;
 	private final long readyLimit;
 	private final BooleanSupplier heapTight;
 	private final Object lock = new Object();
@@ -49,6 +49,15 @@ public final class TextureLoadQueue implements AutoCloseable {
 		this.threads = threads;
 		this.readyLimit = readyLimit;
 		this.heapTight = heapTight;
+	}
+
+	/** Has the preparations that start from now on run on these helpers, this many at once. */
+	void setHelpers(final ExecutorService executor, final int threads) {
+		synchronized (this.lock) {
+			this.executor = executor;
+			this.threads = threads;
+			startReady();
+		}
 	}
 
 	/**

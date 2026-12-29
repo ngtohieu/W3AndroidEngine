@@ -47,7 +47,7 @@ final class PackedPaths extends AbstractList<String> implements RandomAccess {
 		}
 		final Reader reader = new Reader(index & ~(BLOCK - 1));
 		for (int i = index & (BLOCK - 1); i > 0; i--) {
-			reader.next();
+			reader.skip();
 		}
 		return reader.next();
 	}
@@ -95,6 +95,11 @@ final class PackedPaths extends AbstractList<String> implements RandomAccess {
 		}
 
 		String next() {
+			skip();
+			return new String(this.path, 0, this.length, StandardCharsets.UTF_8);
+		}
+
+		void skip() {
 			final byte[] bytes = PackedPaths.this.bytes;
 			final int shared = (this.index & (BLOCK - 1)) == 0 ? 0 : readCount();
 			final int suffix = readCount();
@@ -102,7 +107,6 @@ final class PackedPaths extends AbstractList<String> implements RandomAccess {
 			this.position += suffix;
 			this.length = shared + suffix;
 			this.index++;
-			return new String(this.path, 0, this.length, StandardCharsets.UTF_8);
 		}
 
 		private int readCount() {

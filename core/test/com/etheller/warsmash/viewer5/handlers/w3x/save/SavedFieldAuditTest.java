@@ -63,6 +63,8 @@ class SavedFieldAuditTest {
 			// fire on a later tick.
 			"CUnit#containingRegions", "CUnit#priorContainingRegions", "CUnit#pendingRegionEvents",
 			"CUnit#regionEventsDeferred", "CUnit#deadScriptLife", "CUnit#deadScriptLifeTurnTick",
+			// Who saw it before the first fog update decides what is remembered; true only while a hero is paid for.
+			"CUnit#seenAtStartPlayers", "abilities.hero.CAbilityHero#awakenBeingPaid",
 			// Listener sets the simulation itself subscribes to (abilities, upgrades); the interface's own
 			// listeners are dropped from them and subscribe again after a load, see restoreInterfaceState.
 			"CUnit#stateListenersUpdates", "CUnit#stateNotifier", "players.CPlayer#stateNotifier",
@@ -77,7 +79,9 @@ class SavedFieldAuditTest {
 			// Units created in a script tick whose enter events wait for the end of that tick, which a save never falls in.
 			"CSimulation#lateCreationRegionEvents", "CUnit#regionEventsLate", "region.CRegionManager#lateUnits",
 			// Set and cleared again inside one CreateUnit call.
-			"CUnit#regionEventsSnapshot"));
+			"CUnit#regionEventsSnapshot",
+			// set and put back within the moment an item is taken
+			"CUnit#powerUpAbility"));
 
 	/** Fields of a render, UI or cache type that are stored on purpose. */
 	private static final Set<String> STORED_RENDER_TYPED = new TreeSet<>(Arrays.asList(
@@ -183,7 +187,7 @@ class SavedFieldAuditTest {
 				+ field.getName();
 	}
 
-	private static List<Field> savedFields(final Class<?> type) {
+	static List<Field> savedFields(final Class<?> type) {
 		if (type.isPrimitive() || type.isArray() || type.getName().startsWith("java.")) {
 			return Collections.emptyList();
 		}
@@ -233,11 +237,16 @@ class SavedFieldAuditTest {
 
 	/** Every class of the engine in the class path directory (or jar) the simulation was loaded from. */
 	private static List<Class<?>> scanClasses() throws IOException, URISyntaxException {
-		final File location = new File(CSimulation.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+		return scanClasses(CSimulation.class, ROOT_PACKAGE);
+	}
+
+	static List<Class<?>> scanClasses(final Class<?> beside, final String rootPackage)
+			throws IOException, URISyntaxException {
+		final File location = new File(beside.getProtectionDomain().getCodeSource().getLocation().toURI());
 		final List<String> names = new ArrayList<>();
 		if (location.isDirectory()) {
 			final Path root = location.toPath();
-			try (Stream<Path> files = Files.walk(root.resolve(ROOT_PACKAGE))) {
+			try (Stream<Path> files = Files.walk(root.resolve(rootPackage))) {
 				files.filter(path -> path.toString().endsWith(".class"))
 						.forEach(path -> names.add(root.relativize(path).toString().replace(File.separatorChar, '.')
 								.replaceAll("\\.class$", "")));
@@ -246,7 +255,7 @@ class SavedFieldAuditTest {
 		else {
 			try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(location)) {
 				zip.stream().map(entry -> entry.getName())
-						.filter(entry -> entry.startsWith(ROOT_PACKAGE) && entry.endsWith(".class"))
+						.filter(entry -> entry.startsWith(rootPackage) && entry.endsWith(".class"))
 						.forEach(entry -> names.add(entry.replace('/', '.').replaceAll("\\.class$", "")));
 			}
 		}

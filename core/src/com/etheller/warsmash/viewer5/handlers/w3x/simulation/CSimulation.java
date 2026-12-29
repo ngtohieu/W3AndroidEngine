@@ -24,6 +24,8 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 import com.badlogic.gdx.graphics.Color;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABBuffSlow;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.LongMap;
 import com.badlogic.gdx.math.Vector2;
@@ -57,6 +59,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityGenericDoNothing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSightBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelUnitOrPointTarget;
@@ -64,9 +67,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.listeners.CUnitSpellEffectListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CBuffEnsnare;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.handler.RandomTypeHandler;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.cargohold.CargoGround;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
@@ -88,6 +93,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CPseudoProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CSpellArtProjectile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CStolenBuffProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CPlayerAPI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
@@ -120,6 +126,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.state.CGameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManagerEntry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifier;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifierJassSingle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifierPass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CSightHeights;
@@ -190,6 +197,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private int gameTurnTick = 0;
 	private boolean scriptStartPending = false;
 	private int lastFogModifierPlace;
+	private int buildOrders;
 	private final PathingGrid pathingGrid;
 	private final CTerrainData terrainData;
 	@SavedTransient
@@ -243,12 +251,20 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private transient CUnitClock unitClock;
 	@SavedTransient
 	private transient CListenerWalk listenerWalk;
+	@SavedTransient
+	private boolean inOrderlessCast;
 	private CStructureLooks structureLooks;
+	/** Where the transports and the units they carry can go, the water first. */
+	@SavedTransient
+	private transient CargoGround[] cargoGrounds;
 	/** What the interface reads of script timers that revive heroes; a loaded game starts it again. */
 	@SavedTransient
 	private transient HeroRevivalWatch revivalWatch;
 	@SavedTransient
 	private transient HeroRevivalWatch.Probe revivalProbe;
+	/** What the checksum keeps hashed of objects that seldom change; the game never reads it. */
+	@SavedTransient
+	transient SimulationChecksum.GameLines checksumLines;
 	/** The queue as games saved before {@link #timerQueue} kept it, a sorted list; moved into that one when used. */
 	private LinkedList<CTimer> activeTimers;
 	private final List<CTimer> addedTimers = new ArrayList<>();
@@ -319,6 +335,8 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private String saveBasicFilename = "";
 	private RandomTypeHandler randomTypes;
 	private final List<String> queuedCinematics = new ArrayList<>();
+	/** The fog modifiers scripts have made that have not shown their state yet, in the order made; null for none. */
+	private List<CFogModifierJassSingle> fogModifiersToShow;
 	/** The expiry time of the exact timer whose callback runs now; NaN outside of one. */
 	@SavedDefault("NaN")
 	private double timerFiringExactTime = Double.NaN;
@@ -429,15 +447,15 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			this.players.get(configPlayer.getId()).setHandleId(this.handleIdAllocator.createHandleId());
 		}
 		final CPlayer neutralAggressive = this.players.get(this.players.size() - 4);
-		neutralAggressive.setName(miscData.getLocalizedString("WESTRING_PLAYER_NA"));
+		neutralAggressive.setNameOfGame(miscData.getLocalizedString("WESTRING_PLAYER_NA"));
 		neutralAggressive.setPlayerState(this, CPlayerState.GIVES_BOUNTY, 1);
-		this.players.get(this.players.size() - 3).setName(miscData.getLocalizedString("WESTRING_PLAYER_NV"));
+		this.players.get(this.players.size() - 3).setNameOfGame(miscData.getLocalizedString("WESTRING_PLAYER_NV"));
 		final CPlayer neutralExtra = this.players.get(this.players.size() - 2);
-		neutralExtra.setName(miscData.getLocalizedString("WESTRING_PLAYER_NE"));
+		neutralExtra.setNameOfGame(miscData.getLocalizedString("WESTRING_PLAYER_NE"));
 		// Measured on 1.29: Neutral Extra and Neutral Passive give bounty too, only Neutral Victim does not.
 		neutralExtra.setPlayerState(this, CPlayerState.GIVES_BOUNTY, 1);
 		final CPlayer neutralPassive = this.players.get(this.players.size() - 1);
-		neutralPassive.setName(miscData.getLocalizedString("WESTRING_PLAYER_NP"));
+		neutralPassive.setNameOfGame(miscData.getLocalizedString("WESTRING_PLAYER_NP"));
 		neutralPassive.setPlayerState(this, CPlayerState.GIVES_BOUNTY, 1);
 
 		for (int i = 0; i < this.gameData.getMaxPlayers(); i++) {
@@ -578,6 +596,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return this.unitCreationCount;
 	}
 
+	/** The number of a build order that is begun: which of two begun in one step was given later. */
+	public int countBuildOrder() {
+		return ++this.buildOrders;
+	}
+
 	public List<CUnit> getUnits() {
 		SimThreadGuard.assertSim();
 		return this.units;
@@ -640,12 +663,17 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.destructables.clear();
 		this.destructables.addAll(inOrder);
 		dropRemovedDestructables();
+		this.destructableChanges.restart();
 	}
 
 	private void dropRemovedDestructables() {
-		this.destructables.removeIf(CDestructable::isRemovedFromGame);
-		// One removed and one made in the same step leave as many as before: a copy cannot tell by the count.
-		this.destructableChanges.restart();
+		this.destructables.removeIf(destructable -> {
+			if (!destructable.isRemovedFromGame()) {
+				return false;
+			}
+			this.destructableChanges.addRemoved(destructable);
+			return true;
+		});
 	}
 
 	public static final byte TIMER_NOT_QUEUED = 0;
@@ -808,51 +836,74 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		float x = unitX;
 		float y = unitY;
 		if (this.pathingGrid.contains(x, y) && !this.pathingGrid.isPathable(x, y, PathingGrid.PathingType.WALKABLE)) {
-			// Measured on 1.29: an item made on unwalkable ground goes to the centre of a walkable cell on the nearest
-			// square ring of cells round the point; within a ring the first walkable cell wins, walking the ring from its
-			// second cell on the low-y side towards +x, then up the +x side, back along the high-y side and down the -x side.
-			search: for (int ring = 1; ring <= ITEM_SPOT_RINGS; ring++) {
-				final int steps = ring * 8;
-				for (int n = 0; n < steps; n++) {
-					final int k = (n + 1) % steps;
-					final int side = k / (ring * 2);
-					final int along = k % (ring * 2);
-					final int i;
-					final int j;
-					switch (side) {
-					case 0:
-						i = -ring + along;
-						j = -ring;
-						break;
-					case 1:
-						i = ring;
-						j = -ring + along;
-						break;
-					case 2:
-						i = ring - along;
-						j = ring;
-						break;
-					default:
-						i = -ring;
-						j = ring - along;
-						break;
-					}
-					final float spotX = unitX + (i * 32);
-					final float spotY = unitY + (j * 32);
-					if (!this.pathingGrid.contains(spotX, spotY)
-							|| !this.pathingGrid.isPathable(spotX, spotY, PathingGrid.PathingType.WALKABLE)) {
-						continue;
-					}
-					x = this.pathingGrid.getWorldX(this.pathingGrid.getCellX(spotX));
-					y = this.pathingGrid.getWorldY(this.pathingGrid.getCellY(spotY));
-					break search;
+			final Vector2 spot = findItemSpot(unitX, unitY,
+					(cx, cy) -> this.pathingGrid.isPathable(cx, cy, PathingGrid.PathingType.WALKABLE));
+			if (spot != null) {
+				x = spot.x;
+				y = spot.y;
+			}
+		}
+		final CItem item = this.simulationRenderController.createItem(this, alias, x, y);
+		if (item != null) {
+			item.setCreatedTick(this.gameTurnTick);
+		}
+		return item;
+	}
+
+	private static final int ITEM_SPOT_RINGS = 31;
+
+	/**
+	 * Where an item goes whose point is not free: the centre of a free cell, on the cliff level of the point, on the
+	 * nearest square ring of cells round it, or null. Measured on 1.29: within a ring the first free cell wins, walking
+	 * the ring from its second cell on the low-y side towards +x, then up the +x side, back along the high-y side and
+	 * down the -x side.
+	 */
+	Vector2 findItemSpot(final float x, final float y, final ItemSpotTest free) {
+		final int level = this.terrainData.getNearestLayerHeight(x, y);
+		for (int ring = 1; ring <= ITEM_SPOT_RINGS; ring++) {
+			final int steps = ring * 8;
+			for (int n = 0; n < steps; n++) {
+				final int k = (n + 1) % steps;
+				final int side = k / (ring * 2);
+				final int along = k % (ring * 2);
+				final int i;
+				final int j;
+				switch (side) {
+				case 0:
+					i = -ring + along;
+					j = -ring;
+					break;
+				case 1:
+					i = ring;
+					j = -ring + along;
+					break;
+				case 2:
+					i = ring - along;
+					j = ring;
+					break;
+				default:
+					i = -ring;
+					j = ring - along;
+					break;
+				}
+				final float spotX = x + (i * 32);
+				final float spotY = y + (j * 32);
+				if (!this.pathingGrid.contains(spotX, spotY) || !free.isFree(spotX, spotY)) {
+					continue;
+				}
+				final float centerX = this.pathingGrid.getWorldX(this.pathingGrid.getCellX(spotX));
+				final float centerY = this.pathingGrid.getWorldY(this.pathingGrid.getCellY(spotY));
+				if (this.terrainData.getNearestLayerHeight(centerX, centerY) == level) {
+					return new Vector2(centerX, centerY);
 				}
 			}
 		}
-		return this.simulationRenderController.createItem(this, alias, x, y);
+		return null;
 	}
 
-	private static final int ITEM_SPOT_RINGS = 32;
+	interface ItemSpotTest {
+		boolean isFree(float x, float y);
+	}
 
 	public void updateItemModel(CItem item) {
 		this.simulationRenderController.updateItemModel(item);
@@ -904,8 +955,12 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				updateFogOfWarOfNewUnit(createdUnit);
 			}
 			createdUnit.onCreatedNightSleep(this);
+			createdUnit.startSightGlides();
 			if (createdUnit.isHero()) {
 				heroCreateEvent(createdUnit);
+			}
+			if (!constructing) {
+				createdUnit.fireOrderEventsOfFirstAutocast(this);
 			}
 		}
 		return createdUnit;
@@ -922,9 +977,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		}
 	}
 
-	private Vector2 findBuildingPlace(final CUnitType unitType, final float x, final float y) {
+	private Vector2 findBuildingPlace(final CUnitType unitType, final int playerIndex, final float x, final float y) {
 		final Vector2 onMap = placeOutsidePlayableArea(unitType, x, y, true, new boolean[1]);
-		return CBuildingPlaceSearch.find(this, unitType, onMap.x, onMap.y);
+		return CBuildingPlaceSearch.find(this, unitType, playerIndex, onMap.x, onMap.y);
 	}
 
 	public void setPlayableMapArea(final Rectangle playableMapArea) {
@@ -1011,7 +1066,12 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	private boolean deferNewUnitFog;
 	private int unitCreationCount;
+	private int orderCount;
 	private transient boolean lateCreationRegionEvents;
+
+	int nextOrderNumber() {
+		return ++this.orderCount;
+	}
 
 	/**
 	 * Measured on Reforged 3.0.1 (Lua maps) and on 1.29: the enter-region events of a created unit are delivered after the
@@ -1065,7 +1125,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			}
 			final Vector2 place;
 			try {
-				place = findBuildingPlace(unitType, x, y);
+				place = findBuildingPlace(unitType, playerIndex, x, y);
 			}
 			finally {
 				for (final PathingGrid.RemovablePathingMapInstance footprint : hiddenFootprints) {
@@ -1341,14 +1401,19 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	/** Missile speed of the ability's data (Missilespeed). */
 	private float abilityMissileSpeed(final War3ID spellAlias) {
-		final GameObject abilityEditorData = this.abilityData.getEditorData(spellAlias.asStringValue());
+		final GameObject abilityEditorData = missileData(spellAlias);
 		return abilityEditorData == null ? 0 : abilityEditorData.getFieldAsFloat(MISSILE_SPEED, 0);
 	}
 
 	/** Whether the ability's missiles follow their target (MissileHoming). */
 	private boolean abilityMissileHoming(final War3ID spellAlias) {
-		final GameObject abilityEditorData = this.abilityData.getEditorData(spellAlias.asStringValue());
+		final GameObject abilityEditorData = missileData(spellAlias);
 		return (abilityEditorData != null) && abilityEditorData.getFieldAsBoolean(MISSILE_HOMING, 0);
+	}
+
+	/** A custom map's ability may name no effect to take the missile from. */
+	private GameObject missileData(final War3ID spellAlias) {
+		return spellAlias == null ? null : this.abilityData.getEditorData(spellAlias.asStringValue());
 	}
 
 	public CAbilityProjectile createProjectile(final CUnit source, final War3ID spellAlias, final float launchX,
@@ -1388,6 +1453,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		projectile.setSpellAlias(spellAlias);
 		this.simulationRenderController.spawnProjectileArt(projectile, source, spellAlias);
 		leadMidStepLaunch(projectile);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
 		this.newProjectiles.add(projectile);
 		projectileListener.onLaunch(this, projectile, target);
 		projectile.startMissileClock(CTimer.currentTime(this));
@@ -1403,6 +1469,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				settings.isProjectileHomingEnabled(), source, projectileListener);
 		this.simulationRenderController.spawnProjectileArt(projectile, source, settings, 0);
 		leadMidStepLaunch(projectile);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
 		this.newProjectiles.add(projectile);
 		projectileListener.onLaunch(this, projectile, target);
 		return projectile;
@@ -1415,6 +1482,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				projectileLaunchY(source, launchY, launchFacing), speed, target, homing, source);
 		this.simulationRenderController.spawnProjectileArt(projectile, source, spellAlias);
 		leadMidStepLaunch(projectile);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
 		this.newProjectiles.add(projectile);
 		return projectile;
 	}
@@ -1430,8 +1498,40 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				abilityMissileHoming(spellAlias), source);
 		this.simulationRenderController.spawnProjectileArt(projectile, source, spellAlias);
 		leadMidStepLaunch(projectile);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
 		this.newProjectiles.add(projectile);
 		return projectile;
+	}
+
+	/** Whether a missile that brings the buff to another unit is on its way. */
+	public boolean isBuffBeingStolen(final CBuff buff) {
+		return isBroughtBy(this.projectiles, buff) || isBroughtBy(this.newProjectiles, buff);
+	}
+
+	private static boolean isBroughtBy(final List<CEffect> effects, final CBuff buff) {
+		for (final CEffect effect : effects) {
+			if ((effect instanceof CStolenBuffProjectile) && ((CStolenBuffProjectile) effect).brings(buff)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Sends the ability's missile that brings a stolen buff from its owner to the receiver; at once without a speed. */
+	public void createStolenBuffProjectile(final CUnit source, final War3ID spellAlias, final CUnit recipient,
+			final CBuff buff) {
+		final float launchFacing = (float) StrictMath.atan2(recipient.getY() - source.getY(),
+				recipient.getX() - source.getX());
+		final CStolenBuffProjectile projectile = new CStolenBuffProjectile(
+				projectileLaunchX(source, source.getX(), launchFacing),
+				projectileLaunchY(source, source.getY(), launchFacing), abilityMissileSpeed(spellAlias), recipient,
+				abilityMissileHoming(spellAlias), source, buff, spellAlias);
+		this.simulationRenderController.spawnProjectileArt(projectile, source, spellAlias);
+		leadMidStepLaunch(projectile);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
+		this.newProjectiles.add(projectile);
+		projectile.startMissileClock(CTimer.currentTime(this));
+		hitAtLaunchIfNear(projectile);
 	}
 
 	public CCollisionProjectile createCollisionProjectile(final CUnit source, final War3ID spellAlias,
@@ -1445,6 +1545,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				homing == null ? abilityMissileHoming(spellAlias) : homing, source, maxHits, hitsPerTarget,
 				startingRadius, finalRadius, collisionInterval, projectileListener, provideCounts);
 		this.simulationRenderController.spawnProjectileArt(projectile, source, spellAlias);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
 		this.newProjectiles.add(projectile);
 		projectileListener.onLaunch(this, projectile, target);
 		return projectile;
@@ -1460,6 +1561,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				projectileLaunchY(source, launchY, launchFacing), speed, projectileStepInterval, projectileArtSkip,
 				target, homing, source, spellAlias, effectType, effectArtIndex, maxHits, hitsPerTarget, startingRadius,
 				finalRadius, projectileListener, provideCounts);
+		projectile.setOfOrderlessCast(this.inOrderlessCast);
 		this.newProjectiles.add(projectile);
 		projectileListener.onLaunch(this, projectile, target);
 		return projectile;
@@ -1483,7 +1585,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	 * Measured on 1.29: a spell missile whose flight would take under 0.1 s hits as it is launched (Storm Bolt 80 and
 	 * 99 away and Death Coil 160 away hit at once, Storm Bolt 100 away and Death Coil 170 away fly).
 	 */
-	private void hitAtLaunchIfNear(final CAbilityProjectile projectile) {
+	private void hitAtLaunchIfNear(final CProjectile projectile) {
 		final double distance = StrictMath.hypot(projectile.getTargetX() - projectile.getX(),
 				projectile.getTargetY() - projectile.getY());
 		if (distance < (projectile.getSpeed() * SPELL_MISSILE_AT_ONCE_FLIGHT)) {
@@ -1525,6 +1627,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.simulationRenderController.createInstantAttackEffect(this, source, attack, target);
 	}
 
+	/** The last ground looked over for a ship, or for a unit that is none; it is looked over again where it does not fit. */
+	public CargoGround getCargoGround(final PathingGrid.MovementType movementType) {
+		if (this.cargoGrounds == null) {
+			this.cargoGrounds = new CargoGround[] { new CargoGround(), new CargoGround() };
+		}
+		return this.cargoGrounds[movementType == PathingGrid.MovementType.FLOAT ? 0 : 1];
+	}
+
 	public PathingGrid getPathingGrid() {
 		return this.pathingGrid;
 	}
@@ -1533,16 +1643,29 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit ignoreIntersectionsWithThisSecondUnit, final float startX, final float startY,
 			final CPathPoint goal, final PathingGrid.MovementType movementType, final float collisionSize,
 			final boolean allowSmoothing, final CBehaviorMove queueItem) {
-		final int playerIndex = queueItem.getUnit().getPlayerIndex();
-		if (TwoStagePathing.isEnabled() && TwoStagePathing.handles(movementType)) {
-			if (this.twoStagePathing == null) {
-				this.twoStagePathing = new TwoStagePathing(this.pathingGrid, this.worldCollision,
-						this.pathfindingProcessors.length);
-			}
-			this.twoStagePathing.request(playerIndex, ignoreIntersectionsWithThisSecondUnit, goal, movementType,
-					collisionSize, queueItem);
+		if (TwoStagePathing.isEnabled() && (this.twoStagePathing == null)) {
+			this.twoStagePathing = new TwoStagePathing(this.pathingGrid, this.worldCollision,
+					this.pathfindingProcessors.length);
+		}
+		if ((this.twoStagePathing != null) && this.twoStagePathing.request(this, ignoreIntersectionsWithThisSecondUnit,
+				goal, movementType, collisionSize, allowSmoothing, queueItem)) {
 			return;
 		}
+		findPathOnCells(ignoreIntersectionsWithThisUnit, ignoreIntersectionsWithThisSecondUnit, startX, startY, goal,
+				movementType, collisionSize, allowSmoothing, queueItem);
+	}
+
+	/** Whether units on the ground walk with the two-stage search, and by the rules that belong to it. */
+	public boolean usesTwoStagePathing() {
+		return (this.twoStagePathing != null) || TwoStagePathing.isEnabled();
+	}
+
+	/** Leaves a search to the CPathfindingProcessor of the unit's player. */
+	public void findPathOnCells(final CUnit ignoreIntersectionsWithThisUnit,
+			final CUnit ignoreIntersectionsWithThisSecondUnit, final float startX, final float startY,
+			final CPathPoint goal, final PathingGrid.MovementType movementType, final float collisionSize,
+			final boolean allowSmoothing, final CBehaviorMove queueItem) {
+		final int playerIndex = queueItem.getUnit().getPlayerIndex();
 		CPathfindingProcessor pathfindingProcessor = this.pathfindingProcessors[playerIndex];
 		if (pathfindingProcessor == null) {
 			if (this.pathfindingGraph == null) {
@@ -1641,7 +1764,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			}
 		}
 		if (this.twoStagePathing != null) {
-			this.twoStagePathing.withdraw(playerIndex, behaviorMove);
+			this.twoStagePathing.withdraw(behaviorMove);
 		}
 	}
 
@@ -1657,6 +1780,41 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 					|| player.getFogModifiers(true).contains(fogModifier)) {
 				player.removeFogModifer(this, fogModifier);
 				return;
+			}
+		}
+	}
+
+	public void showAtNextStep(final CFogModifierJassSingle modifier) {
+		if (this.fogModifiersToShow == null) {
+			this.fogModifiersToShow = new ArrayList<>();
+		}
+		this.fogModifiersToShow.add(modifier);
+	}
+
+	public void forgetFogModifierToShow(final CFogModifierJassSingle modifier) {
+		if (this.fogModifiersToShow != null) {
+			this.fogModifiersToShow.remove(modifier);
+		}
+	}
+
+	private void dropShownFogModifiers() {
+		while ((this.fogModifiersToShow != null) && !this.fogModifiersToShow.isEmpty()
+				&& (this.fogModifiersToShow.get(0).getMadeTick() < this.gameTurnTick)) {
+			this.fogModifiersToShow.remove(0);
+		}
+		if ((this.fogModifiersToShow != null) && this.fogModifiersToShow.isEmpty()) {
+			this.fogModifiersToShow = null;
+		}
+	}
+
+	private void showMadeFogModifiers() {
+		if (this.fogModifiersToShow == null) {
+			return;
+		}
+		for (int i = 0; i < this.fogModifiersToShow.size(); i++) {
+			final CFogModifierJassSingle modifier = this.fogModifiersToShow.get(i);
+			if (modifier.getMadeTick() < this.gameTurnTick) {
+				modifier.applyNow(this);
 			}
 		}
 	}
@@ -1783,6 +1941,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	public void unitSummoned(final CUnit summoner, final CUnit summoned) {
 		summoner.fireSummonEvents(this);
 		getPlayer(summoner.getPlayerIndex()).fireUnitSummonEvents(summoner, summoned);
+	}
+
+	/** Measured on 1.29: a unit raised from the dead is a summoned one for scripts, and gives itself undefend. */
+	public void unitRaised(final CUnit raiser, final CUnit raised) {
+		unitSummoned(raiser, raised);
+		if (!raised.isDead() && !raised.isRemovedFromGame()) {
+			CUnitStats.orderAbilitiesOff(raised, this);
+		}
 	}
 
 	/**
@@ -1928,11 +2094,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.projectiles.addAll(this.newProjectiles);
 		this.newProjectiles.clear();
 		PerfStats.stepEnd(PerfStats.Step.PROJECTILES);
-		for (final CPathfindingProcessor pathfindingProcessor : this.pathfindingProcessors) {
-			if (pathfindingProcessor != null) {
-				pathfindingProcessor.update(this);
-			}
-		}
+		CPathfindingProcessor.updateAll(this.pathfindingProcessors, this);
 		if (this.twoStagePathing != null) {
 			this.twoStagePathing.update(this);
 		}
@@ -1956,9 +2118,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 					(this.gameTurnTick - 1) * (double) WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 		final float timeOfDayAfter = getGameTimeOfDay();
-		this.daytime = (timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
-				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours());
+		setDaytime((timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
+				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours()));
+		showMadeFogModifiers();
 		fireDueTimers();
+		dropShownFogModifiers();
 		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
 		if (falseTimeOfDayBefore) {
 			fireTimeOfDayJump(dayTimeElapsedAt(timeOfDayBefore), dayTimeElapsedAt(timeOfDayAfter));
@@ -2074,12 +2238,23 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	public void removeUnit(final CUnit unit) {
+		removeUnit(unit, true);
+	}
+
+	/** Measured: a corpse that a spell uses up is not hidden, it is there until it is gone. */
+	public void removeUnitUsedUp(final CUnit unit) {
+		removeUnit(unit, !unit.isDead());
+	}
+
+	private void removeUnit(final CUnit unit, final boolean hide) {
 		// A second removal (RemoveUnit twice, or on a handle already gone) must not run onRemove again: the
 		// techtree count would drop twice and the stale handle id, maybe given to a new unit, would be unmapped.
 		if (unit.isRemovedFromGame() || unit.isRemovalPending()) {
 			return;
 		}
-		unit.setHidden(true);
+		if (hide) {
+			unit.setHidden(true);
+		}
 		unit.setRemovalPending(true);
 		// The ground it stood on is free at once, so a script can build there in the same step.
 		unit.killPathingInstance();
@@ -2099,6 +2274,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.handleIdAllocator.forEachUnreturnedHandle(action);
 	}
 
+	/** The units a script removed that the end of the step has not taken away yet. */
+	List<CUnit> getUnitsPendingRemoval() {
+		return this.removedUnits;
+	}
+
 	/** True between RemoveUnit and the end of the step that carries it out. */
 	public boolean isRemovalPending(final CUnit unit) {
 		return unit.isRemovalPending();
@@ -2112,6 +2292,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			this.units.addAll(this.newUnits);
 			this.newUnits.clear();
 		}
+		finishRemovals();
+	}
+
+	/** Takes away the units a script removed, as the end of every step does. */
+	public void finishRemovals() {
 		if (this.removedUnits.isEmpty()) {
 			return;
 		}
@@ -2264,8 +2449,8 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			continueDayTime(elapsedAfter);
 		}
 		final float timeOfDayAfter = getGameTimeOfDay();
-		this.daytime = (timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
-				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours());
+		setDaytime((timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
+				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours()));
 		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
 		fireTimeOfDayJump(elapsedBefore, elapsedAfter);
 	}
@@ -2456,6 +2641,13 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		if (fieldNames.contains("channelOrderTakesPoint")) {
 			this.channelOrderTakesPoint = new HashMap<>();
 		}
+		if (fieldNames.contains("creepCamps")) {
+			// The new game's are empty here; the save's are found again from its creeps.
+			this.creepCamps = null;
+		}
+		if (fieldNames.contains("wayGates")) {
+			this.wayGates = null;
+		}
 		if (fieldNames.contains("timerQueue")) {
 			// The save keeps its timers in the list it was made with; the new game's own are not the save's.
 			this.timerQueue = new CTimerQueue();
@@ -2484,6 +2676,17 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	/** The combat stream as it is, null while a loaded old save has not used it yet. */
 	Random getCombatRandomIfMade() {
 		return this.combatRandom;
+	}
+
+	/** The map information's melee flag. */
+	private boolean meleeMap;
+
+	public void setMeleeMap(final boolean meleeMap) {
+		this.meleeMap = meleeMap;
+	}
+
+	public boolean isMeleeMap() {
+		return this.meleeMap;
 	}
 
 	/** Set before the map's script runs, from the game setup, a replay or a LAN game's start. */
@@ -2558,6 +2761,18 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	public void setTimerFiringExactTime(final double time) {
 		this.timerFiringExactTime = time;
+	}
+
+	/** Whether a unit is casting without an order right now, or a missile of such a cast hits. */
+	public boolean isInOrderlessCast() {
+		return this.inOrderlessCast;
+	}
+
+	/** Returns what it was. */
+	public boolean setInOrderlessCast(final boolean inOrderlessCast) {
+		final boolean before = this.inOrderlessCast;
+		this.inOrderlessCast = inOrderlessCast;
+		return before;
 	}
 
 	public CListenerWalk getListenerWalk() {
@@ -2866,12 +3081,20 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	public void unitConstructFinishEvent(final CUnit constructedStructure) {
 		this.simulationRenderController.spawnUnitConstructionFinishSound(constructedStructure);
+		showStructureComplete(constructedStructure);
 		noteAlertPosition(constructedStructure);
 	}
 
 	public void unitUpgradeFinishEvent(final CUnit constructedStructure) {
 		this.simulationRenderController.spawnUnitUpgradeFinishSound(constructedStructure);
+		showStructureComplete(constructedStructure);
 		noteAlertPosition(constructedStructure);
+	}
+
+	private void showStructureComplete(final CUnit structure) {
+		if (this.commandErrorListener != null) {
+			this.commandErrorListener.showStructureCompleteAlert(structure.getPlayerIndex(), structure.getTypeId());
+		}
 	}
 
 	public void unitAttackedEvent(final CUnit unit, final CUnit attacker) {
@@ -2947,6 +3170,10 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return this.pathfindingProcessors;
 	}
 
+	public CPathfindingProcessor.SharedGraph getPathfindingGraph() {
+		return this.pathfindingGraph;
+	}
+
 	public void unitTrainedEvent(final CUnit trainingUnit, final CUnit trainedUnit) {
 		this.simulationRenderController.spawnUnitReadySound(trainedUnit);
 		noteAlertPosition(trainedUnit);
@@ -2986,6 +3213,10 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			break;
 		}
 		}
+	}
+
+	public void spawnBountyEffect(final CUnit unit, final int playerIndex) {
+		this.simulationRenderController.spawnBountyEffect(unit.getX(), unit.getY(), playerIndex);
 	}
 
 	public TextTag spawnTextTag(final CUnit unit, final int playerIndex, final TextTagConfigType type,
@@ -3220,6 +3451,8 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		@Override
 		public void onFire(final CSimulation simulation) {
 			simulation.updateFogOfWar();
+			// Those due in this very step are not lost to the update.
+			simulation.showMadeFogModifiers();
 		}
 	}
 
@@ -3624,10 +3857,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		// Measured on 1.29: a script cannot take a unit below the type's minimum height ("Movement - Height Minimum"),
 		// and never to the ground or below it: even 0 reads back as a hundredth.
 		height = Math.max(height, Math.max(unit.getUnitType().getMoveFloor(), MIN_SCRIPT_HEIGHT));
-		final CTimerFlyHeight running = this.flyHeightChanges.remove(unit);
-		if (running != null) {
-			running.setRepeats(false);
-		}
+		dropFlyHeightChanges(unit);
 		if ((rate <= 0) || (unit.getFlyHeight() == height)) {
 			unit.setFlyHeight(height);
 			return;
@@ -3635,6 +3865,28 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		final CTimerFlyHeight change = new CTimerFlyHeight(unit, height, rate);
 		this.flyHeightChanges.put(unit, change);
 		change.start(this);
+	}
+
+	/** The unit stays at the height it has, whatever a script or a change of form was moving it to. */
+	public void dropFlyHeightChanges(final CUnit unit) {
+		final CTimerFlyHeight running = this.flyHeightChanges.remove(unit);
+		if (running != null) {
+			running.setRepeats(false);
+		}
+		unit.dropFormHeightChange(this);
+	}
+
+	/**
+	 * Measured on 1.29: a script reads the height last set, by a script or a change of form, at once, while the unit
+	 * still rises or sinks to it.
+	 */
+	public float getFlyHeightGoal(final CUnit unit) {
+		final CBuffEnsnare snare = CBuffEnsnare.getFlyingSnare(unit);
+		if (snare != null) {
+			return snare.getScriptFlyHeight();
+		}
+		final CTimerFlyHeight change = this.flyHeightChanges.get(unit);
+		return change != null ? change.getTargetHeight() : unit.getScriptFlyHeight();
 	}
 
 	public CTimerFlyHeight getFlyHeightChange(final CUnit unit) {
@@ -3793,6 +4045,25 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return this.timeOfDaySuspended;
 	}
 
+	private void setDaytime(final boolean daytime) {
+		if (daytime == this.daytime) {
+			return;
+		}
+		glideSights(this.units, daytime);
+		glideSights(this.newUnits, daytime);
+		this.daytime = daytime;
+	}
+
+	private void glideSights(final List<CUnit> changed, final boolean daytime) {
+		for (final CUnit unit : changed) {
+			final boolean before = this.daytime;
+			final float targetBefore = CUnitVisibility.getSightTarget(unit, this);
+			this.daytime = daytime;
+			unit.glideSightFrom(this, targetBefore);
+			this.daytime = before;
+		}
+	}
+
 	public boolean isDay() {
 		return this.daytime;
 	}
@@ -3818,9 +4089,23 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	public void unitUpdatedType(final CUnit unit, final War3ID typeId, final boolean updatePortrait) {
-		// The new look starts from its own type's tint, whatever color the old one had.
-		unit.setVertexColor(this.unitData.getTintingColor(typeId));
+		// Measured on 1.29: the new look keeps the red, green and blue a script gave the unit and is opaque again,
+		// whatever alpha the old one had; without a script color it has its own type's tint.
+		final float[] typeTint = this.unitData.getTintingColor(typeId);
+		float[] color = typeTint.clone();
+		final float[] script = unit.getScriptColor();
+		if (script != null) {
+			System.arraycopy(script, 0, color, 0, script.length);
+		}
+		final float[] base = color;
+		for (final CAbility ability : unit.getAbilities()) {
+			if (ability instanceof ABBuffSlow) {
+				color = ((ABBuffSlow) ability).tintAgain(base, typeTint);
+			}
+		}
+		unit.setVertexColor(color);
 		this.simulationRenderController.unitUpdatedType(unit, typeId, updatePortrait);
+		redrawUnitColor(unit);
 	}
 
 	private void setupCreatedUnit(final CUnit unit) {
@@ -3850,25 +4135,80 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.simulationRenderController.changeUnitColor(unit, playerIndex);
 	}
 
-	/** SetUnitColor: the unit shows this team color until its owner takes it back or its owner's color changes. */
+	/** SetUnitColor: the unit shows this team color until it goes to another owner with that one's color. */
 	public void setUnitTeamColor(final CUnit unit, final int color) {
 		unit.setTeamColorOverride(color);
 		this.simulationRenderController.setUnitTeamColor(unit, color);
 	}
 
 	public void changeUnitVertexColor(final CUnit unit, final Color color) {
-		unit.setVertexColor(new float[] { color.r, color.g, color.b, color.a });
-		this.simulationRenderController.changeUnitVertexColor(unit, color);
+		changeUnitVertexColor(unit, color.r, color.g, color.b, color.a);
 	}
 
 	public void changeUnitVertexColor(final CUnit unit, final float r, final float g, final float b) {
-		unit.setVertexColor(new float[] { r, g, b, 1 });
-		this.simulationRenderController.changeUnitVertexColor(unit, r, g, b);
+		changeUnitVertexColor(unit, r, g, b, 1);
 	}
 
 	public void changeUnitVertexColor(final CUnit unit, final float r, final float g, final float b, final float a) {
 		unit.setVertexColor(new float[] { r, g, b, a });
-		this.simulationRenderController.changeUnitVertexColor(unit, r, g, b, a);
+		redrawUnitColor(unit);
+	}
+
+	/** SetUnitVertexColor and its likes: a color change that stays through a change of type. */
+	public void setUnitScriptColor(final CUnit unit, final float r, final float g, final float b, final float a) {
+		unit.setScriptColor(new float[] { r, g, b });
+		changeUnitVertexColor(unit, r, g, b, a);
+	}
+
+	/**
+	 * Measured on 1.29: a unit that turns invisible, or is seen again, loses the alpha it had and keeps its color. The
+	 * part a spell holds back stays.
+	 */
+	void resetUnitAlpha(final CUnit unit) {
+		final float[] color = unit.getVertexColor();
+		if ((color != null) && (color[3] != 1)) {
+			changeUnitVertexColor(unit, color[0], color[1], color[2], 1);
+		}
+	}
+
+	/** A spell's part of the unit's opacity, which changes of color and type leave alone. */
+	public void holdUnitAlpha(final CUnit unit, final float factor) {
+		if (unit.getVertexColor() == null) {
+			unit.setVertexColor(getUnitVertexColor(unit));
+		}
+		unit.holdSpellAlpha(factor);
+		redrawUnitColor(unit);
+	}
+
+	public void releaseUnitAlpha(final CUnit unit, final float factor) {
+		if (unit.releaseSpellAlpha(factor)) {
+			redrawUnitColor(unit);
+			return;
+		}
+		final float[] color = getUnitVertexColor(unit);
+		if ((factor > 0) && (color[3] <= factor)) {
+			changeUnitVertexColor(unit, color[0], color[1], color[2], color[3] / factor);
+		}
+	}
+
+	void setUnitEtherealTint(final CUnit unit, final boolean ethereal) {
+		float[] color = getUnitVertexColor(unit);
+		final Color tint = RenderUnit.ETHEREAL;
+		// A game saved while the tint still replaced the color has it there.
+		if (!unit.isEtherealTint() && (color[0] == tint.r) && (color[1] == tint.g) && (color[2] == tint.b)
+				&& (color[3] == tint.a)) {
+			color = this.unitData.getTintingColor(unit.getTypeId());
+		}
+		unit.setVertexColor(color);
+		unit.setEtherealTint(ethereal);
+		redrawUnitColor(unit);
+	}
+
+	public void redrawUnitColor(final CUnit unit) {
+		final float[] color = unit.getShownVertexColor();
+		if (color != null) {
+			this.simulationRenderController.changeUnitVertexColor(unit, color[0], color[1], color[2], color[3]);
+		}
 	}
 
 	/** The unit's vertex color {r, g, b, a}, a copy the caller may change. */
@@ -3957,6 +4297,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	public int getMapGameVersion() {
 		return this.mapGameVersion;
+	}
+
+	/** The format of the map's information file, which tells the editor generation that wrote the map. */
+	public int getMapVersion() {
+		return this.mapVersion;
 	}
 
 	/**
@@ -4061,25 +4406,26 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return 0;
 	}
 
+	/**
+	 * Only units made from now on get the new color: scripts that want it on the ones there are give it to each of them.
+	 * Those keep the color they show, so that one lent to the player for a scene is not seen on its other units.
+	 */
 	@Override
 	public void setColor(final CPlayerJass player, final CPlayerColor color) {
 		final int previousColor = player.getColor();
 		final int newColor = color.ordinal();
-		player.setColor(newColor);
-		for (final CUnit unit : this.units) {
-			if (unit.getPlayerIndex() == player.getId()) {
-				if (unit.getTeamColorOverride() == previousColor) {
-					unit.setTeamColorOverride(newColor);
-				}
-				this.simulationRenderController.changeUnitPlayerColor(unit, previousColor, newColor);
-			}
+		if (newColor == previousColor) {
+			return;
 		}
-		for (final CUnit unit : this.newUnits) {
-			if (unit.getPlayerIndex() == player.getId()) {
-				if (unit.getTeamColorOverride() == previousColor) {
-					unit.setTeamColorOverride(newColor);
-				}
-				this.simulationRenderController.changeUnitPlayerColor(unit, previousColor, newColor);
+		player.setColor(newColor);
+		keepShownColors(this.units, player.getId(), previousColor);
+		keepShownColors(this.newUnits, player.getId(), previousColor);
+	}
+
+	private static void keepShownColors(final List<CUnit> units, final int owner, final int color) {
+		for (final CUnit unit : units) {
+			if ((unit.getPlayerIndex() == owner) && (unit.getTeamColorOverride() == -1)) {
+				unit.setTeamColorOverride(color);
 			}
 		}
 	}

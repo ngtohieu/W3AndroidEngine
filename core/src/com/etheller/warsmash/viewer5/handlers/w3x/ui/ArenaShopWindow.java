@@ -41,6 +41,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
 /**
  * The shop and tavern window of the Hero Arena console. It opens when a shop or a tavern that is not the player's is
@@ -49,10 +51,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUni
  * button of the ware, so the game gets the very order the classic console sends.
  */
 final class ArenaShopWindow implements Disposable {
-	private static final String CLOSE = "ReplaceableTextures\\WorldEditUI\\Editor-Toolbar-TriggerDeleteVariable.blp";
+	static final String CLOSE = "ReplaceableTextures\\WorldEditUI\\Editor-Toolbar-TriggerDeleteVariable.blp";
 	private static final String RING = "UI\\Widgets\\Glues\\GlueScreen-RadioButton-Background.blp";
-	private static final String MENU_BORDER = "UI\\Widgets\\EscMenu\\NightElf\\nightelf-options-menu-border.blp";
-	private static final String MENU_BACKGROUND = "UI\\Widgets\\EscMenu\\NightElf\\nightelf-options-menu-background.blp";
+	static final String MENU_BORDER = "UI\\Widgets\\EscMenu\\NightElf\\nightelf-options-menu-border.blp";
+	static final String MENU_BACKGROUND = "UI\\Widgets\\EscMenu\\NightElf\\nightelf-options-menu-background.blp";
 	static final String BUTTON_BORDER = "UI\\Widgets\\EscMenu\\Human\\human-options-button-border-up.blp";
 	private static final String BUTTON_BORDER_DOWN = "UI\\Widgets\\EscMenu\\Human\\human-options-button-border-down.blp";
 	private static final String BUTTON_BACKGROUND = "UI\\Widgets\\EscMenu\\NightElf\\nightelf-options-button-background.blp";
@@ -593,6 +595,14 @@ final class ArenaShopWindow implements Disposable {
 		int firstOfClicked = -1;
 		int sharedSide = -1;
 		final List<String> forces = this.ui.war3MapViewer.forceNames();
+		final int[] playing = forcesOfPlaying(game);
+		final List<CAbilitySellUnits> sells = new ArrayList<>();
+		for (final CUnit unit : heroSellers(game)) {
+			final CAbilitySellUnits sell = heroSeller(game, unit);
+			if (sell != null) {
+				sells.add(sell);
+			}
+		}
 		// A tavern is listed when the player can hire from it now and the map has not shut every one of its heroes to the
 		// player (DotA sets the other side's heroes to none in its normal modes and lifts that in -ap).
 		for (final CUnit unit : heroSellers(game)) {
@@ -604,7 +614,8 @@ final class ArenaShopWindow implements Disposable {
 				continue;
 			}
 			this.tavernCount++;
-			final int side = sideOf(forces, unit);
+			final int named = sideOfName(forces, unit.getUnitType().getName());
+			final int side = named >= 0 ? named : sideOfOffers(game, playing, sells, sell);
 			sharedSide = this.tavernCount == 1 ? side : (side == sharedSide ? side : -1);
 			for (final War3ID id : sell.getUnitsSold()) {
 				final CUnitType type = game.getUnitData().getUnitType(id);
@@ -682,9 +693,40 @@ final class ArenaShopWindow implements Disposable {
 		}
 	}
 
-	/** The force of the map whose name the building's name holds, -1 when none or several do. */
-	static int sideOf(final List<String> forces, final CUnit building) {
-		return sideOfName(forces, building.getUnitType().getName());
+	/** The force each player of the game is of, -1 for one that does not play. */
+	private int[] forcesOfPlaying(final CSimulation game) {
+		final int[] forces = new int[game.getPlayers().size()];
+		for (int i = 0; i < forces.length; i++) {
+			forces[i] = game.getPlayer(i).getSlotState() == CPlayerSlotState.PLAYING
+					? this.ui.war3MapViewer.forceOfPlayer(i) : -1;
+		}
+		return forces;
+	}
+
+	/**
+	 * The only force whose players may hire at the tavern while the map keeps another force from all its heroes, -1 when
+	 * the map does not part them so. A player who may hire no hero at all tells nothing: it has its hero, or only watches.
+	 */
+	static int sideOfOffers(final CSimulation game, final int[] forceOfPlayer, final List<CAbilitySellUnits> taverns,
+			final CAbilitySellUnits tavern) {
+		long served = 0;
+		long asked = 0;
+		for (int i = 0; i < forceOfPlayer.length; i++) {
+			final CPlayer player = game.getPlayer(i);
+			if (forceOfPlayer[i] < 0) {
+				continue;
+			}
+			if (offersTo(game, tavern, player)) {
+				served |= 1L << forceOfPlayer[i];
+			}
+			for (final CAbilitySellUnits other : taverns) {
+				if (offersTo(game, other, player)) {
+					asked |= 1L << forceOfPlayer[i];
+					break;
+				}
+			}
+		}
+		return (Long.bitCount(served) == 1) && (asked != served) ? Long.numberOfTrailingZeros(served) : -1;
 	}
 
 	static int sideOfName(final List<String> forces, final String name) {
@@ -767,12 +809,13 @@ final class ArenaShopWindow implements Disposable {
 	/** Whether the player may hire at least one of the heroes the building sells (the map's tech limits). */
 	private boolean offersToPlayer(final CSimulation game, final CUnit shop) {
 		final CAbilitySellUnits sell = heroSeller(game, shop);
-		if (sell == null) {
-			return false;
-		}
+		return (sell != null) && offersTo(game, sell, this.ui.localPlayer);
+	}
+
+	private static boolean offersTo(final CSimulation game, final CAbilitySellUnits sell, final CPlayer player) {
 		for (final War3ID id : sell.getUnitsSold()) {
 			final CUnitType type = game.getUnitData().getUnitType(id);
-			if ((type != null) && type.isHero() && this.ui.localPlayer.isTechtreeAllowedByMax(id)) {
+			if ((type != null) && type.isHero() && player.isTechtreeAllowedByMax(id)) {
 				return true;
 			}
 		}

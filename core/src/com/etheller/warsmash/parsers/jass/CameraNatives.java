@@ -269,7 +269,10 @@ final class CameraNatives extends CommonNatives {
 
 		jassProgramVisitor.getJassNativeManager().createNative("CreateCameraSetup",
 				(arguments, globalScope, triggerScope) -> {
-					return new HandleJassValue(camerasetupType, new CustomCameraSetup(304, 70, 90, 0, 1650, 5000, 100, 0));
+					final CustomCameraSetup setup = new CustomCameraSetup(304, 70, 90, 0, 1650, 5000, 100, 0);
+					// Measured on 1.29: a camera setup takes its handle number when it is made.
+					setup.setHandleId(this.simulation.getHandleIdAllocator().createHandleId());
+					return new HandleJassValue(camerasetupType, setup);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("CameraSetupGetField",
 				(arguments, globalScope, triggerScope) -> {

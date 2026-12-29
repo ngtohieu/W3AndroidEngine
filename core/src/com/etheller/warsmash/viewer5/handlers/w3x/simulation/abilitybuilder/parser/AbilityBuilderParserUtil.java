@@ -111,6 +111,7 @@ public class AbilityBuilderParserUtil {
 					loadAbilityBuilderFile(gson, subAbilityBehaviorFile, listener);
 				}
 			}
+			return;
 		}
 		loadAbilityBuilderFile(gson, new FileReader(abilityBehaviorFile), abilityBehaviorFile.getName(), listener);
 	}

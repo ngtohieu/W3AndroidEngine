@@ -102,7 +102,8 @@ class ChecksumPartsTest {
 			final OldSaveWorld world = played();
 			change.getValue().accept(world);
 			final ChecksumSteps other = checksum(world.game);
-			assertTrue(same.value() != other.value(), change.getKey());
+			// A script may keep the local player in a variable: that alone does not set two games apart.
+			assertEquals(!change.getKey().equals("jass"), same.value() != other.value(), change.getKey());
 			assertEquals(List.of(change.getKey()), different(same, other));
 		}
 	}

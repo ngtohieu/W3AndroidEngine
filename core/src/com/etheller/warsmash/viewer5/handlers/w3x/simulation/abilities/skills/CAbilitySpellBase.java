@@ -29,7 +29,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.MeleeUIAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
 public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmartActiveAbility implements CAbilitySpell {
 	protected static final CSpellDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
@@ -143,10 +145,14 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	}
 
 	public float getDurationForTarget(final CUnit targetUnit) {
-		if ((targetUnit != null) && (targetUnit.isHero() || targetUnit.isUnitType(CUnitTypeJass.RESISTANT))) {
-			return getHeroDuration();
-		}
-		return getDuration();
+		return getDurationFor(targetUnit, getDuration(), getHeroDuration());
+	}
+
+	/** Which of the two durations counts for the unit. */
+	protected static float getDurationFor(final CUnit targetUnit, final float duration, final float heroDuration) {
+		return (targetUnit != null) && (targetUnit.isHero() || targetUnit.isUnitType(CUnitTypeJass.RESISTANT))
+				? heroDuration
+				: duration;
 	}
 
 	public float getDuration() {
@@ -165,8 +171,28 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 		return false;
 	}
 
+	/** Whether the endcast event comes with the effect, although the caster is held longer. */
+	public boolean isCastToldOverAtEffect() {
+		return false;
+	}
+
+	/** Whether the finish and endcast events come when a cast without a channel would be over, although it goes on. */
+	public boolean isCastToldOverAfterBackswing() {
+		return false;
+	}
+
+	/** Fires the endcast event of a cast that is told over at its effect; it has no finish event. */
+	public void tellCastOverAtEffect(final CSimulation simulation, final CUnit caster) {
+		caster.fireSpellEvents(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this, null);
+	}
+
 	/** Whether the channel is broken off, so that it ends as a stopped one does, without the finish event. */
 	public boolean isChannelBroken(final CUnit caster, final AbilityTarget target) {
+		return false;
+	}
+
+	/** Whether the cast is over with the channel that just ended, without the rest of its backswing. */
+	public boolean isCastOverWithChannel(final CSimulation game, final CUnit caster, final AbilityTarget target) {
 		return false;
 	}
 
@@ -199,6 +225,18 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+	}
+
+	@Override
+	protected void innerCheckCooldownDisabled(final CSimulation game, final CUnit unit, final int playerIndex,
+			final int orderId, final AbilityActivationReceiver receiver) {
+		// The button of a spell that cannot be used just now still shows its cooldown running.
+		final float cooldownRemaining = getCooldownRemaining(game, unit);
+		if ((cooldownRemaining > 0) && !(receiver instanceof MeleeUIAbilityActivationReceiver)) {
+			receiver.cooldownNotYetReady(cooldownRemaining,
+					unit.getCooldownLengthDisplayTicks(game, this, getCooldownKey())
+							* WarsmashConstants.SIMULATION_STEP_TIME);
+		}
 	}
 
 	@Override
@@ -317,7 +355,12 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 	/** Seconds from the start of the cast to the effect when the caster casts it itself and not from an item. */
 	public float getCastPoint(final CUnit caster) {
-		return caster.getUnitType().getCastPoint();
+		return caster.getCastPoint();
+	}
+
+	/** Whether a cast without a target shows the ability's Effectart on the caster. */
+	public boolean showsEffectArt() {
+		return true;
 	}
 
 	/** Whether the caster's cast backswing follows the effect; when not, the cast ends at the effect. */
@@ -335,6 +378,11 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	 * spells use the field for something else.
 	 */
 	public boolean isCastingTimeBeforeCast() {
+		return true;
+	}
+
+	/** Asked at the cast point: without it the cast ends there with no effect, mana or cooldown. */
+	public boolean canTakeEffect(final CSimulation game, final CUnit caster, final AbilityTarget target) {
 		return true;
 	}
 

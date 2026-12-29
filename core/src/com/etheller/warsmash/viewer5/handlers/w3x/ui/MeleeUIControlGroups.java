@@ -91,6 +91,7 @@ final class MeleeUIControlGroups {
 	private final float[] arenaScreen = new float[HudScreen.SIZE];
 	private final float[] arenaUsual = new float[4];
 	private final float[] arenaColumn = new float[4];
+	private SimpleFrame idleWorkerHolder;
 	private float idleWorkerScale = 1;
 	private long lastControlGroupPressMillis;
 
@@ -137,15 +138,46 @@ final class MeleeUIControlGroups {
 			}
 		}
 		final HeroBarIcon idle = this.ui.idleWorkerIcon;
-		if ((idle != null) && idle.isVisible()) {
+		if ((idle != null) && idle.isVisibleOnScreen()) {
 			final Rectangle bounds = idle.getRenderBounds();
 			batch.draw(black, bounds.x, bounds.y, bounds.width, bounds.height);
 		}
 		batch.setColor(1, 1, 1, 1);
 	}
 
+	/** @return the rectangle round the hero buttons on the screen, in {@code out}; null with none shown */
+	Rectangle heroButtonsBounds(final Rectangle out) {
+		boolean any = false;
+		for (final HeroBarIcon icon : this.heroBarIcons) {
+			if ((icon != null) && icon.isVisible()) {
+				if (any) {
+					out.merge(icon.getRenderBounds());
+				}
+				else {
+					out.set(icon.getRenderBounds());
+					any = true;
+				}
+			}
+		}
+		return any ? out : null;
+	}
+
+	/** The shown button of the hero, or null. */
+	HeroBarIcon getHeroBarIconOf(final int handle) {
+		for (int i = 0; i < HERO_BAR_SIZE; i++) {
+			if ((this.heroBarHandles[i] == handle) && this.heroBarIcons[i].isVisible()) {
+				return this.heroBarIcons[i];
+			}
+		}
+		return null;
+	}
+
 	HeroBarIcon getHeroBarIcon(final int index) {
 		return (index >= 0) && (index < HERO_BAR_SIZE) ? this.heroBarIcons[index] : null;
+	}
+
+	SimpleFrame getIdleWorkerHolder() {
+		return this.idleWorkerHolder;
 	}
 
 	void createHeroBar() {
@@ -228,7 +260,14 @@ final class MeleeUIControlGroups {
 			icon.setVisible(false);
 			this.heroBarIcons[i] = icon;
 		}
-		this.ui.idleWorkerIcon = createIdleWorkerButton(heroBar, size, pointsFont);
+		// A script hides or moves the button by its holder, whatever the number of idle workers shows.
+		this.idleWorkerHolder = new SimpleFrame("SmashIdleWorkerHolder", heroBar);
+		this.idleWorkerHolder.setWidth(size);
+		this.idleWorkerHolder.setHeight(size);
+		heroBar.add(this.idleWorkerHolder);
+		this.ui.idleWorkerIcon = createIdleWorkerButton(this.idleWorkerHolder, size, pointsFont);
+		this.ui.idleWorkerIcon.addSetPoint(
+				new SetPoint(FramePoint.BOTTOMLEFT, this.idleWorkerHolder, FramePoint.BOTTOMLEFT, 0, 0));
 		anchorHeroBar();
 	}
 
@@ -330,11 +369,13 @@ final class MeleeUIControlGroups {
 			final float idleScale = layout.scale(Element.IDLE);
 			if (idleScale != this.idleWorkerScale) {
 				this.idleWorkerScale = idleScale;
-				resizeButton(this.ui.idleWorkerIcon,
-						GameUI.convertY(this.ui.uiViewport, TouchHudGeometry.HERO_BUTTON_SIZE * idleScale));
+				final float idleSize = GameUI.convertY(this.ui.uiViewport, TouchHudGeometry.HERO_BUTTON_SIZE * idleScale);
+				resizeButton(this.ui.idleWorkerIcon, idleSize);
+				this.idleWorkerHolder.setWidth(idleSize);
+				this.idleWorkerHolder.setHeight(idleSize);
 			}
-			this.ui.idleWorkerIcon.clearFramePointAssignments();
-			this.ui.idleWorkerIcon.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.consoleUI,
+			this.idleWorkerHolder.clearFramePointAssignments();
+			this.idleWorkerHolder.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.consoleUI,
 					FramePoint.BOTTOMLEFT, GameUI.convertX(this.ui.uiViewport, idle[0]),
 					GameUI.convertY(this.ui.uiViewport, idle[1])));
 		}
@@ -372,7 +413,7 @@ final class MeleeUIControlGroups {
 			}
 		}
 		if (this.ui.idleWorkerIcon != null) {
-			this.ui.idleWorkerIcon.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+			this.idleWorkerHolder.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		}
 	}
 
@@ -696,7 +737,8 @@ final class MeleeUIControlGroups {
 	}
 
 	/**
-	 * Selects the units of a control group; pressing the same group again quickly also centers the camera on it.
+	 * Selects the units of a control group; pressing the same group again quickly also centers the camera on it,
+	 * or in the Hero Arena scheme on the hero it holds.
 	 */
 	public boolean selectControlGroup(final int group) {
 		SimThreadGuard.assertSim();
@@ -714,9 +756,9 @@ final class MeleeUIControlGroups {
 				&& ((now - this.lastControlGroupPressMillis) < CONTROL_GROUP_DOUBLE_PRESS_MILLIS);
 		this.lastControlGroupPressed = group;
 		this.lastControlGroupPressMillis = now;
-		this.ui.input.selectWidgets(widgets);
+		this.ui.selectArenaQuietly(widgets);
 		this.ui.war3MapViewer.doSelectUnit(widgets);
-		if (doublePress) {
+		if (doublePress && !this.ui.arenaCenterOnHeroOf(widgets)) {
 			centerOnControlGroup(widgets);
 		}
 		return true;
@@ -746,6 +788,10 @@ final class MeleeUIControlGroups {
 	/** A unit that a script removed has not died, but it is as gone. */
 	private static boolean isLiving(final CUnit unit) {
 		return !unit.isDead() && !unit.isRemovedFromGame();
+	}
+
+	boolean hasLivingUnits(final int group) {
+		return (group >= 0) && (group < this.ui.controlGroups.size()) && (livingCount(this.ui.controlGroups.get(group)) > 0);
 	}
 
 	/** The dead stay in a group until it is next selected, so the bar and the plus button count only the living. */
@@ -818,6 +864,9 @@ final class MeleeUIControlGroups {
 	}
 
 	public int touchOverlaySlotAt(final int screenX, final int screenY) {
+		if (!this.ui.cinematics.isInterfacePressable()) {
+			return -1;
+		}
 		final ControlGroupBar bar = getControlGroupBar();
 		return bar == null ? -1 : bar.slotAt(screenX, screenY);
 	}
@@ -848,7 +897,9 @@ final class MeleeUIControlGroups {
 		if (bar == null) {
 			return;
 		}
-		final boolean off = (slot >= 0) && !bar.overColumn(screenX, screenY);
+		// A cinematic that takes the bar away under the finger leaves the group as it is.
+		final boolean off = (slot >= 0) && this.ui.cinematics.isInterfacePressable()
+				&& !bar.overColumn(screenX, screenY);
 		bar.setDragged(slot >= 0 && !drop ? slot : -1, off);
 		if (drop && off) {
 			final int group = ControlGroupBar.groupOfSlot(slot);

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.management.ManagementFactory;
@@ -191,28 +192,96 @@ class WorldStatusBarsTest {
 		assertEquals(height, bounds.height, 0.01f);
 	}
 
+	private com.badlogic.gdx.graphics.Color barColor(final int bar) {
+		return (com.badlogic.gdx.graphics.Color) TestObjects.get(this.bars.get(bar).getBarFrame(), "color");
+	}
+
+	@Test
+	void aHeroHiddenByAScriptHasNoBar() {
+		final RenderUnit hero = this.units.get(HERO);
+		TestObjects.set(this.ui.war3MapViewer, "units", new ArrayList<>(Arrays.asList(hero)));
+		TestObjects.set(this.ui, "dragSelectPreviewUnits", new java.util.HashSet<>());
+		this.frame.units.flags[HERO] |= UnitFrameState.VISIBLE_TO_LOCAL | UnitFrameState.SELECTABLE;
+		this.ui.heroBarIndex = 0;
+		this.tooltips.showStatusBars(false);
+		assertEquals(1, this.ui.heroBarIndex);
+
+		this.frame.units.flags[HERO] |= UnitFrameState.HIDDEN;
+		this.ui.heroBarIndex = 0;
+		this.tooltips.showStatusBars(false);
+		assertEquals(0, this.ui.heroBarIndex);
+	}
+
+	/** The bar, the name and the circle under the pointer go by this. */
+	@Test
+	void aUnitTouchedBeforeItWentAboardIsNotUnderThePointerAnyMore() {
+		final RenderUnit passenger = this.units.get(0);
+		this.frame.units.flags[0] |= UnitFrameState.VISIBLE_TO_LOCAL | UnitFrameState.SELECTABLE;
+		final MeleeUIInput input = new MeleeUIInput(this.ui);
+		assertTrue(input.isUnitSelectable(passenger));
+
+		this.frame.units.flags[0] |= UnitFrameState.HIDDEN;
+		assertFalse(input.isUnitSelectable(passenger));
+	}
+
+	@Test
+	void teamColoredBarsTakeTheColourTheOwnerIsShownWithAndKeepTheLengthOfTheLife() {
+		TestObjects.set(this.tooltips, "teamBarColors", new TeamBarColors(
+				index -> index == 1 ? new float[] { 0, 0.42f, 1 } : new float[] { 1, 0.03f, 0.03f }));
+		frame();
+		assertEquals(0.5f, barColor(0).r, 0.01f);
+		assertEquals(1f, barColor(0).g, 0.01f);
+		final com.badlogic.gdx.graphics.Color mana = new com.badlogic.gdx.graphics.Color(barColor(1));
+		final Rectangle length = new Rectangle(this.bars.get(0).getBarFrame().getRenderBounds());
+
+		GameOptions.get().setTeamColoredHealthBars(true);
+		frame();
+		assertEquals(1f, barColor(0).r, 0.01f);
+		assertEquals(0.03f, barColor(0).g, 0.01f);
+		assertEquals(length, this.bars.get(0).getBarFrame().getRenderBounds());
+		assertEquals(mana, barColor(1));
+
+		// the colour changed, as SetPlayerColor and SetUnitColor change it
+		TestObjects.set(this.units.get(0), "shownTeamColor", 1);
+		frame();
+		assertEquals(1f, barColor(0).b, 0.01f);
+		assertEquals(0f, barColor(0).r, 0.01f);
+	}
+
+	@Test
+	void darkTeamColoursAreLightenedForTheBlackBarAndBlackTurnsGrey() {
+		final float[][] team = { { 0, 0, 195 / 255f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+				{ 0, 0, 0 }, { 0, 0, 0 }, { 1, 0.99f, 0 }, { 0.58f, 0.59f, 0.59f } };
+		final TeamBarColors colors = new TeamBarColors(index -> team[index]);
+		assertEquals(TeamBarColors.MIN_LUMA, TeamBarColors.luma(colors.get(0)), 0.001f);
+		assertEquals(colors.get(0)[0], colors.get(0)[1], 0.001f);
+		assertEquals(0.58f, colors.get(1)[0], 0.001f);
+		assertEquals(0.99f, colors.get(7)[1], 0.001f);
+	}
+
 	@Test
 	void theBarsFollowTheirUnit() {
 		frame();
-		// 256 * 1.5 * 1000 / 2560 wide, the middle of the unit at 0.25 of the width
+		// 256 * 1.5 * 100 / 1440 wide, whatever the width of the interface, the middle of the unit at 0.25 of the width
+		final float width = 26.6667f;
 		final SimpleStatusBarFrame health = this.bars.get(30);
 		final SimpleStatusBarFrame mana = this.bars.get(31);
-		assertBounds(375 - 75, 50 + 4 + 16, 150, 16, health.getRenderBounds());
-		assertBounds(375 - 75, 50 + 4, 150, 16, mana.getRenderBounds());
-		assertBounds(300, 70, 150, 16, health.getBorderFrame().getRenderBounds());
-		assertBounds(303, 73, 144 * 0.75f, 10, health.getBarFrame().getRenderBounds());
+		assertBounds(375 - (width / 2), 50 + 4 + 16, width, 16, health.getRenderBounds());
+		assertBounds(375 - (width / 2), 50 + 4, width, 16, mana.getRenderBounds());
+		assertBounds(375 - (width / 2), 70, width, 16, health.getBorderFrame().getRenderBounds());
+		assertBounds(378 - (width / 2), 73, (width - 6) * 0.75f, 10, health.getBarFrame().getRenderBounds());
 
 		this.frame.units.hpFraction[15] = 0.5f;
 		this.units.get(15).location[0] = 0;
 		frame();
-		assertBounds(425, 70, 150, 16, health.getRenderBounds());
-		assertBounds(428, 73, 144 * 0.5f, 10, health.getBarFrame().getRenderBounds());
-		assertBounds(425, 54, 150, 16, mana.getRenderBounds());
+		assertBounds(500 - (width / 2), 70, width, 16, health.getRenderBounds());
+		assertBounds(503 - (width / 2), 73, (width - 6) * 0.5f, 10, health.getBarFrame().getRenderBounds());
+		assertBounds(500 - (width / 2), 54, width, 16, mana.getRenderBounds());
 
 		this.root.getRenderBounds().x = 40;
 		frame();
-		assertBounds(465, 70, 150, 16, health.getRenderBounds());
-		assertBounds(468, 73, 144 * 0.5f, 10, health.getBarFrame().getRenderBounds());
+		assertBounds(540 - (width / 2), 70, width, 16, health.getRenderBounds());
+		assertBounds(543 - (width / 2), 73, (width - 6) * 0.5f, 10, health.getBarFrame().getRenderBounds());
 	}
 
 	@Test

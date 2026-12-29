@@ -4,6 +4,7 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -32,6 +33,9 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 
 	private float totalGoldCharged = 0;
 	private float totalLumberCharged = 0;
+	/** The work done on a destroyed destructable so far. */
+	@SavedDefault("0")
+	private float rebuiltLife;
 
 	protected float goldPerUpdate = 0;
 	protected float lumberPerUpdate = 0;
@@ -66,6 +70,7 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		this.nextNotifyTick = 0;
 		this.totalGoldCharged = 0;
 		this.totalLumberCharged = 0;
+		this.rebuiltLife = 0;
 		setRates(target);
 		return innerReset(game, target, false);
 	}
@@ -75,6 +80,10 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 			final CUnit taru = (CUnit) target;
 			this.buildRates = setBuildRates(taru);
 			if (!this.buildRates) {
+				if (taru.getUnitType().getRepairTime() <= 0) {
+					noRates();
+					return;
+				}
 				this.goldPerUpdate = taru.getUnitType().getGoldRepairCost()
 						* (WarsmashConstants.SIMULATION_STEP_TIME / taru.getUnitType().getRepairTime())
 						* this.ability.getRepairCostRatio() / this.ability.getRepairTimeRatio();
@@ -88,6 +97,10 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		}
 		else if (target instanceof CDestructable) {
 			final CDestructable tard = (CDestructable) target;
+			if (tard.getDestType().getRepairTime() <= 0) {
+				noRates();
+				return;
+			}
 			this.goldPerUpdate = tard.getDestType().getGoldRepairCost()
 					* (WarsmashConstants.SIMULATION_STEP_TIME / tard.getDestType().getRepairTime())
 					* this.ability.getRepairCostRatio() / this.ability.getRepairTimeRatio();
@@ -99,10 +112,14 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 					/ this.ability.getRepairTimeRatio();
 		}
 		else {
-			this.goldPerUpdate = 0;
-			this.lumberPerUpdate = 0;
-			this.hpPerUpdate = 0;
+			noRates();
 		}
+	}
+
+	private void noRates() {
+		this.goldPerUpdate = 0;
+		this.lumberPerUpdate = 0;
+		this.hpPerUpdate = 0;
 	}
 
 	/** A building that is finished after the order was given is repaired at the speed and the price of a repair. */
@@ -180,6 +197,15 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 				return this;
 			}
 		}
+		else if ((this.target instanceof CDestructable) && ((CDestructable) this.target).isDead()) {
+			// 1.29: it has no life until this worker's work is complete, and a new order starts over
+			final CDestructable broken = (CDestructable) this.target;
+			this.rebuiltLife += this.hpPerUpdate;
+			if (this.rebuiltLife >= broken.getMaxLife()) {
+				broken.setLife(simulation, broken.getMaxLife());
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
+		}
 		else if (this.target instanceof CWidget) {
 			final CWidget targetWidget = (CWidget) this.target;
 			float newLifeValue = targetWidget.getLife() + this.hpPerUpdate;
@@ -230,7 +256,7 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 			if (this.castPoint == null) {
 				this.castPoint = new CExactExpiry();
 			}
-			this.castPoint.start(simulation, this.unit.getUnitType().getCastPoint());
+			this.castPoint.start(simulation, this.unit.getCastPoint());
 		}
 		playWorkAnimation();
 		if (this.castPoint.isDue(simulation) && this.castPoint.check(simulation, this::startWorkInStep)) {
@@ -265,12 +291,28 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 				&& !pay(simulation, this.goldPerUpdate > 0 ? 1 : 0, this.lumberPerUpdate > 0 ? 1 : 0)) {
 			return this.unit.pollNextOrderBehavior(simulation);
 		}
+		stopOthersRebuilding(simulation);
 		this.waitsForWork = false;
 		if (isWorking()) {
 			joinWork();
 		}
 		// else the worker has just arrived, and joins when its walk hands over to this behavior
 		return this;
+	}
+
+	/** Measured on 1.29: a broken bridge has one worker; the next to start on it stops the one before. */
+	private void stopOthersRebuilding(final CSimulation simulation) {
+		if (!(this.target instanceof CDestructable) || !((CDestructable) this.target).isDead()) {
+			return;
+		}
+		for (final CUnit worker : simulation.getUnits()) {
+			if ((worker != this.unit) && (worker.getCurrentBehavior() instanceof AbstractCBehaviorRepair)) {
+				final AbstractCBehaviorRepair work = (AbstractCBehaviorRepair) worker.getCurrentBehavior();
+				if ((work.target == this.target) && !work.waitsForWork) {
+					worker.beginBehavior(simulation, worker.pollNextOrderBehavior(simulation));
+				}
+			}
+		}
 	}
 
 	/** Measured on 1.29: work on a target at full life ends without a payment. */
@@ -339,6 +381,11 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
+		final CDestructable destructable = this.target.visit(AbilityTargetVisitor.DESTRUCTABLE);
+		if (destructable != null) {
+			// dead or not: the ability's targets say which
+			return destructable.canBeTargetedBy(simulation, this.unit, this.ability.getTargetsAllowed());
+		}
 		return this.target.visit(this.stillAliveVisitor.reset(simulation, this.unit, this.ability.getTargetsAllowed()));
 	}
 

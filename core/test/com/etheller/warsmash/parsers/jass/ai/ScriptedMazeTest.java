@@ -128,4 +128,22 @@ class ScriptedMazeTest {
 	void walkersWithoutCollisionAreCountedToo() throws Exception {
 		playedOut(false);
 	}
+
+	/** A script reads the new type of an upgrading building at once, on a melee map only when it is done. */
+	@Test
+	void theTypeOfAnUpgradingBuilding() throws Exception {
+		for (final boolean melee : new boolean[] { false, true }) {
+			final CSimulation game = newGame();
+			game.setMeleeMap(melee);
+			final ScriptedMap map = new ScriptedMap(game,
+					"globals\ninteger seen = 0\nendglobals\nfunction main takes nothing returns nothing\n"
+							+ "local unit u\ncall SetPlayerState(Player(0), ConvertPlayerState(1), 9999)\n"
+							+ "call SetPlayerState(Player(0), ConvertPlayerState(2), 9999)\n"
+							+ "set u = CreateUnit(Player(0), 'tow1', 2000, 2000, 270)\n"
+							+ "if IssueImmediateOrderById(u, 'tow2') then\nif GetUnitTypeId(u) == 'tow2' then\nset seen = 2\n"
+							+ "else\nset seen = 1\nendif\nendif\nendfunction\n");
+			ComputerPlayerNativesTest.run(game, 2);
+			assertEquals(melee ? 1 : 2, map.integer("seen"));
+		}
+	}
 }

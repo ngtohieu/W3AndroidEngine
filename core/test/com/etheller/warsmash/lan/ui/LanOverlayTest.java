@@ -11,10 +11,13 @@ import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.lan.LanPlay;
 import com.etheller.warsmash.launcher.LauncherStrings;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.lan.LanText;
+import com.etheller.warsmash.testing.OwnWords;
+import com.etheller.warsmash.units.DataTable;
 
 import net.warsmash.lan.LanGameSetup;
 import net.warsmash.lan.protocol.LanData.LagEntry;
@@ -111,12 +114,16 @@ class LanOverlayTest {
 	}
 
 	@Test
-	void theWindowAndTheLinesAreInTheLaunchersLanguage() throws IOException {
+	void theWindowAndTheLinesAreInTheGamesLanguageAndTheLobbyInTheLaunchers() throws IOException {
 		final LauncherStrings polish;
 		try (InputStream in = new FileInputStream("../android/res/values-pl/strings.xml")) {
 			polish = new LauncherStrings(in);
 		}
 		LauncherText.use(polish);
+		LauncherText.useLanguages(OwnWords::of);
+		final DataTable ini = new DataTable(null);
+		GameLanguage.apply(ini, "plPL");
+		GameLanguage.useInGame(ini);
 		try {
 			final String text = LanOverlay.textOf(window(12500));
 			assertTrue(text.startsWith("Oczekiwanie na graczy…|n|cff"), text);
@@ -132,6 +139,8 @@ class LanOverlayTest {
 		}
 		finally {
 			LauncherText.use((LauncherText.Source) null);
+			LauncherText.useLanguages(null);
+			GameLanguage.useInGame(new DataTable(null));
 		}
 	}
 }

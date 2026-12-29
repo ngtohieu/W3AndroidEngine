@@ -21,9 +21,13 @@ import com.badlogic.gdx.InputProcessor;
 public final class TouchInputRouter {
 	private static final String LOG_TAG = "WarsmashTouch";
 	private static final int SHIFT_SLOT = 10;
+	/** The radius of the ring that marks where a finger went down: it shows round the fingertip. */
+	private static final float TOUCH_MARK_DP = 28;
 	private static volatile TouchInputRouter installed;
 	private static volatile Interceptor interceptor;
 	private int shiftPointerId = -1;
+	/** The other fingers that came down on the held ring, one bit each: they are nothing up to their lift. */
+	private long stickExtraPointers;
 	private int arenaBarPointerId = -1;
 	/** The finger the console of the Hero Arena scheme took, -1 for none. */
 	private int arenaHudPointerId = -1;
@@ -60,12 +64,16 @@ public final class TouchInputRouter {
 	private final List<PointerEvent> frameEvents = new ArrayList<>();
 	private final BitSet drawnInterface = new BitSet();
 	private final BitSet drawnButton = new BitSet();
+	/** Of the event that is worked off: whether its finger went down on a button. */
+	private boolean pressedButton;
 	private volatile ControlScheme scheme;
 	private volatile boolean resetRequested;
 	/** Until the platform says there is none: a desktop has a mouse and never asks. */
 	private volatile boolean mouseAttached = true;
 	private volatile float magnetTapPx;
 	private volatile float hudScale;
+	private volatile float groupButtonScale;
+	private volatile MouseDirection mouseDirection = MouseDirection.AUTOMATIC;
 	private volatile TouchLayout touchLayout;
 	private volatile ArenaSettings arena;
 
@@ -83,6 +91,7 @@ public final class TouchInputRouter {
 		this.scheme = settings.controlScheme;
 		this.magnetTapPx = settings.magnetTapPx;
 		this.hudScale = settings.hudScale;
+		this.groupButtonScale = settings.groupButtonScale;
 		this.touchLayout = settings.touchLayout;
 		this.arena = settings.arena;
 		this.ring.setDeadZone(settings.arena.stickDeadZone());
@@ -251,6 +260,7 @@ public final class TouchInputRouter {
 
 	/** Lets go of a finger that the ring or the bar of the Hero Arena scheme holds. */
 	private void releaseArenaPointers() {
+		this.stickExtraPointers = 0;
 		this.ring.cancel();
 		endStick(currentTarget());
 		if (this.arenaBarPointerId != -1) {
@@ -315,6 +325,16 @@ public final class TouchInputRouter {
 		return router == null ? 0 : router.magnetTapPx;
 	}
 
+	/** How the motion of a captured mouse is turned; a change is live. */
+	public void setMouseDirection(final MouseDirection direction) {
+		this.mouseDirection = direction;
+	}
+
+	static MouseDirection mouseDirection() {
+		final TouchInputRouter router = installed;
+		return router == null ? MouseDirection.AUTOMATIC : router.mouseDirection;
+	}
+
 	/** Takes effect with the next game screen. */
 	public void setHudScale(final float scale) {
 		this.hudScale = Math.max(1, Math.min(TouchSettings.MAX_HUD_SCALE, scale));
@@ -324,6 +344,16 @@ public final class TouchInputRouter {
 	public static float hudScale() {
 		final TouchInputRouter router = installed;
 		return router == null ? 1 : router.hudScale;
+	}
+
+	public void setGroupButtonScale(final float scale) {
+		this.groupButtonScale = Math.max(1, Math.min(TouchSettings.MAX_GROUP_BUTTON_SCALE, scale));
+	}
+
+	/** How much larger than usual the control group buttons are to be, 1 for the usual size. */
+	public static float groupButtonScale() {
+		final TouchInputRouter router = installed;
+		return router == null ? 1 : router.groupButtonScale;
 	}
 
 	/** The Hero Arena settings; the game screens read them where they act, so a change is live. */
@@ -341,6 +371,12 @@ public final class TouchInputRouter {
 	public static ArenaSettings installedArenaSettings() {
 		final TouchInputRouter router = installed;
 		return router == null ? ArenaSettings.DEFAULTS : router.arena;
+	}
+
+	/** How long a finger rests on a button of the interface until that is a long press. */
+	public static long longPressMs() {
+		final TouchInputRouter router = installed;
+		return (router == null ? TouchSettings.defaults(1, ControlScheme.TOUCH) : router.settings).longPressMs;
 	}
 
 	public void setBoxHoldMs(final long boxHoldMs) {
@@ -450,7 +486,8 @@ public final class TouchInputRouter {
 		for (int i = 0; i < this.frameEvents.size(); i++) {
 			final PointerEvent event = this.frameEvents.get(i);
 			if (event.action == PointerEvent.Action.DOWN) {
-				this.doubleTap.setDrawn(this.drawnInterface.get(i), this.drawnButton.get(i));
+				this.pressedButton = this.drawnButton.get(i);
+				this.doubleTap.setDrawn(this.drawnInterface.get(i), this.pressedButton);
 			}
 			this.gestureMillis = event.timeMillis;
 			this.dispatching = true;
@@ -465,6 +502,9 @@ public final class TouchInputRouter {
 		this.recognizer.update(now);
 		this.doubleTap.update(now);
 		this.adapter.update(now);
+		if (!isTouched()) {
+			this.adapter.endHover();
+		}
 		this.penMouse.update(now);
 	}
 
@@ -575,20 +615,31 @@ public final class TouchInputRouter {
 			}
 			return true;
 		}
+		final long bit = 1L << (event.pointerId & 63);
 		if (event.action != PointerEvent.Action.DOWN) {
-			return false;
+			final boolean extra = (this.stickExtraPointers & bit) != 0;
+			if (ended) {
+				this.stickExtraPointers &= ~bit;
+			}
+			return extra;
 		}
+		this.stickExtraPointers &= ~bit;
 		final TouchTarget target = TouchTarget.of(processor);
 		if (target == null) {
 			return false;
 		}
-		if (!this.ring.isHeld() && target.touchRing(this.ringBox)) {
+		if (target.touchRing(this.ringBox)) {
 			this.ring.place(this.ringBox[0], this.ringBox[1], this.ringBox[2]);
-			if (this.ring.contains(event.x, event.y) && (this.ring.isDrawnAt(event.x, event.y)
-					|| !target.isOverClickableUi(Math.round(event.x), Math.round(event.y)))) {
-				this.ring.down(event.pointerId, event.x, event.y, event.timeMillis);
-				if (this.debugLog) {
-					Gdx.app.log(LOG_TAG, "ring held");
+			if (this.ring.takes(event.x, event.y, target)) {
+				if (this.ring.isHeld()) {
+					// A second contact of the thumb must not reach what the ring lies over.
+					this.stickExtraPointers |= bit;
+				}
+				else {
+					this.ring.down(event.pointerId, event.x, event.y, event.timeMillis);
+					if (this.debugLog) {
+						Gdx.app.log(LOG_TAG, "ring held");
+					}
 				}
 				return true;
 			}
@@ -693,6 +744,16 @@ public final class TouchInputRouter {
 		}
 	}
 
+	private void showTouch(final PointerEvent event) {
+		if ((event.action == PointerEvent.Action.DOWN) && (event.tool == PointerEvent.Tool.FINGER)
+				&& !this.pressedButton && !waitsForMouse(event)) {
+			final TouchTarget target = currentTarget();
+			if ((target != null) && (target.touchOverlaySlotAt(Math.round(event.x), Math.round(event.y)) < 0)) {
+				target.touchShown(event.x, event.y, TOUCH_MARK_DP * Math.max(1, this.displayDensity));
+			}
+		}
+	}
+
 	private static void scroll(final PointerEvent event) {
 		final InputProcessor processor = Gdx.input.getInputProcessor();
 		if (processor != null) {
@@ -713,6 +774,7 @@ public final class TouchInputRouter {
 			if (!this.palmFilter.accept(event) && !pen) {
 				return;
 			}
+			showTouch(event);
 			dispatchPenMouse(event);
 			return;
 		}
@@ -754,6 +816,7 @@ public final class TouchInputRouter {
 			if (this.debugLog && (event.action != PointerEvent.Action.MOVE)) {
 				Gdx.app.log(LOG_TAG, event.toString());
 			}
+			showTouch(event);
 			this.recognizer.onEvent(event);
 			break;
 		}

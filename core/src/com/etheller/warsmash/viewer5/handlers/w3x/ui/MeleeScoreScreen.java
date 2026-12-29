@@ -1,9 +1,11 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,6 +29,7 @@ import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -86,6 +89,12 @@ public class MeleeScoreScreen {
 	private static final float HERO_LEVEL_LEFT = 0.0193f;
 	private static final float HERO_ENTRY_WIDTH = 0.0233f;
 	private static final float HERO_GAP = 0.004f;
+
+	/**
+	 * What the screen is laid out from, by the kinds the data's frame files give them. The scroll bar and the replay
+	 * buttons are not in every version's files, and the screen does without them.
+	 */
+	private static final Map<String, Class<?>> PARTS = parts();
 
 	private final GameUI rootFrame;
 	private final Viewport uiViewport;
@@ -183,8 +192,32 @@ public class MeleeScoreScreen {
 		return texture;
 	}
 
+	private static Map<String, Class<?>> parts() {
+		final Map<String, Class<?>> parts = new LinkedHashMap<>();
+		parts.put("ScoreScreenOkButton", GlueTextButtonFrame.class);
+		for (final String model : new String[] { "RaceArt", "Background", "PageTab", "BarTop" }) {
+			parts.put("ScoreScreen" + model, SpriteFrame.class);
+		}
+		parts.put("ScoreScreenElapsedTimeValue", StringFrame.class);
+		parts.put("ScoreScreenTabTextSelected", StringFrame.class);
+		parts.put("ScoreScreenTeamsButton", UIFrame.class);
+		parts.put("ScoreScreenTeamColorButton", GlueButtonFrame.class);
+		for (int i = 0; i < COLUMN_KEYS.length; i++) {
+			parts.put("ScoreScreenTabText" + i, StringFrame.class);
+			parts.put("ScoreScreenTabButton" + i, GlueButtonFrame.class);
+		}
+		for (int columns = 4; columns <= 5; columns++) {
+			parts.put("ScoreScreen" + columns + "ColumnFrame", UIFrame.class);
+			for (int i = 0; i < columns; i++) {
+				parts.put("ScoreScreen" + columns + "ColumnButton" + i, CheckBoxFrame.class);
+			}
+		}
+		return Collections.unmodifiableMap(parts);
+	}
+
+	/** Once shown the screen stays until OK, whatever the scripts still hide or show in the step that ends the game. */
 	public boolean isVisible() {
-		return (this.frame != null) && this.frame.isVisible();
+		return this.frame != null;
 	}
 
 	/** Save Replay is shown after a game that was recorded; the saver keeps its replay and says whether it could. */
@@ -207,12 +240,51 @@ public class MeleeScoreScreen {
 		}
 	}
 
+	/** A game whose data has no such screen, or one of other parts, is left at once instead, as OK does it. */
 	public void show() {
 		this.simulationHold.accept(this::showHeld);
+		if (this.frame == null) {
+			this.onOk.run();
+		}
+	}
+
+	/** The screen as the data's frame files make it; null when a part it is laid out from is not in them. */
+	private AbstractUIFrame createParts() {
+		final UIFrame screen = this.rootFrame.createFrame("ScoreScreenFrame", this.rootFrame, 0, 0);
+		if (!(screen instanceof AbstractUIFrame)) {
+			Log.error("The game is left without its score screen: the data has no frame for it");
+			return null;
+		}
+		for (final Map.Entry<String, Class<?>> part : PARTS.entrySet()) {
+			if (!part.getValue().isInstance(this.rootFrame.getFrameByName(part.getKey(), 0))) {
+				Log.error("The game is left without its score screen: the data's one has no " + part.getKey());
+				this.rootFrame.remove(screen);
+				return null;
+			}
+		}
+		return (AbstractUIFrame) screen;
+	}
+
+	/** The screen is no part of the interface a script can hide, fade or scale as a whole. */
+	private void showWhole() {
+		if (this.rootFrame.isScriptHidden()) {
+			this.rootFrame.setScriptHidden(false);
+		}
+		if (this.rootFrame.getRenderAlpha() != 1f) {
+			this.rootFrame.setRenderAlpha(1f);
+		}
+		if (this.rootFrame.getRenderScale() != 1f) {
+			this.rootFrame.setRenderScale(1f);
+		}
+		if (!this.frame.isVisible()) {
+			this.frame.setScriptHidden(false);
+			this.frame.setVisible(true);
+		}
 	}
 
 	/** The step that ends the game goes on to its end, and what its scripts still show stays behind the screen. */
 	void stayAlone(final UIFrame cursor) {
+		showWhole();
 		final List<UIFrame> children = this.rootFrame.getChildFrames();
 		for (int i = 0; i < children.size(); i++) {
 			final UIFrame child = children.get(i);
@@ -233,7 +305,11 @@ public class MeleeScoreScreen {
 		for (final UIFrame child : new ArrayList<>(root.getChildFrames())) {
 			child.setVisible(false);
 		}
-		this.frame = (AbstractUIFrame) root.createFrame("ScoreScreenFrame", root, 0, 0);
+		this.frame = createParts();
+		if (this.frame == null) {
+			return;
+		}
+		showWhole();
 		this.frame.setSetAllPoints(true);
 		final List<ScoreEntry> players = this.players;
 		final String raceArt = takeSnapshot(players);
@@ -329,6 +405,21 @@ public class MeleeScoreScreen {
 		this.frame.positionBounds(root, this.uiViewport);
 	}
 
+	private boolean leftNetworkGame;
+
+	/** The local player left a network game by their own choice. */
+	void setLeftNetworkGame() {
+		this.leftNetworkGame = true;
+	}
+
+	/**
+	 * Leaving keeps a result already given, otherwise it is a defeat. A player who leaves a network game closes its link
+	 * at once, so the step that would give the result never reaches their own game.
+	 */
+	static CPlayerGameResult ownResult(final CPlayerGameResult removed, final boolean leftNetworkGame) {
+		return (removed == null) && leftNetworkGame ? CPlayerGameResult.DEFEAT : removed;
+	}
+
 	/** Copies the rows, hero lists, race art and elapsed time; the screen reads only the copy afterwards. */
 	private String takeSnapshot(final List<ScoreEntry> entries) {
 		final List<CPlayer> shown = shownPlayers();
@@ -337,7 +428,8 @@ public class MeleeScoreScreen {
 			entries.add(new ScoreEntry(player, heroes.get(player)));
 		}
 		this.elapsed = elapsedTime(this.simulation.getGameTurnTick() * WarsmashConstants.SIMULATION_STEP_TIME);
-		return raceArt(this.simulation.getPlayer(this.localPlayerIndex),
+		final CPlayer localPlayer = this.simulation.getPlayer(this.localPlayerIndex);
+		return raceArt(localPlayer, ownResult(localPlayer.getRemovedResult(), this.leftNetworkGame),
 				this.simulation.getGameData().getGameVersion());
 	}
 
@@ -356,8 +448,7 @@ public class MeleeScoreScreen {
 	}
 
 	// The frame has no art of its own: the local player's victory scene for its race, or the defeat scene.
-	private static String raceArt(final CPlayer player, final int gameVersion) {
-		final CPlayerGameResult result = player.getRemovedResult();
+	private static String raceArt(final CPlayer player, final CPlayerGameResult result, final int gameVersion) {
 		if (result == CPlayerGameResult.DEFEAT) {
 			return "UI\\Glues\\ScoreScreen\\ScoreScreen-Defeat\\ScoreScreen-Defeat.mdl";
 		}

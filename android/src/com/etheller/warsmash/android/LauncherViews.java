@@ -39,8 +39,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.FittedLine;
+import com.etheller.warsmash.launcher.QuestionLayout;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.MapFilter;
 import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapListCache;
@@ -134,9 +136,19 @@ abstract class LauncherViews {
 				return;
 			}
 			final TextPaint paint = new TextPaint(view.getPaint());
-			paint.setTextSize(full);
-			final float wide = paint.measureText(shown, 0, shown.length());
-			final float size = wide <= room ? full : Math.max(full * smallest, full * room / wide);
+			// Scaling by the missing share alone can leave it a little too wide, and then it is cut anyway.
+			final float size = FittedLine.size(new QuestionLayout.Measure() {
+				@Override
+				public float height(final String text, final float width, final float textSize) {
+					throw new UnsupportedOperationException();
+				}
+
+				@Override
+				public float width(final String text, final float textSize) {
+					paint.setTextSize(textSize);
+					return paint.measureText(text);
+				}
+			}, shown.toString(), room, full, smallest);
 			if (Math.abs(size - view.getTextSize()) > 0.5f) {
 				view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
 			}
@@ -330,7 +342,8 @@ abstract class LauncherViews {
 	FrameLayout framed(final FrameLayout parent, final float x, final float y, final float w, final float h) {
 		final FrameLayout panel = new FrameLayout(this.activity);
 		panel.setBackground(panelFrame(this.activity.board.pageFrame,
-				this.activity.art.reforged() ? Color.argb(0xDB, 0x0E, 0x0C, 0x0A) : Color.argb(0xC7, 0, 0, 0)));
+				this.activity.art.forsaken() ? Color.argb(0xDB, 0x07, 0x10, 0x0D)
+						: this.activity.art.reforged() ? Color.argb(0xDB, 0x0E, 0x0C, 0x0A) : Color.argb(0xC7, 0, 0, 0)));
 		place(parent, panel, x, y, w, h);
 		return panel;
 	}
@@ -465,7 +478,8 @@ abstract class LauncherViews {
 		final MapFolders.Folder open = MapFolders.open(top, this.activity.preferences.getString(key, null), chosen);
 		list.clear();
 		int chosenRow = -1;
-		for (final MapFolders.Row line : MapFolders.view(open, MapFolders::all)) {
+		final List<MapFolders.Row> lines = this.activity.mapFilter.rows(top, open);
+		for (final MapFolders.Row line : lines) {
 			if (line.kind == MapFolders.Kind.MAP) {
 				final int place = list.count();
 				list.add(px(rowH), () -> {
@@ -490,9 +504,60 @@ abstract class LauncherViews {
 						() -> fillFolderList(list, top, key, chosenMap, rowH, mapRows, chosenMaps, skippedRows));
 			}
 		}
+		if (this.activity.mapFilter.isActive() && !MapFilter.hasMaps(lines)) {
+			list.add(px(rowH), () -> {
+				final TextView none = text(getString(R.string.mapdl_no_results), this.activity.board.body,
+						this.activity.art.text2());
+				none.setPadding(px(8), 0, px(8), 0);
+				none.setGravity(Gravity.CENTER_VERTICAL);
+				return none;
+			});
+		}
 		list.rowsAdded();
 		list.choose(chosenRow);
 		return chosenRow;
+	}
+
+	/** How much of a map list's place its search field and players menu take, with the gap under them. */
+	float mapFilterHeight() {
+		return this.activity.board.tablet ? 92 : 78;
+	}
+
+	/** The search field and the players menu over a map list; the list is filled again after every change. */
+	void mapFilterBar(final FrameLayout parent, final List<GameCatalog.MapEntry> maps, final float x, final float y,
+			final float w, final Runnable fill) {
+		final boolean t = this.activity.board.tablet;
+		final MapFilter filter = this.activity.mapFilter;
+		final float h = mapFilterHeight() - (t ? 12 : 6);
+		final float menuW = t ? 190 : 140;
+		final EditText field = nameField(t ? 32 : 24);
+		field.setHint(R.string.mapdl_search);
+		field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+		field.setFilters(new InputFilter[] { new InputFilter.LengthFilter(60) });
+		field.setText(filter.text());
+		afterTextChanged(field, () -> {
+			filter.setText(field.getText().toString());
+			fill.run();
+		});
+		place(parent, field, x, y, w - menuW - 8, h);
+		final int[] choices = filter.playerChoices(maps);
+		final String any = glueLabel("PLAYERS", getString(R.string.glue_players)).toString();
+		place(parent, dropdown(MapFilter.playerLabels(choices, any), filter.chosenPlayers(choices), true, h, t ? 32 : 24,
+				choice -> {
+					filter.setPlayers(choices[choice]);
+					fill.run();
+				}), (x + w) - menuW, y, menuW, h);
+	}
+
+	/** Scrolls the list a row list lies in back to its top. */
+	static void toTop(final RowList list) {
+		View scrolled = list;
+		while ((scrolled != null) && !(scrolled instanceof ScrollView)) {
+			scrolled = scrolled.getParent() instanceof View ? (View) scrolled.getParent() : null;
+		}
+		if (scrolled != null) {
+			scrolled.scrollTo(0, 0);
+		}
 	}
 
 	/** Adds a folder row to a list; tapped, its folder is kept under the key and the list filled again from its top. */
@@ -502,13 +567,7 @@ abstract class LauncherViews {
 		list.add(px(way ? rowH * 0.55f : rowH), () -> folderRow(line, way && line.target.equals(open), rowH, id -> {
 			this.activity.preferences.edit().putString(key, id).apply();
 			fill.run();
-			View scrolled = list;
-			while ((scrolled != null) && !(scrolled instanceof ScrollView)) {
-				scrolled = scrolled.getParent() instanceof View ? (View) scrolled.getParent() : null;
-			}
-			if (scrolled != null) {
-				scrolled.scrollTo(0, 0);
-			}
+			toTop(list);
 		}));
 	}
 

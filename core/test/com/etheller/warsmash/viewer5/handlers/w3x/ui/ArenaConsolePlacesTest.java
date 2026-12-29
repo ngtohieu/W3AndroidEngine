@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -15,6 +16,7 @@ import com.badlogic.gdx.graphics.Texture;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
 import com.etheller.warsmash.input.touch.TouchHudLayout.Element;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
 
 /** The Hero Arena console is laid out only when something it goes by has changed, and then at once. */
 class ArenaConsolePlacesTest {
@@ -44,10 +46,27 @@ class ArenaConsolePlacesTest {
 				console.layout();
 				final float[] after = places(console);
 				assertFalse(Arrays.equals(before, after), change.getKey());
-				TestObjects.set(console, "laidOutFrom", new float[16]);
+				TestObjects.set(console, "laidOutFrom", new float[19]);
 				console.layout();
 				assertArrayEquals(places(console), after, change.getKey());
 			}
+		}
+	}
+
+	@Test
+	void theFrameFollowsTheItemSlotsOfTheShownUnit() throws IOException {
+		try (HudStage hud = new HudStage(2400, 1080, 100, HudStage.Data.WIDE, true, 3)) {
+			final HeroArenaHud console = (HeroArenaHud) TestObjects.get(hud.stage.ui, "arenaHud");
+			final ArenaHudModel unit = new ArenaHudModel();
+			TestObjects.set(console, "model", unit);
+			unit.itemCapacity = 6;
+			hud.resize(2208, 1840);
+			console.layout();
+			final float wide = console.hudLayout().hp[2];
+			unit.itemCapacity = 0;
+			TestObjects.set(console, "laidOutFrom", new float[19]);
+			console.layout();
+			assertTrue(console.hudLayout().hp[2] < wide);
 		}
 	}
 

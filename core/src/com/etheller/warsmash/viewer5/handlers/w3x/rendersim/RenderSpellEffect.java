@@ -31,6 +31,8 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 	private int animationQueueIndex;
 	private List<Sequence> sequences;
 	private boolean killWhenDone = true;
+	/** The unit it is attached to, whose vertex alpha it follows; null for an effect on anything else. */
+	private RenderUnit hostUnit;
 	/** A script made it: what it shows stays after its stand animation ends, until the script destroys it. */
 	private boolean heldUntilDestroyed;
 	private boolean removedWithoutDeath;
@@ -126,6 +128,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		if (this.waiting) {
 			return false;
 		}
+		followHostAlpha();
 		if ((this.modelInstance.scene == null) && this.killWhenDone && (this.ending || !this.heldUntilDestroyed)) {
 			// It left the scene with the unit it was on: its clock stands, so its animations would never end.
 			this.lastLocalZ = this.modelInstance.localLocation.z;
@@ -168,6 +171,17 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		}
 		playNextAnimation();
 		return everythingDone;
+	}
+
+	public void setHostUnit(final RenderUnit hostUnit) {
+		this.hostUnit = hostUnit;
+	}
+
+	/** Measured on 1.29: the geosets of an effect on a unit of no vertex alpha are gone with it. */
+	void followHostAlpha() {
+		if (this.hostUnit != null) {
+			this.modelInstance.setGeosetsHidden(this.hostUnit.instance.vertexColor[3] == 0);
+		}
 	}
 
 	/** All that is left is the death animation, which plays only once the script destroys the effect. */
@@ -224,6 +238,25 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.modelInstance = null;
 		this.sequences = Collections.emptyList();
 		return true;
+	}
+
+	/** Ends it now: no death animation is played and no particle stays. */
+	public void removeAtOnce() {
+		if ((this.modelInstance == null) || this.waiting) {
+			removeWithoutDeath();
+			return;
+		}
+		if (this.modelInstance.parent != null) {
+			this.modelInstance.setParent(null);
+		}
+		if (this.modelInstance.scene != null) {
+			this.viewer.worldScene.removeInstance(this.modelInstance);
+		}
+		this.modelInstance.retire();
+		this.lastLocalZ = this.modelInstance.localLocation.z;
+		this.modelInstance = null;
+		this.sequences = Collections.emptyList();
+		this.ending = true;
 	}
 
 	public void setAnimations(final PrimaryTag[] animations, final boolean killWhenDone) {

@@ -28,6 +28,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.BuildInfo;
+import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
@@ -62,9 +63,7 @@ class ReplayCompatibilityTest {
 		try {
 			final AtomicReference<List<GameCatalog.ReplayEntry>> answer = new AtomicReference<>();
 			catalog.replays(answer::set);
-			for (int i = 0; (i < 400) && (answer.get() == null); i++) {
-				Thread.sleep(25);
-			}
+			Waiting.until(() -> answer.get() != null);
 			assertNotNull(answer.get());
 			return answer.get();
 		}
@@ -156,7 +155,7 @@ class ReplayCompatibilityTest {
 	}
 
 	private String problemInTheMenu(final String name) {
-		return ReplayProblemText.ofFile(
+		return ReplayProblemText.ofFile(LauncherText::get,
 				new FileHandle(new File(this.temp, GameReplays.FOLDER + "/" + name + GameReplays.EXTENSION)),
 				new FolderDataSource(new File(this.temp, "data").toPath()), new DataTable(StringBundle.EMPTY), "other version");
 	}
@@ -280,7 +279,9 @@ class ReplayCompatibilityTest {
 		for (final GameCatalog.ReplayEntry entry : replays()) {
 			assertFalse(entry.playable(), entry.name);
 			assertFalse(entry.canTryAnyway(), entry.name);
-			final String problem = entry.name.equals("Newer") ? "other version" : LauncherText.get("replay_damaged");
+			// The data's text for another version asks whether to play anyway, which such a file cannot.
+			final String problem = LauncherText
+					.get(entry.name.equals("Newer") ? "replay_other_version" : "replay_damaged");
 			assertEquals(problem, entry.problemText("other version"));
 			assertEquals(problem, problemInTheMenu(entry.name));
 		}

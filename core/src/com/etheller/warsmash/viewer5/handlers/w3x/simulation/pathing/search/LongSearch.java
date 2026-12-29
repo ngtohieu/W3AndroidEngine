@@ -18,7 +18,8 @@ public final class LongSearch {
 	private int[] costs;
 	private int[] parents;
 	private int[] places;
-	private boolean[] throughGate;
+	/** The way gate the way comes through to each node, NO_NODE for none. */
+	private int[] throughGate;
 	private int stamp;
 
 	private TerrainSquares squares;
@@ -30,6 +31,8 @@ public final class LongSearch {
 	private int currentY;
 
 	private boolean reached;
+	private boolean watchesScripts;
+	private boolean metScripted;
 	private int nodesTaken;
 	private int[] way = new int[64];
 	private int wayLength;
@@ -49,7 +52,7 @@ public final class LongSearch {
 			final int nodeLimit, final WayGateEdges gates) {
 		begin(terrain, toX, toY);
 		final int start = terrain.getNode(startX, startY);
-		add(start, startX, startY, 0, NO_NODE, false);
+		add(start, startX, startY, 0, NO_NODE, NO_NODE);
 		if ((startX == toX) && (startY == toY)) {
 			this.reached = true;
 			collectWay(start);
@@ -88,13 +91,15 @@ public final class LongSearch {
 		this.goalY = toY;
 		this.reached = false;
 		this.nodesTaken = 0;
+		this.watchesScripts = terrain.hasScripted();
+		this.metScripted = false;
 		final int count = this.width * terrain.getHeight();
 		if (this.stamps.length < count) {
 			this.stamps = new int[count];
 			this.costs = new int[count];
 			this.parents = new int[count];
 			this.places = new int[count];
-			this.throughGate = new boolean[count];
+			this.throughGate = new int[count];
 			this.stamp = 0;
 		}
 		if (++this.stamp == 0) {
@@ -128,14 +133,11 @@ public final class LongSearch {
 		enterCorner(x - 1, y - 1, x, y);
 		if (gates != null) {
 			for (int i = 0; i < gates.size(); i++) {
-				if ((this.squares.getSquareX(gates.getMinCellX(i)) < endX)
-						&& (this.squares.getSquareY(gates.getMinCellY(i)) < endY)
-						&& (this.squares.getSquareX(gates.getMaxCellX(i)) >= x)
-						&& (this.squares.getSquareY(gates.getMaxCellY(i)) >= y)) {
+				if (this.squares.touchesGate(this.current, gates, i)) {
 					final int toX = this.squares.getSquareX(gates.getToCellX(i));
 					final int toY = this.squares.getSquareY(gates.getToCellY(i));
 					if (this.squares.isOpen(toX, toY)) {
-						enter(toX, toY, true);
+						enter(toX, toY, i);
 					}
 				}
 			}
@@ -151,21 +153,24 @@ public final class LongSearch {
 
 	private void enter(final int x, final int y) {
 		if (this.squares.isOpen(x, y)) {
-			enter(x, y, false);
+			enter(x, y, NO_NODE);
+		}
+		else if (this.watchesScripts && !this.metScripted && this.squares.isScripted(x, y)) {
+			this.metScripted = true;
 		}
 	}
 
-	private void enter(final int x, final int y, final boolean gate) {
+	private void enter(final int x, final int y, final int gate) {
 		final int node = this.squares.getNode(x, y);
 		final int before = this.costs[this.current];
 		if (this.stamps[node] != this.stamp) {
-			add(node, x, y, before + (gate ? PathSearchConstants.WAY_GATE_COST
+			add(node, x, y, before + ((gate != NO_NODE) ? PathSearchConstants.WAY_GATE_COST
 					: measure(x - this.currentX, y - this.currentY)), this.current, gate);
 			return;
 		}
 		final int placeX = this.places[node] % this.width;
 		final int placeY = this.places[node] / this.width;
-		final int cost = before + (gate ? PathSearchConstants.WAY_GATE_COST
+		final int cost = before + ((gate != NO_NODE) ? PathSearchConstants.WAY_GATE_COST
 				: measure(placeX - this.currentX, placeY - this.currentY));
 		if (cost < this.costs[node]) {
 			this.costs[node] = cost;
@@ -175,7 +180,7 @@ public final class LongSearch {
 		}
 	}
 
-	private void add(final int node, final int x, final int y, final int cost, final int parent, final boolean gate) {
+	private void add(final int node, final int x, final int y, final int cost, final int parent, final int gate) {
 		this.stamps[node] = this.stamp;
 		this.places[node] = (y * this.width) + x;
 		this.costs[node] = cost;
@@ -223,7 +228,17 @@ public final class LongSearch {
 
 	/** Whether the way comes to the node through a way gate of the node before. */
 	public boolean isThroughGate(final int index) {
+		return this.throughGate[getWayNode(index)] != NO_NODE;
+	}
+
+	/** The gate of {@link #isThroughGate}. */
+	public int getGate(final int index) {
 		return this.throughGate[getWayNode(index)];
+	}
+
+	/** Whether the search came to closed ground beside cells that a script has changed. */
+	public boolean hasMetScripted() {
+		return this.metScripted;
 	}
 
 	/** Cost of the whole way. */

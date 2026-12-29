@@ -25,13 +25,15 @@ import com.badlogic.gdx.utils.JsonWriter;
 import com.etheller.warsmash.util.KeptFile;
 import com.etheller.warsmash.util.ProgramLock;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
 /**
  * What a profile has reached: account experience and level, the mastery of each mission and campaign, and the weighted
  * wins that raise the player's icon. All of it is worked out from the match log by {@link #rebuild}, which gives the
  * same result for the same games every time; the progress file is only a copy of it, kept so that the launcher does
- * not read the whole log to show a number. Only the highest tier a campaign has reached and the times of the
- * achievements are taken over from the earlier progress, as those are never taken back.
+ * not read the whole log to show a number. The highest tiers and the times of the achievements are taken over from the
+ * earlier progress, as those are never taken back, and so is what the game data told of the campaigns: other data may
+ * be chosen that do not know them.
  */
 public final class ProfileProgress {
 	public static final String FILE = "progress.json";
@@ -54,6 +56,31 @@ public final class ProfileProgress {
 		public ZoneId zone = ZoneOffset.UTC;
 		/** The achievements the game data defines; without them none is worked out and only the earlier ones stay. */
 		public AchievementDefs achievements;
+		/** What an earlier progress knows of the campaigns, for one worked out without it; may be null. */
+		ProfileProgress remembered;
+
+		/** What the data tell, as a sum: a progress made with other data is worked out again. */
+		private long dataKnown() {
+			long sum = 1 + (31L * this.missionCounts.hashCode());
+			if (this.catalog != null) {
+				for (final CampaignCatalog.Entry entry : this.catalog.getEntries()) {
+					for (final CampaignMission mission : entry.getMissions(true)) {
+						sum = (31 * sum) + (entry.getProgressSection() + mission.getMapFilename()).hashCode();
+					}
+				}
+			}
+			if (this.achievements != null) {
+				for (final AchievementDefs.Def def : this.achievements.all()) {
+					sum = (31 * sum) + def.id;
+				}
+			}
+			return sum;
+		}
+
+		/** Whether there are no game data to learn anything from. */
+		private boolean withoutData() {
+			return (this.catalog == null) && this.missionCounts.isEmpty();
+		}
 	}
 
 	/** A campaign's standing. */
@@ -69,6 +96,16 @@ public final class ProfileProgress {
 	public AccountXp.Level level = AccountXp.levelOf(0);
 	/** The missions of the campaigns that have mastery, by map key. */
 	public final Map<String, CampaignMastery.Mission> missions = new TreeMap<>();
+	/** The missions of each campaign any game data had, by {@code edition:campaign}. */
+	public final Map<String, Integer> missionCounts = new TreeMap<>();
+	/** The map keys of the missions the log names in an older way, by {@link ProfileGame#olderKey}. */
+	private final Map<String, String> missionNames = new TreeMap<>();
+	/** The highest tier all the campaigns together ever had. */
+	public int highestTier;
+	/** {@link Inputs#dataKnown} of the data the progress was made with; 0 for one an earlier launcher made. */
+	private long dataKnown;
+	/** What had been reached when the log lost games; null while it has them all. */
+	private ProfileProgress lost;
 	/** The standing of each campaign, by {@code edition:campaign}. */
 	public final Map<String, Campaign> campaigns = new TreeMap<>();
 	/** The wins that count for the icon, by race, and in all. */
@@ -165,6 +202,8 @@ public final class ProfileProgress {
 		}
 		progress.achievementsCounted = inputs.achievements != null;
 		progress.zone = inputs.zone;
+		progress.dataKnown = inputs.dataKnown();
+		progress.remember(games, inputs, previous != null ? previous : inputs.remembered);
 		final List<ProfileGame> ordered = new ArrayList<>(games);
 		// A stable sort: games of the same time keep the order they were logged in.
 		Collections.sort(ordered, new Comparator<ProfileGame>() {
@@ -221,10 +260,67 @@ public final class ProfileProgress {
 			}
 		}
 		progress.xp = xp;
-		progress.level = AccountXp.levelOf(xp);
+		progress.keepLost(previous != null ? previous : inputs.remembered,
+				(previous != null) && (games.size() < previous.rebuiltFrom));
+		progress.level = AccountXp.levelOf(progress.xp);
 		progress.rateCampaigns(inputs, previous);
 		progress.settleAchievements(inputs, engine, previous);
 		return progress;
+	}
+
+	/** Takes over what the data tell of the campaigns and what the earlier progress knows of those they do not have. */
+	private void remember(final List<ProfileGame> games, final Inputs inputs, final ProfileProgress earlier) {
+		this.missionCounts.putAll(inputs.missionCounts);
+		for (final ProfileGame game : games) {
+			if (!game.olderKey.isEmpty() && CampaignKeys.isCanonical(game.mapKey)) {
+				this.missionNames.put(game.olderKey, game.mapKey);
+			}
+		}
+		if (earlier != null) {
+			this.missionNames.putAll(earlier.missionNames);
+			for (final Map.Entry<String, Integer> count : earlier.missionCounts.entrySet()) {
+				this.missionCounts.merge(count.getKey(), count.getValue(), Math::max);
+			}
+			this.highestTier = earlier.highestTier;
+		}
+	}
+
+	/** Gives the missions the log names in an older way the keys they had when the data knew them. */
+	private void nameMissions(final List<ProfileGame> games) {
+		boolean named = false;
+		for (final ProfileGame game : games) {
+			final String key = game.olderKey.isEmpty() ? null : this.missionNames.get(game.olderKey);
+			if ((key != null) && !key.equals(game.mapKey)) {
+				game.mapKey = key;
+				named = true;
+			}
+		}
+		if (named) {
+			ProfileGame.markContinued(games);
+		}
+	}
+
+	/**
+	 * Games that are in the log no more (it and its copy were damaged) lower nothing: what had been reached with them
+	 * stays until the games there are reach more.
+	 */
+	private void keepLost(final ProfileProgress earlier, final boolean fewerGames) {
+		this.lost = earlier == null ? null : fewerGames ? earlier : earlier.lost;
+		if (this.lost == null) {
+			return;
+		}
+		this.xp = Math.max(this.xp, this.lost.xp);
+		this.weightedWinsTotal = Math.max(this.weightedWinsTotal, this.lost.weightedWinsTotal);
+		for (int i = 0; i < RACES; i++) {
+			this.weightedWins[i] = Math.max(this.weightedWins[i], this.lost.weightedWins[i]);
+			this.seriesWins[i] = Math.max(this.seriesWins[i], this.lost.seriesWins[i]);
+		}
+		for (final Map.Entry<String, CampaignMastery.Mission> entry : this.lost.missions.entrySet()) {
+			final CampaignMastery.Mission mission = this.missions.get(entry.getKey());
+			if ((mission == null) || (mission.victories() < entry.getValue().victories())) {
+				this.missions.put(entry.getKey(), entry.getValue());
+			}
+		}
 	}
 
 	/** A sum of all that counts in the games, the same in whatever order they are. */
@@ -269,6 +365,7 @@ public final class ProfileProgress {
 			this.achievementGames.putAll(previous.achievementGames);
 			this.unseen.addAll(previous.unseen);
 			this.pending.addAll(previous.pending);
+			this.achievementCounters.putAll(previous.achievementCounters);
 		}
 		if (engine != null) {
 			final AchievementDefs defs = inputs.achievements;
@@ -281,7 +378,12 @@ public final class ProfileProgress {
 				if (unlocked && ((previous == null) || !previous.isUnlocked(def.id))) {
 					fresh.add(def.id);
 				}
-				final double[] counter = engine.counter(def);
+				double[] counter = engine.counter(def);
+				final double[] earlier = this.achievementCounters.get(def.id);
+				if ((earlier != null) && ((counter[1] <= 0) || (Math.min(counter[0], counter[1]) < earlier[0]))) {
+					// The data do not have all the campaigns it counts.
+					counter = earlier;
+				}
 				if (counter[1] > 0) {
 					this.achievementCounters.put(def.id, unlocked ? new double[] { counter[1], counter[1] }
 							: new double[] { Math.min(counter[0], counter[1]), counter[1] });
@@ -481,16 +583,23 @@ public final class ProfileProgress {
 		final ProfileProgress result = filesNumbers ? file : this;
 		final ProfileProgress other = filesNumbers ? this : file;
 		for (final Map.Entry<String, Campaign> entry : other.campaigns.entrySet()) {
-			final Campaign campaign = result.campaigns.get(entry.getKey());
+			final Campaign campaign = result.campaigns.putIfAbsent(entry.getKey(), entry.getValue());
 			if (campaign != null) {
 				campaign.highestTier = Math.max(campaign.highestTier, entry.getValue().highestTier);
 			}
-			else if (entry.getValue().highestTier > 0) {
-				final Campaign kept = new Campaign();
-				kept.highestTier = entry.getValue().highestTier;
-				kept.missions = entry.getValue().missions;
-				result.campaigns.put(entry.getKey(), kept);
-			}
+		}
+		for (final Map.Entry<String, Integer> count : other.missionCounts.entrySet()) {
+			result.missionCounts.merge(count.getKey(), count.getValue(), Math::max);
+		}
+		for (final Map.Entry<String, String> name : other.missionNames.entrySet()) {
+			result.missionNames.putIfAbsent(name.getKey(), name.getValue());
+		}
+		for (final Map.Entry<Integer, double[]> counter : other.achievementCounters.entrySet()) {
+			result.achievementCounters.putIfAbsent(counter.getKey(), counter.getValue());
+		}
+		result.highestTier = Math.max(result.highestTier, other.highestTier);
+		if ((other.lost != null) && ((result.lost == null) || (result.lost.xp < other.lost.xp))) {
+			result.lost = other.lost;
 		}
 		for (final Map.Entry<String, Long> entry : other.achievements.entrySet()) {
 			if (!result.achievements.containsKey(entry.getKey())) {
@@ -538,7 +647,13 @@ public final class ProfileProgress {
 
 	private void rateCampaigns(final Inputs inputs, final ProfileProgress previous) {
 		final Map<String, Map<String, CampaignMastery.Mission>> byCampaign = new TreeMap<>();
+		boolean unnamed = false;
 		for (final Map.Entry<String, CampaignMastery.Mission> entry : this.missions.entrySet()) {
+			if (!CampaignKeys.isCanonical(entry.getKey())) {
+				// Its campaign is told when the data have it.
+				unnamed = true;
+				continue;
+			}
 			final String key = ProfileGame.campaignOf(entry.getKey());
 			Map<String, CampaignMastery.Mission> group = byCampaign.get(key);
 			if (group == null) {
@@ -548,27 +663,48 @@ public final class ProfileProgress {
 			group.put(entry.getKey(), entry.getValue());
 		}
 		for (final Map.Entry<String, Map<String, CampaignMastery.Mission>> entry : byCampaign.entrySet()) {
-			final Integer counted = inputs.missionCounts.get(entry.getKey());
+			final Campaign earlier = previous == null ? null : previous.campaigns.get(entry.getKey());
+			if ((earlier != null) && (previous.dataKnown == 0)) {
+				this.missionCounts.merge(entry.getKey(), earlier.missions, Math::max);
+			}
+			final Integer counted = this.missionCounts.get(entry.getKey());
 			final int count = counted != null ? Math.max(counted, entry.getValue().size()) : entry.getValue().size();
 			final Campaign campaign = new Campaign();
 			campaign.missions = count;
 			campaign.rating = CampaignMastery.rating(entry.getValue().values(), count);
 			campaign.tier = CampaignMastery.tier(entry.getValue(), count);
-			final Campaign earlier = previous == null ? null : previous.campaigns.get(entry.getKey());
-			campaign.highestTier = Math.max(campaign.tier, earlier == null ? 0 : earlier.highestTier);
+			if (unnamed && (earlier != null)) {
+				// Some of its missions may be among those without a name.
+				campaign.rating = Math.max(campaign.rating, earlier.rating);
+				campaign.tier = Math.max(campaign.tier, earlier.tier);
+			}
+			// Without a count the missions played are all that is known of the campaign, not all there is to win.
+			campaign.highestTier = Math.max(counted == null ? 0 : campaign.tier, earlier == null ? 0 : earlier.highestTier);
 			this.campaigns.put(entry.getKey(), campaign);
 		}
 		if (previous != null) {
-			// A campaign that has no game any more (the log was cut) keeps the highest tier it had.
+			// A campaign whose games are not known by these data, or are in the log no more, stays as it was.
 			for (final Map.Entry<String, Campaign> entry : previous.campaigns.entrySet()) {
-				if (!this.campaigns.containsKey(entry.getKey()) && (entry.getValue().highestTier > 0)) {
-					final Campaign kept = new Campaign();
-					kept.highestTier = entry.getValue().highestTier;
-					kept.missions = entry.getValue().missions;
-					this.campaigns.put(entry.getKey(), kept);
-				}
+				this.campaigns.putIfAbsent(entry.getKey(), entry.getValue());
 			}
 		}
+		if (!unnamed && this.missionCounts.keySet().containsAll(byCampaign.keySet())) {
+			this.highestTier = Math.max(this.highestTier, CampaignMastery.tier(this.missions, missionTotal()));
+		}
+	}
+
+	/** The missions of all campaigns known, of which one without a count has the missions played. */
+	public int missionTotal() {
+		int total = 0;
+		for (final int count : this.missionCounts.values()) {
+			total += count;
+		}
+		for (final String mission : this.missions.keySet()) {
+			if (!this.missionCounts.containsKey(ProfileGame.campaignOf(mission))) {
+				total++;
+			}
+		}
+		return total;
 	}
 
 	// ---- the copy on disk ----
@@ -579,25 +715,7 @@ public final class ProfileProgress {
 		json.addChild("formula", new JsonValue(FORMULA));
 		json.addChild("xp", new JsonValue(this.xp));
 		json.addChild("level", new JsonValue(this.level.level));
-		final JsonValue missions = new JsonValue(JsonValue.ValueType.object);
-		for (final Map.Entry<String, CampaignMastery.Mission> entry : this.missions.entrySet()) {
-			final CampaignMastery.Mission mission = entry.getValue();
-			final JsonValue value = new JsonValue(JsonValue.ValueType.object);
-			value.addChild("points", new JsonValue(mission.points));
-			value.addChild("firstScore", new JsonValue(mission.firstScore));
-			for (int d = CampaignMastery.EASY; d <= CampaignMastery.HARD; d++) {
-				if ((mission.wins[d] > 0) || (mission.cheated[d] > 0)) {
-					final JsonValue at = new JsonValue(JsonValue.ValueType.object);
-					at.addChild("best", new JsonValue(mission.best[d]));
-					at.addChild("wins", new JsonValue(mission.wins[d]));
-					at.addChild("stale", new JsonValue(mission.stale[d]));
-					at.addChild("cheated", new JsonValue(mission.cheated[d]));
-					value.addChild(CampaignMastery.nameOf(d), at);
-				}
-			}
-			missions.addChild(entry.getKey(), value);
-		}
-		json.addChild("mastery", missions);
+		json.addChild("mastery", missionsJson());
 		final JsonValue campaigns = new JsonValue(JsonValue.ValueType.object);
 		for (final Map.Entry<String, Campaign> entry : this.campaigns.entrySet()) {
 			final JsonValue value = new JsonValue(JsonValue.ValueType.object);
@@ -608,17 +726,7 @@ public final class ProfileProgress {
 			campaigns.addChild(entry.getKey(), value);
 		}
 		json.addChild("campaigns", campaigns);
-		final JsonValue weighted = new JsonValue(JsonValue.ValueType.array);
-		for (final double wins : this.weightedWins) {
-			weighted.addChild(new JsonValue(wins));
-		}
-		json.addChild("weightedWins", weighted);
-		json.addChild("weightedWinsTotal", new JsonValue(this.weightedWinsTotal));
-		final JsonValue series = new JsonValue(JsonValue.ValueType.array);
-		for (final double wins : this.seriesWins) {
-			series.addChild(new JsonValue(wins));
-		}
-		json.addChild("seriesWins", series);
+		addWins(json);
 		final JsonValue achievements = new JsonValue(JsonValue.ValueType.object);
 		for (final Map.Entry<String, Long> entry : this.achievements.entrySet()) {
 			achievements.addChild(entry.getKey(), new JsonValue(entry.getValue()));
@@ -653,7 +761,62 @@ public final class ProfileProgress {
 		json.addChild("rebuiltFrom", new JsonValue(this.rebuiltFrom));
 		json.addChild("madeOf", new JsonValue(this.madeOf));
 		json.addChild("achievementsCounted", new JsonValue(this.achievementsCounted));
+		json.addChild("highestTier", new JsonValue(this.highestTier));
+		final JsonValue counts = new JsonValue(JsonValue.ValueType.object);
+		for (final Map.Entry<String, Integer> entry : this.missionCounts.entrySet()) {
+			counts.addChild(entry.getKey(), new JsonValue(entry.getValue()));
+		}
+		json.addChild("missionCounts", counts);
+		final JsonValue names = new JsonValue(JsonValue.ValueType.object);
+		for (final Map.Entry<String, String> entry : this.missionNames.entrySet()) {
+			names.addChild(entry.getKey(), new JsonValue(entry.getValue()));
+		}
+		json.addChild("missionNames", names);
+		json.addChild("dataKnown", new JsonValue(this.dataKnown));
+		if (this.lost != null) {
+			final JsonValue reached = new JsonValue(JsonValue.ValueType.object);
+			reached.addChild("xp", new JsonValue(this.lost.xp));
+			reached.addChild("mastery", this.lost.missionsJson());
+			this.lost.addWins(reached);
+			json.addChild("lost", reached);
+		}
 		return json.toJson(JsonWriter.OutputType.json);
+	}
+
+	private JsonValue missionsJson() {
+		final JsonValue missions = new JsonValue(JsonValue.ValueType.object);
+		for (final Map.Entry<String, CampaignMastery.Mission> entry : this.missions.entrySet()) {
+			final CampaignMastery.Mission mission = entry.getValue();
+			final JsonValue value = new JsonValue(JsonValue.ValueType.object);
+			value.addChild("points", new JsonValue(mission.points));
+			value.addChild("firstScore", new JsonValue(mission.firstScore));
+			for (int d = CampaignMastery.EASY; d <= CampaignMastery.HARD; d++) {
+				if ((mission.wins[d] > 0) || (mission.cheated[d] > 0)) {
+					final JsonValue at = new JsonValue(JsonValue.ValueType.object);
+					at.addChild("best", new JsonValue(mission.best[d]));
+					at.addChild("wins", new JsonValue(mission.wins[d]));
+					at.addChild("stale", new JsonValue(mission.stale[d]));
+					at.addChild("cheated", new JsonValue(mission.cheated[d]));
+					value.addChild(CampaignMastery.nameOf(d), at);
+				}
+			}
+			missions.addChild(entry.getKey(), value);
+		}
+		return missions;
+	}
+
+	private void addWins(final JsonValue json) {
+		final JsonValue weighted = new JsonValue(JsonValue.ValueType.array);
+		for (final double wins : this.weightedWins) {
+			weighted.addChild(new JsonValue(wins));
+		}
+		json.addChild("weightedWins", weighted);
+		json.addChild("weightedWinsTotal", new JsonValue(this.weightedWinsTotal));
+		final JsonValue series = new JsonValue(JsonValue.ValueType.array);
+		for (final double wins : this.seriesWins) {
+			series.addChild(new JsonValue(wins));
+		}
+		json.addChild("seriesWins", series);
 	}
 
 	/** The level in a profile's progress file, made by whichever formula; 0 when there is none. */
@@ -690,35 +853,11 @@ public final class ProfileProgress {
 				progress.known = new Known(progress);
 				return progress;
 			}
-			progress.xp = wholeLong(json.get("xp"), 0);
+			progress.readReached(json);
 			progress.level = AccountXp.levelOf(progress.xp);
 			progress.rebuiltFrom = whole(json.get("rebuiltFrom"), -1);
 			progress.madeOf = wholeLong(json.get("madeOf"), 0);
 			progress.achievementsCounted = json.getBoolean("achievementsCounted", false);
-			for (JsonValue entry = childOf(json, "mastery"); entry != null; entry = entry.next) {
-				final CampaignMastery.Mission mission = new CampaignMastery.Mission();
-				mission.points = entry.getDouble("points", 0);
-				mission.firstScore = whole(entry.get("firstScore"), -1);
-				for (int d = CampaignMastery.EASY; d <= CampaignMastery.HARD; d++) {
-					final JsonValue at = entry.get(CampaignMastery.nameOf(d));
-					if (at != null) {
-						mission.best[d] = at.getDouble("best", 0);
-						mission.wins[d] = whole(at.get("wins"), 0);
-						mission.stale[d] = whole(at.get("stale"), 0);
-						mission.cheated[d] = whole(at.get("cheated"), 0);
-					}
-				}
-				progress.missions.put(entry.name, mission);
-			}
-			final JsonValue weighted = json.get("weightedWins");
-			for (int i = 0; (weighted != null) && (i < RACES) && (i < weighted.size); i++) {
-				progress.weightedWins[i] = weighted.get(i).asDouble();
-			}
-			progress.weightedWinsTotal = json.getDouble("weightedWinsTotal", 0);
-			final JsonValue series = json.get("seriesWins");
-			for (int i = 0; (series != null) && (i < RACES) && (i < series.size); i++) {
-				progress.seriesWins[i] = series.get(i).asDouble();
-			}
 			for (JsonValue entry = childOf(json, "achievementProgress"); entry != null; entry = entry.next) {
 				if (entry.size >= 2) {
 					progress.achievementCounters.put(Integer.parseInt(entry.name),
@@ -728,6 +867,7 @@ public final class ProfileProgress {
 			if (json.has("zone")) {
 				progress.zone = zoneOf(json.getString("zone"));
 			}
+			progress.dataKnown = wholeLong(json.get("dataKnown"), 0);
 			progress.known = new Known(progress);
 			return progress;
 		}
@@ -752,6 +892,35 @@ public final class ProfileProgress {
 		return value == null ? null : value.child;
 	}
 
+	/** What the games gave: the experience, the missions and the wins. */
+	private void readReached(final JsonValue json) {
+		this.xp = wholeLong(json.get("xp"), 0);
+		for (JsonValue entry = childOf(json, "mastery"); entry != null; entry = entry.next) {
+			final CampaignMastery.Mission mission = new CampaignMastery.Mission();
+			mission.points = entry.getDouble("points", 0);
+			mission.firstScore = whole(entry.get("firstScore"), -1);
+			for (int d = CampaignMastery.EASY; d <= CampaignMastery.HARD; d++) {
+				final JsonValue at = entry.get(CampaignMastery.nameOf(d));
+				if (at != null) {
+					mission.best[d] = at.getDouble("best", 0);
+					mission.wins[d] = whole(at.get("wins"), 0);
+					mission.stale[d] = whole(at.get("stale"), 0);
+					mission.cheated[d] = whole(at.get("cheated"), 0);
+				}
+			}
+			this.missions.put(entry.name, mission);
+		}
+		final JsonValue weighted = json.get("weightedWins");
+		for (int i = 0; (weighted != null) && (i < RACES) && (i < weighted.size); i++) {
+			this.weightedWins[i] = weighted.get(i).asDouble();
+		}
+		this.weightedWinsTotal = json.getDouble("weightedWinsTotal", 0);
+		final JsonValue series = json.get("seriesWins");
+		for (int i = 0; (series != null) && (i < RACES) && (i < series.size); i++) {
+			this.seriesWins[i] = series.get(i).asDouble();
+		}
+	}
+
 	/** The parts of a file that the games do not bring back, which stay whatever launcher wrote them. */
 	private void readKept(final JsonValue json) {
 		for (JsonValue entry = childOf(json, "campaigns"); entry != null; entry = entry.next) {
@@ -773,6 +942,17 @@ public final class ProfileProgress {
 		}
 		for (JsonValue entry = childOf(json, "pending"); entry != null; entry = entry.next) {
 			this.pending.add(entry.asString());
+		}
+		this.highestTier = whole(json.get("highestTier"), 0);
+		for (JsonValue entry = childOf(json, "missionCounts"); entry != null; entry = entry.next) {
+			this.missionCounts.put(entry.name, whole(entry, 0));
+		}
+		for (JsonValue entry = childOf(json, "missionNames"); entry != null; entry = entry.next) {
+			this.missionNames.put(entry.name, entry.asString());
+		}
+		if (json.get("lost") != null) {
+			this.lost = new ProfileProgress();
+			this.lost.readReached(json.get("lost"));
 		}
 	}
 
@@ -808,10 +988,15 @@ public final class ProfileProgress {
 				if ((earlier != null) && (earlier.zone != null)) {
 					inputs.zone = earlier.zone;
 				}
+				if (earlier != null) {
+					earlier.nameMissions(games);
+				}
 				if ((earlier != null) && (earlier.rebuiltFrom == games.size())
 						&& (earlier.madeOf == sumOf(games))
+						&& ((earlier.dataKnown == inputs.dataKnown()) || inputs.withoutData())
 						&& (earlier.achievementsCounted || (inputs.achievements == null))
 						&& (fromJson(text, false) != null)) {
+					inputs.remembered = earlier;
 					return earlier;
 				}
 			}
@@ -820,6 +1005,7 @@ public final class ProfileProgress {
 			}
 		}
 		final ProfileProgress progress = rebuild(games, inputs, earlier);
+		inputs.remembered = progress;
 		writing.accept(progress.writerTo(file));
 		return progress;
 	}

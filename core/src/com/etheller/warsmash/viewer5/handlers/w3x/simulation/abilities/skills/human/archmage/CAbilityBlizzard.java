@@ -13,6 +13,7 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CHarmfulAreas;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
@@ -267,7 +268,8 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 	@Override
 	public boolean tryCreepCast(final CSimulation game, final CUnit creep, final CUnit attackTarget,
 			final boolean inAttackRange) {
-		if ((getCooldownRemaining(game, creep) > 0) || (creep.getMana() < getManaCost())) {
+		if ((getCooldownRemaining(game, creep) > 0)
+				|| (creep.getMana() < CReleaseCheats.manaCost(game, creep, getManaCost()))) {
 			return false;
 		}
 		if ((this.orderId != OrderIds.rainoffire) || (attackTarget.getHeroData() != null)
@@ -302,7 +304,7 @@ public class CAbilityBlizzard extends CAbilityPointTargetSpellBase implements CC
 	}
 
 	private static int ticks(final float seconds) {
-		return StrictMath.round(seconds / WarsmashConstants.SIMULATION_STEP_TIME);
+		return CTimer.ceilSteps(seconds);
 	}
 
 	/**

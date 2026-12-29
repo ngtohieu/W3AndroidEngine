@@ -183,7 +183,7 @@ public final class CCampaignProgress {
 	/** The custom campaign the scripts' progress goes to, by {@code War3Campaign.keyOf}; null for the game's own. */
 	private static volatile String customCampaign;
 	private static volatile boolean customLoaded;
-	/** Test builds open every mission and campaign in the menus; the saved progress stays as it is. */
+	/** Test builds open every mission and campaign of the game in the menus; the saved progress stays as it is. */
 	private static volatile boolean allMissionsOpen;
 
 	public static void setAllMissionsOpen(final boolean open) {
@@ -497,12 +497,20 @@ public final class CCampaignProgress {
 		private final Set<Integer> unlocked;
 		/** The maps of a custom campaign's missions as its file lists them now; null for the game's own campaigns. */
 		private final List<String> maps;
+		/** Only what was reached: a test build's "every mission open" does not count. */
+		private final boolean reachedOnly;
 
 		private Snapshot(final Progress progress) {
 			this(progress, Collections.emptySet(), null);
 		}
 
 		private Snapshot(final Progress progress, final Set<Integer> unlocked, final List<String> maps) {
+			this(progress, unlocked, maps, false);
+		}
+
+		private Snapshot(final Progress progress, final Set<Integer> unlocked, final List<String> maps,
+				final boolean reachedOnly) {
+			this.reachedOnly = reachedOnly;
 			this.progress = progress != null ? progress : new Progress();
 			this.unlocked = unlocked;
 			this.maps = maps;
@@ -550,9 +558,14 @@ public final class CCampaignProgress {
 			return new Snapshot(this.progress, new HashSet<>(campaigns), this.maps);
 		}
 
-		/** What the profile has reached, without the campaigns opened by hand. */
+		/** What the profile has reached, without the campaigns opened by hand or by a test build. */
 		public Snapshot real() {
-			return this.unlocked.isEmpty() ? this : new Snapshot(this.progress, Collections.emptySet(), this.maps);
+			return this.unlocked.isEmpty() && !allOpen() ? this
+					: new Snapshot(this.progress, Collections.emptySet(), this.maps, true);
+		}
+
+		private boolean allOpen() {
+			return allMissionsOpen && !this.reachedOnly;
 		}
 
 		public boolean isUnlocked(final int campaign) {
@@ -560,12 +573,12 @@ public final class CCampaignProgress {
 		}
 
 		public boolean isMissionAvailable(final int campaign, final int mission) {
-			return allMissionsOpen || this.unlocked.contains(campaign)
+			return allOpen() || this.unlocked.contains(campaign)
 					|| this.progress.missions.contains(missionKey(campaign, mission));
 		}
 
 		public boolean isCampaignAvailable(final int campaign) {
-			return allMissionsOpen || this.unlocked.contains(campaign) || this.progress.campaigns.contains(campaign);
+			return allOpen() || this.unlocked.contains(campaign) || this.progress.campaigns.contains(campaign);
 		}
 
 		public int getMenuCampaignIndex() {
@@ -603,7 +616,7 @@ public final class CCampaignProgress {
 
 		/** A custom campaign's mission button a script has shown, by its place in the campaign's list. */
 		public boolean isCustomCampaignButtonVisible(final int button) {
-			return allMissionsOpen || this.progress.customCampaignButtons.contains(button);
+			return this.progress.customCampaignButtons.contains(button);
 		}
 
 		/**

@@ -436,6 +436,68 @@ class PageLabelRoomTest {
 		assertNoneCut(cut);
 	}
 
+	/** Why a save cannot be loaded stands whole under its picture, inside the panel, in every language. */
+	@Test
+	void theReasonOfASaveIsWhole() throws IOException {
+		final TreeSet<String> cut = new TreeSet<>();
+		final String page = code("LoadPage.java");
+		final int lines = page.indexOf("lines(entry.reasonText(");
+		final int place = page.indexOf("place(info, reason,", lines);
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			final Numbers numbers = new Numbers(page, b);
+			final List<String> text = arguments(page, page.indexOf('(', lines));
+			final List<String> at = arguments(page, page.indexOf('(', place));
+			// The picture of a campaign's mission is lower than the one of a map.
+			final float top = numbers.of(at.get(3).replace("factsY", "pictureY").replace("pictureH", "picture"), place);
+			final int most = text.get(3).equals("Integer.MAX_VALUE") ? Integer.MAX_VALUE : Integer.parseInt(text.get(3));
+			final float size = numbers.of(text.get(1), lines);
+			reasons(cut, "android " + (tablet ? "tablet" : "phone"), numbers.of(at.get(4), place), size,
+					Math.min(b.contentH - b.pageInset - top, most * QuestionLayoutTest.MEASURE.height("m", size, size)));
+		}
+		final String screen = new String(Files.readAllBytes(new File(
+				"../desktop/src/com/etheller/warsmash/desktop/launcher/LauncherScreen.java").toPath()), StandardCharsets.UTF_8);
+		final int method = screen.indexOf("private void loadPage()");
+		final int drawn = screen.indexOf("g.lines(chosen.reasonText(", method);
+		final List<String> at = arguments(screen, screen.indexOf('(', drawn));
+		for (final int[] window : new int[][] { { 1920, 1080 }, { 2560, 1080 }, { 1280, 720 }, { 800, 600 }, { 640, 900 },
+				{ 1600, 500 } }) {
+			for (int percent = LauncherBoard.UI_MIN; percent <= LauncherBoard.UI_MAX; percent += 5) {
+				final LauncherBoard b = LauncherBoard.window(window[0], window[1], percent);
+				final Numbers numbers = new Numbers(screen, b);
+				final float top = numbers.of(at.get(2), drawn);
+				reasons(cut, window[0] + "x" + window[1] + " " + percent + " %", numbers.of(at.get(3), drawn),
+						numbers.of(at.get(5), drawn),
+						Math.min(numbers.of(at.get(4), drawn), (b.contentY + b.contentH) - b.pageFrame - top));
+			}
+		}
+		assertTrue(cut.isEmpty(), () -> String.join("\n", cut));
+	}
+
+	private static void reasons(final TreeSet<String> cut, final String where, final float width, final float size,
+			final float room) throws IOException {
+		assertTrue((width > 0) && (size > 0) && (room == room), where + " " + width + " " + size + " " + room);
+		final List<String> reasons = new ArrayList<>(Arrays.asList("game_save_damaged", "game_save_other_version",
+				"game_save_other_scripts", "game_save_map_missing"));
+		for (final MapIssue issue : MapIssue.values()) {
+			if (issue.message != null) {
+				reasons.add(issue.message);
+			}
+		}
+		for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+			for (final String reason : reasons) {
+				// As long a name as an imported map keeps.
+				final char[] name = new char[120];
+				Arrays.fill(name, 'm');
+				final float need = QuestionLayoutTest.MEASURE.height(language.getValue().get(reason, new String(name)), width,
+						size);
+				if (need > room) {
+					cut.add(where + " " + reason + " " + language.getKey() + " " + need + " > " + room);
+				}
+			}
+		}
+	}
+
 	/** The entries of the main column shrink as every other button does. */
 	@Test
 	void noEntryOfTheMainColumnIsCut() throws IOException {

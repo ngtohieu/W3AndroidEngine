@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
@@ -39,6 +40,15 @@ final class FrameKeep {
 	final FrameJournal journal = new FrameJournal();
 	/** Frames that were destroyed, for as long as a script holds them: such a variable is not a null one. */
 	private final Set<UIFrame> gone = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+	/** Frame by frame in the order of their numbers, those of one frame in the order they were made. */
+	List<Object> allRegistrations() {
+		final List<Object> all = new ArrayList<>();
+		for (final List<FrameNatives.Registration> list : new TreeMap<>(this.registrations).values()) {
+			all.addAll(list);
+		}
+		return all;
+	}
 
 	int idOf(final UIFrame frame) {
 		synchronized (this.frames) {
@@ -106,6 +116,7 @@ final class FrameKeep {
 			for (final UIFrame child : new ArrayList<>(((AbstractUIFrame) frame).getChildFrames())) {
 				collect(child, into);
 			}
+			return;
 		}
 		for (final UIFrame child : new ArrayList<>(FrameNatives.scriptChildren(frame))) {
 			collect(child, into);

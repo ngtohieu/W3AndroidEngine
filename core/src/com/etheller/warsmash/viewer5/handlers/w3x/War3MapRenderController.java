@@ -375,7 +375,9 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		}
 		this.viewer.widgets.remove(renderUnit);
 		this.viewer.units.remove(renderUnit);
-		this.viewer.worldScene.removeInstance(renderUnit.instance);
+		if (!this.viewer.worldScene.leaveGroundMarks(renderUnit.instance)) {
+			this.viewer.worldScene.removeInstance(renderUnit.instance);
+		}
 		renderUnit.onRemove(this.viewer);
 		stopCasterLoops(this.casterLoops.takeAll(unit));
 	}
@@ -416,17 +418,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	@Override
 	public void removeDestructable(final CDestructable dest) {
 		this.viewer.createdDestructables.remove(dest);
-		final RenderDestructable renderPeer = this.viewer.destructableToRenderPeer
-				.remove(dest);
-		if (renderPeer == null) {
-			return;
-		}
-		this.viewer.worldScene.removeInstance(renderPeer.instance);
-		if (renderPeer.walkableBounds != null) {
-			this.viewer.walkableObjectsTree.remove(
-					(MdxComplexInstance) renderPeer.instance, renderPeer.walkableBounds);
-		}
-		this.viewer.releaseDestructable(renderPeer);
+		MapViewerDoodads.removeDestructablePeer(this.viewer, dest);
 	}
 
 	@Override
@@ -473,7 +465,9 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		final GameObject row = this.viewer.allObjectData.getDestructibles().get(typeId);
 		final float x = row == null ? requestedX : this.viewer.snapRunTimeDestructableX(row, requestedX, facing);
 		final float y = row == null ? requestedY : this.viewer.snapRunTimeDestructableY(row, requestedY, facing);
-		return createDestructableZ(typeId, x, y, Float.NaN, facing, scale, variation);
+		return createDestructableZ(typeId, x, y,
+				MapViewerDoodads.getScriptedHeight(this.viewer.simulation, row, requestedX, requestedY), facing, scale,
+				variation);
 	}
 
 	@Override
@@ -599,7 +593,12 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		if (renderUnit.shadow != null) {
 			renderUnit.shadow.destroy(Gdx.gl30, this.viewer.terrain.centerOffset);
 		}
-		renderUnit.shadow = this.viewer.createUnitShadow(renderUnit.getTypeData().getRenderShadowType(), x, y);
+		// It lies where the unit is drawn, which may still be where it died: it goes along when the unit is put here.
+		renderUnit.assignShadow(this.viewer.createUnitShadow(renderUnit.getTypeData().getRenderShadowType(),
+				renderUnit.location[0], renderUnit.location[1]));
+		if ((renderUnit.shadow != null) && renderUnit.instance.hidden()) {
+			renderUnit.shadow.hide();
+		}
 	}
 
 	@Override
@@ -609,6 +608,17 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			return;
 		}
 		renderUnit.instance.additiveOverrideMeshMode = true;
+	}
+
+	@Override
+	public void spawnBountyEffect(final float x, final float y, final int playerIndex) {
+		if (playerIndex == this.viewer.localPlayerIndex) {
+			final RenderSpellEffect coins = this.viewer.addSpecialEffect("UI\\Feedback\\GoldCredit\\GoldCredit.mdl", x,
+					y, 0);
+			if (coins != null) {
+				coins.setKillWhenDone(true);
+			}
+		}
 	}
 
 	@Override
@@ -803,6 +813,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 				animationSpeed(walkSpeedOverride, typeData.getAnimationWalkSpeed()),
 				animationSpeed(runSpeedOverride, typeData.getAnimationRunSpeed()),
 				(scalingOverride != null) ? scalingOverride : typeData.getScalingValue());
+		typeData.prioritizeModels();
 		this.viewer.widgets.touch(renderPeer);
 	}
 

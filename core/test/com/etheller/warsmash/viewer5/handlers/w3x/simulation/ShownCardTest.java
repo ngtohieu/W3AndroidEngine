@@ -180,7 +180,7 @@ class ShownCardTest {
 			unit.setTypeId(this.game, War3ID.fromString(TYPES[random.nextInt(TYPES.length)]), true);
 			return "type";
 		case 5:
-			unit.setPaused(random.nextInt(3) == 0);
+			unit.setPaused(random.nextInt(3) == 0, this.game);
 			return "pause";
 		default:
 			return "nothing";

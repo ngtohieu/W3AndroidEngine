@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundLabelInf
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundLabelParams;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CStackedSounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.CommandCardPopulatingAbilityVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissileSplash;
@@ -42,6 +43,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
+import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -143,6 +145,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxHandler.ShaderEnvironmentTy
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel.SplatMover;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.HdWater;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.lightning.LightningEffectModel;
@@ -330,6 +333,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	ModelCinematic modelCinematic;
 	private ModelCinematic.Timeline modelCinematicTimeline;
 	private boolean modelCinematicsEnabled = true;
+	private final ExitHold exitAfterCinematic = new ExitHold();
 	final List<UnitIndicator> unitIndicators = new ArrayList<>();
 	public List<RenderDoodad> decals = new ArrayList<>();
 	public List<TerrainDoodad> terrainDoodads = new ArrayList<>();
@@ -507,6 +511,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	String dayNightUnitModel;
 	String skyModel;
 	float[] waterColor;
+	int[] hdWater;
 	private AudioContext uiAudioContext;
 	// Found on the render side; the simulation reads them, so that a script's sounds need no crossing once known.
 	private final Map<String, UnitSound.ScriptFile> scriptSoundFiles = new java.util.concurrent.ConcurrentHashMap<>();
@@ -551,6 +556,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public War3MapViewer(final DataSource dataSource, final CanvasProvider canvas, final War3MapConfig mapConfig,
 			final GameTurnManager gameTurnManager) {
 		super(dataSource, canvas);
+		setTextureSizesOnly(NO_RENDER);
 		this.gameTurnManager = gameTurnManager;
 		this.gameData = GameDataConstants.current();
 		this.startLocations = new Vector2[this.gameData.getMaxPlayers()];
@@ -711,6 +717,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			this.simThread = null;
 		}
 		endModelCinematic();
+		this.exitAfterCinematic.drop();
 		if ((this.worldScene != null) && (this.worldScene.audioContext != null)) {
 			this.worldScene.audioContext.endLoops();
 		}
@@ -756,6 +763,21 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		catch (final IOException e) {
 			Log.error("Could not close the data of the finished map: " + e.getMessage());
 		}
+		releaseSharedScratch();
+		if (this.simThread != null) {
+			this.simThread.shutdown();
+			this.simThread = null;
+		}
+		if (this.mapRenderController != null) {
+			this.mapRenderController.releaseSounds();
+			this.mapRenderController = null;
+		}
+		this.soundMixer.release();
+		this.stackedSounds.stopAll();
+	}
+
+	/** What the single thread of a game keeps between two calls: it would hold the finished game until the next one. */
+	static void releaseSharedScratch() {
 		CUnit.releaseStaticReferences();
 		CWidgetEvent.releaseStaticReferences();
 		CGlobalWidgetEvent.releaseStaticReferences();
@@ -768,16 +790,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		CommandCardPopulatingAbilityVisitor.INSTANCE.release();
 		BuildOnBuildingIntersector.INSTANCE.reset(0, 0);
 		CWidgetAbilityTargetCheckReceiver.INSTANCE.reset();
-		if (this.simThread != null) {
-			this.simThread.shutdown();
-			this.simThread = null;
-		}
-		if (this.mapRenderController != null) {
-			this.mapRenderController.releaseSounds();
-			this.mapRenderController = null;
-		}
-		this.soundMixer.release();
-		this.stackedSounds.stopAll();
+		ExternStringMsgTargetCheckReceiver.getInstance().reset();
 	}
 
 	public MapLoader createMapLoader(final War3Map war3Map, final War3MapW3i w3iFile, final int localPlayerIndex)
@@ -918,7 +931,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	RenderDestructable createNewDestructable(final War3ID doodadId, final GameObject row,
 			final int doodadVariation, final float[] location, final float requestedFacingRadians,
 			final short lifePercent, final float[] scale) {
-		return MapViewerDoodads.createNewDestructable(this, doodadId, row, doodadVariation, location, requestedFacingRadians, lifePercent, scale);
+		return MapViewerDoodads.createNewDestructable(this, doodadId, row, row, doodadVariation, location, requestedFacingRadians, lifePercent, scale);
 	}
 
 	CWidget createNewUnit(final Warcraft3MapRuntimeObjectData modifications, final War3ID unitId, float unitX,
@@ -975,6 +988,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		}
 		this.nextIdleModelCheckNanos = now + IDLE_MODEL_CHECK_NANOS;
 		this.renderUnitTypeData.evictIdleModels(this, now);
+	}
+
+	public War3ID getUnitTypeId(final RenderUnitType type) {
+		return this.renderUnitTypeData.idOf(type);
 	}
 
 	public RenderUnitType getUnitTypeData(final War3ID key) {
@@ -1273,10 +1290,28 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return (this.simThread != null) && this.simThread.isAwaitingCreationEvents(unit);
 	}
 
+	private WalkableSurfaces walkableSurfaces;
+
+	/** The heights on walkable destructables as the game knows them; what is drawn does not come into it. */
+	public WalkableSurfaces getWalkableSurfaces() {
+		if (this.walkableSurfaces == null) {
+			this.walkableSurfaces = new WalkableSurfaces(this.dataSource);
+		}
+		return this.walkableSurfaces;
+	}
+
+	/** Has the simulation place units and buildings by the levels of bridges and lifts too. */
+	private void readWalkableHeights() {
+		this.simulation.getTerrainData().setWalkableHeights(
+				(x, y) -> getWalkableSurfaces().getHeight(x, y, this.simulation.getGameTurnTick()));
+	}
+
 	public void finishLoadingSavedGame(final Collection<CDestructable> preparedDestructables) {
 		this.simulation.destructablesRestored();
 		this.simulation.renewUpgradeAttackSpeed();
 		MapViewerUnits.finishLoadingSavedGame(this, preparedDestructables);
+		getWalkableSurfaces().restore(this.simulation.getDestructables());
+		readWalkableHeights();
 		if (this.simThread != null) {
 			this.simThread.savedGameLoaded();
 			this.simThread.playFrames();
@@ -1759,7 +1794,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			// ends (see RenderDoodad#enableLazyClock).
 			for (int i = this.pendingDoodads.size() - 1; i >= 0; i--) {
 				final RenderDoodad item = this.pendingDoodads.get(i);
-				if (item.instance.model.ok && item.startStandSequence()) {
+				if (item.getInstance().model.ok && item.startStandSequence()) {
 					final int last = this.pendingDoodads.size() - 1;
 					this.pendingDoodads.set(i, this.pendingDoodads.get(last));
 					this.pendingDoodads.remove(last);
@@ -2628,6 +2663,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		if (this.modelCinematic != null) {
 			this.modelCinematicTimeline = this.modelCinematic.getTimeline();
 		}
+		else {
+			this.exitAfterCinematic.release();
+		}
+	}
+
+	/** Runs what leaves the map now, or once the full screen cinematic that plays is over. */
+	public void runAfterFullScreenCinematic(final Runnable leave) {
+		this.exitAfterCinematic.leave((this.modelCinematic != null) && !this.modelCinematic.isInGame()
+				&& !this.modelCinematic.isDone(), leave);
 	}
 
 	/** BlzPreloadModelCinematicGame: loads the model so it plays without a pause. */
@@ -2640,6 +2684,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.modelCinematicsEnabled = enabled;
 		if (!enabled) {
 			endModelCinematic();
+			this.exitAfterCinematic.release();
 		}
 	}
 
@@ -2670,6 +2715,12 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return this.modelCinematic != null;
 	}
 
+	/** The cinematic has played to its end or was skipped. */
+	void modelCinematicOver() {
+		endModelCinematic();
+		this.exitAfterCinematic.release();
+	}
+
 	void endModelCinematic() {
 		if (this.modelCinematic != null) {
 			this.modelCinematic.dispose();
@@ -2685,6 +2736,20 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		SimThreadGuard.assertGl();
 		this.waterColor = color;
 		this.terrain.setWaterBaseColor(color[0], color[1], color[2], color[3]);
+	}
+
+	/** SetHDWaterParamsEx, see {@link HdWater} for the values. */
+	public void setHdWater(final int[] water) {
+		SimThreadGuard.assertGl();
+		this.hdWater = water;
+		this.terrain.setHdWater(water);
+	}
+
+	/** One value of the water settings, for the natives that set them one by one. */
+	public void setHdWaterValue(final int index, final int value) {
+		final int[] water = this.hdWater != null ? this.hdWater.clone() : HdWater.defaults();
+		water[index] = value;
+		setHdWater(water);
 	}
 
 	public void setSkyModel(final String path) {
@@ -3224,6 +3289,12 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return true;
 	}
 
+	/** Shows a destructable a script made as one of another type (BlzCreateDestructableWithSkin). */
+	public void setDestructableSkin(final CDestructable destructable, final War3ID skin) {
+		SimThreadGuard.assertGl();
+		MapViewerDoodads.setDestructableSkin(this, destructable, skin);
+	}
+
 	public int getLocalPlayerIndex() {
 		return this.localPlayerIndex;
 	}
@@ -3710,6 +3781,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerVision.isMaskedAreasPartiallyVisible(this);
 	}
 
+	/** The interface race of the map information, as a race preference; 0 when it says none. */
+	public int getMapInterfaceRace() {
+		return this.lastLoadedMapInformation == null ? 0 : this.lastLoadedMapInformation.getRaceHud();
+	}
+
 	public boolean isMeleeMap() {
 		return (this.lastLoadedMapInformation != null)
 				&& this.lastLoadedMapInformation.hasFlag(War3MapW3iFlags.MELEE_MAP);
@@ -3743,6 +3819,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	/** Whether the world is drawn with the Reforged HD package (not Classic, not DE). */
+	@Override
 	public boolean isHdGraphics() {
 		return LayeredDataSource.graphicsOf(this.gameDataSource) == GraphicsSet.REFORGED;
 	}
@@ -3908,6 +3985,31 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	 */
 	private boolean deferModelsWhileLoading;
 
+	/** The tileset of the map: an archive named after it, or, where there is none, the folders of its files. */
+	static void addTileset(final List<DataSource> dataSources, final DataSource compoundDataSource, final char tileset) {
+		try (InputStream stream = compoundDataSource.getResourceAsStream(tileset + ".mpq")) {
+			if (stream != null) {
+				final byte[] data = StreamBytes.readAll(stream);
+				if (!War3Map.isStorageIndex(ByteBuffer.wrap(data))) {
+					final SeekableByteChannel sbc = new SeekableInMemoryByteChannel(data);
+					dataSources.add(new MpqDataSource(new MPQArchive(sbc), sbc));
+					return;
+				}
+			}
+		}
+		catch (final IOException | MPQException exc) {
+			System.err.println("The archive of tileset " + tileset + " could not be read: " + exc.getMessage());
+		}
+		dataSources.add(new SubdirDataSource(compoundDataSource, tileset + ".mpq/"));
+		dataSources.add(tilesetFolder(compoundDataSource, "_tilesets/" + tileset + ".w3mod/"));
+	}
+
+	/** A tileset's folder of the game data, which also gives the tileset's file for a path the game aliases. */
+	private static DataSource tilesetFolder(final DataSource gameData, final String folder) {
+		return new SubdirDataSource(gameData, folder,
+				gameData instanceof CompoundDataSource ? ((CompoundDataSource) gameData)::aliasOf : null);
+	}
+
 	public final class MapLoader {
 		/** The longest a step of the loading runs before it hands the frame back, so that a paused app can stop. */
 		private static final long SLICE_NANOS = 20_000_000L;
@@ -3950,12 +4052,6 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		private char tileset;
 		private CompoundDataSource tilesetSource;
 
-		/** A tileset's folder of the game data, which also gives the tileset's file for a path the game aliases. */
-		private DataSource tilesetFolder(final DataSource gameData, final String folder) {
-			return new SubdirDataSource(gameData, folder,
-					gameData instanceof CompoundDataSource ? ((CompoundDataSource) gameData)::aliasOf : null);
-		}
-
 		private War3MapW3e terrainData;
 
 		private War3MapWpm terrainPathing;
@@ -3971,65 +4067,46 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				this.tileset = w3iFile.getTileset();
 				int gameDataSet = w3iFile.getGameDataSet();
 
-				try {
-					// Slightly complex. Here's the theory:
-					// 1.) Copy map into RAM
-					// 2.) Setup a Data Source that will read assets
-					// from either the map or the game, giving the map priority.
-					SeekableByteChannel sbc;
-					final DataSource compoundDataSource = war3Map.getCompoundDataSource();
-					final List<DataSource> dataSources = new ArrayList<>();
-					dataSources.add(compoundDataSource);
-					if (War3MapViewer.this.gameData.isFixFlatFilesTilesetLoading()) {
-						dataSources.add(new SubdirDataSource(compoundDataSource, this.tileset + ".mpq/"));
-					} else {
-						try (InputStream mapStream = compoundDataSource.getResourceAsStream(this.tileset + ".mpq")) {
-							if (mapStream == null) {
-								dataSources.add(new SubdirDataSource(compoundDataSource, this.tileset + ".mpq/"));
-								dataSources.add(tilesetFolder(compoundDataSource, "_tilesets/" + this.tileset + ".w3mod/"));
-							} else {
-								final byte[] mapData = StreamBytes.readAll(mapStream);
-								sbc = new SeekableInMemoryByteChannel(mapData);
-								final DataSource internalMpqContentsDataSource = new MpqDataSource(new MPQArchive(sbc),
-										sbc);
-								dataSources.add(internalMpqContentsDataSource);
-							}
-						} catch (final IOException exc) {
-							dataSources.add(new SubdirDataSource(compoundDataSource, this.tileset + ".mpq/"));
-							dataSources.add(tilesetFolder(compoundDataSource, "_tilesets/" + this.tileset + ".w3mod/"));
-						}
-					}
-					// Some tileset textures exist only in the graphics packages (the Stratholme bridge); first in the
-					// list, so any Classic file wins over them.
-					dataSources.add(0,
-							tilesetFolder(compoundDataSource, "_hd.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
-					dataSources.add(1,
-							tilesetFolder(compoundDataSource, "_de.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
-					if (gameDataSet <= 0) {
-						gameDataSet = w3iFile.hasFlag(War3MapW3iFlags.MELEE_MAP) ? 2 : 1;
-					}
-					// A Reign of Chaos campaign map plays with the balance of that game, as its units are made from it
-					// (a Glaive Thrower fells trees there; with The Frozen Throne data it does not).
-					final int balanceVersion = Math.min(1,
-							War3MapViewer.this.gameData.mapGameVersion(War3MapViewer.this.mapFileName,
-									w3iFile.getGameDataVersion(), War3MapViewer.this.isCampaignGame()));
-					if (gameDataSet == 1) {
-						// Custom data
-						dataSources.add(new SubdirDataSource(compoundDataSource, "Custom_V" + balanceVersion + "\\"));
-					} else {
-						// Melee data
-						dataSources.add(new SubdirDataSource(compoundDataSource, "Melee_V" + balanceVersion + "\\"));
-					}
-					// Last, so the map's own files win over the game data's version folders and the tileset files; a
-					// custom campaign's imports win over them too, under the map's.
-					if (war3Map.getCampaignContentsDataSource() != null) {
-						dataSources.add(war3Map.getCampaignContentsDataSource());
-					}
-					dataSources.add(war3Map.getMapContentsDataSource());
-					this.tilesetSource = new CompoundDataSource(dataSources);
-				} catch (final MPQException e) {
-					throw new RuntimeException(e);
+				// Slightly complex. Here's the theory:
+				// 1.) Copy map into RAM
+				// 2.) Setup a Data Source that will read assets
+				// from either the map or the game, giving the map priority.
+				final DataSource compoundDataSource = war3Map.getCompoundDataSource();
+				final List<DataSource> dataSources = new ArrayList<>();
+				dataSources.add(compoundDataSource);
+				if (War3MapViewer.this.gameData.isFixFlatFilesTilesetLoading()) {
+					dataSources.add(new SubdirDataSource(compoundDataSource, this.tileset + ".mpq/"));
+				} else {
+					addTileset(dataSources, compoundDataSource, this.tileset);
 				}
+				// Some tileset textures exist only in the graphics packages (the Stratholme bridge); first in the
+				// list, so any Classic file wins over them.
+				dataSources.add(0,
+						tilesetFolder(compoundDataSource, "_hd.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
+				dataSources.add(1,
+						tilesetFolder(compoundDataSource, "_de.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
+				if (gameDataSet <= 0) {
+					gameDataSet = w3iFile.hasFlag(War3MapW3iFlags.MELEE_MAP) ? 2 : 1;
+				}
+				// A Reign of Chaos campaign map plays with the balance of that game, as its units are made from it
+				// (a Glaive Thrower fells trees there; with The Frozen Throne data it does not).
+				final int balanceVersion = Math.min(1,
+						War3MapViewer.this.gameData.mapGameVersion(War3MapViewer.this.mapFileName,
+								w3iFile.getGameDataVersion(), War3MapViewer.this.isCampaignGame()));
+				if (gameDataSet == 1) {
+					// Custom data
+					dataSources.add(new SubdirDataSource(compoundDataSource, "Custom_V" + balanceVersion + "\\"));
+				} else {
+					// Melee data
+					dataSources.add(new SubdirDataSource(compoundDataSource, "Melee_V" + balanceVersion + "\\"));
+				}
+				// Last, so the map's own files win over the game data's version folders and the tileset files; a
+				// custom campaign's imports win over them too, under the map's.
+				if (war3Map.getCampaignContentsDataSource() != null) {
+					dataSources.add(war3Map.getCampaignContentsDataSource());
+				}
+				dataSources.add(war3Map.getMapContentsDataSource());
+				this.tilesetSource = new CompoundDataSource(dataSources);
 			});
 
 			addStart(0.1, () -> {
@@ -4147,6 +4224,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				War3MapViewer.this.simulation.setPlayableMapArea(War3MapViewer.this.terrain.getPlayableMapArea());
 				War3MapViewer.this.simulation.setDefaultCameraBounds(War3MapViewer.this.terrain.getDefaultCameraBounds());
 				War3MapViewer.this.simulation.setStartTime(War3MapViewer.this.gameStartTime);
+				War3MapViewer.this.simulation.setMeleeMap(w3iFile.hasFlag(War3MapW3iFlags.MELEE_MAP));
+				readWalkableHeights();
 				// the terrain and the simulation have made their own corners; the file's 12 MB of them is not needed
 				this.terrainData = null;
 				this.terrainTables = null;
@@ -4193,10 +4272,6 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 					War3MapViewer.this.environmentMaps = HdEnvironmentMaps.forWorld(War3MapViewer.this.dataSource,
 							War3MapViewer.this.worldEditData, this.tileset);
 				}
-			});
-
-			addStart(0.1, () -> {
-				MapViewerEffects.applyMapGlobalWeather(War3MapViewer.this, w3iFile);
 			});
 
 			addStart(72, () -> {

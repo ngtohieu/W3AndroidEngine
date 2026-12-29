@@ -53,7 +53,7 @@ public class CAbilityManaFlare extends CAbilityNoTargetSpellBase implements CUni
 		super(handleId, alias);
 	}
 
-	/** The field is the time before the flare can be turned off. */
+	/** Measured on 1.29: the field delays neither the effect, which comes at the cast point, nor the armor with it. */
 	@Override
 	public boolean isCastingTimeBeforeCast() {
 		return false;
@@ -110,8 +110,7 @@ public class CAbilityManaFlare extends CAbilityNoTargetSpellBase implements CUni
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		this.channeling = true;
 		this.caster = caster;
-		this.flareStartTick = simulation.getGameTurnTick()
-				+ CTimer.wholeSteps(getCastingTime());
+		this.flareStartTick = simulation.getGameTurnTick();
 		this.flareEndTick = this.flareStartTick + CTimer.wholeSteps(getDuration());
 		return true;
 	}

@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -12,6 +13,10 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
+
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.util.Quadtree;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.save.ReachableObjects;
 
@@ -45,10 +50,14 @@ class LongDrawnGameTest {
 			final Map<String, Integer> count = new TreeMap<>(DrawnGame.driver.counts());
 			count.putAll(reachable.instances);
 			count.putAll(reachable.held);
+			// The trees split where many units stand just now, so their nodes come and go; the rest is counted.
+			final int nodes = nodesOfTheWorld(game.viewer.simulation.getWorldCollision());
+			count.merge("com.etheller.warsmash.util.Quadtree", -nodes, Integer::sum);
+			count.merge("com.badlogic.gdx.utils.Array", -nodes, Integer::sum);
 			counts.add(count);
 		}
 		final int played = game.global("cycles");
-		game.viewer.dispose();
+		game.dispose();
 		assertTrue(played > cycles, played + " cycles");
 		final Map<String, String> growing = new TreeMap<>();
 		for (final Map.Entry<String, Integer> entry : counts.get(2).entrySet()) {
@@ -77,6 +86,17 @@ class LongDrawnGameTest {
 		System.out.println(Arrays.toString(memory) + " KB after 20, 40, 60 minutes, " + counts.get(2).size() + " counts");
 		assertTrue(growing.isEmpty(), growing.toString());
 		assertTrue(memory[2] < (memory[1] + 4000), Arrays.toString(memory) + " KB after 20, 40, 60 minutes");
+	}
+
+	/** Each node has a list of its own. */
+	private static int nodesOfTheWorld(final CWorldCollision collision) {
+		int nodes = 0;
+		for (final Field field : CWorldCollision.class.getDeclaredFields()) {
+			if (field.getType() == Quadtree.class) {
+				nodes += ((Quadtree<?>) TestObjects.get(collision, field.getName())).nodeCount();
+			}
+		}
+		return nodes;
 	}
 
 	private static long memory() throws InterruptedException {

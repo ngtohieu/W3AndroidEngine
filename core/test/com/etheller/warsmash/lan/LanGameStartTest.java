@@ -15,7 +15,6 @@ import net.warsmash.lan.client.LanClient;
 import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanTimings;
-import net.warsmash.lan.transport.DefaultLanNetwork;
 import net.warsmash.lan.transport.LanLoop;
 
 /** What a game that still loads hears of its session: the loading screen ends whatever happens to the host. */
@@ -60,7 +59,7 @@ class LanGameStartTest {
 		clock.setAccessible(true);
 		final long now = ((java.util.function.LongSupplier) clock.get(start().play())).getAsLong();
 		assertEquals(LanLoop.nowMs(), now, 10000);
-		final LanBrowser browser = new LanBrowser(new DefaultLanNetwork(), new LanTimings(), 0, 9);
+		final LanBrowser browser = new LanBrowser(new LoopbackLanNetwork(), new LanTimings(), 0, 9);
 		browser.start();
 		try {
 			final java.lang.reflect.Field lastSearch = LanBrowser.class.getDeclaredField("lastSearch");

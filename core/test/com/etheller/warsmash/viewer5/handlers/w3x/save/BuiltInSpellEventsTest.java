@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
@@ -81,10 +82,10 @@ class BuiltInSpellEventsTest {
 			final String[] words = what.split(" ");
 			if (words[0].equals("event") && words[3].equals(String.valueOf(this.caster.getHandleId()))) {
 				final int event = Integer.parseInt(words[1]);
-				if ((event >= 272) && (event <= 276)) {
+				if (SpellStage.OF_A_CAST.contains(event)) {
 					this.events.merge(event, 1, Integer::sum);
 					this.order.append(' ').append(event);
-					if (event == 272) {
+					if (event == SpellStage.CHANNEL) {
 						// Such a spell is cast in the moment of its order, before what the unit was doing ends.
 						this.instant = (this.caster.getCurrentBehavior() == this.caster.getStopBehavior());
 					}
@@ -114,7 +115,7 @@ class BuiltInSpellEventsTest {
 						this.caster.getHandleId(), false));
 				break;
 			case PAUSE:
-				this.caster.setPaused(true);
+				this.caster.setPaused(true, game.game);
 				this.held = 21;
 				break;
 			case KILL:
@@ -225,13 +226,14 @@ class BuiltInSpellEventsTest {
 			case SLEEP:
 			case ORDER:
 			case GIVE_AWAY:
-				if (REPEATED.contains(this.id) && (this.event >= 275)) {
-					return " 272 273 274 275 276";
+				if (REPEATED.contains(this.id) && (this.event >= SpellStage.FINISH)) {
+					return told(SpellStage.OF_A_CAST);
 				}
-				if (this.instant || (this.event >= 275)) {
+				if (this.instant || (this.event >= SpellStage.FINISH)) {
 					return whole;
 				}
-				return " 272 273 274".substring(0, (this.event - 271) * 4) + " 276" + ((this.event == 272) && (this.mishap == Mishap.GIVE_AWAY) ? " 275" : "");
+				return told(SpellStage.OF_A_CAST.subList(0, SpellStage.OF_A_CAST.indexOf(this.event) + 1)) + told(List.of(SpellStage.ENDCAST))
+						+ ((this.event == SpellStage.CHANNEL) && (this.mishap == Mishap.GIVE_AWAY) ? told(List.of(SpellStage.FINISH)) : "");
 			case PAUSE:
 				return REPEATED.contains(this.id) ? null : whole;
 			default:
@@ -241,7 +243,7 @@ class BuiltInSpellEventsTest {
 
 		private void release() {
 			if (this.mishap == Mishap.PAUSE) {
-				this.caster.setPaused(false);
+				this.caster.setPaused(false, game.game);
 			}
 			else {
 				this.caster.removeStateModBuff(this.sleep);
@@ -264,11 +266,11 @@ class BuiltInSpellEventsTest {
 			if (this.moved) {
 				this.wrong.add("acts while it is held");
 			}
-			if (!this.events.isEmpty() && (this.paid != this.events.containsKey(274))) {
+			if (!this.events.isEmpty() && (this.paid != this.events.containsKey(SpellStage.EFFECT))) {
 				this.wrong.add(this.paid ? "paid without an effect" : "an effect without paying");
 			}
 			if (!this.caster.isDead() && !this.caster.isRemovedFromGame() && (this.mishap != Mishap.GIVE_AWAY) && (this.mishap != Mishap.HEX)
-					&& !this.arrived) {
+					&& !this.arrived && ((this.mishap != Mishap.ORDER) || this.happened)) {
 				this.wrong.add("did not follow the next order, " + (this.caster.getCurrentOrder() == null ? "idle"
 						: "still on order " + this.caster.getCurrentOrder().getOrderId()));
 			}
@@ -279,12 +281,17 @@ class BuiltInSpellEventsTest {
 
 	private static final String[] WHOSE = { "caster", "enemy", "friend", "creep", "undead", "hall" };
 
+	/** The events as a case writes them down. */
+	private static String told(final List<Integer> events) {
+		return events.stream().map(event -> " " + event).collect(Collectors.joining());
+	}
+
 	/** What is wrong with the case and not with the undisturbed spell; every value is as before the spell or as after it. */
 	private static List<String> compared(final Case one, final Case undisturbed) {
 		final List<String> wrong = new ArrayList<>(one.wrong);
 		wrong.removeAll(undisturbed.wrong);
 		final String whole = undisturbed.order.toString();
-		final String expected = whole.contains(" 275") ? one.expected(whole) : null;
+		final String expected = whole.contains(told(List.of(SpellStage.FINISH))) ? one.expected(whole) : null;
 		if ((expected != null) && !one.order.toString().startsWith(expected)) {
 			wrong.add("events" + one.order);
 		}
@@ -308,7 +315,7 @@ class BuiltInSpellEventsTest {
 	}
 
 	/** Spells that go on healing as long as the target is hurt. */
-	private static final Set<String> REPEATED = Set.of("Ahea", "Anhe");
+	private static final Set<String> REPEATED = Set.of("Ahea", "Anhe", "AHgh");
 	/** Unstable Concoction flies its caster into the target, whatever happens to it. */
 	private static final String DIVES = "Auco";
 
@@ -322,13 +329,30 @@ class BuiltInSpellEventsTest {
 		playedWith(BehaviorSpells.active(), 95, 7);
 	}
 
+	/** What it casts still acts in that step, but nothing of it is put on a unit that is going. */
+	@Test
+	void aCasterRemovedInAnEventOfItsManaFlareEndsTheFlare() throws IOException {
+		for (final int event : SpellStage.OF_A_CAST.subList(0, 3)) {
+			for (final boolean quick : new boolean[] { false, true }) {
+				final Case one = new Case("Amfl", false, quick, Mishap.REMOVE, event);
+				one.run();
+				assertEquals(List.of(), one.wrong);
+				assertTrue(one.happened);
+			}
+		}
+	}
+
 	/**
 	 * Known and not a matter of the cast's events: a permanent gain of life brings a dead unit back, a Mass Teleport whose
-	 * caster is removed as it begins holds its units, a form ends in its own way.
+	 * caster is removed as it begins holds its units, a form ends in its own way. Measured on 1.29: while Mirror Image
+	 * hides its caster, as it does from the effect on and so in the events of its end, the caster takes no order.
+	 * Surge of Healing also heals at each attack, and a hexed caster fights when it is itself again.
 	 */
 	private static boolean isElsewhere(final String id, final Mishap mishap, final int event) {
 		return ((mishap == Mishap.KILL) && id.equals("AImi")) || ((mishap == Mishap.REMOVE) && id.equals("AHmt"))
-				|| ((event >= 275) && FORMS.contains(id));
+				|| ((mishap == Mishap.ORDER) && (event >= SpellStage.FINISH) && id.equals("AOmi"))
+				|| ((mishap == Mishap.HEX) && id.equals("AHsl"))
+				|| ((mishap != Mishap.ORDER) && (event >= SpellStage.FINISH) && FORMS.contains(id));
 	}
 
 	private static void playedWith(final List<String> ids, final int atLeast, final int part) throws IOException {
@@ -344,12 +368,12 @@ class BuiltInSpellEventsTest {
 				}
 				final Case undisturbed = new Case(id, way % 2 == 1, way >= 2, Mishap.NONE, 0);
 				undisturbed.run();
-				if (!undisturbed.events.containsKey(274)) {
+				if (!undisturbed.events.containsKey(SpellStage.EFFECT)) {
 					continue;
 				}
 				cast.add(id);
 				for (final Mishap mishap : Mishap.values()) {
-					for (int event = 272; (event <= 276) && (mishap != Mishap.NONE); event++) {
+					for (final int event : mishap == Mishap.NONE ? List.<Integer>of() : SpellStage.OF_A_CAST) {
 						if ((!all && ((number++ % part) != 0)) || isElsewhere(id, mishap, event)) {
 							continue;
 						}

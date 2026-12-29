@@ -37,6 +37,7 @@ import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
@@ -239,7 +240,16 @@ final class CampaignNatives {
 		add("InitGameCache", (arguments, globalScope, triggerScope) -> {
 			// Measured: a cache without a name, or with an empty one, is not made.
 			final String name = string(arguments, 0);
-			return (name == null) || name.isEmpty() ? gamecacheType.getNullValue() : new HandleJassValue(gamecacheType, new CGameCache(name));
+			if ((name == null) || name.isEmpty()) {
+				return gamecacheType.getNullValue();
+			}
+			final CGameCache cache = new CGameCache(name);
+			// Measured on 1.29: a game cache takes its handle number when it is made. The lobby's run of the script has no
+			// game that would number its handles.
+			if (this.simulation != null) {
+				cache.setHandleId(this.simulation.getHandleIdAllocator().createHandleId());
+			}
+			return new HandleJassValue(gamecacheType, cache);
 		});
 		add("SaveGameCache", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
@@ -486,14 +496,14 @@ final class CampaignNatives {
 			}
 			final String level = campaignEditionLevel(string(arguments, 0));
 			final boolean showScoreScreen = bool(arguments, 1);
-			this.viewer.runAfterPendingSave(() -> {
+			this.viewer.runAfterPendingSave(() -> this.viewer.runAfterFullScreenCinematic(() -> {
 				// A replay ends where its game went on to another map.
 				if (!this.viewer.isReplayPlayback()) {
 					this.viewer.getGameExit().setNextLevel(level, null);
 					this.viewer.getGameExit().setNextLevelScoreScreen(showScoreScreen);
 				}
 				this.ui.endGame(showScoreScreen);
-			});
+			}));
 			return null;
 		});
 		addSaveFiles("SaveGameExists",
@@ -799,6 +809,13 @@ final class CampaignNatives {
 			}
 			return null;
 		});
+		// The ambience forms that name their sound by label are accepted and stay silent: stacked ambience here plays
+		// sounds a script made. No script of the game declares them.
+		for (final String stackedRect : new String[] { "SetStackedSoundRect", "ClearStackedSoundRect" }) {
+			add(stackedRect, (arguments, globalScope, triggerScope) -> null);
+		}
+		// A debugger break in the original.
+		add("DebugBreak", (arguments, globalScope, triggerScope) -> null);
 		add("SetCinematicAudio", (arguments, globalScope, triggerScope) -> {
 			final boolean cinematic = bool(arguments, 0);
 			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.viewer.getSoundMixer().setCinematicAudio(cinematic));
@@ -1087,7 +1104,7 @@ final class CampaignNatives {
 		// arguments; SetTerrainFogEx is the one that fogs.
 		ignored("SetTerrainFog", "SetUnitFog");
 		ignored("SetIntroShotText", "SetIntroShotModel");
-		ignored("SetHDWaterParamsEx", "PreloadRefresh", "PreloadEndEx");
+		ignored("PreloadRefresh", "PreloadEndEx");
 	}
 
 	private interface UbersplatAction {
@@ -1585,17 +1602,7 @@ final class CampaignNatives {
 				// effect event asks for the reset keeps the cooldown it started.
 				final CAbility casting = unit.getSpellEffectAbility();
 				final War3ID[] kept = (casting == null) ? null : castingCooldownKeys(casting);
-				final CTimer reset = new CTimer() {
-					@Override
-					public void onFire(final CSimulation game) {
-						if (kept == null) {
-							unit.resetCooldowns();
-						}
-						else {
-							unit.resetCooldownsExcept(kept);
-						}
-					}
-				};
+				final CTimer reset = new CooldownReset(unit, kept);
 				reset.setTimeoutTime(0);
 				reset.start(this.simulation);
 			}
@@ -1665,7 +1672,12 @@ final class CampaignNatives {
 		add("BlzSetUnitMaxHP", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
 			if (unit != null) {
+				// Measured on 1.29: the life stays as it was, only cut to a lower maximum.
+				final float life = unit.getLife();
 				unit.setMaximumLife(integer(arguments, 1));
+				if (life > 0) {
+					unit.setLife(this.simulation, Math.min(life, unit.getMaximumLife()));
+				}
 			}
 			return null;
 		});
@@ -1889,7 +1901,7 @@ final class CampaignNatives {
 			return dead(destructableType, destructable);
 		});
 		// The 3.0 variants, in the argument order of common.j: object id, x, y, [z], face, [roll, pitch], scale,
-		// variation, [skin id], [color]. As for live destructables, the skin id picks the type that is shown.
+		// variation, [skin id], [color].
 		for (final String name : new String[] { "BlzCreateDeadDestructableWithSkin",
 				"BlzCreateDeadDestructableZWithSkin", "BlzCreateDeadDestructablePitchRoll",
 				"BlzCreateDeadDestructableZPitchRoll", "BlzCreateDeadDestructableWithSkinPitchRoll",
@@ -1904,7 +1916,7 @@ final class CampaignNatives {
 			final boolean hasColor = name.contains("Color");
 			add(name, (arguments, globalScope, triggerScope) -> {
 				int index = 0;
-				int rawcode = integer(arguments, index++);
+				final int rawcode = integer(arguments, index++);
 				final float x = real(arguments, index++);
 				final float y = real(arguments, index++);
 				final float z = hasZ ? real(arguments, index++) : 0;
@@ -1914,12 +1926,11 @@ final class CampaignNatives {
 				}
 				final float scale = real(arguments, index++);
 				final int variation = integer(arguments, index++);
-				if (hasSkin) {
-					rawcode = integer(arguments, index++);
-				}
+				final int skinId = hasSkin ? integer(arguments, index++) : rawcode;
 				final CDestructable destructable = hasZ
 						? this.simulation.createDestructableZ(new War3ID(rawcode), x, y, z, face, scale, variation)
 						: this.simulation.createDestructable(new War3ID(rawcode), x, y, face, scale, variation);
+				DestructableNatives.applySkin(this.simulation, this.viewer, destructable, new War3ID(skinId));
 				final JassValue made = dead(destructableType, destructable);
 				if (hasColor) {
 					DestructableNatives.applyColor(this.viewer, destructable, object(arguments, index));
@@ -1979,6 +1990,7 @@ final class CampaignNatives {
 			final CDestructable destructable = CommonNatives.<CDestructable>inGame(object(arguments, 0));
 			if (destructable != null) {
 				final String animation = noneIfNull(string(arguments, 1));
+				destructable.queueWalkableAnimation(this.viewer.simulation, animation);
 				final float shownLife = destructable.getLife();
 				this.link.send(RenderEvent.FRAME_COMMAND, () -> {
 					final RenderDestructable peer = this.viewer.getRenderPeer(destructable);
@@ -1994,6 +2006,9 @@ final class CampaignNatives {
 			if (destructable != null) {
 				final float speed = real(arguments, 1);
 				destructable.setScriptAnimationSpeed(speed);
+				if (destructable.getWalkableState() != null) {
+					destructable.getWalkableState().setSpeed(speed, this.viewer.simulation.getGameTurnTick());
+				}
 				this.link.send(RenderEvent.FRAME_COMMAND, () -> {
 					final RenderDestructable peer = this.viewer.getRenderPeer(destructable);
 					if (peer != null) {
@@ -2142,5 +2157,28 @@ final class CampaignNatives {
 			}
 			return null;
 		});
+	}
+
+	/** A UnitResetCooldown that waits for the orders of its step. */
+	private static final class CooldownReset extends CTimer {
+		@SavedFormerly("val$unit")
+		private final CUnit unit;
+		@SavedFormerly("val$kept")
+		private final War3ID[] kept;
+
+		private CooldownReset(final CUnit unit, final War3ID[] kept) {
+			this.unit = unit;
+			this.kept = kept;
+		}
+
+		@Override
+		public void onFire(final CSimulation game) {
+			if (this.kept == null) {
+				this.unit.resetCooldowns();
+			}
+			else {
+				this.unit.resetCooldownsExcept(this.kept);
+			}
+		}
 	}
 }

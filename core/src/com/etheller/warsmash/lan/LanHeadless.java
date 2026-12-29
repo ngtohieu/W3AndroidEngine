@@ -526,7 +526,8 @@ public final class LanHeadless {
 
 	/**
 	 * Whether every seat asked to be a computer has been answered: it is one, or the lobby keeps it as it is (a human
-	 * sits in it, the map fixes its controller, there is no such seat), so that waiting longer changes nothing.
+	 * sits in it, the map fixes its controller or has no player there, there is no such seat), so that waiting longer
+	 * changes nothing.
 	 */
 	static boolean computersSettled(final List<SlotInfo> slots, final int[] seats) {
 		for (final int seat : seats) {
@@ -534,13 +535,26 @@ public final class LanHeadless {
 				continue;
 			}
 			final SlotInfo slot = slots.get(seat);
-			final boolean kept = (slot.kind == LanProtocol.SLOT_HUMAN)
+			final boolean kept = (slot.kind == LanProtocol.SLOT_HUMAN) || (slot.kind == LanProtocol.SLOT_UNUSED)
 					|| ((slot.fixed & SlotInfo.FIXED_CONTROLLER) != 0);
 			if ((slot.kind != LanProtocol.SLOT_COMPUTER) && !kept) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Whether asking for computers in the seats brings a new lobby. The host says nothing about a seat whose controller
+	 * the map fixes, or one that does not exist, and a lobby waited for then never comes.
+	 */
+	static boolean lobbyWillAnswer(final List<SlotInfo> slots, final int[] seats) {
+		for (final int seat : seats) {
+			if ((seat < slots.size()) && ((slots.get(seat).fixed & SlotInfo.FIXED_CONTROLLER) == 0)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void lobbyChanged(final LanMessages.LobbyState lobby) {
@@ -593,7 +607,9 @@ public final class LanHeadless {
 				for (final String slot : this.computerSlots.split(",")) {
 					client.hostSlot(Integer.parseInt(slot.split(":")[0].trim()), LanProtocol.ACTION_COMPUTER, 1);
 				}
-				return;
+				if (lobbyWillAnswer(lobby.slots, this.computerSeats)) {
+					return;
+				}
 			}
 		}
 		if (!mine.ready) {

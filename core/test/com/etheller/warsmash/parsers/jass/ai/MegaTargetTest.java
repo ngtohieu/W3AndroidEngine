@@ -129,6 +129,16 @@ class MegaTargetTest {
 		assertFootmenNeeded(10);
 	}
 
+	/** A map may give the creeps a script as well. */
+	@Test
+	void theScriptOfANeutralPlayerCountsItsOwnArmy() {
+		TestObjects.set(this.ai, "player", this.players.get(CREEPS));
+		TestObjects.set(this.ai, "playerIndex", CREEPS);
+		assertNull(target());
+		footmen(CREEPS, 30);
+		assertSame(this.foeHall, target());
+	}
+
 	@Test
 	void threeTowersAreStillWeakEnoughForTen() {
 		buildings(FOE, "hgtw", "hctw", "owtw");

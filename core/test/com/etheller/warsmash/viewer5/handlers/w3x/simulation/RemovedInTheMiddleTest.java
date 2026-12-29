@@ -17,6 +17,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityAcolyteHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CBuffShadowSight;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
@@ -112,6 +113,22 @@ class RemovedInTheMiddleTest extends SpellCastWorld {
 		this.caster.onRemove(this.game);
 		assertFalse(this.game.isTreeOwned(tree));
 		assertFalse(this.shown.containsValue("createSpellEffectOverDestructable"));
+	}
+
+	/** A script had taken the harvest from the player before the worker was made, so it never had a work to end. */
+	@Test
+	void aWorkerWhoseHarvestWasNeverOnCanBeRemoved() throws Exception {
+		for (final String id : new String[] { "Awha", "Aaha" }) {
+			setUp();
+			final War3ID harvest = War3ID.fromString(id);
+			this.game.getPlayer(this.caster.getPlayerIndex()).setAbilityEnabled(this.game, harvest, false);
+			this.caster.add(this.game, (CAbility) ("Awha".equals(id)
+					? new CAbilityWispHarvest(6001, harvest, harvest, 5, 0f, 100f, 8f)
+					: new CAbilityAcolyteHarvest(6001, harvest, harvest, 100f, 1f)));
+			this.game.removeUnit(this.caster);
+			steps(1);
+			assertTrue(this.caster.isRemovedFromGame());
+		}
 	}
 
 	/** The building stands still like one whose builder was sent away, and another worker takes it over. */

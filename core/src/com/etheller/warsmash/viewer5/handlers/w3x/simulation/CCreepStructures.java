@@ -12,8 +12,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 
 /** What a creep goes for from afar: enemy structures, which also wake it up at night. */
 final class CCreepStructures {
-	/** Counted between the structure's centre and the creep's place in its camp. */
-	static final float RANGE = 1550f;
+	/** Counted between the structure's edge, as its collision size has it, and the creep's place in its camp. */
+	static final float RANGE = 1500f;
 
 	private CCreepStructures() {
 	}
@@ -52,7 +52,9 @@ final class CCreepStructures {
 					: game.getStructureLooks().answersFor(game, creep);
 			this.nearest = null;
 			this.structures.clear();
-			CWidget.tempRect.set(creep.aggro.guardX - RANGE, creep.aggro.guardY - RANGE, RANGE * 2, RANGE * 2);
+			// A structure is found by its footprint, which may be smaller than its collision size.
+			final float reach = RANGE + game.getWorldCollision().getMaxCollisionRadius();
+			CWidget.tempRect.set(creep.aggro.guardX - reach, creep.aggro.guardY - reach, reach * 2, reach * 2);
 			game.getWorldCollision().enumBuildingsInRectReadOnly(CWidget.tempRect, this);
 			return this.structures.isEmpty() || firstInWalk();
 		}
@@ -67,8 +69,9 @@ final class CCreepStructures {
 
 		@Override
 		public boolean call(final CUnit structure) {
+			final float range = RANGE + structure.getUnitType().getCollisionSize();
 			if ((structure.distanceSquaredNoCollision(this.creep.aggro.guardX,
-					this.creep.aggro.guardY) <= (RANGE * RANGE))
+					this.creep.aggro.guardY) <= (range * range))
 					&& ((this.known == null) || !CStructureWalk.isKnownTooLongToStructure(this.known, structure))
 					&& draws(this.game, this.creep, structure)) {
 				this.structures.add(structure);

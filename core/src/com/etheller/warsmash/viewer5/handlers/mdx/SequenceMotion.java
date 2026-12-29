@@ -32,7 +32,7 @@ final class SequenceMotion {
 				final int node = model.hierarchy.get(i);
 				final GenericObject object = sorted.get(i);
 				final int parent = object.parentId == -1 ? -1 : model.nodeIndexOf(object.parentId);
-				if (!moves[node] && (object.variants.generic[sequence] || object.hasNodeObject()
+				if (!moves[node] && ((object.variants.of(sequence) != 0) || object.hasNodeObject()
 						|| object.isVisibilityVariant(sequence) || ((parent != -1) && moves[parent]))) {
 					moves[node] = true;
 					// a broken file may have a node before the one it hangs on

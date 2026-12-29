@@ -33,12 +33,12 @@ public class CAbilityItemSightBonus extends CAbilityPassiveSpellBase {
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.holder = unit;
-		unit.addSightBonus(this.sightBonus);
+		unit.addSightBonus(game, this.sightBonus);
 	}
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
 		this.holder = null;
-		unit.addSightBonus(-this.sightBonus);
+		unit.addSightBonus(game, -this.sightBonus);
 	}
 }

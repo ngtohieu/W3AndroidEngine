@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import java.util.List;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -125,6 +126,9 @@ final class CUnitEvents {
 		// Measured on 1.29: the damaged event a spell raises on the unit it takes effect on comes after the triggers of
 		// the spell effect event.
 		if (eventId == JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT) {
+			if (self.hasEventCasts()) {
+				CAbilityCastOnEvent.onSpellCast(game, self, ability, target);
+			}
 			final CUnit targetUnit = (target == null) ? null : target.visit(AbilityTargetVisitor.UNIT);
 			if (targetUnit != null) {
 				targetUnit.onSpellEffect(game, self, ability);
@@ -324,6 +328,9 @@ final class CUnitEvents {
 	 * structure's train, research, upgrade or cancel order too.
 	 */
 	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderNoTarget order) {
+		if (self.isPowerUpOrder(order)) {
+			return;
+		}
 		final int previousOrderId = self.getEventOrderId();
 		self.setEventOrderId(self.reportedOrderId(order.getOrderId()));
 		try {
@@ -335,6 +342,9 @@ final class CUnitEvents {
 	}
 
 	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderTargetPoint order) {
+		if (self.isPowerUpOrder(order)) {
+			return;
+		}
 		final int previousOrderId = self.getEventOrderId();
 		self.setEventOrderId(self.reportedOrderId(order.getOrderId()));
 		try {
@@ -346,6 +356,9 @@ final class CUnitEvents {
 	}
 
 	static void fireOrderEvents(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
+		if (self.isPowerUpOrder(order)) {
+			return;
+		}
 		final int previousOrderId = self.getEventOrderId();
 		self.setEventOrderId(self.reportedOrderId(order.getOrderId()));
 		try {
@@ -492,13 +505,20 @@ final class CUnitEvents {
 
 	static void fireTrainFinishEvents(final CUnit self, final CSimulation game, final CUnit trainedUnit) {
 		final CPlayer player = game.getPlayer(self.playerIndex);
-		player.fireTrainFinishEvents(self, game, trainedUnit);
-		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_TRAIN_FINISH);
-		if (eventList != null) {
-			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitTrainFinishScope(
-						JassGameEventsWar3.EVENT_UNIT_TRAIN_FINISH, event.getTrigger(), self, trainedUnit, player));
+		final COrder order = trainedUnit.getCurrentOrder();
+		trainedUnit.setUnseenRallyOrder((order != null) && (order.getOrderId() == OrderIds.smart) ? order : null);
+		try {
+			player.fireTrainFinishEvents(self, game, trainedUnit);
+			final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_TRAIN_FINISH);
+			if (eventList != null) {
+				for (final CWidgetEvent event : CEventLists.firing(eventList)) {
+					event.fire(self, CommonTriggerExecutionScope.unitTrainFinishScope(
+							JassGameEventsWar3.EVENT_UNIT_TRAIN_FINISH, event.getTrigger(), self, trainedUnit, player));
+				}
 			}
+		}
+		finally {
+			trainedUnit.setUnseenRallyOrder(null);
 		}
 	}
 

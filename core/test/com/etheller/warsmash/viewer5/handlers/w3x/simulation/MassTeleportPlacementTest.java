@@ -29,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.Moveme
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTownPortal;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.archmage.CAbilityMassTeleport;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -38,6 +39,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegion;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegionManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandErrorListener;
 
@@ -73,6 +75,7 @@ class MassTeleportPlacementTest {
 		}
 	}
 
+	private final List<CUnit> units = new ArrayList<>();
 	private final short[] pathing = new short[CELLS * CELLS];
 	private final List<String> errors = new ArrayList<>();
 	private CSimulation game;
@@ -98,6 +101,8 @@ class MassTeleportPlacementTest {
 		TestObjects.set(this.game, "pathingGrid", grid);
 		TestObjects.set(this.game, "gameplayConstants", constants);
 		TestObjects.set(this.game, "worldCollision", new CWorldCollision(bounds, 64f));
+		this.units.clear();
+		TestObjects.set(this.game, "units", this.units);
 		TestObjects.set(this.game, "regionManager", new CRegionManager(bounds, grid));
 		TestObjects.set(this.game, "terrainData", new CTerrainData(CTerrainDataTest.map(CORNERS, CORNERS,
 				(column, row) -> 2, (column, row) -> 0, (column, row) -> 0), 'L'));
@@ -110,7 +115,9 @@ class MassTeleportPlacementTest {
 			if (method.getName().equals("showInterfaceError")) {
 				this.errors.add(args[0] + " " + args[1]);
 			}
-			return null;
+			return method.getReturnType() == SimulationRenderComponentModel.class
+					? stub(SimulationRenderComponentModel.class)
+					: null;
 		});
 	}
 
@@ -144,6 +151,15 @@ class MassTeleportPlacementTest {
 		unit.setX(x);
 		unit.setY(y);
 		this.game.getWorldCollision().addUnit(unit);
+		this.units.add(unit);
+		return unit;
+	}
+
+	/** A target that takes no room itself. */
+	private TestUnit spot(final float x, final float y) {
+		final TestUnit unit = footman(x, y);
+		this.game.getWorldCollision().removeUnit(unit);
+		this.units.remove(unit);
 		return unit;
 	}
 
@@ -189,6 +205,28 @@ class MassTeleportPlacementTest {
 	}
 
 	@Test
+	void aTownPortalTakesThoseMadeFirstWhateverTheirHandles() throws IOException {
+		start(true);
+		final TestUnit caster = archmage();
+		final TestUnit first = footman(AWAY - 200, AWAY);
+		final TestUnit second = footman(AWAY + 200, AWAY);
+		final TestUnit last = footman(AWAY, AWAY + 200);
+		// made last, with the handle of a unit that is gone
+		TestObjects.set(last, "handleId", 900);
+		final CAbilityItemTownPortal portal = new CAbilityItemTownPortal(1, War3ID.fromString("AItp"));
+		TestObjects.set(portal, "numberOfUnits", 3);
+		TestObjects.set(portal, "useClustering", true);
+		TestObjects.set(portal, "areaOfEffect", this.area);
+		TestObjects.set(portal, "destination", footman(TARGET_X, TARGET_Y));
+		TestObjects.set(portal, "destinationX", TARGET_X);
+		TestObjects.set(portal, "destinationY", TARGET_Y);
+		assertFalse(portal.doChannelTick(this.game, caster, null));
+		assertFalse(first.orders.isEmpty());
+		assertFalse(second.orders.isEmpty());
+		assertTrue(stayed(last, AWAY, AWAY + 200));
+	}
+
+	@Test
 	void aHeroAndTheNearestGoWhenThereAreTooMany() throws IOException {
 		start(true);
 		final TestUnit caster = archmage();
@@ -197,7 +235,7 @@ class MassTeleportPlacementTest {
 			footmen.add(footman(AWAY + 700 - (i * 20), AWAY));
 		}
 		final TestUnit hero = unit(AWAY, AWAY - 780, 32, 5, 1);
-		teleport(caster, new AbilityPointTarget(TARGET_X, TARGET_Y), 24, true);
+		teleport(caster, spot(TARGET_X, TARGET_Y), 24, true);
 		assertFalse(stayed(hero, AWAY, AWAY - 780));
 		for (int i = 0; i < 30; i++) {
 			assertEquals(i < 8, stayed(footmen.get(i), AWAY + 700 - (i * 20), AWAY), "footman " + i);
@@ -212,7 +250,7 @@ class MassTeleportPlacementTest {
 		final TestUnit knight = unit(AWAY + 600, AWAY, 31, 4, 0);
 		final TestUnit older = footman(AWAY - 80, AWAY);
 		final TestUnit newer = footman(AWAY, AWAY + 80);
-		teleport(caster, new AbilityPointTarget(TARGET_X, TARGET_Y), 3, true);
+		teleport(caster, spot(TARGET_X, TARGET_Y), 3, true);
 		assertFalse(knight.orders.isEmpty());
 		assertFalse(newer.orders.isEmpty());
 		assertTrue(stayed(older, AWAY - 80, AWAY));
@@ -246,7 +284,7 @@ class MassTeleportPlacementTest {
 			start(true);
 			final TestUnit caster = archmage();
 			final TestUnit follower = footman(AWAY - 1150, AWAY);
-			teleport(caster, besideTheEdge, 24, i == 0);
+			teleport(caster, spot(besideTheEdge.x, besideTheEdge.y), 24, i == 0);
 			assertAt(besideTheEdge.x, besideTheEdge.y, caster);
 			places[i] = new float[] { follower.getX(), follower.getY() };
 		}
@@ -270,7 +308,7 @@ class MassTeleportPlacementTest {
 		start(true);
 		final TestUnit caster = archmage();
 		final TestUnit follower = footman(AWAY - 200, AWAY);
-		teleport(caster, new AbilityPointTarget(1200, 1200), 24, true);
+		teleport(caster, spot(1200, 1200), 24, true);
 		assertAt(AWAY, AWAY, caster);
 		assertTrue(stayed(follower, AWAY - 200, AWAY));
 	}
@@ -295,7 +333,7 @@ class MassTeleportPlacementTest {
 		for (int i = 0; i < 12; i++) {
 			followers.add(footman(AWAY - 300 + (i * 50), AWAY + 200));
 		}
-		teleport(caster, new AbilityPointTarget(1024 + 112, 1024 + 112), 24, true);
+		teleport(caster, spot(1024 + 112, 1024 + 112), 24, true);
 		int stayed = 0;
 		for (int i = 0; i < 12; i++) {
 			final TestUnit follower = followers.get(i);
@@ -308,6 +346,20 @@ class MassTeleportPlacementTest {
 		}
 		assertTrue((stayed > 0) && (stayed < 12), "" + stayed);
 		assertEquals(Arrays.asList("3 " + CommandStringErrorKeys.A_UNIT_COULD_NOT_BE_TELEPORTED), this.errors);
+	}
+
+	@Test
+	void sentToAPointTheyArriveBesideTheOwnUnitNearestToIt() throws IOException {
+		start(true);
+		final TestUnit nearest = footman(TARGET_X, TARGET_Y);
+		footman(TARGET_X + 1000, TARGET_Y);
+		TestObjects.set(footman(TARGET_X + 300, TARGET_Y), "playerIndex", 4);
+		final TestUnit caster = archmage();
+		final TestUnit follower = footman(AWAY - 200, AWAY);
+		teleport(caster, new AbilityPointTarget(TARGET_X + 400, TARGET_Y), 24, true);
+		assertAt(-4240 + MOVED_X, caster.getY(), caster);
+		assertTrue(caster.distance(nearest) < 100, caster.getX() + " " + caster.getY());
+		assertTrue(follower.distance(caster) < 150, follower.getX() + " " + follower.getY());
 	}
 
 	@Test

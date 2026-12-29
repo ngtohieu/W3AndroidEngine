@@ -102,6 +102,14 @@ public final class CampaignMastery {
 			return this.wins[difficulty] > 0;
 		}
 
+		int victories() {
+			int all = 0;
+			for (int d = EASY; d <= HARD; d++) {
+				all += this.wins[d] + this.cheated[d];
+			}
+			return all;
+		}
+
 		double bestWonFactor() {
 			double most = 0;
 			for (int d = EASY; d <= HARD; d++) {

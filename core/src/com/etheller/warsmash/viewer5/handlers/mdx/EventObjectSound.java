@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Disposable;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.SharedSounds;
 
@@ -61,7 +62,8 @@ final class EventObjectSound implements Disposable {
 					this.sound = this.file.hold(this.ownHandle);
 				}
 				else {
-					Log.warn("Sound file not read: " + this.backgroundHandle.path());
+					DataErrors.report(DataErrors.MISSING_SOUND, this.backgroundHandle.path(),
+							"Sound file not read: " + this.backgroundHandle.path());
 				}
 				for (final Consumer<Sound> waitingPlay : plays) {
 					waitingPlay.accept(this.sound);

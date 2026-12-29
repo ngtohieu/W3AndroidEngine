@@ -42,7 +42,9 @@ class NeutralPlayersTest {
 		final String critter = ComputerPlayersEnduranceTest.unit("crit", 40, 270, 16, 1, 90, 1.35f, false)
 				.replaceAll("(?m)^abilList=.*\n", "").replaceAll("(?m)^weapsOn=.*\n", "weapsOn=0\n")
 				+ "abilList=Awan\nrace=critters\ncanFlee=1\n";
-		return CreepCampStatesTest.newGame(DAY, critter, "[Awan]\ncode=Awan\nlevels=1\n");
+		final CSimulation game = CreepCampStatesTest.newGame(DAY, critter, "[Awan]\ncode=Awan\nlevels=1\n");
+		game.setPlayableMapArea(game.getEntireMapBounds());
+		return game;
 	}
 
 	private static int walks(final List<CUnit> units) {
@@ -82,7 +84,7 @@ class NeutralPlayersTest {
 		final CUnit paused = unit(game, "crit", PASSIVE, 3000, 3000);
 		final CUnit dead = unit(game, "crit", PASSIVE, 4000, 3000);
 		run(game, 5);
-		paused.setPaused(true);
+		paused.setPaused(true, game);
 		dead.kill(game);
 		final CountingRandom random = new CountingRandom();
 		TestObjects.set(game, "seededRandom", random);

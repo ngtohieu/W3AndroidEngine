@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -19,6 +21,24 @@ public abstract class CAbilityNoTargetSpellBase extends CAbilitySpellBase {
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.behavior = new CBehaviorNoTargetSpellBase(unit, this);
+	}
+
+	/** Whether a power up with this ability does its effect at the touch, with no cast of the unit that takes it. */
+	public boolean isActingAtTouch() {
+		return false;
+	}
+
+	/** The effect with its price and cooldown; a unit that takes a power up goes on with what it does. */
+	public final void actAtTouch(final CSimulation game, final CUnit taker) {
+		taker.setMana(Math.max(0, taker.getMana() - CReleaseCheats.manaCost(game, taker, getManaCost())));
+		doEffect(game, taker, null);
+		if (showsEffectArt()) {
+			game.createTemporarySpellEffectOnUnit(taker, getAlias(), CEffectType.EFFECT);
+		}
+		if (!taker.isRemovedFromGame()) {
+			taker.beginCooldown(game, getCooldownKey(), getCooldown());
+		}
+		game.unitSoundEffectEvent(taker, getAlias());
 	}
 
 	@Override

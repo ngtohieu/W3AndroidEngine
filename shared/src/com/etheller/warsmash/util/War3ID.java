@@ -30,10 +30,16 @@ public final class War3ID implements Comparable<War3ID> {
 	 * field is no id, nor are the marks and numbers ("-", "_", "0") that stand for nothing.
 	 */
 	public static War3ID fromFieldValue(final String value) {
-		if ((value == null) || (value.length() < 3)) {
+		final String id = (value == null) ? "" : listEntry(value);
+		if (id.length() < 3) {
 			return NONE;
 		}
-		return fromString((value.length() > 4) ? value.substring(0, 4) : value);
+		return fromString((id.length() > 4) ? id.substring(0, 4) : id);
+	}
+
+	/** An entry of a list of ids without the spaces that may stand around the commas ("Aspo, Aspt"). */
+	public static String listEntry(final String entry) {
+		return entry.length() == 4 ? entry : entry.trim();
 	}
 
 	public String asStringValue() {

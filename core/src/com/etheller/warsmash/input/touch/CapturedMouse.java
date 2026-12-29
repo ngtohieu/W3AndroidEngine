@@ -35,7 +35,8 @@ public final class CapturedMouse {
 	}
 
 	/** Pointer speed steps like a mouse's DPI stages: the pixels the pointer moves per pixel the mouse reports. */
-	private static final float[] SENSITIVITY_FACTORS = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+	private static final float[] SENSITIVITY_FACTORS = { 0.5f, 0.75f, 1.0f, 2.0f, 4.0f, 6.0f, 8.0f, 10.0f, 13.0f,
+			16.0f };
 	public static final int SENSITIVITY_STEPS = SENSITIVITY_FACTORS.length;
 	public static final int DEFAULT_SENSITIVITY_STEP = 3;
 
@@ -43,6 +44,8 @@ public final class CapturedMouse {
 	private static volatile boolean active;
 	private static volatile boolean activeChanged;
 	private static volatile float sensitivity = SENSITIVITY_FACTORS[DEFAULT_SENSITIVITY_STEP - 1];
+	private static volatile boolean invertX;
+	private static volatile boolean invertY;
 	private static float x;
 	private static float y;
 	private static int buttons;
@@ -65,7 +68,25 @@ public final class CapturedMouse {
 
 	/** @param step 1 to {@link #SENSITIVITY_STEPS}; anything else is clamped to the range */
 	public static void setSensitivityStep(final int step) {
-		sensitivity = SENSITIVITY_FACTORS[Math.max(1, Math.min(SENSITIVITY_STEPS, step)) - 1];
+		sensitivity = sensitivityFactor(step);
+	}
+
+	static float sensitivityFactor(final int step) {
+		return SENSITIVITY_FACTORS[Math.max(1, Math.min(SENSITIVITY_STEPS, step)) - 1];
+	}
+
+	/** Whether the pointer goes against the mouse across and up and down the screen; not the wheel. */
+	public static void setInverted(final boolean horizontal, final boolean vertical) {
+		invertX = horizontal;
+		invertY = vertical;
+	}
+
+	public static boolean isInvertedX() {
+		return invertX;
+	}
+
+	public static boolean isInvertedY() {
+		return invertY;
 	}
 
 	/** @return the step the text names, or the default for a missing or unreadable value */
@@ -123,8 +144,11 @@ public final class CapturedMouse {
 		final int maxX = Math.max(0, Gdx.graphics.getWidth() - 1);
 		final int maxY = Math.max(0, Gdx.graphics.getHeight() - 1);
 		final boolean moved = (sample.dx != 0) || (sample.dy != 0);
-		x = Math.max(0, Math.min(maxX, x + (sample.dx * sensitivity)));
-		y = Math.max(0, Math.min(maxY, y + (sample.dy * sensitivity)));
+		final MouseDirection direction = TouchInputRouter.mouseDirection();
+		final float across = direction.x(sample.dx, sample.dy) * (invertX ? -sensitivity : sensitivity);
+		final float down = direction.y(sample.dx, sample.dy) * (invertY ? -sensitivity : sensitivity);
+		x = Math.max(0, Math.min(maxX, x + across));
+		y = Math.max(0, Math.min(maxY, y + down));
 		if (TouchInputRouter.isScreenTouched()) {
 			ignored |= sample.buttons;
 			return;

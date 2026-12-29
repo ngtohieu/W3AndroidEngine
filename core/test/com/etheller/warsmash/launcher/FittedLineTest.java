@@ -63,4 +63,16 @@ class FittedLineTest {
 		assertArrayEquals(new float[] { 60, 160, 80 }, FittedLine.tabs(new float[] { 40, 140, 60 }, 300), 0.001f);
 		assertArrayEquals(new float[] { 75, 150, 75 }, FittedLine.tabs(new float[] { 100, 200, 100 }, 300), 0.001f);
 	}
+
+	@Test
+	void aLongNameIsCutAtItsFullSizeAndKeepsTheWordsAtItsEnd() {
+		final String name = "Die Verteidigung der Hauptstadt";
+		assertEquals(name.length(), FittedLine.kept(MEASURE, name, "", 31 * 14, 28));
+		final int alone = FittedLine.kept(MEASURE, name, "", 280, 28);
+		assertEquals("Die Verteidigung", name.substring(0, alone));
+		final int kept = FittedLine.kept(MEASURE, name, " (LAN)", 280, 28);
+		assertEquals("Die Verteid", name.substring(0, kept));
+		assertTrue(MEASURE.width(name.substring(0, kept) + FittedLine.ELLIPSIS + " (LAN)", 28) <= 280);
+		assertEquals(0, FittedLine.kept(MEASURE, name, " (LAN)", 10, 28));
+	}
 }

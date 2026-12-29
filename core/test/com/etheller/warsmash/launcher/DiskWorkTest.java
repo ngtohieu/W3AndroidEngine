@@ -176,7 +176,7 @@ class DiskWorkTest {
 		assertTrue(Profiles.retired(this.saves, "Two"));
 	}
 
-	private static final class MemoryStore implements LauncherStore {
+	static final class MemoryStore implements LauncherStore {
 		final Map<String, Object> values = new HashMap<>();
 
 		@Override

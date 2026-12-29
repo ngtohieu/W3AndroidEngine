@@ -15,6 +15,7 @@ import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.WarsmashGdxMapScreen;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
 /**
  * Test input: a text file named by the system property {@value #PROPERTY} that a test tool appends lines to while the
@@ -161,6 +162,9 @@ public final class ScriptedInput {
 			return false;
 		}
 		if ("save".equals(command)) {
+			// The map's scripts hear of it, as of a save from the menu.
+			screen.getViewer().simulation.setSaveBasicFilename(this.current[1]);
+			screen.getViewer().simulation.fireGameEvent(JassGameEventsWar3.EVENT_GAME_SAVE);
 			screen.getViewer().requestSaveGame(CSaveStorage.savedGame(this.current[1]));
 			return true;
 		}

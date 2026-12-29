@@ -193,7 +193,7 @@ class ShopsInTheirEventsTest {
 			String name = said[0];
 			if (name.equals("event")) {
 				for (final JassGameEventsWar3 event : EVENTS) {
-					if (event.getEventId() == Integer.parseInt(said[1])) {
+					if (event.getHandleId() == Integer.parseInt(said[1])) {
 						name = event.name();
 					}
 				}
